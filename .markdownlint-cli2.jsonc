@@ -1,0 +1,11 @@
+// markdownlint configuration of quadrille, read by markdownlint-cli2 (scripts/lint-markdown.sh).
+// Every rule is on with its default, except the ones below.
+{
+  "config": {
+    // The docs wrap their prose at 100 columns at most. A table row cannot wrap.
+    "MD013": { "line_length": 100, "tables": false }
+  },
+  "globs": ["**/*.md"],
+  // old/ and doc-rules/ are local and not committed, libs/ holds submodules with their own style.
+  "ignores": ["old/**", "doc-rules/**", "libs/**", "review/**", ".claude/**"]
+}
