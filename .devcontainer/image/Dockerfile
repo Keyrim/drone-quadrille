@@ -8,6 +8,7 @@
 # possible. Where a change goes:
 # - a compiler, a build tool, a system library: the apt layer of its kind below;
 # - a library the code links against, or a comfort tool: the "volatile" apt layer;
+# - a linter of the CI: the linters layer;
 # - a user setting or an environment variable for the shell: the last layer.
 #
 # Every tool installs system-wide: the CI jobs run as root, the devcontainer as `dev`.
@@ -95,6 +96,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libasound2-plugins alsa-utils \
     && rm -rf /var/lib/apt/lists/* \
     && printf 'pcm.!default pulse\nctl.!default pulse\n' > /etc/asound.conf
+
+# Linters of the CI, which developers run before pushing (scripts/). markdownlint-cli2 is pinned:
+# a new version may add rules, which would fail the CI with no change to the docs.
+ARG MARKDOWNLINT_CLI2_VERSION=0.24.0
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install --global --no-fund --no-audit "markdownlint-cli2@${MARKDOWNLINT_CLI2_VERSION}" \
+    && npm cache clean --force \
+    && markdownlint-cli2 --help | head -n 1
 
 # The devcontainer user. Ubuntu's own `ubuntu` user takes uid 1000: it goes, so that `dev`
 # matches the uid of most hosts and the bind-mounted repository stays writable.

@@ -23,17 +23,17 @@ owner's approval.
 The drone is a 5-inch quad on a 6S battery, which has already flown. Its
 four motors are behind the ESC.
 
-| Hardware                | What it is                                              | Runs software | Revisions supported |
-| ----------------------- | ------------------------------------------------------- | ------------- | ------------------- |
-| Flight controller board | In-house board around an STM32F405RGT6                  | Yes           | The one of its sources |
-| Wi-Fi module            | ESP32-C3 Super Mini, external antenna                   | Yes           | ESP32-C3; an ESP32-C5 or C6 can replace it |
-| GY-86 board             | MPU-6050 IMU, HMC5883L compass, MS5611 barometer        | No            | One                 |
-| Barometer               | Bosch BMP581 on an Adafruit breakout                    | No            | One                 |
-| GPS                     | Matek M9N-5883, around a u-blox NEO-M9N                 | No            | One                 |
-| ESC                     | T-Motor Velox V45A V2, 4-in-1, BLHeli_32                | No            | One                 |
-| RC receiver             | FlySky FS-A8S                                           | No            | One                 |
-| FPV radio               | FlySky FS-i6S                                           | No            | One                 |
-| Laptop                  | A PC                                                    | Yes           | Any                 |
+| Hardware                | What it is                                       | Runs software | Revisions supported                        |
+| ----------------------- | ------------------------------------------------ | ------------- | ------------------------------------------ |
+| Flight controller board | In-house board around an STM32F405RGT6           | Yes           | The one of its sources                     |
+| Wi-Fi module            | ESP32-C3 Super Mini, external antenna            | Yes           | ESP32-C3; an ESP32-C5 or C6 can replace it |
+| GY-86 board             | MPU-6050 IMU, HMC5883L compass, MS5611 barometer | No            | One                                        |
+| Barometer               | Bosch BMP581 on an Adafruit breakout             | No            | One                                        |
+| GPS                     | Matek M9N-5883, around a u-blox NEO-M9N          | No            | One                                        |
+| ESC                     | T-Motor Velox V45A V2, 4-in-1, BLHeli_32         | No            | One                                        |
+| RC receiver             | FlySky FS-A8S                                    | No            | One                                        |
+| FPV radio               | FlySky FS-i6S                                    | No            | One                                        |
+| Laptop                  | A PC                                             | Yes           | Any                                        |
 
 ## Flight controller board
 
