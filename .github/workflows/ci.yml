@@ -5,15 +5,15 @@
 # - <hash>: the first 12 characters of the git tree hash of .devcontainer/image/. The same on
 #   every branch: a pull request that leaves the Dockerfile alone reuses main's image, and the
 #   image job only builds when the registry lacks the tag.
-# - dev: the image of the last green push to master, retagged by the promote job once the jobs
+# - dev: the image of the last green push to main, retagged by the promote job once the jobs
 #   passed in it (never rebuilt). The devcontainer pulls it. promote.yml retags another hash as
 #   dev for a rollback.
 #
 # Jobs:
 # - image: resolves the tag, builds and pushes the image if the registry lacks it;
 # - smoke: builds a program with each toolchain, in the image (.devcontainer/image/smoke.sh);
-# - promote: on a push to master only, moves dev to this image;
-# - result: the one check to require on master. A job added later joins its `needs`.
+# - promote: on a push to main only, moves dev to this image;
+# - result: the one check to require on main. A job added later joins its `needs`.
 #
 # The build jobs of cpp/ join with the first CMake preset, then a changed-area filter on pull
 # requests once there is more than one area.
@@ -23,7 +23,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -113,7 +113,7 @@ jobs:
   promote:
     name: Promote the image to dev
     needs: [image, smoke]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       packages: write

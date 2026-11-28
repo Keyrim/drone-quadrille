@@ -8,6 +8,11 @@
     "remoteUser": "dev",
     "overrideCommand": false,
     "initializeCommand": "bash .devcontainer/initialize.sh",
+    // Claude Code is installed in each new container rather than in the image: its native
+    // installer goes under the user's home (~/.local), where it updates itself, and a version
+    // frozen in the image would be outdated at once. Its config and login are in the volume
+    // CLAUDE_CONFIG_DIR points at (docker-compose.yml), so a rebuild keeps them.
+    "postCreateCommand": "curl -fsSL https://claude.ai/install.sh | bash",
     "customizations": {
         "vscode": {
             "extensions": [
