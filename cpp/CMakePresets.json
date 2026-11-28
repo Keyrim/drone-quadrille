@@ -1,0 +1,41 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "linux",
+      "displayName": "Laptop",
+      "inherits": "base",
+      "cacheVariables": { "QUADRILLE_NODE": "linux" }
+    },
+    {
+      "name": "stm32f405",
+      "displayName": "Flight controller board",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-stm32f405.cmake",
+      "cacheVariables": { "QUADRILLE_NODE": "stm32f405" }
+    },
+    {
+      "name": "esp32c3",
+      "displayName": "Wi-Fi module",
+      "inherits": "base",
+      "toolchainFile": "$env{IDF_PATH}/tools/cmake/toolchain-esp32c3.cmake",
+      "cacheVariables": { "QUADRILLE_NODE": "esp32c3" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "linux", "configurePreset": "linux" },
+    { "name": "stm32f405", "configurePreset": "stm32f405" },
+    { "name": "esp32c3", "configurePreset": "esp32c3" }
+  ]
+}

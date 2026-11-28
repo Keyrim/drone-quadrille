@@ -39,8 +39,10 @@ the toolchain of its node and nothing else.
 On `esp32c3`, the build includes `idf.cmake` from ESP-IDF and calls
 `idf_build_process()`, rather than being an `idf.py` project: the Wi-Fi
 module builds with the same commands as the other nodes. ESP-IDF then has
-one configuration (`sdkconfig`) for the whole preset, shared by every
-target of the preset.
+one configuration (`sdkconfig`) for the whole preset, and makes the image
+of one program per build: the `esp32c3` preset has one target. Its program
+is declared in the directory of `cpp/` itself, where ESP-IDF requires it
+([CMakeLists.txt](../../cpp/CMakeLists.txt) says why).
 
 Every preset builds in Debug, at `-Og`: the binaries keep their debug
 information, and are optimised only as far as debugging stays easy.
@@ -72,10 +74,9 @@ cmake --preset <preset>
 cmake --build --preset <preset> --target <target>
 ```
 
-Without `--target`, every target of the preset is built.
-
-TBD: whether the `esp32c3` preset needs the environment of ESP-IDF loaded
-first (`get_idf`); blocked by the first build of the Wi-Fi module.
+Without `--target`, every target of the preset is built. The `esp32c3`
+preset needs the environment of ESP-IDF, its compiler and its Python,
+loaded first in the shell: `get_idf`.
 
 ## Third-party dependencies
 
@@ -87,8 +88,11 @@ the toolchains, ESP-IDF and gz-transport.
 
 ## Artefacts
 
-Each preset builds in `cpp/build/<preset>/`, ignored by git. Each target
-gives `<target>.elf`, plus `<target>.bin` on a board, the image to flash.
+Each preset builds in `cpp/build/<preset>/`, ignored by git. A program of
+the laptop is an executable, `<target>`. A program of a board is
+`<target>.elf`, and `<target>.bin`, its image to flash. On the Wi-Fi
+module, ESP-IDF adds the bootloader and the partition table, and
+`flash_project_args` gives the address of each image.
 
 ## Secrets
 
