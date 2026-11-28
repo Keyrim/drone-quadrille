@@ -1,0 +1,141 @@
+# CI of quadrille. Every job that needs a toolchain runs in the toolchain image of this exact
+# commit, the one the devcontainer opens (.devcontainer/README.md).
+#
+# Image tags (ghcr.io/keyrim/drone-quadrille):
+# - <hash>: the first 12 characters of the git tree hash of .devcontainer/image/. The same on
+#   every branch: a pull request that leaves the Dockerfile alone reuses main's image, and the
+#   image job only builds when the registry lacks the tag.
+# - dev: the image of the last green push to master, retagged by the promote job once the jobs
+#   passed in it (never rebuilt). The devcontainer pulls it. promote.yml retags another hash as
+#   dev for a rollback.
+#
+# Jobs:
+# - image: resolves the tag, builds and pushes the image if the registry lacks it;
+# - smoke: builds a program with each toolchain, in the image (.devcontainer/image/smoke.sh);
+# - promote: on a push to master only, moves dev to this image;
+# - result: the one check to require on master. A job added later joins its `needs`.
+#
+# The build jobs of cpp/ join with the first CMake preset, then a changed-area filter on pull
+# requests once there is more than one area.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Toolchain image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.tag.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve the tag
+        id: tag
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          hash=$(git rev-parse HEAD:.devcontainer/image | cut -c1-12)
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "image=$repo:$hash" >> "$GITHUB_OUTPUT"
+          echo "Image: $repo:$hash"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Look for the image in the registry
+        id: exists
+        run: |
+          if docker manifest inspect "${{ steps.tag.outputs.image }}" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "Already in the registry, no build."
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The image is several GB: the hosted runner's preinstalled SDKs make room for its build.
+      - name: Free the runner disk
+        if: steps.exists.outputs.found == 'false'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          docker image prune -af
+          df -h /
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.exists.outputs.found == 'false'
+
+      # The layers of dev are the cache: a change to the last layers rebuilds in minutes. The
+      # Dockerfile is single-stage, so the inline cache keeps every layer.
+      - name: Build and push
+        if: steps.exists.outputs.found == 'false'
+        run: |
+          docker buildx build .devcontainer/image \
+            --tag "${{ steps.tag.outputs.image }}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --cache-from "type=registry,ref=${{ steps.tag.outputs.repo }}:dev" \
+            --cache-to type=inline \
+            --push
+
+  smoke:
+    name: Toolchain smoke test
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: .devcontainer/image/smoke.sh
+
+  promote:
+    name: Promote the image to dev
+    needs: [image, smoke]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # A registry-side retag: dev is byte for byte the image the jobs passed in.
+      - run: |
+          image="${{ needs.image.outputs.image }}"
+          docker buildx imagetools create --tag "${image%:*}:dev" "$image"
+
+  result:
+    name: CI result
+    needs: [image, smoke, promote]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail when a job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "Every job passed or was skipped."

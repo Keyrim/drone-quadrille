@@ -1,0 +1,23 @@
+{
+    "name": "quadrille",
+    // Compose-based so that Compose reads .env (QUADRILLE_IMAGE) by itself. host.yml does not
+    // exist before the first start: initialize.sh writes it, on the host, before Compose runs.
+    "dockerComposeFile": ["docker-compose.yml", "host.yml"],
+    "service": "devcontainer",
+    "workspaceFolder": "/workspaces/quadrille",
+    "remoteUser": "dev",
+    "overrideCommand": false,
+    "initializeCommand": "bash .devcontainer/initialize.sh",
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "llvm-vs-code-extensions.vscode-clangd",
+                "ms-vscode.cmake-tools",
+                "marus25.cortex-debug",
+                "espressif.esp-idf-extension",
+                "DavidAnson.vscode-markdownlint",
+                "yzhang.markdown-all-in-one"
+            ]
+        }
+    }
+}
