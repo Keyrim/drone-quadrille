@@ -1,5 +1,5 @@
 # Manual promote: retags an image already in the registry as dev, for a rollback or to hand
-# the devcontainer a pull request's image. CI does the normal promote after a green master
+# the devcontainer a pull request's image. CI does the normal promote after a green main
 # (ci.yml).
 
 name: Promote an image to dev
