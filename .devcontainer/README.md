@@ -1,0 +1,86 @@
+# Devcontainer and toolchain image <!-- omit from toc -->
+
+Read by: anyone who builds the code, opens the devcontainer, or changes a toolchain.
+Changed: when the image, its tags or the devcontainer change, after the owner's approval.
+
+## Table of contents <!-- omit from toc -->
+
+- [What it is](#what-it-is)
+- [First start on a machine](#first-start-on-a-machine)
+- [Display and GPU](#display-and-gpu)
+- [Image tags](#image-tags)
+- [Changing a toolchain](#changing-a-toolchain)
+- [Running another image](#running-another-image)
+
+## What it is
+
+One Docker image holds every toolchain: the host GCC, `arm-none-eabi`, ESP-IDF, CMake and
+Ninja, and Gazebo. The CI jobs run in it ([ci.yml](../.github/workflows/ci.yml)), and the
+devcontainer opens the same image, pulled from `ghcr.io/keyrim/drone-quadrille`, never built
+locally.
+
+- [image/](image/): the image's build context, [Dockerfile](image/Dockerfile) and
+  [smoke.sh](image/smoke.sh), the test every image passes before developers get it.
+- [docker-compose.yml](docker-compose.yml): the container, and the one place that names the
+  image.
+- [initialize.sh](initialize.sh): run on the host before every start, it pulls the image and
+  writes `host.yml` for the display of this host.
+
+ESP-IDF is not loaded in every shell, which it slows down: `get_idf` loads it.
+
+## First start on a machine
+
+The image is in a private registry: log in to it once per machine, with your own GitHub
+account.
+
+```sh
+gh auth refresh -s read:packages
+gh auth token | docker login ghcr.io -u "$(gh api user --jq .login)" --password-stdin
+```
+
+Then "Reopen in Container" in VS Code. The first pull downloads several GB and takes a few
+minutes; the next starts only download what changed. Offline, the local image is used.
+
+## Display and GPU
+
+Gazebo's GUI shows on the host's X server, through `host.yml`, which `initialize.sh` writes at
+every start for the host it runs on:
+
+- WSL (a WSL kernel): the WSLg display and sound, and the GPU through `/dev/dxg`;
+- native Linux: the X socket, the `XAUTHORITY` cookie of the session, and `/dev/dri`.
+
+Qt runs through X11 (`QT_QPA_PLATFORM=xcb`) on both, Xwayland on a Wayland session.
+
+## Image tags
+
+- `<hash>`: the first 12 characters of the git tree hash of `image/`, built by the CI when the
+  registry lacks it. Same content, same tag, on every branch.
+
+  ```sh
+  git rev-parse HEAD:.devcontainer/image | cut -c1-12
+  ```
+
+- `dev`: the image of the last green push to `master`. The CI retags it once every job passed
+  in it, without rebuilding. The [promote workflow](../.github/workflows/promote.yml) retags
+  another hash as `dev`, for a rollback.
+
+## Changing a toolchain
+
+A tool the build needs goes in the [Dockerfile](image/Dockerfile), whose header says which
+layer, never in a CI script or by hand in the container. The pull request that changes it
+builds its own image and runs its jobs in it; `dev` moves when it is merged.
+
+To try a change before pushing it:
+
+```sh
+docker build -t quadrille-toolchain:local .devcontainer/image
+docker run --rm -v "$PWD:/w" -w /w quadrille-toolchain:local .devcontainer/image/smoke.sh
+```
+
+## Running another image
+
+In `.devcontainer/.env`, copied from [.env.example](.env.example), then "Rebuild Container":
+
+- `QUADRILLE_IMAGE=ghcr.io/keyrim/drone-quadrille:<hash>`: a pull request's image, or a local
+  one (`quadrille-toolchain:local`);
+- `QUADRILLE_SKIP_IMAGE_PULL=1`: no pull, with a local image.
