@@ -9,6 +9,7 @@ Changed: by explicit decision in conversation, after the owner's approval.
 - [Rules](#rules)
   - [CTX-1. An imposed fact is written in Context](#ctx-1-an-imposed-fact-is-written-in-context)
   - [CTX-2. Context names the hardware, Hardware describes it](#ctx-2-context-names-the-hardware-hardware-describes-it)
+  - [CTX-3. Context holds what an actor would notice](#ctx-3-context-holds-what-an-actor-would-notice)
 
 ## Rules
 
@@ -30,5 +31,15 @@ outside the system; the Hardware doc describes it.
 
 Why: one description of each piece of hardware
 ([R-2](global.md#r-2-one-fact-one-place)).
+
+Check: human review only.
+
+### CTX-3. Context holds what an actor would notice
+
+A statement belongs in Context only if an actor would notice that it was
+done differently. Otherwise it is solution, and is written in the doc of
+the decided part it concerns.
+
+Why: a solution written in Context freezes a choice that nobody made.
 
 Check: human review only.

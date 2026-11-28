@@ -15,6 +15,7 @@ Changed: by explicit decision in conversation, after the owner's approval.
   - [DOC-7. An empty list is written "none"](#doc-7-an-empty-list-is-written-none)
   - [DOC-8. A project term is defined where it is introduced](#doc-8-a-project-term-is-defined-where-it-is-introduced)
   - [DOC-9. A risk on one component lives in its doc](#doc-9-a-risk-on-one-component-lives-in-its-doc)
+  - [DOC-10. A value is written where it is used](#doc-10-a-value-is-written-where-it-is-used)
 
 ## Rules
 
@@ -115,5 +116,14 @@ A risk or a debt item that concerns one component is written in the doc of
 that component, not in the risks doc of the system.
 
 Why: whoever changes the component reads its doc, not the system's risks.
+
+Check: human review only.
+
+### DOC-10. A value is written where it is used
+
+A numeric value is written in the doc of the piece that uses it. A doc
+that gathers values is an index: it links to them and does not copy them.
+
+Why: a value changes with the behaviour that needs it.
 
 Check: human review only.
