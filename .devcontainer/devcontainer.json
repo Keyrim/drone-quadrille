@@ -13,6 +13,9 @@
     // frozen in the image would be outdated at once. Its config and login are in the volume
     // CLAUDE_CONFIG_DIR points at (docker-compose.yml), so a rebuild keeps them.
     "postCreateCommand": "curl -fsSL https://claude.ai/install.sh | bash",
+    // Reinstalls J-Link after a rebuild, from the archive a developer downloaded once; never
+    // downloads it, which would accept SEGGER's licence on their behalf (jlink.sh).
+    "postStartCommand": "bash .devcontainer/jlink.sh --installed-only",
     "customizations": {
         "vscode": {
             "extensions": [
