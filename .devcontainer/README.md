@@ -9,6 +9,7 @@ Changed: when the image, its tags or the devcontainer change, after the owner's 
 - [First start on a machine](#first-start-on-a-machine)
 - [gh and Claude Code](#gh-and-claude-code)
 - [Host name, display, GPU and sound](#host-name-display-gpu-and-sound)
+- [J-Link](#j-link)
 - [Image tags](#image-tags)
 - [Changing a toolchain](#changing-a-toolchain)
 - [Running another image](#running-another-image)
@@ -71,6 +72,25 @@ the host's name. Gazebo's GUI shows on the host's X server, and the sound (Claud
 
 Qt runs through X11 (`QT_QPA_PLATFORM=xcb`) on both, Xwayland on a Wayland session. To test
 the microphone: `arecord -d 3 /tmp/t.wav && aplay /tmp/t.wav`.
+
+## J-Link
+
+The SEGGER J-Link tools flash and debug the flight controller board. SEGGER's licence forbids
+redistributing them, so they are not in the public image: each developer downloads them once,
+which accepts the licence, from inside the container:
+
+```sh
+.devcontainer/jlink.sh
+```
+
+The archive stays in `.devcontainer/downloads/` (gitignored), on the host. The installation,
+under `/opt/SEGGER`, is lost at each rebuild, and redone from that archive at the next start,
+without downloading (`postStartCommand`). The version is pinned in [jlink.sh](jlink.sh).
+
+The probe is reached through `/dev`, mounted live: one plugged in after the start is seen. Its
+permissions come from the host's udev rules: the container user must be able to open
+`/dev/bus/usb/*/*` of the probe (SEGGER's vendor id `1366`). Under WSL, attach the probe to WSL
+from Windows first: `usbipd attach --wsl --busid <id>`.
 
 ## Image tags
 

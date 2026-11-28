@@ -3,3 +3,6 @@ old/
 doc-rules/
 .devcontainer/.env
 .devcontainer/host.yml
+.devcontainer/downloads/
+.claude/worktrees/
+.claude/settings.local.json
