@@ -10,11 +10,23 @@ services:
     image: ${QUADRILLE_IMAGE:-ghcr.io/keyrim/drone-quadrille:dev}
     init: true
     command: sleep infinity
+    # gh and Claude Code keep their config, logins included, in the one volume below.
+    environment:
+      GH_CONFIG_DIR: /home/dev/.tool-config/gh
+      CLAUDE_CONFIG_DIR: /home/dev/.tool-config/claude
     volumes:
       - ..:/workspaces/quadrille:cached
+      - tool-config:/home/dev/.tool-config
       # USB probes and serial ports, plugged in after the start included.
       - /dev:/dev
     device_cgroup_rules:
       - "c 166:* rmw" # ttyACM: ST-Link VCP, ESP32-C3 USB serial
       - "c 188:* rmw" # ttyUSB: USB-UART bridges
       - "c 189:* rmw" # raw USB: ST-Link, OpenOCD
+
+volumes:
+  # Survives rebuilds. Its name is pinned, so every clone and worktree on a machine shares it:
+  # one gh login and one Claude Code login per machine. `docker volume rm quadrille-tool-config`
+  # resets both.
+  tool-config:
+    name: quadrille-tool-config
