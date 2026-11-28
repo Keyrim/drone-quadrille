@@ -60,7 +60,7 @@ Check: human review only.
 
 A committed numbered item, whatever its kind, is never deleted nor
 renumbered, and its title is not changed without reason. To retire it,
-replace its text with "Removed: <reason>." and keep its identifier.
+replace its text with `Removed: <reason>.` and keep its identifier.
 
 Why: identifiers are cited elsewhere and must never point to another
 item or to nothing.
