@@ -35,6 +35,10 @@ approval.
 
 Defined where they are introduced.
 
-| Term   | Defined in                   |
-| ------ | ---------------------------- |
-| Ground | [context](context.md#actors) |
+| Term          | Defined in                                         |
+| ------------- | -------------------------------------------------- |
+| Ground        | [context](context.md#actors)                       |
+| Logical clock | [concepts](../architecture/concepts.md#time)       |
+| Parameter     | [concepts](../architecture/concepts.md#parameters) |
+| System clock  | [concepts](../architecture/concepts.md#time)       |
+| System error  | [concepts](../architecture/concepts.md#errors)     |

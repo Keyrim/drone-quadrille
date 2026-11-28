@@ -1,0 +1,70 @@
+# Cross-cutting concepts <!-- omit from toc -->
+
+Read by: anyone who writes or reviews a piece of software of the system.
+Changed: when a concern is added or its mechanism changes, after the
+owner's approval.
+
+## Table of contents <!-- omit from toc -->
+
+- [Errors](#errors)
+- [Logs](#logs)
+- [Time](#time)
+- [Parameters](#parameters)
+- [Identity](#identity)
+
+What every piece of software handles the same way.
+
+## Errors
+
+A **system error** says that something in the system does not go as
+planned: a sensor that fails, for example. It does not say that the system
+cannot cope: the loss of the GPS is a system error, and a
+[failsafe](../specs/scenarios/failsafe.md) handles it.
+
+Each system error has a unique code. It is raised, then cleared, and is
+active in between. The drone keeps the set of its active system errors and,
+for each code, the number of times it was raised. Both reach the ground
+live, so an error raised then cleared stays visible
+([QG-3](../specs/context.md#quality-goals)).
+
+System errors do not replace the errors that a call returns to its caller:
+both exist, and they are not mixed.
+
+## Logs
+
+A log is a line of text with a level, which helps to understand a sequence
+of events. It carries both times, the system one and the logical one
+([time](#time)): the logs sort on one time base, and each one reads
+against the time of what it tells.
+
+Every log reaches the ground, wherever it is written. The software that
+runs on a PC stores its logs in a file, and the ground also stores there
+the logs it receives from a drone. The software that runs on the drone
+stores none.
+
+## Time
+
+One piece of software handles time for all the others: the current time,
+the timeouts and the periodic calls. It holds two clocks, and every use
+names the one it means:
+
+- the **system clock** is real time, always;
+- the **logical clock** is the time of the flight: real time on the drone,
+  and simulated time on the simulation platform, where it is accelerated
+  or paused ([QG-2](../specs/context.md#quality-goals)).
+
+What must go faster for a flight to be played faster uses the logical
+clock. Everything else uses the system clock: a timeout on a
+communication, for example.
+
+## Parameters
+
+A **parameter** is a typed value with a default, which the pilot tunes
+from the ground. Every numeric value that the specs give as a default is a
+parameter.
+
+## Identity
+
+TBD: what identifies a drone among several
+([QG-4](../specs/context.md#quality-goals)), and where it comes from;
+decided when the first piece of software needs it.
