@@ -1,3 +1,5 @@
 review/
 old/
 doc-rules/
+.devcontainer/.env
+.devcontainer/host.yml
