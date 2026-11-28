@@ -1,0 +1,37 @@
+# Manual promote: retags an image already in the registry as dev, for a rollback or to hand
+# the devcontainer a pull request's image. CI does the normal promote after a green master
+# (ci.yml).
+
+name: Promote an image to dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Hash tag to promote (12 characters, from a CI run)
+        required: true
+
+permissions:
+  packages: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        # Refuses dev and latest too: only a hash names a tested image.
+        run: |
+          [[ "$TAG" =~ ^[0-9a-f]{12}$ ]] || { echo "Refused: $TAG is not a 12-character hash." >&2; exit 1; }
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx imagetools create --tag "$repo:dev" "$repo:$TAG"
