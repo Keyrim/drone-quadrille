@@ -78,16 +78,36 @@ RUN curl -fsSL -o /tmp/idf.zip \
     && rm -rf "${IDF_TOOLS_PATH}/dist" /root/.cache/pip \
     && chmod -R a+rX "${IDF_TOOLS_PATH}" "${IDF_PATH}"
 
+# gh, from GitHub's repository: Ubuntu's lags behind.
+RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+        -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+        > /etc/apt/sources.list.d/github-cli.list \
+    && apt-get update && apt-get install -y --no-install-recommends gh \
+    && rm -rf /var/lib/apt/lists/*
+
 # Volatile: comfort and diagnostic tools, and the libraries the code links against.
+# Audio (Claude Code's voice mode): ALSA's default device goes to the host's sound server,
+# PulseAudio or PipeWire, through the socket PULSE_SERVER names (host.yml), never /dev/snd,
+# which is busy whenever a host application records. arecord tests that path.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         less nano usbutils picocom openocd \
-    && rm -rf /var/lib/apt/lists/*
+        libasound2-plugins alsa-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf 'pcm.!default pulse\nctl.!default pulse\n' > /etc/asound.conf
 
 # The devcontainer user. Ubuntu's own `ubuntu` user takes uid 1000: it goes, so that `dev`
 # matches the uid of most hosts and the bind-mounted repository stays writable.
 RUN userdel -r ubuntu 2>/dev/null || true \
     && useradd --create-home --uid 1000 --shell /bin/bash --groups dialout,plugdev dev \
     && echo 'dev ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/dev \
-    && echo "alias get_idf='. ${IDF_PATH}/export.sh'" >> /home/dev/.bashrc
+    && echo "alias get_idf='. ${IDF_PATH}/export.sh'" >> /home/dev/.bashrc \
+    && install -d -o dev -g dev /home/dev/.local /home/dev/.local/bin /home/dev/.local/share \
+        /home/dev/.tool-config /home/dev/.tool-config/claude /home/dev/.tool-config/gh
 
-ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
+# ~/.tool-config is the mount point of the devcontainer's config volume (docker-compose.yml).
+# Created here, owned by dev: Docker fills a new volume from the image, owner included, and a
+# mount point missing from the image gives a volume owned by root. ~/.local/bin holds the
+# Claude Code launcher, installed by the devcontainer.
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+    PATH=/home/dev/.local/bin:${PATH}

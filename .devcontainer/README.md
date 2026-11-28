@@ -7,7 +7,8 @@ Changed: when the image, its tags or the devcontainer change, after the owner's 
 
 - [What it is](#what-it-is)
 - [First start on a machine](#first-start-on-a-machine)
-- [Display and GPU](#display-and-gpu)
+- [gh and Claude Code](#gh-and-claude-code)
+- [Host name, display, GPU and sound](#host-name-display-gpu-and-sound)
 - [Image tags](#image-tags)
 - [Changing a toolchain](#changing-a-toolchain)
 - [Running another image](#running-another-image)
@@ -41,15 +42,35 @@ gh auth token | docker login ghcr.io -u "$(gh api user --jq .login)" --password-
 Then "Reopen in Container" in VS Code. The first pull downloads several GB and takes a few
 minutes; the next starts only download what changed. Offline, the local image is used.
 
-## Display and GPU
+## gh and Claude Code
 
-Gazebo's GUI shows on the host's X server, through `host.yml`, which `initialize.sh` writes at
-every start for the host it runs on:
+gh is in the image; Claude Code is installed in each new container, under `~/.local`, where it
+updates itself. Both keep their config in one named volume, `quadrille-tool-config`, mounted
+on `~/.tool-config` (`GH_CONFIG_DIR` and `CLAUDE_CONFIG_DIR` in
+[docker-compose.yml](docker-compose.yml)). Log in once from inside the container:
 
-- WSL (a WSL kernel): the WSLg display and sound, and the GPU through `/dev/dxg`;
-- native Linux: the X socket, the `XAUTHORITY` cookie of the session, and `/dev/dri`.
+```sh
+gh auth login
+claude
+```
 
-Qt runs through X11 (`QT_QPA_PLATFORM=xcb`) on both, Xwayland on a Wayland session.
+The logins survive rebuilds. The volume's name is fixed, so every clone and worktree on a
+machine shares it: one login per machine. `docker volume rm quadrille-tool-config`, container
+stopped, resets both.
+
+## Host name, display, GPU and sound
+
+`initialize.sh` writes `host.yml` at every start, for the host it runs on. The container takes
+the host's name. Gazebo's GUI shows on the host's X server, and the sound (Claude Code's
+`/voice`) goes through the host's sound server, PulseAudio or PipeWire:
+
+- WSL (a WSL kernel): the WSLg display and sound server, and the GPU through `/dev/dxg`;
+- native Linux: the X socket, the `XAUTHORITY` cookie of the session, the sound server's
+  socket directory, and `/dev/dri`. That directory is private to its owner: the host user must
+  be uid 1000, as `dev`.
+
+Qt runs through X11 (`QT_QPA_PLATFORM=xcb`) on both, Xwayland on a Wayland session. To test
+the microphone: `arecord -d 3 /tmp/t.wav && aplay /tmp/t.wav`.
 
 ## Image tags
 
@@ -60,7 +81,7 @@ Qt runs through X11 (`QT_QPA_PLATFORM=xcb`) on both, Xwayland on a Wayland sessi
   git rev-parse HEAD:.devcontainer/image | cut -c1-12
   ```
 
-- `dev`: the image of the last green push to `master`. The CI retags it once every job passed
+- `dev`: the image of the last green push to `main`. The CI retags it once every job passed
   in it, without rebuilding. The [promote workflow](../.github/workflows/promote.yml) retags
   another hash as `dev`, for a rollback.
 
