@@ -5,7 +5,7 @@
 # 1. Writes host.yml, the Compose override for this host: WSLg under a WSL kernel, a native
 #    Linux X server otherwise. Compose cannot make a mount conditional, hence a generated file.
 # 2. Pulls the image (:dev unless QUADRILLE_IMAGE says otherwise), so that each start runs the
-#    image of the last green master. Offline or not logged in, the local image is used; with no
+#    image of the last green main. Offline or not logged in, the local image is used; with no
 #    local image either, it stops with the login commands.
 set -uo pipefail
 

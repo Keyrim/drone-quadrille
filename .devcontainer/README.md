@@ -60,7 +60,7 @@ Qt runs through X11 (`QT_QPA_PLATFORM=xcb`) on both, Xwayland on a Wayland sessi
   git rev-parse HEAD:.devcontainer/image | cut -c1-12
   ```
 
-- `dev`: the image of the last green push to `master`. The CI retags it once every job passed
+- `dev`: the image of the last green push to `main`. The CI retags it once every job passed
   in it, without rebuilding. The [promote workflow](../.github/workflows/promote.yml) retags
   another hash as `dev`, for a rollback.
 
