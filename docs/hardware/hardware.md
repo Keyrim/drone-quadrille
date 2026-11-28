@@ -23,17 +23,17 @@ owner's approval.
 The drone is a 5-inch quad on a 6S battery, which has already flown. Its
 four motors are behind the ESC.
 
-| Hardware                | What it is                                       | Runs software | Revisions supported                        |
-| ----------------------- | ------------------------------------------------ | ------------- | ------------------------------------------ |
-| Flight controller board | In-house board around an STM32F405RGT6           | Yes           | The one of its sources                     |
-| Wi-Fi module            | ESP32-C3 Super Mini, external antenna            | Yes           | ESP32-C3; an ESP32-C5 or C6 can replace it |
-| GY-86 board             | MPU-6050 IMU, HMC5883L compass, MS5611 barometer | No            | One                                        |
-| Barometer               | Bosch BMP581 on an Adafruit breakout             | No            | One                                        |
-| GPS                     | Matek M9N-5883, around a u-blox NEO-M9N          | No            | One                                        |
-| ESC                     | T-Motor Velox V45A V2, 4-in-1, BLHeli_32         | No            | One                                        |
-| RC receiver             | FlySky FS-A8S                                    | No            | One                                        |
-| FPV radio               | FlySky FS-i6S                                    | No            | One                                        |
-| Laptop                  | A PC                                             | Yes           | Any                                        |
+| Hardware                | What it is                                       | Runs software | Revisions supported    |
+| ----------------------- | ------------------------------------------------ | ------------- | ---------------------- |
+| Flight controller board | In-house board around an STM32F405RGT6           | Yes           | The one of its sources |
+| Wi-Fi module            | ESP32-C3 Super Mini, external antenna            | Yes           | One                    |
+| GY-86 board             | MPU-6050 IMU, HMC5883L compass, MS5611 barometer | No            | One                    |
+| Barometer               | Bosch BMP581 on an Adafruit breakout             | No            | One                    |
+| GPS                     | Matek M9N-5883, around a u-blox NEO-M9N          | No            | One                    |
+| ESC                     | T-Motor Velox V45A V2, 4-in-1, BLHeli_32         | No            | One                    |
+| RC receiver             | FlySky FS-A8S                                    | No            | One                    |
+| FPV radio               | FlySky FS-i6S                                    | No            | One                    |
+| Laptop                  | A PC                                             | Yes           | Any                    |
 
 ## Flight controller board
 
@@ -65,11 +65,11 @@ controller built in the ESP32-C3.
 
 ## GY-86 board
 
-| Part      | Sources                                                                                                 | I2C address | State                                  |
-| --------- | ------------------------------------------------------------------------------------------------------- | ----------- | -------------------------------------- |
-| MPU-6050  | [datasheet](https://alliance.seas.upenn.edu/~medesign/wiki/uploads/Guides/MPU6050_datasheet.pdf)        | `0x68`      | Used.                                  |
-| HMC5883L  | [datasheet](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/635/HMC5883L.pdf)              | `0x1E`      | Used.                                  |
-| MS5611    | None: the part is not used.                                                                             | Not used    | Dead: it returns a negative pressure.  |
+| Part     | Sources                                                                                          | I2C address | State                                 |
+| -------- | ------------------------------------------------------------------------------------------------ | ----------- | ------------------------------------- |
+| MPU-6050 | [datasheet](https://alliance.seas.upenn.edu/~medesign/wiki/uploads/Guides/MPU6050_datasheet.pdf) | `0x68`      | Used.                                 |
+| HMC5883L | [datasheet](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/635/HMC5883L.pdf)       | `0x1E`      | Used.                                 |
+| MS5611   | None: the part is not used.                                                                      | Not used    | Dead: it returns a negative pressure. |
 
 The HMC5883L is behind the MPU-6050: it is visible on the bus only once the
 I2C bypass of the MPU-6050 is enabled.
@@ -123,15 +123,15 @@ program or debug it.
 What goes on which connector of the flight controller board. The pins of
 each connector are in the description of its schematic.
 
-| Hardware                | Connector                                 |
-| ----------------------- | ----------------------------------------- |
-| ESC, motor signals      | `esc`, the four timer outputs             |
-| ESC, telemetry          | `esc`, the UART input                     |
-| GY-86 board             | `sensor_board`, its I2C pins              |
-| Barometer               | `sensor_board`, its I2C pins              |
-| GPS                     | `GPS?`                                    |
-| Wi-Fi module            | TBD: `uart1`, `uart3` or `uart4`          |
-| RC receiver             | TBD: `uart1`, `uart3` or `uart4`          |
+| Hardware           | Connector                        |
+| ------------------ | -------------------------------- |
+| ESC, motor signals | `esc`, the four timer outputs    |
+| ESC, telemetry     | `esc`, the UART input            |
+| GY-86 board        | `sensor_board`, its I2C pins     |
+| Barometer          | `sensor_board`, its I2C pins     |
+| GPS                | `GPS?`                           |
+| Wi-Fi module       | TBD: `uart1`, `uart3` or `uart4` |
+| RC receiver        | TBD: `uart1`, `uart3` or `uart4` |
 
 The two TBD are blocked by the owner's choice of a UART for each.
 
