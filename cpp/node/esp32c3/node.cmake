@@ -18,5 +18,7 @@ function(quadrille_esp32c3_executable target)
     add_executable(${target} ${ARGN})
     target_link_libraries(${target} PRIVATE idf::freertos idf::esp_system)
     set_target_properties(${target} PROPERTIES SUFFIX .elf)
+    # As ESP-IDF does for an idf.py project: its RAM segments are both written and executed.
+    target_link_options(${target} PRIVATE -Wl,--no-warn-rwx-segments)
     idf_build_executable(${target})
 endfunction()
