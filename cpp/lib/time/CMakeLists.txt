@@ -1,0 +1,34 @@
+# time: the two clocks, the countdowns, the periodic calls and the display time
+# (docs/architecture/concepts.md#time).
+#
+# quadrille-time is the same on every node. What differs is the clock driver, one target per
+# node or variant, which the program links with it (rules/coding-rules/cpp.md, CPP-10).
+
+add_library(quadrille-time STATIC
+    src/services/clock_service.cpp
+    src/services/scheduled_call.cpp
+    src/services/time_manager.cpp
+)
+target_include_directories(quadrille-time PUBLIC include)
+target_link_libraries(quadrille-time
+    PUBLIC act_foundation
+    PRIVATE quadrille-warnings
+)
+
+if(QUADRILLE_NODE STREQUAL "linux")
+    find_package(Threads REQUIRED)
+    add_library(quadrille-time-linux STATIC src/linux/steady_clock_driver.cpp)
+    target_link_libraries(quadrille-time-linux
+        PUBLIC quadrille-time Threads::Threads
+        PRIVATE quadrille-warnings
+    )
+
+    quadrille_unit_test(time-tests
+        SOURCES
+            tests/test_steady_clock_driver.cpp
+            tests/test_time_manager.cpp
+            tests/test_timeout.cpp
+            tests/test_timer.cpp
+        LIBS quadrille-time-linux
+    )
+endif()
