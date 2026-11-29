@@ -18,6 +18,11 @@ if(NOT QUADRILLE_NODE IN_LIST nodes)
     message(FATAL_ERROR "QUADRILLE_NODE='${QUADRILLE_NODE}': configure with a preset, one of ${nodes}.")
 endif()
 
+# The warnings of the code of cpp/ (rules/coding-rules/cpp.md, CPP-4): every target of cpp/ links
+# it; the third-party code keeps its own flags.
+add_library(quadrille-warnings INTERFACE)
+target_compile_options(quadrille-warnings INTERFACE -Wall -Wextra -Werror)
+
 # Included, not added as a subdirectory: what a node defines (on esp32c3, the CONFIG_ variables
 # of ESP-IDF) must be seen by the programs of every directory.
 include(node/${QUADRILLE_NODE}/node.cmake)

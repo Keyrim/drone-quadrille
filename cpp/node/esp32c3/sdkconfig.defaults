@@ -1,7 +1,9 @@
 # What the project sets in the configuration of ESP-IDF; the rest keeps the defaults of ESP-IDF.
 
-# No C++ exceptions on a board, as on the flight controller board: the unwinder would cost flash.
+# No C++ exceptions and no RTTI on a board, in the components of ESP-IDF
+# (rules/coding-rules/cpp.md, CPP-5 and CPP-6).
 CONFIG_COMPILER_CXX_EXCEPTIONS=n
+CONFIG_COMPILER_CXX_RTTI=n
 
 # The flash of the ESP32-C3 Super Mini: 4 MB, as the chip reports it.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
