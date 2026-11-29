@@ -57,6 +57,15 @@ What must go faster for a flight to be played faster uses the logical
 clock. Everything else uses the system clock: a timeout on a
 communication, for example.
 
+Both clocks start at zero when the program starts, and never jump.
+
+The **display time** is the time shown to a person: the system time plus
+the display offset, the time of Unix when the system clock was at zero.
+The offset is fixed for a run of the program: on a PC, the OS gives it at
+start-up; on a board, it is zero until the ground gives it, and the times
+taken before convert with it too. The display time is only shown, never
+compared nor used for a timeout.
+
 ## Parameters
 
 A **parameter** is a typed value with a default, which the pilot tunes

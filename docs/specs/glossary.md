@@ -37,6 +37,7 @@ Defined where they are introduced.
 
 | Term          | Defined in                                         |
 | ------------- | -------------------------------------------------- |
+| Display time  | [concepts](../architecture/concepts.md#time)       |
 | Ground        | [context](context.md#actors)                       |
 | Logical clock | [concepts](../architecture/concepts.md#time)       |
 | Parameter     | [concepts](../architecture/concepts.md#parameters) |
