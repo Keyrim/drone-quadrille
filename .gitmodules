@@ -1,3 +1,6 @@
 [submodule "libs/drone-fc2-hw"]
 	path = libs/drone-fc2-hw
 	url = https://github.com/Keyrim/drone-fc2-hw.git
+[submodule "libs/ACT-Cpp-Packages"]
+	path = libs/ACT-Cpp-Packages
+	url = https://github.com/All-Circuits-Technologies/ACT-Cpp-Packages.git

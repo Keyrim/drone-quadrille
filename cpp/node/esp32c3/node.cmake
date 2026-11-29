@@ -17,7 +17,12 @@ idf_build_process(esp32c3
 # ESP-IDF calls its app_main().
 function(quadrille_esp32c3_executable target)
     add_executable(${target} ${ARGN})
-    target_link_libraries(${target} PRIVATE idf::freertos idf::esp_system)
+    target_link_libraries(${target} PRIVATE idf::freertos idf::esp_system quadrille-warnings)
+    # No C++ exceptions and no RTTI on a board (rules/coding-rules/cpp.md, CPP-5 and CPP-6).
+    # sdkconfig.defaults turns them off in the components of ESP-IDF, which do not pass the
+    # flags on to the program.
+    target_compile_options(${target} PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions> $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
     set_target_properties(${target} PROPERTIES SUFFIX .elf)
     # As ESP-IDF does for an idf.py project: its RAM segments are both written and executed.
     target_link_options(${target} PRIVATE -Wl,--no-warn-rwx-segments)

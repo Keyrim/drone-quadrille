@@ -12,6 +12,7 @@
 # Jobs:
 # - image: resolves the tag, builds and pushes the image if the registry lacks it;
 # - markdown: lints every Markdown file, in the image (scripts/lint-markdown.sh);
+# - lint-cpp: lints the C++ of cpp/, in the image (scripts/lint-cpp.sh);
 # - cpp: builds every target of cpp/, one CMake preset per node (docs/process/build.md);
 # - promote: on a push to main only, moves dev to this image;
 # - result: the one check to require on main. A job added later joins its `needs`.
@@ -110,6 +111,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/lint-markdown.sh
 
+  lint-cpp:
+    name: C++ lint
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - run: scripts/lint-cpp.sh
+
   cpp:
     name: Build cpp/ (${{ matrix.preset }})
     needs: image
@@ -140,7 +159,7 @@ jobs:
 
   promote:
     name: Promote the image to dev
-    needs: [image, markdown, cpp]
+    needs: [image, markdown, lint-cpp, cpp]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -159,7 +178,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [image, markdown, cpp, promote]
+    needs: [image, markdown, lint-cpp, cpp, promote]
     if: always()
     runs-on: ubuntu-latest
     steps:

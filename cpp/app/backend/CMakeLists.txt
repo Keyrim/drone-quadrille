@@ -1,1 +1,1 @@
-add_executable(backend main.cpp)
+quadrille_linux_executable(backend main.cpp)
