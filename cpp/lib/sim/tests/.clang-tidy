@@ -1,0 +1,7 @@
+# Same rules as the library, except the abstract class prefix: a GoogleTest fixture is abstract by
+# construction (testing::Test::TestBody is pure virtual), but it is not an interface and keeps the
+# conventional `<Subject>Test` name. As in libs/ACT-Cpp-Packages/tests/.clang-tidy.
+InheritParentConfig: true
+CheckOptions: {
+        readability-identifier-naming.AbstractClassPrefix: "",
+    }

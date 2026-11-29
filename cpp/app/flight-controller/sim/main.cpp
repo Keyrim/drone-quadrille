@@ -1,7 +1,30 @@
 // flight-controller, sim variant: the flight software on the laptop, the hardware played by
 // Gazebo.
 
+#include "sim/services/sim_manager.hpp"
+#include "time/linux/steady_clock_driver.hpp"
+#include "time/services/time_manager.hpp"
+
+#include <cstdlib>
+#include <thread>
+
 int main()
 {
-    return 0;
+    // The logical clock is the simulated time of Gazebo; the system clock stays real time.
+    quadrille::sim::SimManager sim;
+    quadrille::time::SteadyClockDriver systemClockDriver;
+    quadrille::time::TimeManager time{systemClockDriver, sim.logicalClockDriver()};
+
+    // A manager that fails its init is given to no other one (CPP-19).
+    if (!sim.init() || !time.init())
+    {
+        return EXIT_FAILURE;
+    }
+    time.setDisplayOffset(systemClockDriver.displayOffsetFromOs());
+
+    // Nothing else runs yet: the threads of the clocks do the work.
+    for (;;)
+    {
+        std::this_thread::sleep_for(std::chrono::hours{1});
+    }
 }

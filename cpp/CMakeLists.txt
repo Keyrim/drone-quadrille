@@ -50,6 +50,11 @@ endif()
 # The libraries of cpp/, built on every node.
 add_subdirectory(lib/time)
 
+# The libraries of cpp/ for the laptop only.
+if(QUADRILLE_NODE STREQUAL "linux")
+    add_subdirectory(lib/sim)
+endif()
+
 if(QUADRILLE_NODE STREQUAL "linux")
     add_subdirectory(app/flight-controller/sim)
     add_subdirectory(app/backend)
