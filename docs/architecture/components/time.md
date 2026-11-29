@@ -27,12 +27,11 @@ target, which the program links:
 | `SteadyClockDriver`   | `quadrille-time-linux`     | Both, on the laptop; the system clock in simulation. |
 | `FreeRtosClockDriver` | `quadrille-time-stm32f405` | Both, on the flight controller board.                |
 | `EspTimerClockDriver` | `quadrille-time-esp32c3`   | Both, on the Wi-Fi module.                           |
-| `GazeboClockDriver`   | `quadrille-sim`            | The logical clock in simulation ([sim](sim.md)).     |
 
 ## Inside
 
 Each clock has a `ClockService`, the same on every node: the calls armed on
-it, kept in the order of their deadlines, in a list whose nodes are the
+it, kept in the order of their deadlines, in a list whose elements are the
 `Timeout` and `Timer` objects themselves, so nothing is allocated. Its
 driver gives the time, guards the list, and wakes it up at the next
 deadline, in a context of its own: a thread on Linux, a task on FreeRTOS.
@@ -52,12 +51,17 @@ microseconds; each clock has its own one-shot esp_timer and its own task.
   `time` logs nothing, as no component that the logs depend on: a log
   carries the time, so `time` logging would be a cycle. Its failures are
   returned, and logged by its caller.
-- [CPP-3](../../../rules/coding-rules/cpp.md#cpp-3-clean-for-clang-tidy):
-  the code of the board has two checks off, which the `.clang-tidy` of
-  its folders names with why.
+- [ADR-0002](../../decisions/0002-freertos-on-the-flight-controller.md):
+  `time` is a low layer, yet has a context of its own per clock. A
+  deadline has no caller to run in; an interrupt cannot take the lock of
+  the list; and calls made in an interrupt would not be the code that runs
+  on Linux ([QG-2](../../specs/context.md#quality-goals)).
 
 ## Risks
 
 - A countdown or a periodic call stopped from another thread may still
   call once, when its call had already started. The method called only
   posts to its owner, which then ignores an event that came too late.
+- On the laptop, a countdown or a periodic call cannot be destroyed while
+  its call may run: `stop()` does not wait for it. The owners on a board
+  live as long as the program.
