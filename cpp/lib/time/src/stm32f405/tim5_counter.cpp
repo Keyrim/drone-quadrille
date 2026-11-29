@@ -87,6 +87,11 @@ void Tim5Counter::start()
     LL_TIM_GenerateEvent_UPDATE(tim5());
     LL_TIM_ClearFlag_UPDATE(tim5());
     LL_TIM_EnableIT_UPDATE(tim5());
+    // The matches of both channels are enabled once, here, and never touched again: DIER is
+    // shared by the two clocks, whose tasks would otherwise write it in turn. A channel with no
+    // deadline still matches once per turn of the counter, a wake-up its clock allows.
+    LL_TIM_EnableIT_CC1(tim5());
+    LL_TIM_EnableIT_CC2(tim5());
 
     NVIC_SetPriority(TIM5_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY);
     NVIC_EnableIRQ(TIM5_IRQn);
@@ -123,26 +128,10 @@ void Tim5Counter::armCompare(Channel channel, std::uint32_t value)
         case Channel::CH1:
             LL_TIM_OC_SetCompareCH1(tim5(), value);
             LL_TIM_ClearFlag_CC1(tim5());
-            LL_TIM_EnableIT_CC1(tim5());
             break;
         case Channel::CH2:
             LL_TIM_OC_SetCompareCH2(tim5(), value);
             LL_TIM_ClearFlag_CC2(tim5());
-            LL_TIM_EnableIT_CC2(tim5());
-            break;
-    }
-}
-
-// NOLINTNEXTLINE(readability-convert-member-functions-to-static): TIM5 belongs to the object
-void Tim5Counter::disarmCompare(Channel channel)
-{
-    switch (channel)
-    {
-        case Channel::CH1:
-            LL_TIM_DisableIT_CC1(tim5());
-            break;
-        case Channel::CH2:
-            LL_TIM_DisableIT_CC2(tim5());
             break;
     }
 }
@@ -160,7 +149,7 @@ void Tim5Counter::onInterrupt()
         __set_PRIMASK(primask);
     }
 
-    if (LL_TIM_IsActiveFlag_CC1(tim5()) != 0U && LL_TIM_IsEnabledIT_CC1(tim5()) != 0U)
+    if (LL_TIM_IsActiveFlag_CC1(tim5()) != 0U)
     {
         LL_TIM_ClearFlag_CC1(tim5());
         if (AbsCompareListener *listener = m_listeners[indexOf(Channel::CH1)])
@@ -168,7 +157,7 @@ void Tim5Counter::onInterrupt()
             listener->onCompare();
         }
     }
-    if (LL_TIM_IsActiveFlag_CC2(tim5()) != 0U && LL_TIM_IsEnabledIT_CC2(tim5()) != 0U)
+    if (LL_TIM_IsActiveFlag_CC2(tim5()) != 0U)
     {
         LL_TIM_ClearFlag_CC2(tim5());
         if (AbsCompareListener *listener = m_listeners[indexOf(Channel::CH2)])
