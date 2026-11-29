@@ -25,6 +25,8 @@ Changed: by explicit decision in conversation, after the owner's approval.
   - [CPP-16. An interface holds no state](#cpp-16-an-interface-holds-no-state)
   - [CPP-17. One class per file](#cpp-17-one-class-per-file)
   - [CPP-18. A failure is logged where it is detected](#cpp-18-a-failure-is-logged-where-it-is-detected)
+  - [CPP-19. One manager per component](#cpp-19-one-manager-per-component)
+  - [CPP-20. Unit tests with GoogleTest](#cpp-20-unit-tests-with-googletest)
 
 These rules cover the C++ and the CMake of `cpp/`.
 
@@ -53,6 +55,7 @@ lib/<library>/
     types/             the enums and the small plain types
     utilities/         the free functions (CPP-13)
   src/                 the sources and the private headers, in the same folders
+  tests/               the unit tests, test_<subject>.cpp (CPP-20)
 ```
 
 A library leaves out the folders it does not need. TBD: how the
@@ -274,3 +277,30 @@ Why: the reason of a failure is known only where it happens, and logged
 once it is not read twice.
 
 Check: human review only.
+
+### CPP-19. One manager per component
+
+A component has one manager, a class that inherits
+`act::foundation::AbsManager`, and the rest of the system uses the
+component through it only. A manager too large for one class delegates to
+services it owns, which inherit `act::foundation::AbsService`. When its
+`init()` returns `true`, the manager can be used; when it returns `false`,
+it cannot: its reference is given to no other manager, and the manager
+that calls this `init()` stops its own and returns `false` in turn.
+
+Why: a component has one entry point, built as in ACT-Cpp-Packages, and a
+manager that failed its start-up is never used.
+
+Check: human review only.
+
+### CPP-20. Unit tests with GoogleTest
+
+The unit tests of a library are written with GoogleTest, in
+`lib/<library>/tests/`, one `test_<subject>.cpp` file per subject. They
+make one test program per library, `<library>-tests`, built and run on
+the laptop only.
+
+Why: the framework of ACT-Cpp-Packages, whose tests read the same; the
+laptop runs them in the CI.
+
+Check: the CI, which runs `ctest --preset linux`.
