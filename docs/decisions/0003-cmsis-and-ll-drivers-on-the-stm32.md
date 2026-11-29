@@ -19,9 +19,10 @@ The flight controller board needs a few drivers of its own: the clocks,
 the GPIO, a timer for the time, the UARTs with DMA, the bus of the
 sensors, and DShot. Every build runs in the toolchain image, and the CI
 downloads nothing that is not in a submodule or in the image. The board
-runs FreeRTOS ([ADR-0002](0002-freertos-on-the-flight-controller.md)),
-whose low layers run in the interrupts of their peripherals, with no
-state hidden from their callers.
+runs FreeRTOS, and the low layers of the code run in the interrupts of
+their peripherals and in the context of their callers
+([ADR-0002](0002-freertos-on-the-flight-controller.md)): a driver hides no
+state from its callers.
 
 ST provides three layers: STM32CubeMX, which generates a project; the HAL,
 a driver per peripheral with handles and callbacks; and the LL, inline
