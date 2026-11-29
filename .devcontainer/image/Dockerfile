@@ -1,5 +1,6 @@
 # Toolchain image of quadrille: every toolchain of cpp/ (host GCC, arm-none-eabi, ESP-IDF),
-# CMake, and Gazebo for the simulation. The CI jobs run in it, and the devcontainer opens it.
+# CMake, LLVM for the linters of cpp/, and Gazebo for the simulation. The CI jobs run in it, and
+# the devcontainer opens it.
 #
 # This directory is the whole build context, and its git tree hash is the image tag: a change
 # here builds a new image, a change anywhere else does not.
@@ -7,6 +8,7 @@
 # Layers go from the most stable to the most volatile, so that a change rebuilds as little as
 # possible. Where a change goes:
 # - a compiler, a build tool, a system library: the apt layer of its kind below;
+# - the version of clang-format and clang-tidy: the LLVM layer;
 # - a library the code links against, or a comfort tool: the "volatile" apt layer;
 # - a linter of the CI: the linters layer;
 # - a user setting or an environment variable for the shell: the last layer.
@@ -54,6 +56,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl gnupg git unzip xz-utils zstd sudo locales \
     && locale-gen C.UTF-8 \
     && rm -rf /var/lib/apt/lists/*
+
+# LLVM 21: clang-format and clang-tidy, which scripts/lint-cpp.sh runs, and clangd for the editor.
+# The version cpp/.clang-format and cpp/.clang-tidy are written for, those of ACT-Cpp-Packages:
+# bumped with them. The unversioned names point at it, so that a command typed by hand runs the
+# same binary as the CI.
+ARG LLVM_VERSION=21
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        clang-format-${LLVM_VERSION} clang-tidy-${LLVM_VERSION} clangd-${LLVM_VERSION} \
+    && rm -rf /var/lib/apt/lists/* \
+    && for tool in clang-format clang-tidy run-clang-tidy clangd; do \
+           ln -sf "/usr/bin/${tool}-${LLVM_VERSION}" "/usr/bin/${tool}"; \
+       done \
+    && clang-tidy --version | head -n 2
 
 # Gazebo Jetty, from the OSRF repository (signed by its keyring, no script piped to a shell).
 RUN curl -fsSL https://packages.osrfoundation.org/gazebo.gpg \
