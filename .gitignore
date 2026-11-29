@@ -6,3 +6,4 @@ doc-rules/
 .devcontainer/downloads/
 .claude/worktrees/
 .claude/settings.local.json
+cpp/build/
