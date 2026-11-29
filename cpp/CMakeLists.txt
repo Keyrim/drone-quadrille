@@ -27,6 +27,9 @@ target_compile_options(quadrille-warnings INTERFACE -Wall -Wextra -Werror)
 # of ESP-IDF) must be seen by the programs of every directory.
 include(node/${QUADRILLE_NODE}/node.cmake)
 
+# The libraries of ACT-Cpp-Packages the code of cpp/ links, each built with its own flags.
+add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_foundation libs/act_foundation)
+
 # The unit tests run on the laptop only: GoogleTest, one test program per library of cpp/,
 # discovered by CTest (docs/process/build.md).
 if(QUADRILLE_NODE STREQUAL "linux")
@@ -43,6 +46,9 @@ if(QUADRILLE_NODE STREQUAL "linux")
         gtest_discover_tests(${target} DISCOVERY_MODE PRE_TEST)
     endfunction()
 endif()
+
+# The libraries of cpp/, built on every node.
+add_subdirectory(lib/time)
 
 if(QUADRILLE_NODE STREQUAL "linux")
     add_subdirectory(app/flight-controller/sim)
