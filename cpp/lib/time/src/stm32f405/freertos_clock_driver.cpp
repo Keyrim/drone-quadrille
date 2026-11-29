@@ -65,8 +65,7 @@ void FreeRtosClockDriver::wakeUpAt(std::optional<Duration> deadline)
 {
     if (!deadline.has_value())
     {
-        m_counter.disarmCompare(m_channel);
-        return;
+        return; // the channel still matches once per turn of the counter: an allowed wake-up
     }
     // The channel compares the low 32 bits: a deadline more than 71 minutes ahead matches early,
     // and the listener, finding nothing to do, gives it again.

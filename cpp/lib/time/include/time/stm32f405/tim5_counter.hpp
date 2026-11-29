@@ -67,16 +67,12 @@ class Tim5Counter
 
     /**
      * @brief Make a channel match when the low 32 bits of the counter reach a value
+     * @note The match of a channel is always enabled: it matches again at the same value one
+     *       turn of the counter later, about 71 minutes.
      * @param channel The channel
      * @param value The low 32 bits of the time of the match, in microseconds
      */
     void armCompare(Channel channel, std::uint32_t value);
-
-    /**
-     * @brief Stop the matches of a channel
-     * @param channel The channel
-     */
-    void disarmCompare(Channel channel);
 
     /** @brief Handle the interrupt of TIM5: the overflows and the matches */
     void onInterrupt();
