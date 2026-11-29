@@ -10,6 +10,7 @@ include($ENV{IDF_PATH}/tools/cmake/idf.cmake)
 idf_build_process(esp32c3
     COMPONENTS freertos esptool_py
     SDKCONFIG ${CMAKE_BINARY_DIR}/sdkconfig
+    SDKCONFIG_DEFAULTS ${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults
     BUILD_DIR ${CMAKE_BINARY_DIR})
 
 # Makes the program of the module: <target>.elf, and <target>.bin, the image of the application.

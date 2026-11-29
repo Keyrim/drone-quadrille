@@ -1,5 +1,9 @@
 # What every program of the flight controller board needs to boot: the vector table, the reset
 # handler and the memory map.
+
+# No C++ exceptions on a board, as on the Wi-Fi module: the unwinder would cost flash.
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
+
 add_library(node-stm32f405 OBJECT ${CMAKE_CURRENT_LIST_DIR}/startup.cpp)
 
 set(linker_script ${CMAKE_CURRENT_LIST_DIR}/stm32f405.ld)
