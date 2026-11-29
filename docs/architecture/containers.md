@@ -69,9 +69,8 @@ simulated drone, and talks to the backend directly, with no gateway. The
 backend reads the exact state of each simulated drone from Gazebo, to
 record it with the flight.
 
-The simulated time is the clock of Gazebo. TBD: how each simulated drone
-keeps in step with it when it is accelerated or paused; decided by the
-components of the `sim` variant.
+The simulated time is the clock of Gazebo: [sim](components/sim.md#time)
+says how each simulated drone follows it.
 
 ```mermaid
 flowchart LR
