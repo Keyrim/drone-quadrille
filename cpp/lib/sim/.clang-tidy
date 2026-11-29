@@ -2,5 +2,5 @@
 # included by its public header (gz/msgs/clock.pb.h), which only includes the generated one.
 InheritParentConfig: true
 CheckOptions: {
-        misc-include-cleaner.IgnoreHeaders: "gz/msgs/.*\\.pb\\.h",
+        misc-include-cleaner.IgnoreHeaders: "bits/.*;gz/msgs/.*\\.pb\\.h",
     }

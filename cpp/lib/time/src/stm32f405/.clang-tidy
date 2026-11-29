@@ -7,5 +7,5 @@ InheritParentConfig: true
 Checks:
   - -clang-analyzer-core.FixedAddressDereference
 CheckOptions: {
-        misc-include-cleaner.IgnoreHeaders: "stm32f4.*\\.h;system_stm32f4xx\\.h;core_cm4\\.h;cmsis_.*\\.h;FreeRTOS\\.h;FreeRTOSConfig\\.h;portmacro\\.h;projdefs\\.h;task\\.h;semphr\\.h;queue\\.h",
+        misc-include-cleaner.IgnoreHeaders: "bits/.*;stm32f4.*\\.h;system_stm32f4xx\\.h;core_cm4\\.h;cmsis_.*\\.h;FreeRTOS\\.h;FreeRTOSConfig\\.h;portmacro\\.h;projdefs\\.h;task\\.h;semphr\\.h;queue\\.h",
     }

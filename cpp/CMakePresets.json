@@ -42,7 +42,8 @@
     {
       "name": "linux",
       "configurePreset": "linux",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
     }
   ]
 }
