@@ -260,5 +260,34 @@ namespace
         EXPECT_EQ(probe.calls(), 1);
     }
 
+    TEST_F(TimeoutTest, AHugeDelayIsNeverReachedAndKeepsTheOthers)
+    {
+        TimeoutProbe huge{m_time};
+        TimeoutProbe normal{m_time};
+        m_logical.advance(1000ms);
+
+        huge.timeout().start(Duration::max()); // past the end of the clock: kept at its end
+        normal.timeout().start(100ms);
+        m_logical.advance(100ms);
+
+        EXPECT_EQ(normal.calls(), 1);
+        EXPECT_EQ(huge.calls(), 0);
+        EXPECT_TRUE(huge.timeout().isRunning());
+    }
+
+    TEST(TimeManagerLifetimeTest, TheDriversAreStoppedWithTheTimeManager)
+    {
+        ManualClockDriver system;
+        ManualClockDriver logical;
+        {
+            TimeManager time{system, logical};
+            ASSERT_TRUE(time.init());
+            EXPECT_TRUE(system.isStarted());
+            EXPECT_TRUE(logical.isStarted());
+        }
+        EXPECT_FALSE(system.isStarted());
+        EXPECT_FALSE(logical.isStarted());
+    }
+
 } // namespace
 } // namespace quadrille::time

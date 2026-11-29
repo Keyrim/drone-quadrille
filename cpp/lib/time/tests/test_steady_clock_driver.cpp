@@ -132,5 +132,49 @@ namespace
         EXPECT_LT(std::chrono::abs(unixNow - shown), Duration{100ms});
     }
 
+    /** @brief Owns a countdown that starts itself again from its call, a few times */
+    class RestartingProbe
+    {
+      public:
+        explicit RestartingProbe(TimeManager &time)
+            : m_timeout(time.createTimeout<SystemClock, &RestartingProbe::onTimeout>(*this))
+        {
+        }
+
+        void start()
+        {
+            m_timeout.start(5ms);
+        }
+
+        [[nodiscard]] int calls() const
+        {
+            return m_calls.load();
+        }
+
+      private:
+        void onTimeout()
+        {
+            if (++m_calls < RESTARTS)
+            {
+                m_timeout.start(5ms); // with the real lock: deadlocks if the call held it
+            }
+        }
+
+        static constexpr int RESTARTS = 3;
+
+        Timeout m_timeout;
+        std::atomic<int> m_calls{0};
+    };
+
+    TEST_F(SteadyClockDriverTest, ACallStartsItsOwnTimeoutAgain)
+    {
+        RestartingProbe probe{m_time};
+
+        probe.start();
+        std::this_thread::sleep_for(100ms);
+
+        EXPECT_EQ(probe.calls(), 3);
+    }
+
 } // namespace
 } // namespace quadrille::time

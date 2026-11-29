@@ -9,6 +9,7 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 
@@ -22,20 +23,28 @@ namespace
      *         wakes them up */
     constexpr UBaseType_t TASK_PRIORITY = configMAX_PRIORITIES - 3U;
 
+    /** @brief The latest alarm, from now: a farther deadline wakes the task up early, and the
+     *         listener gives it again */
+    constexpr std::int64_t MAX_ALARM_AHEAD_US = 3'600'000'000;
+
 } // namespace
 
 EspTimerClockDriver::EspTimerClockDriver()
-    : m_mutex(xSemaphoreCreateMutexStatic(&m_mutexBuffer))
+    : m_mutex(xSemaphoreCreateMutexStatic(&m_mutexBuffer)),
+      m_callMutex(xSemaphoreCreateMutexStatic(&m_callMutexBuffer))
 {
 }
 
-bool EspTimerClockDriver::start(AbsWakeUpListener &listener)
+EspTimerClockDriver::StartResult EspTimerClockDriver::start(AbsWakeUpListener &listener)
 {
+    xSemaphoreTake(m_callMutex, portMAX_DELAY);
+    m_listener = &listener;
+    xSemaphoreGive(m_callMutex);
     if (m_task != nullptr)
     {
-        return true;
+        wakeUpTask(); // started again after stop(): the listener gives its deadline
+        return StartResult::OK;
     }
-    m_listener = &listener;
 
     const esp_timer_create_args_t timerArgs{
         .callback = &EspTimerClockDriver::OnAlarm,
@@ -46,7 +55,7 @@ bool EspTimerClockDriver::start(AbsWakeUpListener &listener)
     };
     if (esp_timer_create(&timerArgs, &m_timer) != ESP_OK)
     {
-        return false;
+        return StartResult::NO_ALARM;
     }
 
     m_task = xTaskCreateStatic(&EspTimerClockDriver::TaskEntry,
@@ -58,11 +67,19 @@ bool EspTimerClockDriver::start(AbsWakeUpListener &listener)
                                &m_taskBuffer);
     if (m_task == nullptr)
     {
-        return false;
+        return StartResult::NO_CONTEXT;
     }
     // A first wake-up: the listener gives its first deadline, if one was armed before.
     wakeUpTask();
-    return true;
+    return StartResult::OK;
+}
+
+void EspTimerClockDriver::stop()
+{
+    // Waits for a call of the listener in progress: the task holds the mutex during it.
+    xSemaphoreTake(m_callMutex, portMAX_DELAY);
+    m_listener = nullptr;
+    xSemaphoreGive(m_callMutex);
 }
 
 Duration EspTimerClockDriver::now() const
@@ -82,9 +99,10 @@ void EspTimerClockDriver::wakeUpAt(std::optional<Duration> deadline)
     {
         return;
     }
-    // A deadline already past is refused by esp_timer: the task is woken up now.
-    const auto alarm = static_cast<std::uint64_t>(deadline->count());
-    if (deadline->count() < 0 || esp_timer_start_once_at(m_timer, alarm) != ESP_OK)
+    // esp_timer refuses a deadline too far in the past: the task is then woken up now.
+    const std::int64_t latest = esp_timer_get_time() + MAX_ALARM_AHEAD_US;
+    const std::int64_t alarm = std::min(deadline->count(), latest);
+    if (alarm < 0 || esp_timer_start_once_at(m_timer, static_cast<std::uint64_t>(alarm)) != ESP_OK)
     {
         wakeUpTask();
     }
@@ -123,7 +141,12 @@ void EspTimerClockDriver::run()
     for (;;)
     {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        m_listener->onWakeUp();
+        xSemaphoreTake(m_callMutex, portMAX_DELAY);
+        if (m_listener != nullptr)
+        {
+            m_listener->onWakeUp();
+        }
+        xSemaphoreGive(m_callMutex);
     }
 }
 

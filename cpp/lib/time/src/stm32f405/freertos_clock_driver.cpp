@@ -27,19 +27,22 @@ namespace
 FreeRtosClockDriver::FreeRtosClockDriver(Tim5Counter &counter, Tim5Counter::Channel channel)
     : m_counter(counter),
       m_channel(channel),
-      m_mutex(xSemaphoreCreateMutexStatic(&m_mutexBuffer))
+      m_mutex(xSemaphoreCreateMutexStatic(&m_mutexBuffer)),
+      m_callMutex(xSemaphoreCreateMutexStatic(&m_callMutexBuffer))
 {
 }
 
-bool FreeRtosClockDriver::start(AbsWakeUpListener &listener)
+FreeRtosClockDriver::StartResult FreeRtosClockDriver::start(AbsWakeUpListener &listener)
 {
+    xSemaphoreTake(m_callMutex, portMAX_DELAY);
+    m_listener = &listener;
+    xSemaphoreGive(m_callMutex);
     if (m_task != nullptr)
     {
-        return true;
+        xTaskNotifyGive(m_task); // started again after stop(): the listener gives its deadline
+        return StartResult::OK;
     }
-    m_listener = &listener;
     m_counter.start();
-    m_counter.attach(m_channel, *this);
     m_task = xTaskCreateStatic(&FreeRtosClockDriver::TaskEntry,
                                "time",
                                STACK_DEPTH,
@@ -49,11 +52,20 @@ bool FreeRtosClockDriver::start(AbsWakeUpListener &listener)
                                &m_taskBuffer);
     if (m_task == nullptr)
     {
-        return false;
+        return StartResult::NO_CONTEXT;
     }
+    m_counter.attach(m_channel, *this);
     // A first wake-up: the listener gives its first deadline, if one was armed before.
     xTaskNotifyGive(m_task);
-    return true;
+    return StartResult::OK;
+}
+
+void FreeRtosClockDriver::stop()
+{
+    // Waits for a call of the listener in progress: the task holds the mutex during it.
+    xSemaphoreTake(m_callMutex, portMAX_DELAY);
+    m_listener = nullptr;
+    xSemaphoreGive(m_callMutex);
 }
 
 Duration FreeRtosClockDriver::now() const
@@ -89,6 +101,10 @@ void FreeRtosClockDriver::unlock()
 
 void FreeRtosClockDriver::onCompare()
 {
+    if (m_task == nullptr)
+    {
+        return;
+    }
     BaseType_t higherPriorityTaskWoken = pdFALSE;
     vTaskNotifyGiveFromISR(m_task, &higherPriorityTaskWoken);
     portYIELD_FROM_ISR(higherPriorityTaskWoken);
@@ -104,7 +120,12 @@ void FreeRtosClockDriver::run()
     for (;;)
     {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        m_listener->onWakeUp();
+        xSemaphoreTake(m_callMutex, portMAX_DELAY);
+        if (m_listener != nullptr)
+        {
+            m_listener->onWakeUp();
+        }
+        xSemaphoreGive(m_callMutex);
     }
 }
 

@@ -19,8 +19,6 @@ namespace quadrille::time
  * @brief A clock driver on the Wi-Fi module: the time of esp_timer, 64-bit microseconds since the
  *        start of the chip, a one-shot esp_timer for the deadlines, and a FreeRTOS task that makes
  *        the calls
- * @note Both clocks have one, each with its own esp_timer and task: on the module, the logical
- *       clock is real time too.
  */
 class EspTimerClockDriver : public AbsClockDriver
 {
@@ -45,7 +43,10 @@ class EspTimerClockDriver : public AbsClockDriver
      * @brief Make the esp_timer and the task
      * @note At start-up: esp_timer allocates its timer then.
      */
-    [[nodiscard]] bool start(AbsWakeUpListener &listener) override;
+    [[nodiscard]] StartResult start(AbsWakeUpListener &listener) override;
+
+    /** @brief Stop calling the listener, once the call in progress, if any, is over */
+    void stop() override;
 
     [[nodiscard]] Duration now() const override;
     void wakeUpAt(std::optional<Duration> deadline) override;
@@ -70,6 +71,8 @@ class EspTimerClockDriver : public AbsClockDriver
     esp_timer_handle_t m_timer{nullptr};
     StaticSemaphore_t m_mutexBuffer{};
     SemaphoreHandle_t m_mutex{nullptr};
+    StaticSemaphore_t m_callMutexBuffer{};
+    SemaphoreHandle_t m_callMutex{nullptr};
     std::array<StackType_t, STACK_DEPTH> m_stack{};
     StaticTask_t m_taskBuffer{};
     TaskHandle_t m_task{nullptr};

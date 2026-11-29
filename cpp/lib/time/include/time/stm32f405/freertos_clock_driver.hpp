@@ -19,9 +19,7 @@ namespace quadrille::time
 /**
  * @brief A clock driver on the flight controller board: the time of TIM5, one of its channels for
  *        the deadlines, and a FreeRTOS task that makes the calls
- * @note Both clocks have one, each on its own channel of the same counter: on the drone, the
- *       logical clock is real time too. Its task has the highest priority: the calls it makes
- *       only post to their owners.
+ * @note Its task has the highest priority: the calls it makes only post to their owners.
  */
 class FreeRtosClockDriver : public AbsClockDriver, public AbsCompareListener
 {
@@ -50,7 +48,11 @@ class FreeRtosClockDriver : public AbsClockDriver, public AbsCompareListener
      * @brief Start the counter, if not yet, and make the task
      * @note At start-up, before the scheduler of FreeRTOS starts.
      */
-    [[nodiscard]] bool start(AbsWakeUpListener &listener) override;
+    [[nodiscard]] StartResult start(AbsWakeUpListener &listener) override;
+
+    /** @brief Stop calling the listener, once the call in progress, if any, is over */
+    void stop() override;
+
     [[nodiscard]] Duration now() const override;
     void wakeUpAt(std::optional<Duration> deadline) override;
     void lock() override;
@@ -72,6 +74,8 @@ class FreeRtosClockDriver : public AbsClockDriver, public AbsCompareListener
     AbsWakeUpListener *m_listener{nullptr};
     StaticSemaphore_t m_mutexBuffer{};
     SemaphoreHandle_t m_mutex{nullptr};
+    StaticSemaphore_t m_callMutexBuffer{};
+    SemaphoreHandle_t m_callMutex{nullptr};
     std::array<StackType_t, STACK_DEPTH> m_stack{};
     StaticTask_t m_taskBuffer{};
     TaskHandle_t m_task{nullptr};
