@@ -27,6 +27,8 @@ Changed: by explicit decision in conversation, after the owner's approval.
   - [CPP-18. A failure is logged where it is detected](#cpp-18-a-failure-is-logged-where-it-is-detected)
   - [CPP-19. One manager per component](#cpp-19-one-manager-per-component)
   - [CPP-20. Unit tests with GoogleTest](#cpp-20-unit-tests-with-googletest)
+  - [CPP-21. A program starts its managers in order](#cpp-21-a-program-starts-its-managers-in-order)
+  - [CPP-22. The logical time is never compared by hand](#cpp-22-the-logical-time-is-never-compared-by-hand)
 
 These rules cover the C++ and the CMake of `cpp/`.
 
@@ -57,6 +59,11 @@ lib/<library>/
   src/                 the sources and the private headers, in the same folders
   tests/               the unit tests, test_<subject>.cpp (CPP-20)
 ```
+
+The code of a library for one node or one variant only is in a folder
+named after it (`linux`, `stm32f405`, `esp32c3`...), in
+`include/<library>/`, in `src/` and, for its checks on that node, in
+`tests/` (CPP-10).
 
 A library leaves out the folders it does not need. TBD: how the
 libraries map to the physical components; blocked by the physical
@@ -91,14 +98,16 @@ the file names.
 
 clang-tidy reports nothing on the code of `cpp/`, with `cpp/.clang-tidy`,
 the configuration of ACT-Cpp-Packages. A check turned off for one line
-(`NOLINT`) says why, next to it.
+(`NOLINT`) says why, next to it. A check turned off or set for a folder is
+in a `.clang-tidy` of that folder, which inherits `cpp/.clang-tidy` and
+says why, next to it.
 
 Why: the bugs a tool finds are not left to the review.
 
 Check: `scripts/lint-cpp.sh`, on the code built by the presets `linux`
 and `stm32f405`. TBD: on the code of `esp32c3`, whose compiler takes
-flags that clang does not know; blocked by the first code of the Wi-Fi
-module beyond its entry point.
+flags that clang does not know; blocked by a compile database of
+`esp32c3` that clang can read.
 
 ### CPP-4. No compiler warning
 
@@ -226,7 +235,8 @@ Check: human review only.
 
 ### CPP-15. A failure is returned as an enum starting at OK
 
-A function that does something and can fail returns an enum, declared
+A function whose signature is chosen in `cpp/`, that does something and
+can fail, returns an enum, declared
 with its class, whose first value is `OK` and the others the reasons it
 fails. A function that also produces a value chooses how: a model that
 holds the enum and the value, or a reference parameter. A function that
@@ -304,3 +314,25 @@ Why: the framework of ACT-Cpp-Packages, whose tests read the same; the
 laptop runs them in the CI.
 
 Check: the CI, which runs `ctest --preset linux`.
+
+### CPP-21. A program starts its managers in order
+
+The program of a container makes its managers, and what it gives each of
+them, in the order of their dependencies. It calls the `init()` of a
+manager before it gives the manager's reference to the next one, and stops
+at the first that fails (CPP-19).
+
+Why: a manager is used only once it is ready, and what a program starts is
+read in one place, in the order it starts.
+
+Check: human review only.
+
+### CPP-22. The logical time is never compared by hand
+
+A duration on the logical clock is waited for with a countdown or a
+periodic call of `time`, never computed from times read on that clock.
+
+Why: the logical clock has no fixed origin: in simulation, it is the time
+of Gazebo, which a drone can find far from zero when it starts.
+
+Check: human review only.

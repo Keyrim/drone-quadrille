@@ -73,7 +73,8 @@ class Check
 
     void start()
     {
-        m_delayStart = m_time.now<LogicalClock>().time_since_epoch();
+        // Measured on the system clock: the logical time is never compared by hand (CPP-22).
+        m_delayStart = m_time.now<SystemClock>().time_since_epoch();
         m_delayTimeout.start(100ms);
         m_periodic.start(10ms);
         m_stopPeriodic.start(1005ms);
@@ -86,7 +87,7 @@ class Check
   private:
     void onDelayTimeout()
     {
-        const Duration delay = m_time.now<LogicalClock>().time_since_epoch() - m_delayStart;
+        const Duration delay = m_time.now<SystemClock>().time_since_epoch() - m_delayStart;
         m_results.timeoutDelay = static_cast<std::int32_t>(delay.count());
     }
 
