@@ -217,5 +217,34 @@ namespace
         EXPECT_EQ(first.calls(), 1);
     }
 
+    TEST_F(TimerTest, APeriodOfZeroOrLessLeavesItStopped)
+    {
+        TimerProbe probe{m_time};
+
+        probe.timer().start(100ms);
+        probe.timer().start(Duration::zero());
+        EXPECT_FALSE(probe.timer().isRunning());
+
+        probe.timer().start(-Duration{100ms});
+        EXPECT_FALSE(probe.timer().isRunning());
+
+        m_system.advance(1000ms);
+        EXPECT_EQ(probe.calls(), 0);
+    }
+
+    TEST_F(TimerTest, APeriodThatWouldPassTheEndOfTheClockStopsTheCalls)
+    {
+        TimerProbe probe{m_time};
+
+        probe.timer().start(Duration::max() / 2);
+        m_system.advance(Duration::max() / 2);
+        EXPECT_EQ(probe.calls(), 1);
+
+        // The next deadline would be past the end of the clock: kept at its end, never reached.
+        m_system.advance(Duration::max() / 4);
+        EXPECT_EQ(probe.calls(), 1);
+        EXPECT_TRUE(probe.timer().isRunning());
+    }
+
 } // namespace
 } // namespace quadrille::time

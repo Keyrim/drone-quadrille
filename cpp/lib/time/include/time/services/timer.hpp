@@ -24,10 +24,16 @@ class Timer : private detail::ScheduledCall
   public:
     /**
      * @brief Start the periodic call, again from now if it is running
-     * @param period Between two calls; the first one is one period from now
+     * @param period Between two calls; the first one is one period from now. Zero or less is no
+     *               period: the call is stopped.
      */
     void start(Duration period)
     {
+        if (period <= Duration::zero())
+        {
+            disarm();
+            return;
+        }
         arm(period, period);
     }
 
