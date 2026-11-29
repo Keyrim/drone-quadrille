@@ -32,3 +32,19 @@ if(QUADRILLE_NODE STREQUAL "linux")
         LIBS quadrille-time-linux
     )
 endif()
+
+if(QUADRILLE_NODE STREQUAL "stm32f405")
+    add_library(quadrille-time-stm32f405 STATIC
+        src/stm32f405/freertos_clock_driver.cpp
+        src/stm32f405/tim5_counter.cpp
+    )
+    target_link_libraries(quadrille-time-stm32f405
+        PUBLIC quadrille-time freertos_kernel
+        PRIVATE stm32f405-device quadrille-warnings
+    )
+
+    # The check of the driver on the board, read with a debugger:
+    # lib/time/tests/stm32f405/check.gdb says how.
+    quadrille_stm32f405_executable(time-board-check tests/stm32f405/main.cpp)
+    target_link_libraries(time-board-check PRIVATE quadrille-time-stm32f405 stm32f405-device)
+endif()
