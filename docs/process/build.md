@@ -78,6 +78,13 @@ Without `--target`, every target of the preset is built. The `esp32c3`
 preset needs the environment of ESP-IDF, its compiler and its Python,
 loaded first in the shell: `get_idf`.
 
+The unit tests are built by the `linux` preset, one program per library,
+and run with:
+
+```sh
+ctest --preset linux
+```
+
 ## Third-party dependencies
 
 A third-party library is a git submodule under `libs/`, pinned to a

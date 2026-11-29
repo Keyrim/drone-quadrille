@@ -27,6 +27,23 @@ target_compile_options(quadrille-warnings INTERFACE -Wall -Wextra -Werror)
 # of ESP-IDF) must be seen by the programs of every directory.
 include(node/${QUADRILLE_NODE}/node.cmake)
 
+# The unit tests run on the laptop only: GoogleTest, one test program per library of cpp/,
+# discovered by CTest (docs/process/build.md).
+if(QUADRILLE_NODE STREQUAL "linux")
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    add_subdirectory(../libs/googletest libs/googletest EXCLUDE_FROM_ALL)
+    include(GoogleTest)
+    enable_testing()
+
+    # Makes the test program <target> of a library, from its test_*.cpp files.
+    function(quadrille_unit_test target)
+        cmake_parse_arguments(arg "" "" "SOURCES;LIBS" ${ARGN})
+        add_executable(${target} ${arg_SOURCES})
+        target_link_libraries(${target} PRIVATE ${arg_LIBS} GTest::gtest_main quadrille-warnings)
+        gtest_discover_tests(${target} DISCOVERY_MODE PRE_TEST)
+    endfunction()
+endif()
+
 if(QUADRILLE_NODE STREQUAL "linux")
     add_subdirectory(app/flight-controller/sim)
     add_subdirectory(app/backend)

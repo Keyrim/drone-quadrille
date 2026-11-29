@@ -37,5 +37,12 @@
     { "name": "linux", "configurePreset": "linux" },
     { "name": "stm32f405", "configurePreset": "stm32f405" },
     { "name": "esp32c3", "configurePreset": "esp32c3" }
+  ],
+  "testPresets": [
+    {
+      "name": "linux",
+      "configurePreset": "linux",
+      "output": { "outputOnFailure": true }
+    }
   ]
 }
