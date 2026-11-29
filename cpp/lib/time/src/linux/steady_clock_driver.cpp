@@ -3,6 +3,7 @@
 #include "time/services/abs_wake_up_listener.hpp"
 #include "time/types/clocks.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <optional>
@@ -16,7 +17,22 @@ SteadyClockDriver::SteadyClockDriver()
 {
 }
 
+namespace
+{
+
+    /** @brief The longest wait of the thread before it looks at the time again: a far deadline
+     *         is not converted to the nanoseconds of the OS, where it would overflow */
+    constexpr Duration MAX_WAIT = std::chrono::hours{1};
+
+} // namespace
+
 SteadyClockDriver::~SteadyClockDriver()
+{
+    // This class's own stop(): no class derives from it.
+    SteadyClockDriver::stop();
+}
+
+void SteadyClockDriver::stop()
 {
     {
         const std::scoped_lock guard{m_mutex};
@@ -29,11 +45,15 @@ SteadyClockDriver::~SteadyClockDriver()
     }
 }
 
-bool SteadyClockDriver::start(AbsWakeUpListener &listener)
+SteadyClockDriver::StartResult SteadyClockDriver::start(AbsWakeUpListener &listener)
 {
     if (m_thread.joinable())
     {
-        return true;
+        return StartResult::OK;
+    }
+    {
+        const std::scoped_lock guard{m_mutex};
+        m_stopping = false;
     }
     // std::thread throws when the OS cannot make a thread (CPP-5): turned into a failure.
     try
@@ -42,9 +62,9 @@ bool SteadyClockDriver::start(AbsWakeUpListener &listener)
     }
     catch (const std::system_error &)
     {
-        return false;
+        return StartResult::NO_CONTEXT;
     }
-    return true;
+    return StartResult::OK;
 }
 
 Duration SteadyClockDriver::now() const
@@ -86,10 +106,10 @@ void SteadyClockDriver::run(AbsWakeUpListener &listener)
             m_wakeUp.wait(guard);
             continue;
         }
-        const Duration deadline = *m_deadline;
-        if (now() < deadline)
+        const Duration current = now();
+        if (*m_deadline > current)
         {
-            m_wakeUp.wait_until(guard, m_start + deadline);
+            m_wakeUp.wait_for(guard, std::min(*m_deadline - current, MAX_WAIT));
             continue;
         }
         m_deadline.reset();

@@ -2,6 +2,7 @@
 
 #include "time/types/clocks.hpp"
 
+#include <cstdint>
 #include <optional>
 
 namespace quadrille::time
@@ -14,9 +15,20 @@ class AbsWakeUpListener;
  *        timeouts at their deadline
  * @note One implementation per node, or per variant, each in its own files: the target of the
  *       program picks the one it links (rules/coding-rules/cpp.md, CPP-10).
+ * @note The listener is called only between start() and the return of stop(): a driver outlives
+ *       the listener it is given, which stops it before it goes.
  */
 class AbsClockDriver
 {
+  public:
+    /** @brief Why start() failed */
+    enum class StartResult : std::uint8_t
+    {
+        OK,         ///< The context runs
+        NO_CONTEXT, ///< The thread or the task that makes the calls could not be made
+        NO_ALARM,   ///< The alarm that wakes up the context could not be made
+    };
+
   public:
     /** @brief Destroyed through this interface by its owner */
     virtual ~AbsClockDriver() = default;
@@ -24,15 +36,22 @@ class AbsClockDriver
   public:
     /**
      * @brief Start the context that calls the listener at the deadlines
-     * @param listener Called at each deadline reached; must outlive the driver
-     * @return true if the context started, false otherwise
+     * @param listener Called at each deadline reached, until stop() returns
+     * @return OK if the context started, else why not
      */
-    [[nodiscard]] virtual bool start(AbsWakeUpListener &listener) = 0;
+    [[nodiscard]] virtual StartResult start(AbsWakeUpListener &listener) = 0;
 
     /**
-     * @brief Get the current time of the clock, since its start
+     * @brief Stop calling the listener
+     * @note Returns once no call of the listener runs and none will come. Never called from a call
+     *       of the listener.
+     */
+    virtual void stop() = 0;
+
+    /**
+     * @brief Get the current time of the clock
      * @note Callable from an interrupt.
-     * @return The time elapsed since the start of the clock
+     * @return The time of the clock, since the origin of its source
      */
     [[nodiscard]] virtual Duration now() const = 0;
 

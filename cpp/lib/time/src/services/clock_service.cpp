@@ -38,6 +38,22 @@ namespace
         AbsClockDriver &m_driver;
     };
 
+    /** @brief Add a duration to a time, kept within the range of the clock */
+    Duration saturatingAdd(Duration time, Duration step)
+    {
+        constexpr Duration max = Duration::max();
+        constexpr Duration min = Duration::min();
+        if (step > Duration::zero() && time > max - step)
+        {
+            return max;
+        }
+        if (step < Duration::zero() && time < min - step)
+        {
+            return min;
+        }
+        return time + step;
+    }
+
 } // namespace
 
 ClockService::ClockService(AbsClockDriver &driver)
@@ -45,9 +61,14 @@ ClockService::ClockService(AbsClockDriver &driver)
 {
 }
 
+ClockService::~ClockService()
+{
+    m_driver.stop();
+}
+
 bool ClockService::init()
 {
-    return m_driver.start(*this);
+    return m_driver.start(*this) == AbsClockDriver::StartResult::OK;
 }
 
 Duration ClockService::now() const
@@ -59,7 +80,7 @@ void ClockService::arm(detail::ScheduledCall &call, Duration delay, Duration per
 {
     const DriverLock lock{m_driver};
     remove(call);
-    call.m_deadline = m_driver.now() + delay;
+    call.m_deadline = saturatingAdd(m_driver.now(), delay);
     call.m_period = period;
     call.m_missedPeriods = 0;
     insert(call);
@@ -154,7 +175,16 @@ std::optional<detail::Callback> ClockService::popDue(Duration now)
         const Duration::rep maxMissed =
             std::numeric_limits<std::uint32_t>::max() - call->m_missedPeriods;
         call->m_missedPeriods += static_cast<std::uint32_t>(std::min(late, maxMissed));
-        call->m_deadline += call->m_period * (late + 1);
+        // The next deadline; past the end of the clock, the end, which is never reached.
+        const Duration::rep periodsToNext = late + 1;
+        if (periodsToNext > (Duration::max() - call->m_deadline) / call->m_period)
+        {
+            call->m_deadline = Duration::max();
+        }
+        else
+        {
+            call->m_deadline += call->m_period * periodsToNext;
+        }
         insert(*call);
     }
     return call->m_callback;

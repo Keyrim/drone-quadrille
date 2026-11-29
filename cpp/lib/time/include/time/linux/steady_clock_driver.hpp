@@ -15,8 +15,6 @@ namespace quadrille::time
 /**
  * @brief A clock driver on Linux, in real time: the steady clock of the OS, and a thread that
  *        makes the calls at their deadlines
- * @note Drives the system clock on the laptop, and the logical clock of the programs of the
- *       laptop that are not simulated.
  */
 class SteadyClockDriver : public AbsClockDriver
 {
@@ -25,7 +23,7 @@ class SteadyClockDriver : public AbsClockDriver
     SteadyClockDriver();
 
     /**
-     * @brief Destructor; stops and joins the thread
+     * @brief Destructor; stops the thread
      * @note Never called from a call made by the thread.
      */
     ~SteadyClockDriver() override;
@@ -36,7 +34,11 @@ class SteadyClockDriver : public AbsClockDriver
     SteadyClockDriver &operator=(SteadyClockDriver &&) = delete;
 
   public:
-    [[nodiscard]] bool start(AbsWakeUpListener &listener) override;
+    [[nodiscard]] StartResult start(AbsWakeUpListener &listener) override;
+
+    /** @brief Stop and join the thread */
+    void stop() override;
+
     [[nodiscard]] Duration now() const override;
     void wakeUpAt(std::optional<Duration> deadline) override;
     void lock() override;

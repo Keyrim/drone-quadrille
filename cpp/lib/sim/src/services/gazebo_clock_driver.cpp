@@ -3,6 +3,7 @@
 #include "time/services/abs_wake_up_listener.hpp"
 #include "time/types/clocks.hpp"
 
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <system_error>
@@ -12,6 +13,12 @@ namespace quadrille::sim
 {
 
 GazeboClockDriver::~GazeboClockDriver()
+{
+    // This class's own stop(): no class derives from it.
+    GazeboClockDriver::stop();
+}
+
+void GazeboClockDriver::stop()
 {
     {
         const std::scoped_lock guard{m_mutex};
@@ -29,11 +36,15 @@ bool GazeboClockDriver::init()
     return true;
 }
 
-bool GazeboClockDriver::start(time::AbsWakeUpListener &listener)
+GazeboClockDriver::StartResult GazeboClockDriver::start(time::AbsWakeUpListener &listener)
 {
     if (m_thread.joinable())
     {
-        return true;
+        return StartResult::OK;
+    }
+    {
+        const std::scoped_lock guard{m_mutex};
+        m_stopping = false;
     }
     // std::thread throws when the OS cannot make a thread (CPP-5): turned into a failure.
     try
@@ -42,9 +53,9 @@ bool GazeboClockDriver::start(time::AbsWakeUpListener &listener)
     }
     catch (const std::system_error &)
     {
-        return false;
+        return StartResult::NO_CONTEXT;
     }
-    return true;
+    return StartResult::OK;
 }
 
 time::Duration GazeboClockDriver::now() const
@@ -73,13 +84,21 @@ void GazeboClockDriver::onSimulatedTime(time::Duration simulatedTime)
 {
     {
         const std::scoped_lock guard{m_mutex};
-        if (simulatedTime <= now())
+        if (m_hasTime && simulatedTime <= now())
         {
             return;
         }
         m_now.store(simulatedTime.count());
+        m_hasTime = true;
     }
     m_wakeUp.notify_one();
+    m_firstTime.notify_all();
+}
+
+bool GazeboClockDriver::waitForFirstTime(std::chrono::milliseconds timeout)
+{
+    std::unique_lock guard{m_mutex};
+    return m_firstTime.wait_for(guard, timeout, [this] { return m_hasTime; });
 }
 
 void GazeboClockDriver::run(time::AbsWakeUpListener &listener)

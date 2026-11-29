@@ -17,8 +17,7 @@ class AbsClockDriver;
 /**
  * @brief The calls armed on one clock: keeps them in the order of their deadlines, and makes
  *        them when the clock driver wakes it up
- * @note The same on every node: what differs is in the clock driver. Used by the time manager
- *       only.
+ * @note The same on every node: what differs is in the clock driver.
  */
 class ClockService : public act::foundation::AbsService, public AbsWakeUpListener
 {
@@ -29,8 +28,13 @@ class ClockService : public act::foundation::AbsService, public AbsWakeUpListene
      */
     explicit ClockService(AbsClockDriver &driver);
 
-    /** @brief Nothing special: the calls disarm themselves */
-    ~ClockService() override = default;
+    /** @brief Stops the driver: no call is made once the service is gone */
+    ~ClockService() override;
+
+    ClockService(const ClockService &) = delete;
+    ClockService(ClockService &&) = delete;
+    ClockService &operator=(const ClockService &) = delete;
+    ClockService &operator=(ClockService &&) = delete;
 
   public:
     /**
@@ -42,14 +46,15 @@ class ClockService : public act::foundation::AbsService, public AbsWakeUpListene
     /**
      * @brief Get the current time of the clock
      * @note Callable from an interrupt.
-     * @return The time elapsed since the start of the clock
+     * @return The time of the clock
      */
     [[nodiscard]] Duration now() const;
 
     /**
      * @brief Arm a call, in place of its current deadline if armed
      * @param call The call
-     * @param delay From now to the first deadline
+     * @param delay From now to the first deadline; a deadline beyond the range of the clock is
+     *              kept at its end, never reached
      * @param period Between two deadlines; zero for a call made once
      */
     void arm(detail::ScheduledCall &call, Duration delay, Duration period);

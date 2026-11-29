@@ -6,6 +6,7 @@
 #include <act_foundation/services/abs_service.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <optional>
@@ -24,11 +25,11 @@ namespace quadrille::sim
 class GazeboClockDriver : public act::foundation::AbsService, public time::AbsClockDriver
 {
   public:
-    /** @brief Constructor; the time is zero until Gazebo gives one */
+    /** @brief Constructor; the time is unknown until Gazebo gives one */
     GazeboClockDriver() = default;
 
     /**
-     * @brief Destructor; stops and joins the thread
+     * @brief Destructor; stops the thread
      * @note Never called from a call made by the thread.
      */
     ~GazeboClockDriver() override;
@@ -40,11 +41,14 @@ class GazeboClockDriver : public act::foundation::AbsService, public time::AbsCl
      */
     bool init() override;
 
-    [[nodiscard]] bool start(time::AbsWakeUpListener &listener) override;
+    [[nodiscard]] StartResult start(time::AbsWakeUpListener &listener) override;
+
+    /** @brief Stop and join the thread */
+    void stop() override;
 
     /**
      * @brief Get the last simulated time given by Gazebo
-     * @return The simulated time
+     * @return The simulated time; zero before the first one
      */
     [[nodiscard]] time::Duration now() const override;
 
@@ -59,6 +63,13 @@ class GazeboClockDriver : public act::foundation::AbsService, public time::AbsCl
      */
     void onSimulatedTime(time::Duration simulatedTime);
 
+    /**
+     * @brief Wait, in real time, for the first simulated time given by Gazebo
+     * @param timeout How long to wait, in real time
+     * @return True once a time is known, false if none came in time
+     */
+    [[nodiscard]] bool waitForFirstTime(std::chrono::milliseconds timeout);
+
   private:
     /** @brief The loop of the thread: waits for the deadline, then wakes up the listener */
     void run(time::AbsWakeUpListener &listener);
@@ -67,6 +78,8 @@ class GazeboClockDriver : public act::foundation::AbsService, public time::AbsCl
     std::atomic<time::Duration::rep> m_now{0};
     std::mutex m_mutex;
     std::condition_variable m_wakeUp;
+    std::condition_variable m_firstTime;
+    bool m_hasTime{false};
     std::optional<time::Duration> m_deadline;
     bool m_stopping{false};
     std::thread m_thread;
