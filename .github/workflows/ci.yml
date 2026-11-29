@@ -13,7 +13,8 @@
 # - image: resolves the tag, builds and pushes the image if the registry lacks it;
 # - markdown: lints every Markdown file, in the image (scripts/lint-markdown.sh);
 # - lint-cpp: lints the C++ of cpp/, in the image (scripts/lint-cpp.sh);
-# - cpp: builds every target of cpp/, one CMake preset per node (docs/process/build.md);
+# - cpp: builds every target of cpp/, one CMake preset per node, and runs the unit tests in the
+#   linux one (docs/process/build.md);
 # - promote: on a push to main only, moves dev to this image;
 # - result: the one check to require on main. A job added later joins its `needs`.
 #
@@ -156,6 +157,10 @@ jobs:
           . "$IDF_PATH/export.sh" > /dev/null
           cmake --preset ${{ matrix.preset }}
           cmake --build --preset ${{ matrix.preset }}
+      # The unit tests run on the laptop only.
+      - if: matrix.preset == 'linux'
+        working-directory: cpp
+        run: ctest --preset linux
 
   promote:
     name: Promote the image to dev
