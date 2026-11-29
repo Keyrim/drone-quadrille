@@ -7,14 +7,16 @@
 
 #include <chrono>
 #include <exception>
+#include <optional>
 #include <string>
 #include <utility>
 
 namespace quadrille::sim
 {
 
-SimManager::SimManager(std::string clockTopic)
-    : m_clockTopic(std::move(clockTopic))
+SimManager::SimManager(std::string clockTopic, std::chrono::milliseconds firstClockTimeout)
+    : m_clockTopic(std::move(clockTopic)),
+      m_firstClockTimeout(firstClockTimeout)
 {
 }
 
@@ -24,15 +26,21 @@ bool SimManager::init()
     {
         return false;
     }
-    // gz-transport may throw (CPP-5): turned into a failure.
+    // gz-transport may throw, from the making of the node on (CPP-5): turned into a failure.
     try
     {
-        return m_node.Subscribe(m_clockTopic, &SimManager::onClock, this);
+        m_node.emplace();
+        if (!m_node->Subscribe(m_clockTopic, &SimManager::onClock, this))
+        {
+            return false;
+        }
     }
     catch (const std::exception &)
     {
         return false;
     }
+    // The logical clock is known before anything is armed on it.
+    return m_clockDriver.waitForFirstTime(m_firstClockTimeout);
 }
 
 time::AbsClockDriver &SimManager::logicalClockDriver()

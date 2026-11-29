@@ -161,5 +161,29 @@ namespace
         EXPECT_TRUE(waitFor([&probe] { return probe.timeoutCalls() == 1; }));
     }
 
+    TEST_F(GazeboClockDriverTest, TheLogicalClockStartsAtTheTimeOfGazebo)
+    {
+        // A drone started in a simulation that already runs: its countdowns are relative.
+        m_logical.onSimulatedTime(Duration{1000s});
+        LogicalProbe probe{m_time};
+        probe.timeout().start(10ms);
+
+        m_logical.onSimulatedTime(Duration{1000s} + Duration{9ms});
+        std::this_thread::sleep_for(20ms);
+        EXPECT_EQ(probe.timeoutCalls(), 0);
+
+        m_logical.onSimulatedTime(Duration{1000s} + Duration{10ms});
+        EXPECT_TRUE(waitFor([&probe] { return probe.timeoutCalls() == 1; }));
+    }
+
+    TEST_F(GazeboClockDriverTest, AFirstTimeOfZeroIsATime)
+    {
+        EXPECT_FALSE(m_logical.waitForFirstTime(std::chrono::milliseconds{10}));
+
+        m_logical.onSimulatedTime(Duration::zero()); // Gazebo paused at its start
+
+        EXPECT_TRUE(m_logical.waitForFirstTime(std::chrono::milliseconds{10}));
+    }
+
 } // namespace
 } // namespace quadrille::sim
