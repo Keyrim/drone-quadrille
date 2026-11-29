@@ -10,13 +10,18 @@
 
 int main()
 {
-    // The logical clock is the simulated time of Gazebo; the system clock stays real time.
+    // The managers in the order of their dependencies, each used once its init() succeeded
+    // (CPP-21). The logical clock is the simulated time of Gazebo; the system clock stays real
+    // time.
     quadrille::sim::SimManager sim;
+    if (!sim.init())
+    {
+        return EXIT_FAILURE;
+    }
+
     quadrille::time::SteadyClockDriver systemClockDriver;
     quadrille::time::TimeManager time{systemClockDriver, sim.logicalClockDriver()};
-
-    // A manager that fails its init is given to no other one (CPP-19).
-    if (!sim.init() || !time.init())
+    if (!time.init())
     {
         return EXIT_FAILURE;
     }

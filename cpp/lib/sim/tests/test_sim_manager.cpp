@@ -8,6 +8,7 @@
 
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -25,6 +26,17 @@ namespace
     /** @brief The topic of the clock in these tests: their own, out of the way of a running Gazebo
      */
     const std::string CLOCK_TOPIC = "/quadrille/test/clock";
+
+    /** @brief A message of the clock of Gazebo at a simulated time */
+    gz::msgs::Clock clockAt(Duration simulatedTime)
+    {
+        gz::msgs::Clock clock;
+        const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(simulatedTime);
+        clock.mutable_sim()->set_sec(seconds.count());
+        clock.mutable_sim()->set_nsec(static_cast<std::int32_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(simulatedTime - seconds).count()));
+        return clock;
+    }
 
     class SimManagerTest : public ::testing::Test
     {
@@ -44,12 +56,7 @@ namespace
         /** @brief Publish a simulated time until the manager has it, at most for a few seconds */
         bool publishUntilReceived(gz::transport::Node::Publisher &publisher, Duration simulatedTime)
         {
-            gz::msgs::Clock clock;
-            const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(simulatedTime);
-            clock.mutable_sim()->set_sec(seconds.count());
-            clock.mutable_sim()->set_nsec(static_cast<std::int32_t>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(simulatedTime - seconds)
-                    .count()));
+            const gz::msgs::Clock clock = clockAt(simulatedTime);
 
             const auto end = std::chrono::steady_clock::now() + 5s;
             while (std::chrono::steady_clock::now() < end)
@@ -68,15 +75,36 @@ namespace
         gz::transport::Node m_gazebo;
     };
 
-    TEST_F(SimManagerTest, TheLogicalClockFollowsTheClockOfGazebo)
+    TEST_F(SimManagerTest, InitWaitsForTheClockOfGazeboThenFollowsIt)
     {
-        ASSERT_TRUE(m_sim.init());
         auto publisher = m_gazebo.Advertise<gz::msgs::Clock>(CLOCK_TOPIC);
         ASSERT_TRUE(publisher);
+        // Gazebo, already running: it publishes while the manager starts.
+        std::atomic<bool> publishing{true};
+        std::thread gazebo{[&publisher, &publishing] {
+            while (publishing)
+            {
+                publisher.Publish(clockAt(Duration{1500ms}));
+                std::this_thread::sleep_for(10ms);
+            }
+        }};
 
-        EXPECT_TRUE(publishUntilReceived(publisher, Duration{1500ms}));
+        const bool started = m_sim.init();
+        publishing = false;
+        gazebo.join();
+
+        ASSERT_TRUE(started);
+        EXPECT_EQ(m_sim.logicalClockDriver().now(), Duration{1500ms});
         EXPECT_TRUE(
             publishUntilReceived(publisher, Duration{std::chrono::microseconds{2'000'001}}));
+    }
+
+    TEST_F(SimManagerTest, InitFailsWithoutTheClockOfGazebo)
+    {
+        constexpr std::chrono::milliseconds shortTimeout{200};
+        SimManager alone{"/quadrille/test/no_clock", shortTimeout};
+
+        EXPECT_FALSE(alone.init());
     }
 
 } // namespace

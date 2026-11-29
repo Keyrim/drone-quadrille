@@ -7,6 +7,8 @@
 #include <gz/msgs/clock.pb.h>
 #include <gz/transport/Node.hh>
 
+#include <chrono>
+#include <optional>
 #include <string>
 
 namespace quadrille::sim
@@ -21,19 +23,25 @@ namespace quadrille::sim
 class SimManager : public act::foundation::AbsManager
 {
   public:
+    /** @brief How long init() waits for the first time of Gazebo, by default */
+    static constexpr std::chrono::milliseconds DEFAULT_FIRST_CLOCK_TIMEOUT{5'000};
+
+  public:
     /**
      * @brief Constructor
      * @param clockTopic The topic of the clock of Gazebo
+     * @param firstClockTimeout How long init() waits, in real time, for the first time of Gazebo
      */
-    explicit SimManager(std::string clockTopic = "/clock");
+    explicit SimManager(std::string clockTopic = "/clock",
+                        std::chrono::milliseconds firstClockTimeout = DEFAULT_FIRST_CLOCK_TIMEOUT);
 
     /** @brief Stops reading the clock of Gazebo before its driver is destroyed */
     ~SimManager() override = default;
 
   public:
     /**
-     * @brief Subscribe to the clock of Gazebo
-     * @return true if subscribed, false otherwise
+     * @brief Subscribe to the clock of Gazebo, and wait for its first time
+     * @return true once the logical clock has the time of Gazebo, false otherwise
      */
     bool init() override;
 
@@ -49,9 +57,11 @@ class SimManager : public act::foundation::AbsManager
 
   private:
     std::string m_clockTopic;
+    std::chrono::milliseconds m_firstClockTimeout;
     GazeboClockDriver m_clockDriver;
-    // Last: destroyed first, so no message reaches the driver once it is gone.
-    gz::transport::Node m_node;
+    // Last: destroyed first, so no new message reaches the driver once it is gone; made by
+    // init(), where what it throws is caught.
+    std::optional<gz::transport::Node> m_node;
 };
 
 } // namespace quadrille::sim
