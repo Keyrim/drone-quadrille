@@ -48,3 +48,11 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     quadrille_stm32f405_executable(time-board-check tests/stm32f405/main.cpp)
     target_link_libraries(time-board-check PRIVATE quadrille-time-stm32f405 stm32f405-device)
 endif()
+
+if(QUADRILLE_NODE STREQUAL "esp32c3")
+    add_library(quadrille-time-esp32c3 STATIC src/esp32c3/esp_timer_clock_driver.cpp)
+    target_link_libraries(quadrille-time-esp32c3
+        PUBLIC quadrille-time idf::freertos idf::esp_timer
+        PRIVATE quadrille-warnings
+    )
+endif()
