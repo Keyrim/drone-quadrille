@@ -9,6 +9,7 @@
 #include <act_foundation/services/abs_manager.hpp>
 
 #include <atomic>
+#include <cstdint>
 #include <type_traits>
 
 namespace quadrille::time
@@ -86,8 +87,8 @@ class TimeManager : public act::foundation::AbsManager
 
     /**
      * @brief Set the display offset: the time of Unix at the start of the system clock
-     * @note Fixed for a run of the program: set once it is known, and the times already
-     *       recorded convert with it too.
+     * @note Set at most once in a run of the program, once it is known: a later call is
+     *       ignored, and the times already taken convert with it too.
      * @param offset The time since the epoch of Unix when the system clock was at zero
      */
     void setDisplayOffset(Duration offset);
@@ -124,7 +125,17 @@ class TimeManager : public act::foundation::AbsManager
   private:
     ClockService m_systemService;
     ClockService m_logicalService;
-    std::atomic<Duration::rep> m_displayOffset{0};
+    /** @brief The steps of the display offset: published once, with no 64-bit atomic, which the
+     *         boards have not */
+    enum class OffsetState : std::uint8_t
+    {
+        UNKNOWN, ///< Not given yet: the offset is zero
+        WRITING, ///< Being written by setDisplayOffset()
+        KNOWN,   ///< Written: read without a lock
+    };
+
+    std::atomic<OffsetState> m_displayOffsetState{OffsetState::UNKNOWN};
+    Duration m_displayOffset{};
 };
 
 } // namespace quadrille::time

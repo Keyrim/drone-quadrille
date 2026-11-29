@@ -65,5 +65,18 @@ namespace
         EXPECT_EQ(m_time.toDisplayTime(before).time_since_epoch(), offset + Duration{5s});
     }
 
+    TEST_F(TimeManagerTest, TheDisplayOffsetIsSetOnce)
+    {
+        constexpr Duration first{1'764'400'000s};
+        constexpr Duration second{42s};
+        m_system.advance(12s);
+
+        m_time.setDisplayOffset(first);
+        m_time.setDisplayOffset(second);
+
+        EXPECT_EQ(m_time.toDisplayTime(m_time.now<SystemClock>()).time_since_epoch(),
+                  first + Duration{12s});
+    }
+
 } // namespace
 } // namespace quadrille::time
