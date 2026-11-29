@@ -21,8 +21,8 @@ Ninja, and Gazebo. The CI jobs run in it ([ci.yml](../.github/workflows/ci.yml))
 devcontainer opens the same image, pulled from `ghcr.io/keyrim/drone-quadrille`, never built
 locally.
 
-- [image/](image/): the image's build context, [Dockerfile](image/Dockerfile) and
-  [smoke.sh](image/smoke.sh), the test every image passes before developers get it.
+- [image/](image/): the image's build context, its [Dockerfile](image/Dockerfile). An image
+  reaches developers once the CI built every target of `cpp/` in it.
 - [docker-compose.yml](docker-compose.yml): the container, and the one place that names the
   image.
 - [initialize.sh](initialize.sh): run on the host before every start, it pulls the image and
@@ -111,11 +111,12 @@ A tool the build needs goes in the [Dockerfile](image/Dockerfile), whose header 
 layer, never in a CI script or by hand in the container. The pull request that changes it
 builds its own image and runs its jobs in it; `dev` moves when it is merged.
 
-To try a change before pushing it:
+To try a change before pushing it, build the image locally, open the devcontainer on it
+([Running another image](#running-another-image)), and build every preset of `cpp/`
+([build](../docs/process/build.md)):
 
 ```sh
 docker build -t quadrille-toolchain:local .devcontainer/image
-docker run --rm -v "$PWD:/w" -w /w quadrille-toolchain:local .devcontainer/image/smoke.sh
 ```
 
 ## Running another image

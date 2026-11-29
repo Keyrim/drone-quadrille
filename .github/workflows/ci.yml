@@ -11,7 +11,6 @@
 #
 # Jobs:
 # - image: resolves the tag, builds and pushes the image if the registry lacks it;
-# - smoke: builds a program with each toolchain, in the image (.devcontainer/image/smoke.sh);
 # - markdown: lints every Markdown file, in the image (scripts/lint-markdown.sh);
 # - cpp: builds every target of cpp/, one CMake preset per node (docs/process/build.md);
 # - promote: on a push to main only, moves dev to this image;
@@ -95,22 +94,6 @@ jobs:
             --cache-to type=inline \
             --push
 
-  smoke:
-    name: Toolchain smoke test
-    needs: image
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
-    container:
-      image: ${{ needs.image.outputs.image }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: .devcontainer/image/smoke.sh
-
   markdown:
     name: Markdown lint
     needs: image
@@ -157,7 +140,7 @@ jobs:
 
   promote:
     name: Promote the image to dev
-    needs: [image, smoke, markdown, cpp]
+    needs: [image, markdown, cpp]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -176,7 +159,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [image, smoke, markdown, cpp, promote]
+    needs: [image, markdown, cpp, promote]
     if: always()
     runs-on: ubuntu-latest
     steps:
