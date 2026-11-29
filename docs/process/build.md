@@ -85,6 +85,11 @@ and run with:
 ctest --preset linux
 ```
 
+A library with code for the flight controller board may also have a check
+of that code on the board, `<library>-board-check`, built by the
+`stm32f405` preset and run with the J-Link and a debugger: the
+`check.gdb` next to its sources says how.
+
 ## Third-party dependencies
 
 A third-party library is a git submodule under `libs/`, pinned to a
