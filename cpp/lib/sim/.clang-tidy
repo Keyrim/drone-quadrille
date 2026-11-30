@@ -1,0 +1,6 @@
+# Same rules as the code of cpp/, except include-cleaner on the headers of gz-msgs: a message is
+# included by its public header (gz/msgs/clock.pb.h), which only includes the generated one.
+InheritParentConfig: true
+CheckOptions: {
+        misc-include-cleaner.IgnoreHeaders: "bits/.*;gz/msgs/.*\\.pb\\.h",
+    }
