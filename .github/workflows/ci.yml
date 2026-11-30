@@ -11,14 +11,18 @@
 #
 # Jobs:
 # - image: resolves the tag, builds and pushes the image if the registry lacks it;
-# - markdown: lints every Markdown file, in the image (scripts/lint-markdown.sh);
-# - lint-cpp: lints the C++ of cpp/, in the image (scripts/lint-cpp.sh);
-# - cpp: builds every target of cpp/, one CMake preset per node, and runs the unit tests in the
-#   linux one (docs/process/build.md);
+# - changes: on a pull request, tells which areas the change touches; any other event runs
+#   every area;
+# - markdown (area markdown): lints every Markdown file, in the image (scripts/lint-markdown.sh);
+# - lint-cpp (area cpp): lints the C++ of cpp/, in the image (scripts/lint-cpp.sh);
+# - cpp (area cpp): builds every target of cpp/, one CMake preset per node, and runs the unit
+#   tests in the linux one (docs/process/build.md);
 # - promote: on a push to main only, moves dev to this image;
-# - result: the one check to require on main. A job added later joins its `needs`.
+# - result: the one check to require on main, since an area job is skipped when its area did
+#   not change. A job added later joins its `needs`.
 #
-# A changed-area filter on pull requests comes once there is more than one area.
+# The paths of each area are in the changes job. .github/ and .devcontainer/image/ count for
+# every area: a change to the CI or to the image runs everything.
 
 name: CI
 
@@ -96,9 +100,46 @@ jobs:
             --cache-to type=inline \
             --push
 
+  changes:
+    name: Changed areas
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      cpp: ${{ steps.all.outputs.yes || steps.filter.outputs.cpp }}
+      markdown: ${{ steps.all.outputs.yes || steps.filter.outputs.markdown }}
+    steps:
+      - name: Every area outside pull requests
+        id: all
+        if: github.event_name != 'pull_request'
+        run: echo "yes=true" >> "$GITHUB_OUTPUT"
+
+      - name: Detect the changed areas
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        with:
+          filters: |
+            shared: &shared
+              - '.github/**'
+              - '.devcontainer/image/**'
+            cpp:
+              - *shared
+              - 'cpp/**'
+              - 'libs/**'
+              - '.gitmodules'
+              - 'scripts/lint-cpp.sh'
+            markdown:
+              - *shared
+              - '**/*.md'
+              - '.markdownlint-cli2.jsonc'
+              - 'scripts/lint-markdown.sh'
+
   markdown:
     name: Markdown lint
-    needs: image
+    needs: [image, changes]
+    if: needs.changes.outputs.markdown == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -114,7 +155,8 @@ jobs:
 
   lint-cpp:
     name: C++ lint
-    needs: image
+    needs: [image, changes]
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -132,7 +174,8 @@ jobs:
 
   cpp:
     name: Build cpp/ (${{ matrix.preset }})
-    needs: image
+    needs: [image, changes]
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -183,7 +226,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [image, markdown, lint-cpp, cpp, promote]
+    needs: [image, changes, markdown, lint-cpp, cpp, promote]
     if: always()
     runs-on: ubuntu-latest
     steps:
