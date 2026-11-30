@@ -7,3 +7,5 @@ doc-rules/
 .claude/worktrees/
 .claude/settings.local.json
 cpp/build/
+cpp/compile_commands.json
+cpp/.cache/

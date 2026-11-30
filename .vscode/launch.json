@@ -1,0 +1,32 @@
+{
+    // Debug, F5: the program is the launch target picked in CMake Tools, built first, in the
+    // preset picked there. The Wi-Fi module is not debugged.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Laptop",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${command:cmake.launchTargetPath}",
+            "cwd": "${workspaceFolder}/cpp",
+            "MIMode": "gdb",
+            "miDebuggerPath": "/usr/bin/gdb",
+            "setupCommands": [{ "text": "-enable-pretty-printing", "ignoreFailures": true }]
+        },
+        {
+            "name": "Flight controller board, J-Link",
+            "type": "cortex-debug",
+            "request": "launch",
+            "servertype": "jlink",
+            "serverpath": "/usr/local/bin/JLinkGDBServerCLExe",
+            "device": "STM32F405RG",
+            "interface": "swd",
+            // The tasks of FreeRTOS as threads, through the plugin of the GDB server of the J-Link.
+            "rtos": "FreeRTOS",
+            "executable": "${command:cmake.launchTargetPath}",
+            "cwd": "${workspaceFolder}/cpp",
+            "gdbPath": "/usr/bin/gdb-multiarch",
+            "runToEntryPoint": "main"
+        }
+    ]
+}

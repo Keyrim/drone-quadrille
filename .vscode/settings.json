@@ -1,0 +1,20 @@
+{
+    // CMake Tools: the build of cpp/, with its presets (docs/process/build.md). It copies the
+    // compile database of the preset in use to cpp/, where clangd finds it for every file of
+    // cpp/.
+    "cmake.sourceDirectory": "${workspaceFolder}/cpp",
+    "cmake.useCMakePresets": "always",
+    "cmake.copyCompileCommands": "${workspaceFolder}/cpp/compile_commands.json",
+
+    // clangd is the code model: the one of the image, the version of clang-tidy and of the CI,
+    // never the one ESP-IDF adds to the PATH. It asks the cross compilers for their headers.
+    "clangd.path": "/usr/bin/clangd",
+    "clangd.arguments": [
+        "--query-driver=/usr/bin/*,/opt/espressif/tools/riscv32-esp-elf/*/riscv32-esp-elf/bin/riscv32-esp-elf-*",
+        "--clang-tidy"
+    ],
+
+    // The C/C++ extension is there for its debugger only (.vscode/launch.json): its code model
+    // would compete with clangd.
+    "C_Cpp.intelliSenseEngine": "disabled"
+}
