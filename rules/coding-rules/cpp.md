@@ -29,6 +29,7 @@ Changed: by explicit decision in conversation, after the owner's approval.
   - [CPP-20. Unit tests with GoogleTest](#cpp-20-unit-tests-with-googletest)
   - [CPP-21. A program starts its managers in order](#cpp-21-a-program-starts-its-managers-in-order)
   - [CPP-22. The logical time is never compared by hand](#cpp-22-the-logical-time-is-never-compared-by-hand)
+  - [CPP-23. A fixed bug gets its test](#cpp-23-a-fixed-bug-gets-its-test)
 
 These rules cover the C++ and the CMake of `cpp/`.
 
@@ -42,6 +43,7 @@ cpp/
   node/<node>/                        what a program needs to build and boot on a node
   app/<container>/                    the program of a container with no variant
   app/<container>/<variant>/          the program of each variant of a container
+  check/<node>/                       the board check of a node that runs the checks of every library
   lib/<library>/                      a library, the code that the programs share
 ```
 
@@ -334,5 +336,14 @@ periodic call of `time`, never computed from times read on that clock.
 
 Why: the logical clock has no fixed origin: in simulation, it is the time
 of Gazebo, which a drone can find far from zero when it starts.
+
+Check: human review only.
+
+### CPP-23. A fixed bug gets its test
+
+A fix comes with a unit test, or a board check, that fails without the fix
+and passes with it.
+
+Why: a bug that was fixed once does not come back unseen.
 
 Check: human review only.

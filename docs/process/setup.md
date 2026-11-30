@@ -93,7 +93,8 @@ The lint scripts, `scripts/lint-*.sh`, pass in the devcontainer
 ([CONTRIB-2](../../rules/contributing.md#contrib-2-lint-before-pushing)):
 the CI runs the same. They are run by hand: no git hook runs them.
 
-TBD: which tests pass before a push; blocked by the doc of the tests.
+The unit tests pass too, run by hand the same way
+([tests](tests.md#before-a-change-is-accepted)).
 
 ## Hardware
 
