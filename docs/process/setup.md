@@ -1,0 +1,121 @@
+# Developer setup <!-- omit from toc -->
+
+Read by: a new developer, on their first day, and anyone who changes the
+devcontainer, the editor settings or the local checks.
+Changed: when a step, a tool, a local check or the AI setup changes, after
+the owner's approval.
+
+## Table of contents <!-- omit from toc -->
+
+- [Getting started](#getting-started)
+- [What the setup adds to the build image](#what-the-setup-adds-to-the-build-image)
+- [Code model](#code-model)
+- [Build, test, flash, debug](#build-test-flash-debug)
+- [Before a push](#before-a-push)
+- [Hardware](#hardware)
+- [AI assistants](#ai-assistants)
+
+The setup is the devcontainer: VS Code opened in the toolchain image of
+the [build](build.md#build-image), on the laptop. Nothing is installed on
+the host but Docker, git, gh and VS Code.
+
+## Getting started
+
+From a clean machine to a passing build and test:
+
+1. Clone the repository, with its submodules:
+   `git clone --recurse-submodules https://github.com/Keyrim/drone-quadrille.git`.
+2. Log in to the registry of the image, once per machine, then "Reopen in
+   Container":
+   [first start on a machine](../../.devcontainer/README.md#first-start-on-a-machine).
+3. Log in to gh and Claude Code, once per machine, from inside the
+   container: [gh and Claude Code](../../.devcontainer/README.md#gh-and-claude-code).
+4. Build the `linux` preset and run the unit tests:
+   [commands](build.md#commands).
+
+## What the setup adds to the build image
+
+The image holds every tool the build, the tests and the linters need. The
+devcontainer adds only what a developer needs on top:
+
+| Tool                                                      | Where it comes from                                                                                                 | Why not in the image                                         |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| The VS Code extensions                                    | [devcontainer.json](../../.devcontainer/devcontainer.json)                                                          | Editor only.                                                 |
+| Claude Code                                               | Installed in each new container, `postCreateCommand`                                                                | It updates itself; a copy in the image is outdated at once.  |
+| SEGGER J-Link                                             | Downloaded once per developer: [J-Link](../../.devcontainer/README.md#j-link)                                       | Its licence forbids redistributing it.                       |
+| The display, the GPU and the sound of the host            | `host.yml`, written at each start: [host](../../.devcontainer/README.md#host-name-display-gpu-and-sound)            | They depend on the host.                                     |
+
+The logins of gh and Claude Code, and the memory of Claude Code, live in
+one Docker volume per machine, which every clone shares and which survives
+rebuilds.
+
+## Code model
+
+clangd, from the image, gives the editor its code model and the
+diagnostics of clang-tidy, with the configuration of the CI. It reads the
+compile database of the preset picked in CMake Tools, which CMake Tools
+copies to `cpp/compile_commands.json`; switching the preset switches the
+database. [.vscode/settings.json](../../.vscode/settings.json) holds the
+settings, and [cpp/.clangd](../../cpp/.clangd) what clangd must not take
+from the compile commands.
+
+## Build, test, flash, debug
+
+One command each, in the devcontainer, from anywhere in the repository.
+Each builds what it needs first.
+
+| Action | Command                                    | Nodes                                   |
+| ------ | ------------------------------------------ | --------------------------------------- |
+| Build  | `scripts/build.sh <preset> [<target>]`     | Every preset.                           |
+| Test   | `ctest --preset linux`, from `cpp/`        | Laptop.                                 |
+| Flash  | `scripts/flash.sh <preset> <target>`       | Flight controller board, Wi-Fi module.  |
+| Debug  | `scripts/debug.sh <preset> <target>`       | Laptop, flight controller board.        |
+
+`scripts/build.sh` runs the [commands](build.md#commands) of the build,
+with the environment of ESP-IDF loaded for `esp32c3`; with `--list`, it
+lists the programs of the preset, which `flash.sh` and `debug.sh` offer
+to pick from when no target is given. Each script says in
+its header how it does the rest. The Wi-Fi module is not debugged
+step by step: the gateway does not need it today.
+
+In VS Code, the same commands are tasks
+([tasks.json](../../.vscode/tasks.json)), and the debug of the laptop and
+of the flight controller board is two launch configurations
+([launch.json](../../.vscode/launch.json)) on the launch target of CMake
+Tools. On the board, the debug shows the tasks of FreeRTOS as threads, and
+RTOS Views lists them with their state and their stack. CMake Tools
+builds `linux` and `stm32f405` from its status bar; `esp32c3` needs the
+environment of ESP-IDF, which its tasks load.
+
+## Before a push
+
+The lint scripts, `scripts/lint-*.sh`, pass in the devcontainer
+([CONTRIB-2](../../rules/contributing.md#contrib-2-lint-before-pushing)):
+the CI runs the same. They are run by hand: no git hook runs them.
+
+TBD: which tests pass before a push; blocked by the doc of the tests.
+
+## Hardware
+
+`/dev` of the host is mounted live in the container: a probe or a board
+plugged in after the start is seen. What reaches each device, and the
+udev rules of the host, are in
+[J-Link](../../.devcontainer/README.md#j-link) and
+[docker-compose.yml](../../.devcontainer/docker-compose.yml).
+
+| Hardware                | Reached through                       |
+| ----------------------- | ------------------------------------- |
+| Flight controller board | The J-Link probe, over raw USB.       |
+| Wi-Fi module            | Its USB serial and JTAG, `ttyACM`.    |
+| FPV radio               | Its joystick device, in `/dev/input`. |
+
+The input devices of the host belong to its `input` group, which the
+container does not have: the FPV radio is opened through the access the
+host gives to the user of its session, uid 1000, as `dev`.
+
+## AI assistants
+
+[AGENTS.md](../../AGENTS.md), at the root, is the entry point of every
+assistant: what it loads at every session, and what it loads and how it
+works for each kind of task. Claude Code keeps its memory in the
+config volume of the devcontainer, one per machine.
