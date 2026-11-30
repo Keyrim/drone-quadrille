@@ -42,6 +42,8 @@ for preset in linux stm32f405; do
     # the compiler searches them.
     extra_args=()
     if [[ $preset == stm32f405 ]]; then
+        # The headers of clang itself first: arm_acle.h of GCC uses builtins clang does not know.
+        extra_args+=("-extra-arg=-isystem$(clang-21 -print-resource-dir)/include")
         compiler=$(sed -n 's/^set(CMAKE_CXX_COMPILER "\(.*\)")$/\1/p' \
             "$build"/CMakeFiles/*/CMakeCXXCompiler.cmake)
         flags=$(sed -n 's/^CMAKE_CXX_FLAGS:[A-Z]*=//p' "$build/CMakeCache.txt")
@@ -59,7 +61,7 @@ for preset in linux stm32f405; do
     fi
 
     run-clang-tidy-21 -p "$build" -quiet -warnings-as-errors='*' "${extra_args[@]}" \
-        "${fix_args[@]}" "$PWD/cpp/(app|node)/" || status=1
+        "${fix_args[@]}" "$PWD/cpp/(app|lib|node)/" || status=1
 done
 
 exit "$status"

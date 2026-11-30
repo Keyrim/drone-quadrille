@@ -78,6 +78,22 @@ Without `--target`, every target of the preset is built. The `esp32c3`
 preset needs the environment of ESP-IDF, its compiler and its Python,
 loaded first in the shell: `get_idf`.
 
+The unit tests are built by the `linux` preset, one program per library,
+and run with:
+
+```sh
+ctest --preset linux
+```
+
+A library with code for the flight controller board may also have a check
+of that code on the board, `<library>-board-check`, built by the
+`stm32f405` preset and run with the J-Link and a debugger: the
+`check.gdb` next to its sources says how.
+
+TBD: a check on the Wi-Fi module. ESP-IDF makes the image of one program
+per build, the `gateway`, so a check program has no place in the
+`esp32c3` preset; blocked by the doc of the tests.
+
 ## Third-party dependencies
 
 A third-party library is a git submodule under `libs/`, pinned to a

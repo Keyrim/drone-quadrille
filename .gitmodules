@@ -4,3 +4,18 @@
 [submodule "libs/ACT-Cpp-Packages"]
 	path = libs/ACT-Cpp-Packages
 	url = https://github.com/All-Circuits-Technologies/ACT-Cpp-Packages.git
+[submodule "libs/googletest"]
+	path = libs/googletest
+	url = https://github.com/google/googletest.git
+[submodule "libs/cmsis_device_f4"]
+	path = libs/cmsis_device_f4
+	url = https://github.com/STMicroelectronics/cmsis_device_f4.git
+[submodule "libs/stm32f4xx-hal-driver"]
+	path = libs/stm32f4xx-hal-driver
+	url = https://github.com/STMicroelectronics/stm32f4xx-hal-driver.git
+[submodule "libs/CMSIS_6"]
+	path = libs/CMSIS_6
+	url = https://github.com/ARM-software/CMSIS_6.git
+[submodule "libs/FreeRTOS-Kernel"]
+	path = libs/FreeRTOS-Kernel
+	url = https://github.com/FreeRTOS/FreeRTOS-Kernel.git
