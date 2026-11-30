@@ -90,9 +90,14 @@ of that code on the board, `<library>-board-check`, built by the
 `stm32f405` preset and run with the J-Link and a debugger: the
 `check.gdb` next to its sources says how.
 
-TBD: a check on the Wi-Fi module. ESP-IDF makes the image of one program
-per build, the `gateway`, so a check program has no place in the
-`esp32c3` preset; blocked by the doc of the tests.
+The Wi-Fi module has one check program for every library,
+`esp32c3-board-check`. ESP-IDF makes the image of one program per build,
+the `gateway`: this target configures `cpp/` a second time, in a folder of
+`build/esp32c3/board-check/`, where ESP-IDF makes the check program
+instead ([CMakeLists.txt](../../cpp/CMakeLists.txt)). It is left out of
+the build of every target, and out of the CI: it doubles the time of the
+`esp32c3` build. The check of each library is a library of the `esp32c3`
+preset, built with every target: the CI still compiles it.
 
 ## Third-party dependencies
 

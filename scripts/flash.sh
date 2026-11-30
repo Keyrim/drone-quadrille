@@ -49,11 +49,13 @@ case $preset in
             -ExitOnError 1 -CommanderScript "$script"
         ;;
     esp32c3)
-        # ESP-IDF makes the image of one program per build, the one flash_project_args names.
-        [[ -f $build/$target.bin ]] || { echo "ERROR: no $target.bin in $build" >&2; exit 1; }
+        # ESP-IDF makes the image of one program per build, the one flash_project_args names: the
+        # board check has its own build, in board-check/.
+        image=$(find "$build" -name "$target.bin" -not -path '*/CMakeFiles/*' | head -n 1)
+        [[ -n $image ]] || { echo "ERROR: no $target.bin in $build" >&2; exit 1; }
         # shellcheck disable=SC1091 # in the image
         . "$IDF_PATH/export.sh" > /dev/null
-        cd "$build"
+        cd "$(dirname "$image")"
         esptool --chip esp32c3 --port "${ESPPORT:-/dev/ttyACM0}" --baud 460800 \
             --before default-reset --after hard-reset write-flash @flash_project_args
         ;;

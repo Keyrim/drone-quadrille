@@ -43,6 +43,7 @@ cpp/
   node/<node>/                        what a program needs to build and boot on a node
   app/<container>/                    the program of a container with no variant
   app/<container>/<variant>/          the program of each variant of a container
+  check/<node>/                       the board check of a node that runs the checks of every library
   lib/<library>/                      a library, the code that the programs share
 ```
 

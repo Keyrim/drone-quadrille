@@ -55,4 +55,12 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
         PUBLIC quadrille-time idf::freertos idf::esp_timer
         PRIVATE quadrille-warnings
     )
+
+    # The check of the driver on the module, run by the board check of the module.
+    add_library(time-esp32c3-check STATIC tests/esp32c3/time_check.cpp)
+    target_include_directories(time-esp32c3-check PUBLIC tests/esp32c3)
+    target_link_libraries(time-esp32c3-check
+        PUBLIC quadrille-time-esp32c3
+        PRIVATE quadrille-warnings
+    )
 endif()
