@@ -61,7 +61,35 @@ if(QUADRILLE_NODE STREQUAL "linux")
 elseif(QUADRILLE_NODE STREQUAL "stm32f405")
     add_subdirectory(app/flight-controller/board)
 elseif(QUADRILLE_NODE STREQUAL "esp32c3")
+    # ESP-IDF makes the image of one program per build: the gateway, or, in the build that
+    # esp32c3-board-check configures, the board check. Set by that target only, never by hand.
+    if(NOT DEFINED QUADRILLE_ESP32C3_PROGRAM)
+        set(QUADRILLE_ESP32C3_PROGRAM gateway)
+    endif()
+
     # Included too: ESP-IDF makes the image and the flash targets of a program in the directory
     # of idf_build_process(), this one, and fails when the program is in another.
-    include(app/gateway/CMakeLists.txt)
+    if(QUADRILLE_ESP32C3_PROGRAM STREQUAL "gateway")
+        include(app/gateway/CMakeLists.txt)
+
+        # The board check of the Wi-Fi module: cpp/ configured a second time, in board-check/ of
+        # this build, for the check program. Out of the build of every target, and of the CI: it
+        # builds ESP-IDF a second time (docs/process/build.md).
+        include(ExternalProject)
+        ExternalProject_Add(esp32c3-board-check
+            SOURCE_DIR ${CMAKE_SOURCE_DIR}
+            BINARY_DIR ${CMAKE_BINARY_DIR}/board-check
+            CMAKE_ARGS
+                -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}
+                -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+                -DQUADRILLE_NODE=esp32c3
+                -DQUADRILLE_ESP32C3_PROGRAM=esp32c3-board-check
+            INSTALL_COMMAND ""
+            BUILD_ALWAYS ON
+            EXCLUDE_FROM_ALL ON
+            USES_TERMINAL_CONFIGURE ON
+            USES_TERMINAL_BUILD ON)
+    else()
+        include(check/esp32c3/CMakeLists.txt)
+    endif()
 endif()
