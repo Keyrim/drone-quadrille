@@ -17,12 +17,13 @@ services:
     volumes:
       - ..:/workspaces/quadrille:cached
       - tool-config:/home/dev/.tool-config
-      # USB probes and serial ports, plugged in after the start included.
+      # USB probes, serial ports and the FPV radio, plugged in after the start included.
       - /dev:/dev
     device_cgroup_rules:
       - "c 166:* rmw" # ttyACM: ST-Link VCP, ESP32-C3 USB serial
       - "c 188:* rmw" # ttyUSB: USB-UART bridges
       - "c 189:* rmw" # raw USB: ST-Link, OpenOCD
+      - "c 13:* rmw" # input: the FPV radio, a USB joystick
 
 volumes:
   # Survives rebuilds. Its name is pinned, so every clone and worktree on a machine shares it:
