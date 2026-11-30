@@ -1,0 +1,6 @@
+# clangd configuration of cpp/, on top of the compile database CMake Tools copies to
+# cpp/compile_commands.json (.vscode/settings.json).
+CompileFlags:
+  # The compiler of ESP-IDF tunes for its own CPU, esp-base, which clang does not know: with it,
+  # clangd parses no file of the esp32c3 preset.
+  Remove: [-mtune=*]
