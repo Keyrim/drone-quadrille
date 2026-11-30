@@ -4,6 +4,32 @@
 
 Load `rules/global.md` at the start of every session.
 
+## By task
+
+Load what the task needs, on top of `rules/global.md`:
+
+| Task                               | Load                                                                                                                                         |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Documentation                      | `rules/`, `rules/coding-rules/markdown.md`, and [Documentation work](#documentation-work).                                                   |
+| Code of a component or a program   | `rules/contributing.md`, the coding rules of each language touched, `docs/process/setup.md`, the doc of each component touched and its ADRs. |
+| Build, toolchain, devcontainer, CI | `rules/contributing.md`, `docs/process/build.md`, `docs/process/setup.md`, `.devcontainer/README.md`.                                        |
+| Flash, debug or wire a board       | `docs/hardware/hardware.md`, `docs/process/setup.md`.                                                                                        |
+
+The doc of a component is in `docs/architecture/components/`; the
+components and what they pass are in
+`docs/architecture/logical-components.md`.
+
+## Code work
+
+1. Read the doc of the component before its code. When the change does
+   not fit the design written there, ask the owner before changing it.
+2. Write the code and its unit tests.
+3. Before handing back: build every preset the change touches, run the
+   unit tests and every lint script, with the commands of
+   `docs/process/setup.md`. Report what could not run, a board that is not
+   plugged in for instance.
+4. A change to the design updates the doc of the piece in the same branch.
+
 ## Documentation work
 
 Load `rules/` and `rules/coding-rules/markdown.md`.

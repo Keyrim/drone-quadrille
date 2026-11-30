@@ -1,0 +1,58 @@
+{
+    // The commands of docs/process/setup.md, as editor tasks: Terminal > Run Task.
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build a preset",
+            "type": "shell",
+            "command": "scripts/build.sh ${input:preset}",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": "$gcc"
+        },
+        {
+            "label": "Unit tests",
+            "type": "shell",
+            "command": "scripts/build.sh linux && ctest --preset linux",
+            "options": { "cwd": "${workspaceFolder}/cpp" },
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": "$gcc"
+        },
+        {
+            "label": "Flash a board",
+            "type": "shell",
+            "command": "scripts/flash.sh ${input:board} ${input:target}",
+            "problemMatcher": "$gcc"
+        },
+        {
+            "label": "Lint C++",
+            "type": "shell",
+            "command": "scripts/lint-cpp.sh",
+            "problemMatcher": []
+        },
+        {
+            "label": "Lint Markdown",
+            "type": "shell",
+            "command": "scripts/lint-markdown.sh",
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "preset",
+            "type": "pickString",
+            "description": "Preset",
+            "options": ["linux", "stm32f405", "esp32c3"]
+        },
+        {
+            "id": "board",
+            "type": "pickString",
+            "description": "Board",
+            "options": ["stm32f405", "esp32c3"]
+        },
+        {
+            "id": "target",
+            "type": "promptString",
+            "description": "Target, or empty to pick it from the programs of the board"
+        }
+    ]
+}
