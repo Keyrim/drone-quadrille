@@ -21,17 +21,21 @@ approval.
 The logical clock of a simulated drone is the simulated time of Gazebo:
 `SimManager` reads the topic `/clock` with gz-transport, and gives
 `GazeboClockDriver` to [time](time.md) as the driver of the logical clock.
-Gazebo publishes it at each step, paused included: paused, the time stands
-still and no call is made; accelerated, the calls follow. One simulation
+Gazebo publishes it at each physics step, and goes on publishing the same
+time while paused: paused, the time stands still and no call is made. The
+time moves by whole steps, and a call is made when a time received reaches
+its deadline: a period shorter than the step, or several steps received at
+once, as when the simulation is accelerated, skips periods, counted by
+`Timer::missedPeriods()`. One simulation
 runs several flights, so a drone finds the time of Gazebo far from zero:
 `SimManager::init()` returns once it has the first time of Gazebo, and
 fails if none comes, so nothing is armed on the logical clock before it is
 known.
 
 The drone follows the clock of Gazebo, and Gazebo does not wait for it. TBD:
-whether Gazebo must wait for each drone at each step (lockstep); blocked by
-the control loop, which shows whether it keeps up when the simulation is
-accelerated.
+a lockstep, where Gazebo waits at each step for the motor commands of each
+drone; blocked by the control loop, whose motor commands are the answer of
+the drone.
 
 A reset of the world in Gazebo starts its time again from zero, and the
 logical clock never goes back: a reset during a flight stops the
