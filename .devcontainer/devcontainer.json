@@ -22,7 +22,8 @@
                 "llvm-vs-code-extensions.vscode-clangd",
                 "ms-vscode.cmake-tools",
                 "marus25.cortex-debug",
-                "espressif.esp-idf-extension",
+                "mcu-debug.rtos-views",
+                "ms-vscode.cpptools",
                 "DavidAnson.vscode-markdownlint",
                 "yzhang.markdown-all-in-one"
             ]
