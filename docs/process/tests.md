@@ -1,0 +1,84 @@
+# Tests <!-- omit from toc -->
+
+Read by: anyone who writes a test, changes what a level proves, or checks
+a quality goal.
+Changed: when a level, a test bench or a manual test changes, after the
+owner's approval.
+
+## Table of contents <!-- omit from toc -->
+
+- [Levels](#levels)
+- [Test doubles](#test-doubles)
+- [Before a change is accepted](#before-a-change-is-accepted)
+- [Quality goals](#quality-goals)
+- [Manual tests](#manual-tests)
+
+## Levels
+
+| Level       | What it proves                                                                                 | Runs on                                          | Command                                               |
+| ----------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------- |
+| Unit        | A library alone, its code for a board replaced by its code for the laptop or by a test double. | The laptop alone, in the devcontainer or the CI. | `ctest --preset linux`, from `cpp/`.                  |
+| Board check | The code of a library for one board, on that board.                                            | The board, on the bench, through its probe.      | `<library>-board-check`, run as its `check.gdb` says. |
+| Simulation  | A phase of the [story](../specs/scenarios/scenarios.md), through the containers.               | The simulation platform.                         | TBD.                                                  |
+| Bench       | A phase of the story, on the real hardware, propellers removed.                                | The bench platform.                              | By hand: [manual tests](#manual-tests).               |
+| Free flight | A phase of the story, flown.                                                                   | The free flight platform.                        | By hand: [manual tests](#manual-tests).               |
+
+A unit test is a GoogleTest program per library
+([CPP-20](../../rules/coding-rules/cpp.md#cpp-20-unit-tests-with-googletest)).
+The libraries of `sim` are tested against gz-transport in the same
+process, the test playing Gazebo: no Gazebo server runs.
+
+A board check is a program of the board preset, built next to the
+library it checks, and read with a debugger: it records its results in a
+variable that the `check.gdb` prints, with the values expected
+([time](../../cpp/lib/time/tests/stm32f405/check.gdb)). It is not run by
+the CI, which has no board.
+
+On the Wi-Fi module, which is not debugged, one board check runs the
+checks of every library one after the other, and prints each result next
+to the value expected on its USB serial port. The check of a library
+stays in its `tests/esp32c3/`; how the program is built is in
+[build](build.md#commands).
+
+TBD: how the simulation level runs, and what it reads to pass or fail;
+blocked by the design of the simulation, not done yet.
+
+## Test doubles
+
+- The variant for the laptop of a driver, when it behaves as on the
+  board: `SteadyClockDriver` for the clocks.
+- A double written in the `tests/` of the library, when the test drives
+  what the driver would: `ManualClockDriver`, whose time moves only when
+  the test says so.
+- The test itself in the place of Gazebo, for `sim`.
+
+No mocking framework: every double is written by hand.
+
+## Before a change is accepted
+
+The CI builds every preset and runs the unit tests; a failure blocks the
+merge ([CI](../../.github/workflows/ci.yml)). Before a push, the unit
+tests pass in the devcontainer, as the lint scripts do.
+
+A change to the code of a library for a board runs the board check of
+that library, by hand, on the board. A fixed bug gets its test
+([CPP-23](../../rules/coding-rules/cpp.md#cpp-23-a-fixed-bug-gets-its-test)).
+
+## Quality goals
+
+How each [quality goal](../specs/context.md#quality-goals) is verified.
+
+| Goal                | Verified by                                                                                                                                                                                                    |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| QG-1. Safety        | The stop delay, measured on the bench with a logic analyser, from the gesture on the radio link to the motor cut on the DShot lines. Each failsafe trigger, provoked on the bench.                             |
+| QG-2. Testability   | The timeouts under accelerated and paused time: the unit tests of `time` and of `sim`. TBD: each phase played in simulation; blocked by the design of the simulation.                                          |
+| QG-3. Observability | The delay from power-up to the drone seen on the ground, read in the logs of the ground. TBD: the recording after a loss of the data link, and an error raised then cleared; blocked by `recorder` and `diag`. |
+| QG-4. Multi-drone   | Not verified: nothing yet exchanges with several drones. TBD; blocked by the design of the simulation and of `datalink`.                                                                                       |
+
+## Manual tests
+
+| Test                 | Procedure                                                                                                                                                                                                                                                                                 | When                                             |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Board check          | Flight controller board: flash the check, run its `check.gdb`, compare with the expected values written in it. Wi-Fi module: `scripts/flash.sh esp32c3 esp32c3-board-check`, then read its USB serial port (`picocom /dev/ttyACM0`, reset the module): it ends with `PASSED` or `FAILED`. | The code of a library for its board changes.     |
+| A phase, bench       | Play the phase on the bench, propellers removed, as the pilot.                                                                                                                                                                                                                            | TBD: decided when the drone first plays a phase. |
+| A phase, free flight | Fly the phase, as the pilot.                                                                                                                                                                                                                                                              | TBD: decided when the drone first flies.         |
