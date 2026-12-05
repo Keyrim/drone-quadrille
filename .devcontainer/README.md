@@ -8,6 +8,7 @@ Changed: when the image, its tags or the devcontainer change, after the owner's 
 - [What it is](#what-it-is)
 - [First start on a machine](#first-start-on-a-machine)
 - [gh and Claude Code](#gh-and-claude-code)
+- [SSH](#ssh)
 - [Host name, display, GPU and sound](#host-name-display-gpu-and-sound)
 - [J-Link](#j-link)
 - [Image tags](#image-tags)
@@ -58,6 +59,38 @@ claude
 The logins survive rebuilds. The volume's name is fixed, so every clone and worktree on a
 machine shares it: one login per machine. `docker volume rm quadrille-tool-config`, container
 stopped, resets both.
+
+## SSH
+
+A client that only speaks SSH, a Claude Code SSH environment for instance, reaches the
+container through `docker exec`: [sshd-stdio](image/sshd-stdio) runs `sshd` for the one
+connection, on stdin/stdout. Nothing listens, on the host's network or elsewhere, and the
+session gets the container's environment: logins, display, sound.
+
+Once per machine, container started, add your public key to the config volume, where rebuilds
+keep it:
+
+```sh
+docker exec -i -u dev <container> sh -c \
+    'install -d -m 700 ~/.tool-config/ssh && cat >> ~/.tool-config/ssh/authorized_keys' \
+    < ~/.ssh/id_ed25519.pub
+```
+
+Then, in the host's `~/.ssh/config`:
+
+```text
+Host quadrille
+    User dev
+    IdentityFile ~/.ssh/id_ed25519
+    ProxyCommand docker exec -i -u root <container> sshd-stdio
+    # The host key changes with each image, and docker exec is already the trusted channel.
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR
+```
+
+`<container>` is `<folder of the clone>_devcontainer-devcontainer-1`, `docker ps` lists it: one
+`Host` per clone or worktree. `ssh quadrille` tests it; the container must be running.
 
 ## Host name, display, GPU and sound
 

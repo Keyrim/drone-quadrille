@@ -112,6 +112,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && printf 'pcm.!default pulse\nctl.!default pulse\n' > /etc/asound.conf
 
+# SSH into the devcontainer, for a client that only speaks SSH (Claude Code's SSH
+# environments): sshd runs per connection through `docker exec`, never as a daemon.
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-server \
+    && rm -rf /var/lib/apt/lists/*
+COPY sshd-devcontainer.conf /etc/ssh/sshd_config.d/devcontainer.conf
+COPY --chmod=755 sshd-stdio /usr/local/bin/sshd-stdio
+
 # Linters of the CI, which developers run before pushing (scripts/). markdownlint-cli2 is pinned:
 # a new version may add rules, which would fail the CI with no change to the docs.
 ARG MARKDOWNLINT_CLI2_VERSION=0.24.0

@@ -1,0 +1,16 @@
+#!/bin/sh
+# sshd for one SSH connection, on stdin/stdout: the ProxyCommand of an SSH client is
+# `docker exec -i <container> sshd-stdio` (.devcontainer/README.md). Nothing listens.
+#
+# sshd gives the session a clean environment. The session gets back the container's, the one
+# `docker exec` gets from the image and Compose (config volume, display, sound), the variables
+# of this exec aside.
+# ponytail: a value holding a double quote or a newline is not passed on; none does today.
+set -eu
+setenv=
+for name in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
+    case $name in HOME | HOSTNAME | PWD | SHLVL | TERM | _) continue ;; esac
+    setenv="$setenv $name=\"$(printenv "$name")\""
+done
+mkdir -p /run/sshd
+exec /usr/sbin/sshd -i -o "SetEnv$setenv"
