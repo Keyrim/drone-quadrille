@@ -4,7 +4,7 @@ Read by: anyone who logs from a component, or who changes how a log is
 written.
 Changed: never once accepted; a new ADR supersedes it.
 
-Status: proposed
+Status: accepted
 Date: 2026-12-06
 
 ## Table of contents <!-- omit from toc -->
