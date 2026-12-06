@@ -1,6 +1,8 @@
 // flight-controller, sim variant: the flight software on the laptop, the hardware played by
 // Gazebo.
 
+#include "diag/linux/stdout_log_sink.hpp"
+#include "diag/services/diag_manager.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
@@ -26,6 +28,14 @@ int main()
         return EXIT_FAILURE;
     }
     time.setDisplayOffset(systemClockDriver.displayOffsetFromOs());
+
+    quadrille::diag::StdoutLogSink logSink;
+    quadrille::diag::DiagManager diag{time, logSink};
+    if (!diag.init())
+    {
+        return EXIT_FAILURE;
+    }
+    diag.rootLogger().info() << "flight-controller-sim started";
 
     // Nothing else runs yet: the threads of the clocks do the work.
     for (;;)
