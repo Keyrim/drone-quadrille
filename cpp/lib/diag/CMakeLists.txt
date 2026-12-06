@@ -25,11 +25,18 @@ target_link_libraries(quadrille-diag
 )
 
 if(QUADRILLE_NODE STREQUAL "linux")
+    add_library(quadrille-diag-linux STATIC src/linux/stdout_log_sink.cpp)
+    target_link_libraries(quadrille-diag-linux
+        PUBLIC quadrille-diag
+        PRIVATE quadrille-warnings
+    )
+
     quadrille_unit_test(diag-tests
         SOURCES
             tests/test_log_stream.cpp
             tests/test_logger.cpp
-        LIBS quadrille-diag quadrille-time-linux
+            tests/test_stdout_log_sink.cpp
+        LIBS quadrille-diag-linux quadrille-time-linux
     )
     # ManualClockDriver, the clock of the tests of time.
     target_include_directories(diag-tests PRIVATE ../time/tests)
