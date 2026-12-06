@@ -9,6 +9,7 @@ after the owner's approval.
 
 - [Build image](#build-image)
 - [Presets](#presets)
+- [Configuration](#configuration)
 - [Targets](#targets)
 - [Commands](#commands)
 - [Third-party dependencies](#third-party-dependencies)
@@ -49,6 +50,19 @@ information, and are optimised only as far as debugging stays easy.
 Neither the size nor the speed of the code needs more today. Debt: a
 preset moves to a more optimised build when a container misses its timing
 or its flash.
+
+## Configuration
+
+The values that the project sets for its whole build, the same for every
+preset, are CMake variables in two files of `cpp/config/`:
+
+- [default.cmake](../../cpp/config/default.cmake), committed: each value,
+  its default, and what it does;
+- `local.cmake`, not committed, optional: the values of one machine. It is
+  read after `default.cmake`, so a value it sets wins.
+
+A value is set in these files, not with `-D` on the command line, which
+`default.cmake` would override.
 
 ## Targets
 
