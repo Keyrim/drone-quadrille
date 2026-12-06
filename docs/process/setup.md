@@ -45,9 +45,8 @@ devcontainer adds only what a developer needs on top:
 | SEGGER J-Link                                             | Downloaded once per developer: [J-Link](../../.devcontainer/README.md#j-link)                                       | Its licence forbids redistributing it.                       |
 | The display, the GPU and the sound of the host            | `host.yml`, written at each start: [host](../../.devcontainer/README.md#host-name-display-gpu-and-sound)            | They depend on the host.                                     |
 
-The logins of gh and Claude Code, and the memory of Claude Code, live in
-one Docker volume per machine, which every clone shares and which survives
-rebuilds.
+The logins and the settings of gh and Claude Code live in one Docker
+volume per machine, which every clone shares and which survives rebuilds.
 
 ## Code model
 
@@ -118,5 +117,7 @@ host gives to the user of its session, uid 1000, as `dev`.
 
 [AGENTS.md](../../AGENTS.md), at the root, is the entry point of every
 assistant: what it loads at every session, and what it loads and how it
-works for each kind of task. Claude Code keeps its memory in the
-config volume of the devcontainer, one per machine.
+works for each kind of task. The auto memory of Claude Code is turned off
+once per machine, in its user settings, in the config volume of the
+devcontainer: `"autoMemoryEnabled": false` in
+`~/.tool-config/claude/settings.json`.
