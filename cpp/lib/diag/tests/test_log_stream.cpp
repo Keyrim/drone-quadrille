@@ -3,7 +3,9 @@
 
 #include "diag/constants/log_constants.hpp"
 #include "diag/services/diag_manager.hpp"
+#include "diag/services/log_stream.hpp"
 #include "diag/services/logger.hpp"
+#include "diag/services/null_log_stream.hpp"
 #include "time/services/time_manager.hpp"
 
 #include <act_foundation/logger/logs_level.hpp>
@@ -242,6 +244,31 @@ namespace
     {
         EXPECT_EQ(written(1e15), ">=1e15");
         EXPECT_EQ(written(-1e15), "<=-1e15");
+    }
+
+    /** @brief A type with no operator<< */
+    struct Unwritable
+    {
+    };
+
+    /** @brief A value of T can be written to a stream of type TStream */
+    template <typename TStream, typename T>
+    concept Writable = requires(TStream &stream, const T &value) { stream << value; };
+
+    TEST(LogStreamTypeTest, OnlyTheTypesALogWritesCompile)
+    {
+        static_assert(!Writable<LogStream, int *>, "a pointer is not written as a bool");
+        static_assert(!Writable<LogStream, Unwritable>);
+        static_assert(Writable<LogStream, bool>);
+        static_assert(Writable<LogStream, const char *>);
+    }
+
+    TEST(LogStreamTypeTest, AStrippedLogTakesTheSameTypes)
+    {
+        static_assert(!Writable<NullLogStream, int *>);
+        static_assert(!Writable<NullLogStream, Unwritable>);
+        static_assert(Writable<NullLogStream, int>);
+        static_assert(Writable<NullLogStream, const char *>);
     }
 
     TEST_F(LogStreamTest, OneLogIsOneWrite)

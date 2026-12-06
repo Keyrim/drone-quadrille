@@ -167,11 +167,6 @@ LogStream &LogStream::operator<<(char value)
     return *this << std::string_view{&value, 1};
 }
 
-LogStream &LogStream::operator<<(bool value)
-{
-    return *this << (value ? std::string_view{"true"} : std::string_view{"false"});
-}
-
 LogStream &LogStream::operator<<(double value)
 {
     if (!m_active)
