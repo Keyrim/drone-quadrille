@@ -11,6 +11,8 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -169,6 +171,77 @@ namespace
 
         EXPECT_EQ(line().size(), LINE_SIZE);
         EXPECT_TRUE(line().ends_with("x~\n"));
+    }
+
+    /** @brief Log values through m_baro, and read back their text */
+    class LogStreamNumberTest : public LogStreamTest
+    {
+      protected:
+        /** @brief Log a value; @return Its text in the line */
+        template <typename T>
+        [[nodiscard]] std::string written(const T &value)
+        {
+            m_sink.lines.clear();
+            m_baro.info() << value;
+            const std::string &each = line();
+            const std::size_t start = each.find(": ") + 2;
+            return each.substr(start, each.size() - 1 - start);
+        }
+    };
+
+    TEST_F(LogStreamNumberTest, AnIntegerIsWrittenInDecimal)
+    {
+        EXPECT_EQ(written(0), "0");
+        EXPECT_EQ(written(-42), "-42");
+        EXPECT_EQ(written(std::int8_t{-128}), "-128");
+        EXPECT_EQ(written(std::uint8_t{255}), "255");
+        EXPECT_EQ(written(std::numeric_limits<std::int64_t>::min()), "-9223372036854775808");
+        EXPECT_EQ(written(std::numeric_limits<std::uint64_t>::max()), "18446744073709551615");
+    }
+
+    TEST_F(LogStreamNumberTest, ABoolIsWrittenAsAWord)
+    {
+        EXPECT_EQ(written(true), "true");
+        EXPECT_EQ(written(false), "false");
+    }
+
+    TEST_F(LogStreamNumberTest, ACharIsWrittenAsItself)
+    {
+        EXPECT_EQ(written('x'), "x");
+    }
+
+    TEST_F(LogStreamNumberTest, AFloatHasThreeDecimals)
+    {
+        EXPECT_EQ(written(0.0), "0.000");
+        EXPECT_EQ(written(1.5), "1.500");
+        EXPECT_EQ(written(-2.25), "-2.250");
+        EXPECT_EQ(written(3.25F), "3.250");
+        EXPECT_EQ(written(123456.789F), "123456.789");
+    }
+
+    TEST_F(LogStreamNumberTest, AFloatIsRounded)
+    {
+        EXPECT_EQ(written(2.0004), "2.000");
+        EXPECT_EQ(written(2.0006), "2.001");
+        EXPECT_EQ(written(9.9996), "10.000");
+    }
+
+    TEST_F(LogStreamNumberTest, ANegativeFloatThatRoundsToZeroHasNoSign)
+    {
+        EXPECT_EQ(written(-0.0001), "0.000");
+    }
+
+    TEST_F(LogStreamNumberTest, NotANumberAndTheInfinitiesAreWords)
+    {
+        EXPECT_EQ(written(std::numeric_limits<double>::quiet_NaN()), "nan");
+        EXPECT_EQ(written(std::numeric_limits<double>::infinity()), "inf");
+        EXPECT_EQ(written(-std::numeric_limits<double>::infinity()), "-inf");
+    }
+
+    TEST_F(LogStreamNumberTest, AFloatTooLargeSaysSo)
+    {
+        EXPECT_EQ(written(1e15), ">=1e15");
+        EXPECT_EQ(written(-1e15), "<=-1e15");
     }
 
     TEST_F(LogStreamTest, OneLogIsOneWrite)
