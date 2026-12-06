@@ -97,6 +97,7 @@ Each program writes its logs to the link of its node to the PC
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Laptop                  | The console of the program.                                                                                                                                       |
 | Flight controller board | `JLinkRTTLogger -Device STM32F405RG -If SWD -Speed 4000 -RTTChannel 0 /dev/stdout`, which connects through the J-Link; or `JLinkRTTClient` while `debug.sh` runs. |
+| Wi-Fi module            | `picocom /dev/ttyACM0`, on its USB serial port; the messages of ESP-IDF come there too.                                                                           |
 
 ## Before a push
 

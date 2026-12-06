@@ -59,3 +59,11 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
         PRIVATE segger-rtt quadrille-warnings
     )
 endif()
+
+if(QUADRILLE_NODE STREQUAL "esp32c3")
+    add_library(quadrille-diag-esp32c3 STATIC src/esp32c3/usb_serial_jtag_log_sink.cpp)
+    target_link_libraries(quadrille-diag-esp32c3
+        PUBLIC quadrille-diag
+        PRIVATE idf::esp_driver_usb_serial_jtag quadrille-warnings
+    )
+endif()
