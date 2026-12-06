@@ -93,11 +93,11 @@ environment of ESP-IDF, which its tasks load.
 Each program writes its logs to the link of its node to the PC
 ([diag](../architecture/components/diag.md)), where they are read with:
 
-| Node                    | Read with                                                                                                                                                         |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Laptop                  | The console of the program.                                                                                                                                       |
-| Flight controller board | `JLinkRTTLogger -Device STM32F405RG -If SWD -Speed 4000 -RTTChannel 0 /dev/stdout`, which connects through the J-Link; or `JLinkRTTClient` while `debug.sh` runs. |
-| Wi-Fi module            | `picocom /dev/ttyACM0`, on its USB serial port; the messages of ESP-IDF come there too.                                                                           |
+| Node                    | Read with                                                                                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Laptop                  | The console of the program.                                                                                                                  |
+| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line.                                 |
+| Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too. |
 
 ## Before a push
 
