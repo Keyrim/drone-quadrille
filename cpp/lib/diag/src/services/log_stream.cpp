@@ -13,6 +13,7 @@
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -58,6 +59,26 @@ namespace
 
     /** @brief Room for the longest integer written: 20 digits and a sign */
     constexpr std::size_t INTEGER_SIZE = 21;
+
+    /** @brief The base of the numbers written */
+    constexpr std::uint64_t DECIMAL_BASE = 10;
+
+    /** @brief 10^FLOAT_DECIMALS: a float is written as an integer count of these parts */
+    constexpr std::uint64_t FLOAT_SCALE = [] {
+        std::uint64_t scale = 1;
+        for (int i = 0; i < FLOAT_DECIMALS; ++i)
+        {
+            scale *= DECIMAL_BASE;
+        }
+        return scale;
+    }();
+
+    /** @brief The zeros that pad the decimals of a float */
+    constexpr std::string_view FLOAT_ZEROS{"000000000"};
+    static_assert(FLOAT_DECIMALS <= static_cast<int>(FLOAT_ZEROS.size()));
+
+    /** @brief The magnitude of the floats written as a limit rather than as a value */
+    constexpr double FLOAT_LIMIT = 1e15;
 
     /**
      * @brief Write an integer in decimal
@@ -124,6 +145,67 @@ LogStream &LogStream::operator<<(std::string_view text)
         append(text);
     }
     return *this;
+}
+
+LogStream &LogStream::operator<<(char value)
+{
+    return *this << std::string_view{&value, 1};
+}
+
+LogStream &LogStream::operator<<(bool value)
+{
+    return *this << (value ? std::string_view{"true"} : std::string_view{"false"});
+}
+
+LogStream &LogStream::operator<<(double value)
+{
+    if (!m_active)
+    {
+        return *this;
+    }
+    if (std::isnan(value))
+    {
+        return *this << "nan";
+    }
+    if (std::isinf(value))
+    {
+        return *this << (value < 0 ? "-inf" : "inf");
+    }
+    // Past it, the value times 10^FLOAT_DECIMALS no longer holds its units exactly.
+    if (std::fabs(value) >= FLOAT_LIMIT)
+    {
+        return *this << (value < 0 ? "<=-1e15" : ">=1e15");
+    }
+    const auto scaled = static_cast<std::uint64_t>(std::llround(std::fabs(value) * FLOAT_SCALE));
+    if (value < 0 && scaled != 0)
+    {
+        append("-");
+    }
+    appendInteger(scaled / FLOAT_SCALE);
+    append(".");
+    std::array<char, INTEGER_SIZE> buffer{};
+    const std::string_view decimals = toText(scaled % FLOAT_SCALE, buffer);
+    append(FLOAT_ZEROS.substr(0, static_cast<std::size_t>(FLOAT_DECIMALS) - decimals.size()));
+    append(decimals);
+    return *this;
+}
+
+void LogStream::appendInteger(std::int64_t value)
+{
+    if (m_active)
+    {
+        std::array<char, INTEGER_SIZE> buffer{};
+        append(toText(value, buffer));
+    }
+}
+
+void LogStream::appendInteger(std::uint64_t value)
+{
+    if (m_active)
+    {
+        std::array<char, INTEGER_SIZE> buffer{};
+        append(toText(value, buffer));
+    }
 }
 
 void LogStream::append(std::string_view text)

@@ -6,8 +6,11 @@
 #include <act_foundation/logger/logs_level.hpp>
 
 #include <array>
+#include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
+#include <type_traits>
 
 namespace quadrille::diag
 {
@@ -55,7 +58,57 @@ class LogStream
      */
     LogStream &operator<<(std::string_view text);
 
+    /**
+     * @brief Append a character, as itself
+     * @param value The character
+     * @return This stream
+     */
+    LogStream &operator<<(char value);
+
+    /**
+     * @brief Append a bool, as `true` or `false`
+     * @param value The bool
+     * @return This stream
+     */
+    LogStream &operator<<(bool value);
+
+    /**
+     * @brief Append an integer, in decimal
+     * @note An enum is written by its caller, cast to its integer.
+     * @param value The integer
+     * @return This stream
+     */
+    template <std::integral T>
+        requires(!std::same_as<T, bool> && !std::same_as<T, char>)
+    LogStream &operator<<(T value)
+    {
+        if constexpr (std::is_signed_v<T>)
+        {
+            appendInteger(static_cast<std::int64_t>(value));
+        }
+        else
+        {
+            appendInteger(static_cast<std::uint64_t>(value));
+        }
+        return *this;
+    }
+
+    /**
+     * @brief Append a float, with FLOAT_DECIMALS decimals, rounded
+     * @note A float promotes to it. NaN and the infinities are written `nan`, `inf`, `-inf`;
+     *       a value too large for its units to be exact, `>=1e15` or `<=-1e15`.
+     * @param value The float
+     * @return This stream
+     */
+    LogStream &operator<<(double value);
+
   private:
+    /** @brief Append a signed integer, in decimal */
+    void appendInteger(std::int64_t value);
+
+    /** @brief Append an unsigned integer, in decimal */
+    void appendInteger(std::uint64_t value);
+
     /** @brief Append a text to the line, cutting it when it is full */
     void append(std::string_view text);
 
