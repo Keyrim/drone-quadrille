@@ -40,6 +40,7 @@ cpp/
   CMakeLists.txt, CMakePresets.json   the build (docs/process/build.md)
   .clang-format, .clang-tidy          links to those of libs/ACT-Cpp-Packages
   cmake/                              the toolchain files
+  config/                             the configuration of the project (docs/process/build.md)
   node/<node>/                        what a program needs to build and boot on a node
   app/<container>/                    the program of a container with no variant
   app/<container>/<variant>/          the program of each variant of a container
@@ -282,8 +283,7 @@ Check: human review only.
 
 The function that detects a failure logs its reason before returning it
 (CPP-15). A caller that only passes the failure on does not log it
-again. TBD: the logger, on the laptop and on a board; blocked by the
-first code that needs to log.
+again. The logger is [diag](../../docs/architecture/components/diag.md).
 
 Why: the reason of a failure is known only where it happens, and logged
 once it is not read twice.
