@@ -5,6 +5,11 @@ cmake_minimum_required(VERSION 3.25)
 
 project(quadrille LANGUAGES C CXX ASM)
 
+# The configuration of the project: the defaults, then the values of this machine, which win when
+# local.cmake exists (docs/process/build.md).
+include(config/default.cmake)
+include(config/local.cmake OPTIONAL)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -49,6 +54,7 @@ endif()
 
 # The libraries of cpp/, built on every node.
 add_subdirectory(lib/time)
+add_subdirectory(lib/diag)
 
 # The libraries of cpp/ for the laptop only.
 if(QUADRILLE_NODE STREQUAL "linux")

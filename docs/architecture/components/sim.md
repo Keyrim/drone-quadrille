@@ -45,7 +45,10 @@ the time of Gazebo passes the time it had.
 
 ## Rules not followed
 
-None.
+- [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
+  `sim` logs nothing: `SimManager` is made before [diag](diag.md), as it
+  gives [time](time.md) the driver of the logical clock, and `diag` needs
+  `time`. Its failures are returned to the program.
 
 ## Risks
 
