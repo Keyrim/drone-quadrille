@@ -67,10 +67,15 @@ class LogStream
 
     /**
      * @brief Append a bool, as `true` or `false`
+     * @note A bool only: a pointer, which would convert to it, does not compile.
      * @param value The bool
      * @return This stream
      */
-    LogStream &operator<<(bool value);
+    template <std::same_as<bool> T>
+    LogStream &operator<<(T value)
+    {
+        return *this << (value ? std::string_view{"true"} : std::string_view{"false"});
+    }
 
     /**
      * @brief Append an integer, in decimal

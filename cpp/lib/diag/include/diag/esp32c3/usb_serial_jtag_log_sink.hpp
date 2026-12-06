@@ -22,7 +22,12 @@ class UsbSerialJtagLogSink : public AbsLogSink
     static constexpr std::uint32_t TX_BUFFER_SIZE = 1024;
 
     /** @brief The size of the buffer from the PC, in bytes; unused, but the driver needs one */
-    static constexpr std::uint32_t RX_BUFFER_SIZE = 64;
+    static constexpr std::uint32_t RX_BUFFER_SIZE = 256;
+
+    /** @brief The size of a USB packet of the port: the buffer from the PC must be larger, or the
+     *         driver refuses to install (usb_serial_jtag_driver_install() of ESP-IDF) */
+    static constexpr std::uint32_t USB_PACKET_SIZE = 64;
+    static_assert(RX_BUFFER_SIZE > USB_PACKET_SIZE, "the USB-Serial-JTAG driver would not install");
 
   public:
     /**
