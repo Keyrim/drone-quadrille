@@ -41,3 +41,21 @@ if(QUADRILLE_NODE STREQUAL "linux")
     # ManualClockDriver, the clock of the tests of time.
     target_include_directories(diag-tests PRIVATE ../time/tests)
 endif()
+
+if(QUADRILLE_NODE STREQUAL "stm32f405")
+    # SEGGER RTT, the logs read over the J-Link: third-party code, built with its own flags
+    # (rules/coding-rules/cpp.md, CPP-4), with the defaults of SEGGER_RTT_ConfDefaults.h. GCC on a
+    # Cortex-M4 selects its assembly version of the write (RTT_USE_ASM).
+    set(rtt_dir ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/RTT)
+    add_library(segger-rtt STATIC
+        ${rtt_dir}/RTT/SEGGER_RTT.c
+        ${rtt_dir}/RTT/SEGGER_RTT_ASM_ARMv7M.S
+    )
+    target_include_directories(segger-rtt SYSTEM PUBLIC ${rtt_dir}/RTT ${rtt_dir}/Config)
+
+    add_library(quadrille-diag-stm32f405 STATIC src/stm32f405/rtt_log_sink.cpp)
+    target_link_libraries(quadrille-diag-stm32f405
+        PUBLIC quadrille-diag
+        PRIVATE segger-rtt quadrille-warnings
+    )
+endif()

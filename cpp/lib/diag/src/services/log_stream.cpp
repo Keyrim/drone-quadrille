@@ -54,8 +54,8 @@ namespace
     /** @brief The microseconds in a second */
     constexpr std::int64_t MICROSECONDS = 1'000'000;
 
-    /** @brief The zeros that pad the microseconds of a time to six digits */
-    constexpr std::string_view MICROSECOND_ZEROS{"000000"};
+    /** @brief The digits of the microseconds of a time */
+    constexpr std::size_t MICROSECOND_DIGITS = 6;
 
     /** @brief Room for the longest integer written: 20 digits and a sign */
     constexpr std::size_t INTEGER_SIZE = 21;
@@ -73,9 +73,24 @@ namespace
         return scale;
     }();
 
-    /** @brief The zeros that pad the decimals of a float */
-    constexpr std::string_view FLOAT_ZEROS{"000000000"};
-    static_assert(FLOAT_DECIMALS <= static_cast<int>(FLOAT_ZEROS.size()));
+    /** @brief The zeros that pad the digits of a number */
+    constexpr std::string_view ZEROS{"000000000"};
+    static_assert(MICROSECOND_DIGITS <= ZEROS.size() &&
+                  static_cast<std::size_t>(FLOAT_DECIMALS) <= ZEROS.size());
+
+    /**
+     * @brief Get zeros, to pad digits
+     * @note Not std::string_view::substr(), which may throw, and with it pulls abort() and
+     *       malloc() into the image of a board.
+     * @param count How many; at most the size of ZEROS
+     * @return The zeros
+     */
+    std::string_view zeros(std::size_t count)
+    {
+        std::string_view padding = ZEROS;
+        padding.remove_suffix(ZEROS.size() - count);
+        return padding;
+    }
 
     /** @brief The magnitude of the floats written as a limit rather than as a value */
     constexpr double FLOAT_LIMIT = 1e15;
@@ -127,9 +142,9 @@ LogStream::~LogStream()
     // The content holds LINE_SIZE - 1 bytes at most, so the end of line always fits.
     if (m_cut)
     {
-        m_line.at(m_size - 1) = '~';
+        m_line[m_size - 1] = '~';
     }
-    m_line.at(m_size++) = '\n';
+    m_line[m_size++] = '\n';
     m_logger.m_manager.m_sink.write({m_line.data(), m_size});
 }
 
@@ -185,7 +200,7 @@ LogStream &LogStream::operator<<(double value)
     append(".");
     std::array<char, INTEGER_SIZE> buffer{};
     const std::string_view decimals = toText(scaled % FLOAT_SCALE, buffer);
-    append(FLOAT_ZEROS.substr(0, static_cast<std::size_t>(FLOAT_DECIMALS) - decimals.size()));
+    append(zeros(static_cast<std::size_t>(FLOAT_DECIMALS) - decimals.size()));
     append(decimals);
     return *this;
 }
@@ -214,7 +229,7 @@ void LogStream::append(std::string_view text)
     if (text.size() > room)
     {
         m_cut = true;
-        text = text.substr(0, room);
+        text.remove_suffix(text.size() - room);
     }
     std::ranges::copy(text, std::next(m_line.begin(), static_cast<std::ptrdiff_t>(m_size)));
     m_size += text.size();
@@ -226,7 +241,7 @@ void LogStream::appendTime(time::Duration time)
     append(toText(time.count() / MICROSECONDS, buffer));
     append(".");
     const std::string_view micros = toText(time.count() % MICROSECONDS, buffer);
-    append(MICROSECOND_ZEROS.substr(micros.size()));
+    append(zeros(MICROSECOND_DIGITS - micros.size()));
     append(micros);
 }
 
