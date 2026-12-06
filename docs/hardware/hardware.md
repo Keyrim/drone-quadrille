@@ -50,6 +50,13 @@ Programming and debug: SWD only, on the `Prog` header. BOOT0 is tied to
 ground, so the bootloader of the STM32 cannot be reached, and no USB is
 wired.
 
+On the bench, the J-Link probe, an ST-LINK V2 flashed as a J-Link, reaches
+the `Prog` header through loose Dupont wires, whose contact fails. "Failed
+to initialize DAP" or "Could not connect to target", even after a power
+cycle, is first checked on those wires, before the firmware or the
+scripts. The VTref of the probe always reads 3.3 V, so it does not show a
+bad contact.
+
 ## Wi-Fi module
 
 A third-party ESP32-C3 board with an IPEX connector for an external

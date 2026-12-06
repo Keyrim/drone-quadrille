@@ -4,6 +4,14 @@
 
 Load `rules/global.md` at the start of every session.
 
+Ask the owner short, simple questions: one idea each, in plain words,
+several rather than one long one.
+
+Keep nothing in the memory of the assistant, such as the auto memory of
+Claude Code: what the next sessions need is in the repository. To keep a
+fact, propose it to the owner; when it is relevant, decide together where
+it goes in the repository.
+
 ## By task
 
 Load what the task needs, on top of `rules/global.md`:
