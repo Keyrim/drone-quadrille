@@ -11,6 +11,7 @@ the owner's approval.
 - [What the setup adds to the build image](#what-the-setup-adds-to-the-build-image)
 - [Code model](#code-model)
 - [Build, test, flash, debug](#build-test-flash-debug)
+- [Logs](#logs)
 - [Before a push](#before-a-push)
 - [Hardware](#hardware)
 - [AI assistants](#ai-assistants)
@@ -86,6 +87,17 @@ Tools. On the board, the debug shows the tasks of FreeRTOS as threads, and
 RTOS Views lists them with their state and their stack. CMake Tools
 builds `linux` and `stm32f405` from its status bar; `esp32c3` needs the
 environment of ESP-IDF, which its tasks load.
+
+## Logs
+
+Each program writes its logs to the link of its node to the PC
+([diag](../architecture/components/diag.md)), where they are read with:
+
+| Node                    | Read with                                                                                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Laptop                  | The console of the program.                                                                                                                  |
+| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line.                                 |
+| Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too. |
 
 ## Before a push
 
