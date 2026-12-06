@@ -63,8 +63,11 @@ compiled, `QUADRILLE_LOG_MIN_LEVEL` of
 
 - An argument that calls a function is evaluated even when its log is
   stripped at compile time.
-- Each log puts its buffer, `LINE_SIZE` bytes, on the stack of the task
-  that logs.
+- The line of a log is on the stack of its caller: a function that holds a
+  compiled log reserves about 190 bytes while it runs, whether its log
+  runs or not, and a log that runs adds about 0.5 KB below it, on the
+  flight controller board. The stack of a task grows with the functions
+  that log on its deepest path, and with the minimum level compiled.
 - The loggers are made at start-up, in one thread: their list is not
   guarded, and a logger made while another thread logs or looks for one is
   not supported.
@@ -76,6 +79,9 @@ compiled, `QUADRILLE_LOG_MIN_LEVEL` of
 
 ## Debt
 
-The software of the laptop writes its logs to its console only, not to the
-file that [concepts](../concepts.md#logs) asks for. The file comes with the
-first need to keep the logs of the ground.
+- The software of the laptop writes its logs to its console only, not to
+  the file that [concepts](../concepts.md#logs) asks for. The file comes
+  with the first need to keep the logs of the ground.
+- The line of a log is built on the stack of its caller, at the cost given
+  in [Risks](#risks). It moves off the stack, to a static pool of lines,
+  when the RAM of a board gets tight.
