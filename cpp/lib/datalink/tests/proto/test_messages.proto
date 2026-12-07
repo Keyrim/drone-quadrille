@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package datalink_test;
+
+// A message of the tests sent with no acknowledgement.
+message TestNoAck {
+  uint32 value = 1;
+}
+
+// A message of the tests sent with an acknowledgement.
+message TestAcked {
+  uint32 value = 1;
+}
+
+// A message of the tests larger than a payload once filled.
+message TestLarge {
+  bytes data = 1;
+}
+
+// A message of the tests sent through the ground delivery.
+message TestGround {
+  uint32 value = 1;
+}

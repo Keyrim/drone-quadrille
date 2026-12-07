@@ -182,7 +182,7 @@ namespace
 
     TEST(Framing, EncodesAsTheReferenceDoes)
     {
-        for (const std::size_t size : {0U, 1U, 5U, 251U, 252U, 253U, 254U, 255U, 256U})
+        for (const std::size_t size : {0U, 1U, 5U, 251U, 252U, 253U})
         {
             const Bytes block = patternBlock(size);
             EXPECT_EQ(frameOf(block), referenceFrame(block)) << size;
@@ -223,8 +223,10 @@ namespace
 
     TEST(Framing, RoundTripsNonZeroBlocksAroundTheGroupBoundary)
     {
-        // The payload is the block and 2 CRC bytes: 252 gives a run of exactly 254.
-        for (const std::size_t size : {251U, 252U, 253U, 254U, 255U, 256U})
+        // The payload is the block and 2 CRC bytes: 252 gives a run of exactly 254, and 253 is
+        // BLOCK_SIZE, the largest block.
+        static_assert(BLOCK_SIZE == FULL_RUN - 1, "the sizes below are the boundary of the group");
+        for (const std::size_t size : {FULL_RUN - 4, FULL_RUN - 3, FULL_RUN - 2, FULL_RUN - 1})
         {
             const Bytes block = nonZeroBlockWithNonZeroCrc(size);
             ASSERT_EQ(block.size(), size);
@@ -240,7 +242,7 @@ namespace
 
     TEST(Framing, RoundTripsARunFollowedByAZeroAroundTheGroupBoundary)
     {
-        for (const std::size_t run : {252U, 253U, 254U, 255U})
+        for (const std::size_t run : {FULL_RUN - 5, FULL_RUN - 4, FULL_RUN - 3, FULL_RUN - 2})
         {
             Bytes block = nonZeroBlockWithNonZeroCrc(run);
             block.push_back(0x00);
@@ -283,26 +285,6 @@ namespace
         expected.push_back(0x00);
 
         EXPECT_EQ(frameOf(block), expected);
-    }
-
-    TEST(Framing, EncodesAFullGroupThenAZeroAsItsLiteralBytes)
-    {
-        // 254 non-zero bytes, a zero, the CRC: FF, the run, 01 for the empty group before the
-        // zero, then the group of the CRC.
-        Bytes block = nonZeroBlockWithNonZeroCrc(FULL_RUN);
-        block.push_back(0x00);
-        Bytes expected{FULL_CODE};
-        expected.insert(expected.end(), block.begin(), block.begin() + FULL_RUN);
-        expected.push_back(1);
-        expected.push_back(3);
-        appendCrc(expected, block);
-        expected.push_back(0x00);
-        Fixture f;
-
-        EXPECT_EQ(frameOf(block), expected);
-        f.feed(expected);
-        ASSERT_EQ(f.blocks.size(), 1U);
-        EXPECT_EQ(f.blocks[0], block);
     }
 
     TEST(Framing, TakesBytesInAnyChunks)

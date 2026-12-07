@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datalink.pb.h"
 #include "time/types/clocks.hpp"
 
 #include <chrono>
@@ -33,15 +34,29 @@ constexpr std::uint32_t FIRST_COMPONENT_MESSAGE_ID =
 constexpr std::uint32_t FIRST_TEST_MESSAGE_ID = 100; ///< The first id of the test messages
 ///@}
 
-/** @brief The size of a block, in bytes: the largest an envelope encodes to
- *  @note Set to 256 until the envelope defines it. */
-constexpr std::size_t BLOCK_SIZE = 256;
+/** @brief The size of a block, in bytes: the kind and the version of the link, and the largest an
+ *         envelope encodes to */
+constexpr std::size_t BLOCK_SIZE = 2 + datalink_Envelope_size;
 
 /** @brief The size of the payload of an envelope, in bytes; a larger message is refused */
 constexpr std::size_t PAYLOAD_SIZE = 224;
 
 /** @brief The size of a message sent through the ground delivery, in bytes */
 constexpr std::size_t GROUND_PAYLOAD_SIZE = 192;
+
+// The sizes above are those of datalink.options, and the ids those of the generated messages.
+static_assert(sizeof(datalink_Envelope::payload.bytes) == PAYLOAD_SIZE,
+              "datalink.options: Envelope.payload max_size must be PAYLOAD_SIZE");
+static_assert(sizeof(datalink_GroundRecord::payload.bytes) == GROUND_PAYLOAD_SIZE,
+              "datalink.options: GroundRecord.payload max_size must be GROUND_PAYLOAD_SIZE");
+static_assert(datalink_GroundRecord_size <= PAYLOAD_SIZE,
+              "a ground record must fit the payload of an envelope");
+static_assert(nanopb::MessageDescriptor<datalink_Announcement>::msgid() == ANNOUNCEMENT_ID,
+              "datalink.options: Announcement msgid must be ANNOUNCEMENT_ID");
+static_assert(nanopb::MessageDescriptor<datalink_GroundRecord>::msgid() == GROUND_RECORD_ID,
+              "datalink.options: GroundRecord msgid must be GROUND_RECORD_ID");
+static_assert(nanopb::MessageDescriptor<datalink_GroundAck>::msgid() == GROUND_ACK_ID,
+              "datalink.options: GroundAck msgid must be GROUND_ACK_ID");
 
 /** @brief The most links a node has */
 constexpr std::size_t MAX_LINKS = 2;
