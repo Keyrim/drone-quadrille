@@ -19,6 +19,21 @@ namespace quadrille::datalink
 static_assert(GROUND_WINDOW <= std::numeric_limits<std::uint64_t>::digits,
               "the bitmap of a stream must cover GROUND_WINDOW records");
 
+namespace
+{
+
+    /** @brief Moves upTo over every record taken right above it */
+    void slide(GroundReceiveState &state)
+    {
+        while ((state.above & 1U) != 0)
+        {
+            state.above >>= 1U;
+            ++state.upTo;
+        }
+    }
+
+} // namespace
+
 GroundReceiveStreams::GroundReceiveStreams(std::span<GroundReceiveState> states)
     : m_states(states)
 {
@@ -54,6 +69,15 @@ GroundReceiveStreams::Accept GroundReceiveStreams::accept(NodeId source,
             .lastAck = std::nullopt,
         };
     }
+    else if (record.oldestHeld > 0 && record.oldestHeld - 1 > state->upTo)
+    {
+        // The sender freed every record below oldestHeld: an ack of an older stream covered
+        // them, and they never come again. The window moves up to it, never back.
+        const std::uint32_t freed = record.oldestHeld - 1 - state->upTo;
+        state->above = freed >= GROUND_WINDOW ? 0 : state->above >> freed;
+        state->upTo = record.oldestHeld - 1;
+        slide(*state);
+    }
 
     if (record.number <= state->upTo)
     {
@@ -83,12 +107,7 @@ void GroundReceiveStreams::markTaken(NodeId source,
         return;
     }
     state->above |= std::uint64_t{1} << ahead;
-    // upTo moves over every record taken right above it
-    while ((state->above & 1U) != 0)
-    {
-        state->above >>= 1U;
-        ++state->upTo;
-    }
+    slide(*state);
     state->ackDue = true;
 }
 
