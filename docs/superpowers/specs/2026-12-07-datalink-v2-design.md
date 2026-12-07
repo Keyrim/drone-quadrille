@@ -160,13 +160,13 @@ From the transport up. Each layer is passive: it is given the time as a
 parameter, arms no timer, starts no thread, and tells the next one by a
 call ([Threads and time](#threads-and-time)).
 
-| Layer          | Does                                                                                                                         | Tells the layer above                       |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| Link           | One transport: UART, UDP, memory. Delivers whole, intact blocks, each from a neighbour, and sends a block to a neighbour.    | A block, and its neighbour.                 |
-| Framing        | On a byte stream only: COBS and a CRC16. Used by a link, inside it.                                                          | A block that passed its CRC.                |
-| Link layer     | Per neighbour of each link: handshake, heartbeat, version, acknowledgement and retry of a frame, duplicates.                 | A frame received once; a neighbour up, down, restarted. |
-| Node layer     | The table of the nodes, the announcements, the routes, the relay, the delivery of a message to the watch of its type.        | A message, its source; a node appeared, lost. |
-| Ground delivery | On top of the node layer: numbers, keeps and sends again what goes to the `backend`, until it acknowledges.                 | A record, once, in any order.               |
+| Layer           | Does                                                                                                                      | Tells the layer above                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Link            | One transport: UART, UDP, memory. Delivers whole, intact blocks, each from a neighbour, and sends a block to a neighbour. | A block, and its neighbour.                             |
+| Framing         | On a byte stream only: COBS and a CRC16. Used by a link, inside it.                                                       | A block that passed its CRC.                            |
+| Link layer      | Per neighbour of each link: handshake, heartbeat, version, acknowledgement and retry of a frame, duplicates.              | A frame received once; a neighbour up, down, restarted. |
+| Node layer      | The table of the nodes, the announcements, the routes, the relay, the delivery of a message to the watch of its type.     | A message, its source; a node appeared, lost.           |
+| Ground delivery | On top of the node layer: numbers, keeps and sends again what goes to the `backend`, until it acknowledges.               | A record, once, in any order.                           |
 
 `DatalinkManager` holds the layers, the links and the thread, and is the
 interface of the components ([Interface of datalink](#interface-of-datalink)).
@@ -201,15 +201,15 @@ keeps, per neighbour of each link, its state, its sending window and its
 duplicates. A block of the link layer starts with a header of two bytes,
 `[kind][id]`:
 
-| Kind           | Carries                                          | Answer                                       |
-| -------------- | ------------------------------------------------ | -------------------------------------------- |
-| `HELLO`        | The version of the protocol, the start number    | `HELLO_ACK`                                  |
-| `HELLO_ACK`    | The version of the protocol, the start number    | None                                         |
-| `DATA`         | An id, then an envelope                          | `ACK` with the same id, duplicate or not     |
-| `DATA_NO_ACK`  | An envelope                                      | None                                         |
-| `ACK`          | The id acknowledged                              | None                                         |
-| `NACK`         | The id refused, or 0: the receiver is not connected | None; the sender fails the frame, and goes down |
-| `KEEPALIVE`    | Nothing                                          | None                                         |
+| Kind          | Carries                                             | Answer                                          |
+| ------------- | --------------------------------------------------- | ----------------------------------------------- |
+| `HELLO`       | The version of the protocol, the start number       | `HELLO_ACK`                                     |
+| `HELLO_ACK`   | The version of the protocol, the start number       | None                                            |
+| `DATA`        | An id, then an envelope                             | `ACK` with the same id, duplicate or not        |
+| `DATA_NO_ACK` | An envelope                                         | None                                            |
+| `ACK`         | The id acknowledged                                 | None                                            |
+| `NACK`        | The id refused, or 0: the receiver is not connected | None; the sender fails the frame, and goes down |
+| `KEEPALIVE`   | Nothing                                             | None                                            |
 
 The **handshake**, as needleless:
 
@@ -441,18 +441,18 @@ In the constants of `datalink`, on the system clock. The values of the
 link layer depend on the transport, and are given to each link layer by
 its program; those below are where to start.
 
-| Value                  | Start            | Why                                                                                                      |
-| ---------------------- | ---------------- | -------------------------------------------------------------------------------------------------------- |
-| `ACK_TIMEOUT`          | 50 ms UART, 100 ms UDP | Longer than a round trip on the transport.                                                       |
-| `RETRIES`              | 3                | As needleless; a frame lives `ACK_TIMEOUT` x (`RETRIES` + 1) at most.                                    |
-| `KEEPALIVE_AFTER`      | 100 ms UART, 500 ms UDP | Several heartbeats before `NEIGHBOUR_LOST_AFTER`.                                               |
-| `NEIGHBOUR_LOST_AFTER` | 300 ms UART, 1.5 s UDP | Longer than the life of a frame, so its duplicates are forgotten only once it cannot come again. |
-| `HELLO_PERIOD`         | 50 ms UART, 250 ms UDP | A link up again is seen at once.                                                                 |
-| `ANNOUNCE_PERIOD`      | 250 ms           | A drone seen on the ground less than 2 s after its power-up.                                             |
-| `LOST_AFTER`           | 1 s              | Several announcements.                                                                                   |
-| `GROUND_RETRY`         | 1 s              | Longer than a frame lives on every hop: it only covers what a hop dropped.                               |
-| `GROUND_ACK_PERIOD`    | 50 ms            | Few acknowledgements, even with many records.                                                            |
-| `GROUND_WINDOW`        | 64 records       | Above what the hops hold in flight, so a record is dropped only past a real loss.                        |
+| Value                  | Start                   | Why                                                                                              |
+| ---------------------- | ----------------------- | ------------------------------------------------------------------------------------------------ |
+| `ACK_TIMEOUT`          | 50 ms UART, 100 ms UDP  | Longer than a round trip on the transport.                                                       |
+| `RETRIES`              | 3                       | As needleless; a frame lives `ACK_TIMEOUT` x (`RETRIES` + 1) at most.                            |
+| `KEEPALIVE_AFTER`      | 100 ms UART, 500 ms UDP | Several heartbeats before `NEIGHBOUR_LOST_AFTER`.                                                |
+| `NEIGHBOUR_LOST_AFTER` | 300 ms UART, 1.5 s UDP  | Longer than the life of a frame, so its duplicates are forgotten only once it cannot come again. |
+| `HELLO_PERIOD`         | 50 ms UART, 250 ms UDP  | A link up again is seen at once.                                                                 |
+| `ANNOUNCE_PERIOD`      | 250 ms                  | A drone seen on the ground less than 2 s after its power-up.                                     |
+| `LOST_AFTER`           | 1 s                     | Several announcements.                                                                           |
+| `GROUND_RETRY`         | 1 s                     | Longer than a frame lives on every hop: it only covers what a hop dropped.                       |
+| `GROUND_ACK_PERIOD`    | 50 ms                   | Few acknowledgements, even with many records.                                                    |
+| `GROUND_WINDOW`        | 64 records              | Above what the hops hold in flight, so a record is dropped only past a real loss.                |
 
 The sizes, the window of a link, the table of the nodes, the buffer of the
 ground delivery, are given by the program in its storage, as on
