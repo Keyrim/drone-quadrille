@@ -6,6 +6,6 @@
     "MD013": { "line_length": 100, "tables": false }
   },
   "globs": ["**/*.md"],
-  // old/ and doc-rules/ are local and not committed, libs/ holds submodules with their own style.
-  "ignores": ["old/**", "doc-rules/**", "libs/**", "review/**", ".claude/**"]
+  // old/, doc-rules/ and .superpowers/ are local and not committed, libs/ holds submodules with their own style.
+  "ignores": ["old/**", "doc-rules/**", "libs/**", "review/**", ".claude/**", ".superpowers/**"]
 }

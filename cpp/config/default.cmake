@@ -5,3 +5,7 @@
 # nor its text (docs/architecture/components/diag.md). One of TRACE DEBUG INFO WARNING ERROR FATAL
 # NONE; NONE compiles no log.
 set(QUADRILLE_LOG_MIN_LEVEL DEBUG)
+
+# The UDP port of the backend on the laptop: the backend binds it, and a simulated
+# flight-controller sends to it.
+set(QUADRILLE_DATALINK_PORT 14700)

@@ -18,9 +18,10 @@ Changed: when the image, its tags or the devcontainer change, after the owner's 
 ## What it is
 
 One Docker image holds every toolchain: the host GCC, `arm-none-eabi`, ESP-IDF, CMake and
-Ninja, and Gazebo. The CI jobs run in it ([ci.yml](../.github/workflows/ci.yml)), and the
-devcontainer opens the same image, pulled from `ghcr.io/keyrim/drone-quadrille`, never built
-locally.
+Ninja, and Gazebo. It also holds what the generator of nanopb needs: `protoc` and the Python
+`protobuf` module, installed by the Dockerfile. The CI jobs run in it
+([ci.yml](../.github/workflows/ci.yml)), and the devcontainer opens the same image, pulled from
+`ghcr.io/keyrim/drone-quadrille`, never built locally.
 
 - [image/](image/): the image's build context, its [Dockerfile](image/Dockerfile). An image
   reaches developers once the CI built every target of `cpp/` in it.

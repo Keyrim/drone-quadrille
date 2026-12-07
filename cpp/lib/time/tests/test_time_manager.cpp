@@ -65,6 +65,16 @@ namespace
         EXPECT_EQ(m_time.toDisplayTime(before).time_since_epoch(), offset + Duration{5s});
     }
 
+    TEST_F(TimeManagerTest, DisplayOffsetIsNoneUntilSet)
+    {
+        constexpr Duration offset{1'764'400'000s};
+        EXPECT_FALSE(m_time.displayOffset().has_value());
+
+        m_time.setDisplayOffset(offset);
+
+        EXPECT_EQ(m_time.displayOffset(), offset);
+    }
+
     TEST_F(TimeManagerTest, TheDisplayOffsetIsSetOnce)
     {
         constexpr Duration first{1'764'400'000s};
