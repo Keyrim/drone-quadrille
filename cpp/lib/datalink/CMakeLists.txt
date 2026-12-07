@@ -8,13 +8,18 @@
 
 add_library(quadrille-datalink STATIC
     src/models/destination.cpp
+    src/services/datalink_manager.cpp
     src/services/frame_queue.cpp
     src/services/framing_decoder.cpp
     src/services/ground_receive_streams.cpp
+    src/services/ground_sender_base.cpp
     src/services/ground_stream.cpp
+    src/services/ground_watch.cpp
     src/services/link_layer.cpp
+    src/services/message_watch.cpp
     src/services/node_layer.cpp
     src/services/node_table.cpp
+    src/services/node_watch.cpp
     src/types/node_type.cpp
     src/utilities/crc16.cpp
     src/utilities/envelope_codec.cpp
@@ -32,8 +37,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
     # source yet: it is added with the first of them.
 
     # What the tests of datalink share with the tests of the components that use it: the messages
-    # of the tests, with the manual clock of the tests of time and the capture sink of the tests
-    # of diag.
+    # of the tests, the test doubles and the fixture of three managers (tests/), with the manual
+    # clock of the tests of time and the capture sink of the tests of diag.
     add_library(datalink-test-support STATIC)
     quadrille_nanopb(datalink-test-support PROTOS tests/proto/test_messages.proto)
     target_include_directories(datalink-test-support PUBLIC tests ../time/tests ../diag/tests)
@@ -45,6 +50,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(datalink-tests
         SOURCES
             tests/test_crc16.cpp
+            tests/test_datalink_manager.cpp
             tests/test_envelope_codec.cpp
             tests/test_frame_queue.cpp
             tests/test_framing.cpp

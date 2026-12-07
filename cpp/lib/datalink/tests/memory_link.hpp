@@ -3,8 +3,10 @@
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
+#include "datalink/services/framing_decoder.hpp"
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
+#include "datalink/utilities/stream_frame.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,9 +25,12 @@ namespace quadrille::datalink
  *        is given at once to the listener of the end it is sent to, in the thread of the sender
  *
  * Two ends are joined by Connect(). An end shared by several, as the link of a ground with several
- * drones, is joined to each of them by Join().
- * @note No GoogleTest and no allocation: the checks on the boards use it. Connected at start-up;
- *       setDown() and dropNext() may be called from any thread.
+ * drones, is joined to each of them by Join(). An end set framed sends each block as a byte stream
+ * does, through encodeStreamFrame(), and the end that receives it cuts it with its
+ * FramingDecoder: a bit flipped on the way, by flipBitEvery(), is caught there, and counted in
+ * its counters().
+ * @note No GoogleTest and no allocation: the checks on the boards use it. Connected and framed at
+ *       start-up; setDown() and dropNext() may be called from any thread.
  * @note The listener is called from inside send(): it queues the block, and the caller gives it to
  *       its layer later, as the thread of datalink does (BlockInbox).
  */
@@ -120,7 +125,14 @@ class MemoryLink : public AbsLink
         {
             if (peer != nullptr && peer->m_self == to && peer->m_listener != nullptr)
             {
-                peer->m_listener->onFrame(m_self, block);
+                if (m_framed)
+                {
+                    sendFramed(*peer, block);
+                }
+                else
+                {
+                    peer->m_listener->onFrame(m_self, block);
+                }
                 break;
             }
         }
@@ -132,10 +144,32 @@ class MemoryLink : public AbsLink
         return m_fixedNeighbour;
     }
 
-    /** @brief A link in memory drops nothing before it gives a block: all zeros */
+    /**
+     * @brief Get what the decoder of this end dropped of the framed blocks it received
+     * @return All zeros when no framed block came: a block in memory is never dropped
+     */
     [[nodiscard]] TransportCounters counters() const override
     {
-        return TransportCounters{};
+        return m_decoder.counters();
+    }
+
+    /**
+     * @brief Send each block framed, as on a byte stream, from now on
+     * @param framed True to frame them, false to give them as they are
+     */
+    void setFramed(bool framed)
+    {
+        m_framed = framed;
+    }
+
+    /**
+     * @brief Flip one bit of every n-th frame sent framed, in its middle, never into a delimiter
+     * @param every n; 0 flips nothing
+     */
+    void flipBitEvery(std::size_t every)
+    {
+        m_flipEvery = every;
+        m_framesSent = 0;
     }
 
     /**
@@ -186,6 +220,25 @@ class MemoryLink : public AbsLink
     static constexpr std::size_t MAX_PEERS = 4;
 
   private:
+    /** @brief Frames a block, flips a bit of it when its turn comes, and gives the bytes to the
+     *         decoder of the end it is sent to */
+    void sendFramed(MemoryLink &peer, std::span<const std::uint8_t> block)
+    {
+        std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> frame{};
+        const std::size_t size = framing::encodeStreamFrame(block, frame);
+        ++m_framesSent;
+        if (m_flipEvery != 0 && m_framesSent % m_flipEvery == 0 && size > 1)
+        {
+            // In the middle, before the delimiter; a bit that would make a 0x00 is the next one.
+            std::uint8_t &byte = frame.at((size - 1) / 2);
+            byte ^= byte == 1 ? 2 : 1;
+        }
+        peer.m_decoder.feed(std::span<const std::uint8_t>(frame).first(size),
+                            [this, &peer](std::span<const std::uint8_t> decoded) {
+                                peer.m_listener->onFrame(m_self, decoded);
+                            });
+    }
+
     /** @brief Leave the ends joined to this one; each forgets this one */
     void detach()
     {
@@ -221,6 +274,11 @@ class MemoryLink : public AbsLink
     std::atomic<std::size_t> m_toDrop{0};
     std::atomic<std::uint8_t> m_dropKind{0};
     std::array<std::size_t, KINDS> m_sent{};
+    bool m_framed{false};
+    std::size_t m_flipEvery{0};
+    std::size_t m_framesSent{0};
+    std::array<std::uint8_t, FramingDecoder::DECODER_BUFFER_SIZE> m_decoderBuffer{};
+    FramingDecoder m_decoder{m_decoderBuffer}; ///< Cuts the framed blocks sent to this end
 };
 
 } // namespace quadrille::datalink
