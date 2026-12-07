@@ -18,6 +18,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <span>
 
 namespace quadrille::datalink
@@ -46,6 +47,77 @@ namespace
     constexpr std::uint8_t byteOf(LinkKind kind)
     {
         return static_cast<std::uint8_t>(kind);
+    }
+
+    /** @brief An id ahead of the highest received by less than this is new; else it is behind */
+    constexpr unsigned HALF_OF_THE_IDS = 128;
+    /** @brief How many ids below the highest received are told apart: the bits of seenBelow */
+    constexpr unsigned IDS_BELOW = 64;
+
+    /** @brief Whether a DATA received is given up */
+    enum class Arrival : std::uint8_t
+    {
+        NEW,      ///< Its id was not received: its envelope is given up
+        DUPLICATE ///< Its id was received: it is only acknowledged
+    };
+
+    /** @brief Forgets the ids received from a neighbour: the next one is new */
+    void forgetIds(NeighbourEntry &entry)
+    {
+        entry.idSeen = false;
+        entry.highestId = 0;
+        entry.seenBelow = 0;
+    }
+
+    /**
+     * @brief Records the id of a DATA received from a neighbour, and tells whether it is new
+     * @param forgetAfter The time with no DATA after which the ids received are forgotten
+     */
+    Arrival recordId(NeighbourEntry &entry,
+                     std::uint8_t id,
+                     SysTime now,
+                     time::Duration forgetAfter)
+    {
+        if (entry.idSeen && now - entry.lastData >= forgetAfter)
+        {
+            forgetIds(entry);
+        }
+        entry.lastData = now;
+        if (!entry.idSeen)
+        {
+            entry.idSeen = true;
+            entry.highestId = id;
+            entry.seenBelow = 0;
+            return Arrival::NEW;
+        }
+        const auto ahead = static_cast<std::uint8_t>(id - entry.highestId);
+        if (ahead == 0)
+        {
+            return Arrival::DUPLICATE;
+        }
+        if (ahead < HALF_OF_THE_IDS)
+        {
+            // The bitmap shifts by `ahead`; the former highest becomes the bit ahead - 1.
+            entry.seenBelow = ahead >= IDS_BELOW ? 0 : entry.seenBelow << ahead;
+            if (ahead <= IDS_BELOW)
+            {
+                entry.seenBelow |= std::uint64_t{1} << (ahead - 1U);
+            }
+            entry.highestId = id;
+            return Arrival::NEW;
+        }
+        const auto behind = static_cast<std::uint8_t>(entry.highestId - id);
+        if (behind > IDS_BELOW)
+        {
+            return Arrival::NEW; // too far behind to be told apart
+        }
+        const std::uint64_t bit = std::uint64_t{1} << (behind - 1U);
+        if ((entry.seenBelow & bit) != 0)
+        {
+            return Arrival::DUPLICATE;
+        }
+        entry.seenBelow |= bit;
+        return Arrival::NEW;
     }
 
     /** @brief Reads a start number, big-endian */
@@ -156,6 +228,12 @@ void LinkLayer::onGreeting(Neighbour from,
         sendGreeting(from, LinkKind::HELLO_ACK, now);
     }
     entry->lastHeard = now;
+    if (kind == LinkKind::HELLO)
+    {
+        // A HELLO always means a new start of the neighbour.
+        failInFlight(from);
+        forgetIds(*entry);
+    }
 
     if (version != PROTOCOL_VERSION)
     {
@@ -184,6 +262,7 @@ void LinkLayer::onGreeting(Neighbour from,
     {
         entry->state = NeighbourState::UP;
         entry->lastSent = now;
+        forgetIds(*entry);
         m_listener->onNeighbourUp(m_index, from, now);
     }
 }
@@ -191,10 +270,11 @@ void LinkLayer::onGreeting(Neighbour from,
 void LinkLayer::onNack(Neighbour from, SysTime now)
 {
     // A NACK does not refresh the neighbour: it says the other side does not know this one.
-    ++m_counters.refusedNack;
+    // Whatever id it names, the neighbour goes down, which fails every DATA in flight to it.
     NeighbourEntry *entry = find(from);
     if (entry != nullptr && entry->state == NeighbourState::UP)
     {
+        m_counters.refusedNack += static_cast<std::uint32_t>(inFlightTo(from));
         goDown(*entry, now);
     }
     if (m_fixedNeighbour == from)
@@ -235,17 +315,43 @@ void LinkLayer::onFrame(Neighbour from,
     switch (kind)
     {
         case LinkKind::DATA:
+        {
+            const std::uint8_t id = block[1];
+            const std::array<std::uint8_t, ID_HEADER_SIZE> ack{byteOf(LinkKind::ACK), id};
+            sendBlock(from, ack, {}, now); // at once, duplicate or not
+            if (recordId(*entry, id, now, m_timing.neighbourLostAfter) == Arrival::DUPLICATE)
+            {
+                ++m_counters.duplicates;
+                return;
+            }
             m_listener->onEnvelope(m_index,
                                    from,
                                    Delivery::ACKED,
                                    block.subspan(ID_HEADER_SIZE),
                                    now);
             return;
+        }
         case LinkKind::DATA_NO_ACK:
             m_listener->onEnvelope(m_index, from, Delivery::NO_ACK, block.subspan(KIND_SIZE), now);
             return;
+        case LinkKind::ACK:
+            onAck(from, block[1]);
+            return;
         default:
-            return; // ACK, KEEPALIVE: refresh the neighbour only
+            return; // KEEPALIVE: refresh the neighbour only
+    }
+}
+
+void LinkLayer::onAck(Neighbour from, std::uint8_t id)
+{
+    // An ACK of a DATA already acknowledged or failed names nothing: it is dropped.
+    const auto acked =
+        std::ranges::find_if(m_storage.inFlight, [from, id](const InFlightFrame &frame) {
+            return frame.used && frame.to == from && frame.id == id;
+        });
+    if (acked != m_storage.inFlight.end())
+    {
+        acked->used = false;
     }
 }
 
@@ -269,15 +375,31 @@ LinkLayer::SendResult LinkLayer::send(Neighbour to,
         sendBlock(to, header, envelope, now);
         return SendResult::OK;
     }
-    const std::array<std::uint8_t, ID_HEADER_SIZE> header{byteOf(LinkKind::DATA), entry->nextId};
+    if (!windowHasRoom(to))
+    {
+        ++m_counters.refusedWindowFull;
+        return SendResult::WINDOW_FULL;
+    }
+    InFlightFrame *frame = freeInFlight();
+    assert(frame != nullptr); // windowHasRoom() found one
+    frame->used = true;
+    frame->to = to;
+    frame->id = entry->nextId;
+    frame->sends = 1;
+    frame->firstSent = now;
+    frame->lastSent = now;
+    frame->block[0] = byteOf(LinkKind::DATA);
+    frame->block[1] = entry->nextId;
+    std::ranges::copy(envelope, std::next(frame->block.begin(), ID_HEADER_SIZE));
+    frame->size = ID_HEADER_SIZE + envelope.size();
     ++entry->nextId;
-    sendBlock(to, header, envelope, now);
+    sendBlock(to, std::span(frame->block).first(frame->size), {}, now);
     return SendResult::OK;
 }
 
 bool LinkLayer::hasRoom(Neighbour to) const
 {
-    return isUp(to);
+    return isUp(to) && windowHasRoom(to);
 }
 
 bool LinkLayer::isUp(Neighbour to) const
@@ -304,6 +426,7 @@ SysTime LinkLayer::process(SysTime now)
             goDown(entry, now);
             continue;
         }
+        retry(entry.address, now, next);
         if (now - entry.lastSent >= m_timing.keepaliveAfter)
         {
             const std::array<std::uint8_t, KIND_SIZE> keepalive{byteOf(LinkKind::KEEPALIVE)};
@@ -336,12 +459,52 @@ std::uint8_t LinkLayer::index() const
 
 void LinkLayer::goDown(NeighbourEntry &entry, SysTime now)
 {
+    failInFlight(entry.address);
+    forgetIds(entry);
     entry.state = NeighbourState::DOWN;
     if (m_fixedNeighbour == entry.address)
     {
         m_nextHello = now; // the HELLO start again at once
     }
     m_listener->onNeighbourDown(m_index, entry.address);
+}
+
+void LinkLayer::failInFlight(Neighbour to)
+{
+    for (InFlightFrame &frame : m_storage.inFlight)
+    {
+        if (frame.used && frame.to == to)
+        {
+            frame.used = false;
+            ++m_counters.failedAfterRetries;
+        }
+    }
+}
+
+void LinkLayer::retry(Neighbour to, SysTime now, SysTime &next)
+{
+    for (InFlightFrame &frame : m_storage.inFlight)
+    {
+        if (!frame.used || frame.to != to)
+        {
+            continue;
+        }
+        if (now - frame.lastSent >= m_timing.ackTimeout)
+        {
+            // Never sent again once its receiver may have forgotten its id: it would be new there.
+            if (frame.sends > m_timing.retries ||
+                now - frame.firstSent >= m_timing.neighbourLostAfter)
+            {
+                frame.used = false;
+                ++m_counters.failedAfterRetries;
+                continue;
+            }
+            sendBlock(to, std::span(frame.block).first(frame.size), {}, now);
+            ++frame.sends;
+            frame.lastSent = now;
+        }
+        next = std::min(next, frame.lastSent + m_timing.ackTimeout);
+    }
 }
 
 void LinkLayer::sendHello(Neighbour to, SysTime now)
@@ -397,6 +560,29 @@ const NeighbourEntry *LinkLayer::find(Neighbour address) const
             return entry.used && entry.address == address;
         });
     return found == m_storage.neighbours.end() ? nullptr : &*found;
+}
+
+std::size_t LinkLayer::inFlightTo(Neighbour to) const
+{
+    return static_cast<std::size_t>(
+        std::ranges::count_if(m_storage.inFlight, [to](const InFlightFrame &frame) {
+            return frame.used && frame.to == to;
+        }));
+}
+
+bool LinkLayer::windowHasRoom(Neighbour to) const
+{
+    return inFlightTo(to) < MAX_IN_FLIGHT_PER_NEIGHBOUR &&
+           std::ranges::any_of(
+               m_storage.inFlight,
+               [](const InFlightFrame &frame) { return !frame.used; });
+}
+
+InFlightFrame *LinkLayer::freeInFlight()
+{
+    const auto found = std::ranges::find_if(m_storage.inFlight,
+                                            [](const InFlightFrame &frame) { return !frame.used; });
+    return found == m_storage.inFlight.end() ? nullptr : &*found;
 }
 
 NeighbourEntry *LinkLayer::place(Neighbour address, SysTime now)
