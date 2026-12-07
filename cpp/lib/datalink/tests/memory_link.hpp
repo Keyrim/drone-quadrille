@@ -6,10 +6,12 @@
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <span>
 
@@ -17,8 +19,11 @@ namespace quadrille::datalink
 {
 
 /**
- * @brief A link in memory between two nodes, for the tests and the checks on the boards: a block
- *        sent is given at once to the listener of the other end, in the thread of the sender
+ * @brief A link in memory between nodes, for the tests and the checks on the boards: a block sent
+ *        is given at once to the listener of the end it is sent to, in the thread of the sender
+ *
+ * Two ends are joined by Connect(). An end shared by several, as the link of a ground with several
+ * drones, is joined to each of them by Join().
  * @note No GoogleTest and no allocation: the checks on the boards use it. Connected at start-up;
  *       setDown() and dropNext() may be called from any thread.
  * @note The listener is called from inside send(): it queues the block, and the caller gives it to
@@ -38,7 +43,7 @@ class MemoryLink : public AbsLink
     {
     }
 
-    /** @brief Disconnect from the other end */
+    /** @brief Disconnect from the ends joined to it */
     ~MemoryLink() override
     {
         detach();
@@ -60,8 +65,21 @@ class MemoryLink : public AbsLink
     {
         first.detach();
         second.detach();
-        first.m_peer = &second;
-        second.m_peer = &first;
+        first.addPeer(second);
+        second.addPeer(first);
+    }
+
+    /**
+     * @brief Join an end to an end shared by several, which keeps the ends it is joined to
+     * @note The end is detached from the ends it was joined to.
+     * @param shared The end shared, at most MAX_PEERS ends joined to it
+     * @param end The end joined to it
+     */
+    static void Join(MemoryLink &shared, MemoryLink &end)
+    {
+        end.detach();
+        shared.addPeer(end);
+        end.addPeer(shared);
     }
 
     [[nodiscard]] StartResult start(AbsLinkListener &listener) override
@@ -76,7 +94,7 @@ class MemoryLink : public AbsLink
     }
 
     /**
-     * @brief Give the block to the other end, when it has the address `to` and listens
+     * @brief Give the block to the end joined to this one that has the address `to`, if it listens
      * @note Counted by countSent() even when it is lost.
      */
     [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
@@ -98,9 +116,13 @@ class MemoryLink : public AbsLink
                 }
             }
         }
-        if (m_peer != nullptr && m_peer->m_self == to && m_peer->m_listener != nullptr)
+        for (MemoryLink *peer : m_peers)
         {
-            m_peer->m_listener->onFrame(m_self, block);
+            if (peer != nullptr && peer->m_self == to && peer->m_listener != nullptr)
+            {
+                peer->m_listener->onFrame(m_self, block);
+                break;
+            }
         }
         return SendResult::OK;
     }
@@ -160,15 +182,32 @@ class MemoryLink : public AbsLink
         return m_sent.at(static_cast<std::uint8_t>(kind));
     }
 
+    /** @brief The most ends joined to one end */
+    static constexpr std::size_t MAX_PEERS = 4;
+
   private:
-    /** @brief Leave the other end, if it is still joined to this one */
+    /** @brief Leave the ends joined to this one; each forgets this one */
     void detach()
     {
-        if (m_peer != nullptr && m_peer->m_peer == this)
+        for (MemoryLink *&peer : m_peers)
         {
-            m_peer->m_peer = nullptr;
+            if (peer != nullptr)
+            {
+                std::ranges::replace(peer->m_peers, this, nullptr);
+                peer = nullptr;
+            }
         }
-        m_peer = nullptr;
+    }
+
+    /** @brief Joins an end to this one, in a free place; stops the program when none is free */
+    void addPeer(MemoryLink &peer)
+    {
+        auto *const free = std::ranges::find(m_peers, nullptr);
+        if (free == m_peers.end())
+        {
+            std::abort(); // a test joins more than MAX_PEERS ends to one: a bug of the test
+        }
+        *free = &peer;
     }
 
     /** @brief One count per value of the first byte of a block; an empty block counts as 0 */
@@ -176,7 +215,7 @@ class MemoryLink : public AbsLink
 
     Neighbour m_self;
     std::optional<Neighbour> m_fixedNeighbour;
-    MemoryLink *m_peer{nullptr};
+    std::array<MemoryLink *, MAX_PEERS> m_peers{};
     AbsLinkListener *m_listener{nullptr};
     std::atomic<bool> m_down{false};
     std::atomic<std::size_t> m_toDrop{0};
