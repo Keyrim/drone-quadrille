@@ -14,7 +14,8 @@
 # - changes: on a pull request, tells which areas the change touches; any other event runs
 #   every area;
 # - markdown (area markdown): lints every Markdown file, in the image (scripts/lint-markdown.sh);
-# - lint-cpp (area cpp): lints the C++ of cpp/, in the image (scripts/lint-cpp.sh);
+# - lint-cpp (area cpp): lints the C++ of cpp/, and checks the registry of the message ids, in the
+#   image (scripts/lint-cpp.sh, scripts/lint-message-ids.sh);
 # - cpp (area cpp): builds every target of cpp/, one CMake preset per node, and runs the unit
 #   tests in the linux one (docs/process/build.md);
 # - promote: on a push to main only, moves dev to this image;
@@ -129,7 +130,11 @@ jobs:
               - 'cpp/**'
               - 'libs/**'
               - '.gitmodules'
+              - 'cpp/**/*.proto'
+              - 'cpp/**/*.options'
+              - 'cpp/config/message-ids.txt'
               - 'scripts/lint-cpp.sh'
+              - 'scripts/*message*'
             markdown:
               - *shared
               - '**/*.md'
@@ -171,6 +176,7 @@ jobs:
         with:
           submodules: recursive
       - run: scripts/lint-cpp.sh
+      - run: scripts/lint-message-ids.sh
 
   cpp:
     name: Build cpp/ (${{ matrix.preset }})

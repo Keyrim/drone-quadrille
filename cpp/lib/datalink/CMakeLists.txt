@@ -12,8 +12,10 @@ add_library(quadrille-datalink STATIC
     src/services/framing_decoder.cpp
     src/types/node_type.cpp
     src/utilities/crc16.cpp
+    src/utilities/envelope_codec.cpp
     src/utilities/stream_frame.cpp
 )
+quadrille_nanopb(quadrille-datalink PROTOS proto/datalink.proto)
 target_include_directories(quadrille-datalink PUBLIC include)
 target_link_libraries(quadrille-datalink
     PUBLIC quadrille-time quadrille-diag
@@ -24,12 +26,24 @@ if(QUADRILLE_NODE STREQUAL "linux")
     # The laptop: a thread of the OS, a link over UDP, and a random number from the OS. It has no
     # source yet: it is added with the first of them.
 
+    # What the tests of datalink share with the tests of the components that use it: the messages
+    # of the tests, with the manual clock of the tests of time and the capture sink of the tests
+    # of diag.
+    add_library(datalink-test-support STATIC)
+    quadrille_nanopb(datalink-test-support PROTOS tests/proto/test_messages.proto)
+    target_include_directories(datalink-test-support PUBLIC tests ../time/tests ../diag/tests)
+    target_link_libraries(datalink-test-support
+        PUBLIC quadrille-datalink GTest::gtest
+        PRIVATE quadrille-warnings
+    )
+
     quadrille_unit_test(datalink-tests
         SOURCES
             tests/test_crc16.cpp
+            tests/test_envelope_codec.cpp
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
             tests/test_node_id_text.cpp
-        LIBS quadrille-datalink quadrille-time-linux
+        LIBS datalink-test-support quadrille-time-linux
     )
 endif()
