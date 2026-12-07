@@ -1,0 +1,31 @@
+#pragma once
+
+#include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/ground_counters.hpp"
+#include "datalink/models/link_layer_counters.hpp"
+#include "datalink/models/node_layer_counters.hpp"
+#include "datalink/models/transport_counters.hpp"
+
+#include <array>
+#include <cstdint>
+
+namespace quadrille::datalink
+{
+
+/**
+ * @brief What datalink dropped or refused, since it was made, layer by layer
+ * @note The entries of a link past the links of the node stay at zero.
+ */
+struct DatalinkCounters
+{
+    /** @brief Per link: what the transport dropped, and the blocks longer than a block */
+    std::array<TransportCounters, MAX_LINKS> transport{};
+    std::array<LinkLayerCounters, MAX_LINKS> link{}; ///< Per link: what its link layer dropped
+    /** @brief Per link: the blocks dropped because the queue of the thread was full */
+    std::array<std::uint32_t, MAX_LINKS> receivedQueueFull{};
+    NodeLayerCounters node{}; ///< What the node layer dropped
+    /** @brief What the ground delivery dropped: the senders, then the receiver of a backend */
+    GroundCounters ground{};
+};
+
+} // namespace quadrille::datalink

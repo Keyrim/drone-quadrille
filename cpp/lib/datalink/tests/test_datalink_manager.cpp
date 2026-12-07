@@ -1,0 +1,815 @@
+#include "capture_log_sink.hpp"
+#include "datalink_fixture.hpp"
+#include "manual_datalink_driver.hpp"
+#include "memory_link.hpp"
+#include "test_messages.hpp" // IWYU pragma: keep
+
+#include "datalink.pb.h"
+#include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/datalink_buffers.hpp"
+#include "datalink/models/datalink_counters.hpp"
+#include "datalink/models/destination.hpp"
+#include "datalink/models/envelope.hpp"
+#include "datalink/models/ground_record_slot.hpp"
+#include "datalink/models/link_config.hpp"
+#include "datalink/models/transport_counters.hpp"
+#include "datalink/services/abs_link.hpp"
+#include "datalink/services/abs_link_listener.hpp"
+#include "datalink/services/datalink_manager.hpp"
+#include "datalink/services/ground_sender.hpp"
+#include "datalink/services/ground_sender_base.hpp"
+#include "datalink/services/ground_watch.hpp"
+#include "datalink/services/message_watch.hpp"
+#include "datalink/services/node_watch.hpp"
+#include "datalink/types/link_kind.hpp"
+#include "datalink/types/neighbour.hpp"
+#include "datalink/types/node_id.hpp"
+#include "datalink/types/node_type.hpp"
+#include "datalink/utilities/envelope_codec.hpp"
+#include "diag/services/abs_log_sink.hpp"
+#include "diag/services/diag_manager.hpp"
+#include "test_messages.pb.h"
+#include "time/types/clocks.hpp"
+
+#include <gtest/gtest.h>
+#include <pb.h>
+#include <pb_encode.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <format>
+#include <numeric>
+#include <optional>
+#include <random>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace quadrille::datalink
+{
+namespace
+{
+
+    using std::chrono_literals::operator""s;
+    using SendResult = DatalinkManager::SendResult;
+
+    constexpr NodeId UNKNOWN_ID = 0x99;
+    constexpr NodeId STRANGER_ID = 0xEE;
+    constexpr NodeId NEW_GROUND_ID = 0xB2;
+    constexpr Neighbour STRANGER_ADDRESS = 7;
+    constexpr Neighbour SMALL_GROUND_ADDRESS = 9;
+    constexpr std::uint32_t SECOND_START = 2;
+    constexpr std::uint32_t VALUE = 7;
+    constexpr std::size_t MESSAGES = 100;
+    constexpr std::size_t FLIP_EVERY = 5;
+    constexpr std::size_t GARBAGE_BLOCKS = 200;
+    constexpr std::uint32_t GARBAGE_SEED = 12345;
+    constexpr std::uint8_t KIND_UNKNOWN = 0xFF;
+    constexpr std::uint8_t NOT_AN_ENVELOPE = 0xFF;
+    constexpr std::size_t STRANGER_TRIES = 10;
+    constexpr std::size_t START_BYTES = 4;
+    constexpr unsigned BYTE_BITS = 8;
+
+    const Destination TO_GROUND = Destination::EveryNodeOf(NodeType::BACKEND);
+
+    /** @brief A message of the tests sent with no acknowledgement */
+    datalink_test_TestNoAck noAck(std::uint32_t value)
+    {
+        datalink_test_TestNoAck message = datalink_test_TestNoAck_init_zero;
+        message.value = value;
+        return message;
+    }
+
+    /** @brief A message of the tests sent with an acknowledgement */
+    datalink_test_TestAcked acked(std::uint32_t value)
+    {
+        datalink_test_TestAcked message = datalink_test_TestAcked_init_zero;
+        message.value = value;
+        return message;
+    }
+
+    /** @brief A message of the tests sent through the ground delivery */
+    datalink_test_TestGround ground(std::uint32_t value)
+    {
+        datalink_test_TestGround message = datalink_test_TestGround_init_zero;
+        message.value = value;
+        return message;
+    }
+
+    /** @brief The values 0 to count - 1, in order */
+    std::vector<std::uint32_t> upTo(std::size_t count)
+    {
+        std::vector<std::uint32_t> values(count);
+        std::iota(values.begin(), values.end(), 0U);
+        return values;
+    }
+
+    /** @brief The values, sorted */
+    std::vector<std::uint32_t> sorted(std::vector<std::uint32_t> values)
+    {
+        std::ranges::sort(values);
+        return values;
+    }
+
+    /** @brief A HELLO of a version, as a neighbour that starts sends it */
+    std::vector<std::uint8_t> helloOf(std::uint8_t version, std::uint32_t start)
+    {
+        std::vector<std::uint8_t> block{static_cast<std::uint8_t>(LinkKind::HELLO), version};
+        for (std::size_t i = START_BYTES; i > 0; --i)
+        {
+            block.push_back(static_cast<std::uint8_t>(start >> ((i - 1) * BYTE_BITS)));
+        }
+        return block;
+    }
+
+    /** @brief The DATA_NO_ACK of the announcement of a node, of start FIRST_START */
+    std::vector<std::uint8_t> announcementOf(NodeId node, datalink_NodeType type)
+    {
+        datalink_Announcement announcement = datalink_Announcement_init_zero;
+        announcement.type = type;
+        announcement.start = DatalinkFixture::FIRST_START;
+        Envelope envelope;
+        envelope.source = node;
+        envelope.destination = Destination::ToNode(0);
+        envelope.messageId = ANNOUNCEMENT_ID;
+        pb_ostream_t stream =
+            pb_ostream_from_buffer(envelope.payload.data(), envelope.payload.size());
+        EXPECT_TRUE(pb_encode(&stream, datalink_Announcement_fields, &announcement));
+        envelope.payloadSize = stream.bytes_written;
+
+        std::vector<std::uint8_t> block(BLOCK_SIZE);
+        block.front() = static_cast<std::uint8_t>(LinkKind::DATA_NO_ACK);
+        const std::size_t size = codec::encodeEnvelope(envelope, std::span(block).subspan(1));
+        EXPECT_GT(size, 0U);
+        block.resize(1 + size);
+        return block;
+    }
+
+    /** @brief Count the lines of a sink that hold a text */
+    std::size_t countLines(const std::vector<std::string> &lines, std::string_view text)
+    {
+        return static_cast<std::size_t>(
+            std::ranges::count_if(lines, [text](const std::string &line) {
+                return line.find(text) != std::string::npos;
+            }));
+    }
+
+    /** @brief GARBAGE_BLOCKS blocks of random bytes, of random sizes up to BLOCK_SIZE */
+    std::vector<std::vector<std::uint8_t>> garbageBlocks()
+    {
+        // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a fixed seed, so that a failure comes again
+        std::mt19937 random{GARBAGE_SEED};
+        std::uniform_int_distribution<std::size_t> size{1, BLOCK_SIZE};
+        std::uniform_int_distribution<unsigned> byte{0, UINT8_MAX};
+        std::vector<std::vector<std::uint8_t>> blocks(GARBAGE_BLOCKS);
+        for (std::vector<std::uint8_t> &block : blocks)
+        {
+            block.resize(size(random));
+            std::ranges::generate(block, [&] { return static_cast<std::uint8_t>(byte(random)); });
+        }
+        return blocks;
+    }
+
+    /** @brief Writes down the messages of a type a watch gets */
+    template <class TMessage>
+    class MessageRecorder
+    {
+      public:
+        explicit MessageRecorder(DatalinkManager &manager)
+            : m_watch(manager.watchMessages<TMessage, &MessageRecorder::onMessage>(*this))
+        {
+        }
+
+        // Written by the watch, even on a const recorder.
+        mutable std::vector<std::uint32_t> values; ///< The values of the messages, in order
+        mutable std::vector<NodeId> sources;       ///< The sources of the messages, in order
+
+      private:
+        void onMessage(NodeId source, const TMessage &message)
+        {
+            values.push_back(message.value);
+            sources.push_back(source);
+        }
+
+        MessageWatch m_watch;
+    };
+
+    /** @brief Writes down the records of a type a ground watch takes, and answers as told */
+    template <class TMessage>
+    class GroundRecorder
+    {
+      public:
+        explicit GroundRecorder(DatalinkManager &manager)
+            : m_manager(manager),
+              m_watch(manager.watchGround<TMessage, &GroundRecorder::onRecord>(*this))
+        {
+        }
+
+        // Written by the watch, even on a const recorder.
+        mutable std::deque<TakeResult> answers;    ///< The answers of the next calls; OK once empty
+        mutable std::size_t calls{0};              ///< The calls of the watch
+        mutable std::vector<std::uint32_t> values; ///< The values of the records taken, in order
+        mutable std::vector<NodeId> sources;       ///< The sources of the records taken, in order
+
+      private:
+        TakeResult onRecord(NodeId source, const TMessage &message)
+        {
+            // The manager is used from the watch: its lock is not held.
+            EXPECT_TRUE(m_manager.typeOf(source).has_value());
+            ++calls;
+            TakeResult answer = TakeResult::OK;
+            if (!answers.empty())
+            {
+                answer = answers.front();
+                answers.pop_front();
+            }
+            if (answer == TakeResult::OK)
+            {
+                values.push_back(message.value);
+                sources.push_back(source);
+            }
+            return answer;
+        }
+
+        DatalinkManager &m_manager;
+        GroundWatch m_watch;
+    };
+
+    /** @brief Writes down what a node watch is told, in order: "appeared d1", "lost d1" */
+    class NodeRecorder
+    {
+      public:
+        NodeRecorder(DatalinkManager &manager, NodeType type)
+            : m_manager(manager),
+              m_watch(
+                  manager.watchNodes<&NodeRecorder::onAppeared, &NodeRecorder::onLost>(*this, type))
+        {
+        }
+
+        /** @brief What the watch was told; written by the watch, even on a const recorder */
+        mutable std::vector<std::string> events;
+
+      private:
+        void onAppeared(NodeId node)
+        {
+            // The manager is used from the watch: its lock is not held.
+            EXPECT_TRUE(m_manager.typeOf(node).has_value());
+            events.push_back(std::format("appeared {:x}", node));
+        }
+
+        void onLost(NodeId node)
+        {
+            EXPECT_TRUE(m_manager.typeOf(node).has_value());
+            events.push_back(std::format("lost {:x}", node));
+        }
+
+        DatalinkManager &m_manager;
+        NodeWatch m_watch;
+    };
+
+    /** @brief A watch whose method answers each TestAcked with a TestNoAck of the same value */
+    class Echo
+    {
+      public:
+        explicit Echo(DatalinkManager &manager)
+            : m_manager(manager),
+              m_watch(manager.watchMessages<datalink_test_TestAcked, &Echo::onMessage>(*this))
+        {
+        }
+
+        std::vector<SendResult> replies; ///< What each send of the method returned
+
+      private:
+        void onMessage(NodeId source, const datalink_test_TestAcked &message)
+        {
+            EXPECT_EQ(m_manager.typeOf(source), NodeType::FLIGHT_CONTROLLER);
+            replies.push_back(m_manager.send(Destination::ToNode(source), noAck(message.value)));
+        }
+
+        DatalinkManager &m_manager;
+        MessageWatch m_watch;
+    };
+
+    /** @brief A sink of logs that takes the lock of a driver, which fails the test if it is held */
+    class LockCheckingSink : public diag::AbsLogSink
+    {
+      public:
+        [[nodiscard]] StartResult start() override
+        {
+            return StartResult::OK;
+        }
+
+        void write(std::string_view line) override
+        {
+            if (driver != nullptr)
+            {
+                driver->lock();
+                driver->unlock();
+            }
+            lines.emplace_back(line);
+        }
+
+        ManualDatalinkDriver *driver{nullptr}; ///< The driver whose lock is taken
+        std::vector<std::string> lines;        ///< The lines written
+    };
+
+    /** @brief A link that takes the lock of a driver at each block sent, then sends it */
+    class LockCheckingLink : public AbsLink
+    {
+      public:
+        LockCheckingLink(MemoryLink &link, ManualDatalinkDriver &driver)
+            : m_link(link),
+              m_driver(driver)
+        {
+        }
+
+        [[nodiscard]] StartResult start(AbsLinkListener &listener) override
+        {
+            return m_link.start(listener);
+        }
+
+        void stop() override
+        {
+            m_link.stop();
+        }
+
+        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
+        {
+            m_driver.lock();
+            m_driver.unlock();
+            return m_link.send(to, block);
+        }
+
+        [[nodiscard]] std::optional<Neighbour> fixedNeighbour() const override
+        {
+            return m_link.fixedNeighbour();
+        }
+
+        [[nodiscard]] TransportCounters counters() const override
+        {
+            m_driver.lock();
+            m_driver.unlock();
+            return m_link.counters();
+        }
+
+      private:
+        MemoryLink &m_link;
+        ManualDatalinkDriver &m_driver;
+    };
+
+    TEST_F(DatalinkFixture, ATypedMessageReachesItsWatch)
+    {
+        const MessageRecorder<datalink_test_TestNoAck> received{m_ground.manager};
+        const MessageRecorder<datalink_test_TestAcked> droneReceived{m_drone.manager};
+        advance(ANNOUNCE_PERIOD);
+
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, noAck(VALUE)), SendResult::OK);
+        EXPECT_EQ(m_ground.manager.send(Destination::ToNode(DRONE_ID), acked(VALUE + 1)),
+                  SendResult::OK);
+        settle();
+
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
+        EXPECT_EQ(received.sources, (std::vector<NodeId>{DRONE_ID}));
+        EXPECT_EQ(droneReceived.values, (std::vector<std::uint32_t>{VALUE + 1}));
+        EXPECT_EQ(droneReceived.sources, (std::vector<NodeId>{GROUND_ID}));
+    }
+
+    TEST_F(DatalinkFixture, AnAckedMessageLostOnceIsDeliveredOnce)
+    {
+        const MessageRecorder<datalink_test_TestAcked> received{m_ground.manager};
+        advance(ANNOUNCE_PERIOD);
+        const std::size_t sentBefore = m_drone.link().countSent(LinkKind::DATA);
+
+        // The DATA is lost: its link layer sends it again.
+        m_drone.link().dropNext(1, LinkKind::DATA);
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(1)), SendResult::OK);
+        settle();
+        EXPECT_TRUE(received.values.empty());
+        advance(TIMING.ackTimeout + TICK_PERIOD);
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{1}));
+
+        // Its ACK is lost: the DATA comes again, and is not given twice.
+        m_ground.link().dropNext(1, LinkKind::ACK);
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(2)), SendResult::OK);
+        settle();
+        advance(1s);
+
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{1, 2}));
+        EXPECT_EQ(m_drone.link().countSent(LinkKind::DATA) - sentBefore, 4U);
+        EXPECT_EQ(m_ground.manager.counters().link.at(0).duplicates, 1U);
+    }
+
+    TEST_F(DatalinkFixture, ANoAckMessageLostIsNotSentAgain)
+    {
+        const MessageRecorder<datalink_test_TestNoAck> received{m_ground.manager};
+        advance(ANNOUNCE_PERIOD);
+        const std::size_t sentBefore = m_drone.link().countSent(LinkKind::DATA_NO_ACK);
+
+        m_drone.link().dropNext(1, LinkKind::DATA_NO_ACK);
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, noAck(VALUE)), SendResult::OK);
+        settle();
+        // Only the message went out as a DATA_NO_ACK: it is the one lost.
+        EXPECT_EQ(m_drone.link().countSent(LinkKind::DATA_NO_ACK), sentBefore + 1);
+        advance(1s);
+
+        EXPECT_TRUE(received.values.empty());
+        EXPECT_EQ(m_drone.link().countSent(LinkKind::DATA), 0U);
+    }
+
+    TEST_F(DatalinkFixture, SendReturnsUnknownNodeForANodeNotInTheTable)
+    {
+        const MessageRecorder<datalink_test_TestAcked> received{m_ground.manager};
+
+        EXPECT_EQ(m_drone.manager.send(Destination::ToNode(UNKNOWN_ID), acked(VALUE)),
+                  SendResult::UNKNOWN_NODE);
+        EXPECT_EQ(m_drone.manager.send(Destination::ToNode(GROUND_ID), noAck(VALUE)),
+                  SendResult::UNKNOWN_NODE);
+
+        advance(ANNOUNCE_PERIOD);
+        EXPECT_EQ(m_drone.manager.send(Destination::ToNode(UNKNOWN_ID), acked(VALUE)),
+                  SendResult::UNKNOWN_NODE);
+        EXPECT_EQ(m_drone.manager.send(Destination::ToNode(GROUND_ID), acked(VALUE)),
+                  SendResult::OK);
+        settle();
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
+    }
+
+    TEST_F(DatalinkFixture, SendReturnsTooLargeForAMessageLargerThanThePayload)
+    {
+        datalink_test_TestLarge large = datalink_test_TestLarge_init_zero;
+        large.data.size = PAYLOAD_SIZE;
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, large), SendResult::TOO_LARGE);
+
+        // The tag and the length of the bytes fit with them.
+        constexpr std::size_t FITS = PAYLOAD_SIZE - 3;
+        large.data.size = FITS;
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, large), SendResult::OK);
+    }
+
+    TEST_F(DatalinkFixture, ThreeManagersRelayThroughTheMiddleOne)
+    {
+        connectThroughGateway();
+        const MessageRecorder<datalink_test_TestAcked> received{m_ground.manager};
+        const MessageRecorder<datalink_test_TestNoAck> droneReceived{m_drone.manager};
+        advance(2 * ANNOUNCE_PERIOD);
+
+        EXPECT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
+        EXPECT_EQ(m_drone.manager.typeOf(GATEWAY_ID), NodeType::GATEWAY);
+        EXPECT_EQ(m_ground.manager.typeOf(DRONE_ID), NodeType::FLIGHT_CONTROLLER);
+
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(VALUE)), SendResult::OK);
+        EXPECT_EQ(m_ground.manager.send(Destination::ToNode(DRONE_ID), noAck(VALUE + 1)),
+                  SendResult::OK);
+        settle();
+
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
+        EXPECT_EQ(received.sources, (std::vector<NodeId>{DRONE_ID}));
+        EXPECT_EQ(droneReceived.values, (std::vector<std::uint32_t>{VALUE + 1}));
+        EXPECT_EQ(droneReceived.sources, (std::vector<NodeId>{GROUND_ID}));
+        // The drone and the ground are not neighbours: they reach each other through the gateway.
+        EXPECT_EQ(m_ground.link().countSent(LinkKind::HELLO_ACK),
+                  m_gateway.link(1).countSent(LinkKind::HELLO));
+    }
+
+    TEST_F(DatalinkFixture, ANodeRestartedBehindARelayIsLoggedAsRestarted)
+    {
+        connectThroughGateway();
+        const NodeRecorder groundSeen{m_ground.manager, NodeType::FLIGHT_CONTROLLER};
+        advance(2 * ANNOUNCE_PERIOD);
+        ASSERT_EQ(groundSeen.events, (std::vector<std::string>{"appeared d1"}));
+
+        // The drone starts again, with another start number, before the ground loses it.
+        m_drone.manager.stop();
+        DroneNode newDrone{
+            m_time,
+            {.id = DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = SECOND_START},
+            {{{.address = DRONE_ADDRESS, .fixedNeighbour = GROUND_ADDRESS}}}};
+        MemoryLink::Connect(newDrone.link(), m_gateway.link(0));
+        ASSERT_TRUE(newDrone.start());
+        settleAlso(newDrone.driver);
+        advance(ANNOUNCE_PERIOD);
+
+        EXPECT_EQ(groundSeen.events,
+                  (std::vector<std::string>{"appeared d1", "lost d1", "appeared d1"}));
+        EXPECT_EQ(countLines(m_ground.sink.lines,
+                             " INFO datalink: node restarted: flight-controller 00000000000000d1"),
+                  1U);
+        EXPECT_EQ(countLines(m_ground.sink.lines, "node lost"), 0U);
+        newDrone.manager.stop();
+    }
+
+    TEST_F(DatalinkFixture, AGarbageBlockIsDroppedAndCounted)
+    {
+        const MessageRecorder<datalink_test_TestNoAck> received{m_ground.manager};
+        const MessageRecorder<datalink_test_TestAcked> receivedAcked{m_ground.manager};
+        const NodeRecorder groundSeen{m_ground.manager, NodeType::FLIGHT_CONTROLLER};
+        advance(ANNOUNCE_PERIOD);
+        const DatalinkCounters before = m_ground.manager.counters();
+
+        for (const std::vector<std::uint8_t> &block : garbageBlocks())
+        {
+            m_ground.link().inject(STRANGER_ADDRESS, block);
+            advance(TICK_PERIOD);
+        }
+
+        EXPECT_TRUE(received.values.empty());
+        EXPECT_TRUE(receivedAcked.values.empty());
+        EXPECT_EQ(groundSeen.events, (std::vector<std::string>{"appeared d1"}));
+        EXPECT_GT(m_ground.manager.counters().link.at(0).malformed, before.link.at(0).malformed);
+
+        // The drone still reaches the ground.
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, noAck(VALUE)), SendResult::OK);
+        settle();
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
+    }
+
+    TEST_F(DatalinkFixture, EachBadBlockIsCountedByTheLayerThatCatchesIt)
+    {
+        const MessageRecorder<datalink_test_TestNoAck> received{m_ground.manager};
+        advance(ANNOUNCE_PERIOD);
+        const DatalinkCounters before = m_ground.manager.counters();
+
+        // A kind no version knows, a block longer than a block, an envelope that does not decode.
+        m_ground.link().inject(STRANGER_ADDRESS, std::vector<std::uint8_t>{KIND_UNKNOWN, 1, 2});
+        m_ground.link().inject(STRANGER_ADDRESS, std::vector<std::uint8_t>(BLOCK_SIZE + 1, 0));
+        m_ground.link().inject(
+            DRONE_ADDRESS,
+            std::vector<std::uint8_t>{static_cast<std::uint8_t>(LinkKind::DATA_NO_ACK),
+                                      NOT_AN_ENVELOPE,
+                                      NOT_AN_ENVELOPE,
+                                      NOT_AN_ENVELOPE});
+        advance(TICK_PERIOD);
+
+        const DatalinkCounters after = m_ground.manager.counters();
+        EXPECT_EQ(after.link.at(0).malformed, before.link.at(0).malformed + 1);
+        EXPECT_EQ(after.transport.at(0).droppedOversize,
+                  before.transport.at(0).droppedOversize + 1);
+        EXPECT_EQ(after.node.malformed, before.node.malformed + 1);
+        EXPECT_TRUE(received.values.empty());
+    }
+
+    TEST_F(DatalinkFixture, ABitFlippedOnAByteStreamIsCaughtAndRetried)
+    {
+        m_drone.link().setFramed(true);
+        m_ground.link().setFramed(true);
+        m_drone.link().flipBitEvery(FLIP_EVERY);
+        m_ground.link().flipBitEvery(FLIP_EVERY);
+        const MessageRecorder<datalink_test_TestAcked> received{m_ground.manager};
+        advance(2 * ANNOUNCE_PERIOD);
+
+        std::size_t refused = 0;
+        for (std::uint32_t i = 0; i < MESSAGES; ++i)
+        {
+            refused += m_drone.manager.send(TO_GROUND, acked(i)) == SendResult::OK ? 0 : 1;
+            advance(TICK_PERIOD);
+        }
+        advance(1s);
+
+        EXPECT_EQ(refused, 0U);
+        EXPECT_EQ(sorted(received.values), upTo(MESSAGES));
+        EXPECT_GT(m_ground.manager.counters().transport.at(0).droppedCrc, 0U);
+        EXPECT_GT(m_drone.manager.counters().transport.at(0).droppedCrc, 0U);
+    }
+
+    TEST_F(DatalinkFixture, ANodeOfAnotherVersionIsRefusedAndLoggedOnce)
+    {
+        advance(ANNOUNCE_PERIOD);
+        constexpr std::uint8_t OTHER_VERSION = PROTOCOL_VERSION + 1;
+
+        for (std::size_t i = 0; i < STRANGER_TRIES; ++i)
+        {
+            m_ground.link().inject(STRANGER_ADDRESS, helloOf(OTHER_VERSION, 1));
+            m_ground.link().inject(STRANGER_ADDRESS,
+                                   announcementOf(STRANGER_ID, datalink_NodeType_GATEWAY));
+            advance(TICK_PERIOD);
+        }
+
+        EXPECT_EQ(countLines(m_ground.sink.lines, " WARN datalink: neighbour"), 1U);
+        EXPECT_EQ(countLines(m_ground.sink.lines, "speaks version 2, not 1: refused"), 1U);
+        EXPECT_EQ(m_ground.manager.counters().link.at(0).incompatible, 1U);
+        EXPECT_FALSE(m_ground.manager.typeOf(STRANGER_ID).has_value());
+        EXPECT_EQ(m_ground.manager.typeOf(DRONE_ID), NodeType::FLIGHT_CONTROLLER);
+    }
+
+    TEST_F(DatalinkFixture, AGroundRecordReachesItsWatch)
+    {
+        const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
+        std::array<GroundRecordSlot, 1> slots{};
+        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+
+        EXPECT_EQ(sender.send(ground(1)), GroundSendResult::OK);
+        EXPECT_EQ(sender.send(ground(2)), GroundSendResult::BUFFER_FULL);
+        advance(ANNOUNCE_PERIOD);
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{1}));
+        EXPECT_EQ(received.sources, (std::vector<NodeId>{DRONE_ID}));
+
+        // Acknowledged: its place is free.
+        advance(GROUND_ACK_PERIOD);
+        EXPECT_EQ(sender.send(ground(3)), GroundSendResult::OK);
+        settle();
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{1, 3}));
+        advance(2 * GROUND_RETRY);
+        EXPECT_EQ(received.calls, 2U);
+        EXPECT_EQ(m_drone.manager.counters().ground.refusedFull, 1U);
+    }
+
+    TEST_F(DatalinkFixture, ALinkDownForAFewSecondsLosesNoGroundRecord)
+    {
+        constexpr std::size_t SLOTS = 512;
+        connectThroughGateway();
+        const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
+        std::vector<GroundRecordSlot> slots(SLOTS);
+        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        advance(2 * ANNOUNCE_PERIOD);
+        ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
+
+        // One record per tick.
+        std::uint32_t next = 0;
+        std::size_t refused = 0;
+        const auto sendFor = [&](time::Duration duration) {
+            for (time::Duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
+            {
+                refused += sender.send(ground(next++)) == GroundSendResult::OK ? 0 : 1;
+                advance(TICK_PERIOD);
+            }
+        };
+        sendFor(1s);
+        m_gateway.link(1).setDown(true);
+        m_ground.link().setDown(true);
+        sendFor(3s);
+        m_gateway.link(1).setDown(false);
+        m_ground.link().setDown(false);
+        sendFor(1s);
+        advance(3s);
+
+        EXPECT_EQ(refused, 0U);
+        EXPECT_EQ(received.values.size(), next);
+        EXPECT_EQ(sorted(received.values), upTo(next));
+        EXPECT_EQ(m_drone.manager.counters().ground.refusedFull, 0U);
+    }
+
+    TEST_F(DatalinkFixture, TheGroundRecordsReachANewBackend)
+    {
+        const GroundRecorder<datalink_test_TestGround> oldReceived{m_ground.manager};
+        std::array<GroundRecordSlot, 4> slots{};
+        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        advance(ANNOUNCE_PERIOD);
+        ASSERT_EQ(sender.send(ground(1)), GroundSendResult::OK);
+        advance(GROUND_ACK_PERIOD + TICK_PERIOD);
+        ASSERT_EQ(oldReceived.values, (std::vector<std::uint32_t>{1}));
+
+        // The ground stops; the records are kept for the next backend.
+        m_ground.manager.stop();
+        ASSERT_EQ(sender.send(ground(2)), GroundSendResult::OK);
+        ASSERT_EQ(sender.send(ground(3)), GroundSendResult::OK);
+        advance(ANNOUNCE_PERIOD);
+
+        GroundNode newGround{
+            m_time,
+            {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = SECOND_START},
+            {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+        MemoryLink::Connect(m_drone.link(), newGround.link());
+        const GroundRecorder<datalink_test_TestGround> newReceived{newGround.manager};
+        ASSERT_TRUE(newGround.start());
+        settleAlso(newGround.driver);
+        advance(LOST_AFTER + ANNOUNCE_PERIOD + GROUND_RETRY);
+
+        EXPECT_EQ(sorted(newReceived.values), (std::vector<std::uint32_t>{2, 3}));
+        EXPECT_EQ(newReceived.calls, 2U);
+        EXPECT_EQ(oldReceived.values, (std::vector<std::uint32_t>{1}));
+        // Every record is acknowledged: the places are free.
+        for (std::size_t i = 0; i < slots.size(); ++i)
+        {
+            EXPECT_EQ(sender.send(ground(VALUE)), GroundSendResult::OK);
+        }
+        newGround.manager.stop();
+    }
+
+    TEST_F(DatalinkFixture, AGroundRecordNobodyWatchesIsDeliveredOnceAWatchIsMade)
+    {
+        std::array<GroundRecordSlot, 1> slots{};
+        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        advance(ANNOUNCE_PERIOD);
+
+        ASSERT_EQ(sender.send(ground(VALUE)), GroundSendResult::OK);
+        advance(2 * GROUND_RETRY);
+        // Not acknowledged: still held.
+        EXPECT_EQ(sender.send(ground(VALUE + 1)), GroundSendResult::BUFFER_FULL);
+
+        const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
+        advance(GROUND_RETRY + TICK_PERIOD);
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
+
+        advance(2 * GROUND_RETRY);
+        EXPECT_EQ(received.calls, 1U);
+        EXPECT_EQ(sender.send(ground(VALUE + 1)), GroundSendResult::OK);
+    }
+
+    TEST_F(DatalinkFixture, ANodeIgnoredForAFullTableIsLoggedOnce)
+    {
+        constexpr NodeId FIRST_ID = 0xE1;
+        constexpr NodeId SECOND_ID = 0xE2;
+        constexpr NodeId SMALL_GROUND_ID = 0xB3;
+        TestNode<1, 1> smallGround{
+            m_time,
+            {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = FIRST_START},
+            {{{.address = SMALL_GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+        ASSERT_TRUE(smallGround.start());
+        settleAlso(smallGround.driver);
+        smallGround.link().inject(STRANGER_ADDRESS, helloOf(PROTOCOL_VERSION, FIRST_START));
+        smallGround.link().inject(STRANGER_ADDRESS + 1, helloOf(PROTOCOL_VERSION, FIRST_START));
+
+        for (time::Duration elapsed{}; elapsed < 2s; elapsed += ANNOUNCE_PERIOD)
+        {
+            smallGround.link().inject(
+                STRANGER_ADDRESS,
+                announcementOf(FIRST_ID, datalink_NodeType_FLIGHT_CONTROLLER));
+            smallGround.link().inject(
+                STRANGER_ADDRESS + 1,
+                announcementOf(SECOND_ID, datalink_NodeType_FLIGHT_CONTROLLER));
+            advance(ANNOUNCE_PERIOD);
+        }
+
+        EXPECT_EQ(countLines(smallGround.sink.lines, "table full"), 1U);
+        EXPECT_EQ(countLines(smallGround.sink.lines,
+                             " ERROR datalink: table full: node 00000000000000e2 ignored"),
+                  1U);
+        EXPECT_TRUE(smallGround.manager.typeOf(FIRST_ID).has_value());
+        EXPECT_FALSE(smallGround.manager.typeOf(SECOND_ID).has_value());
+        EXPECT_GT(smallGround.manager.counters().node.tableFull, 1U);
+        smallGround.manager.stop();
+    }
+
+    TEST_F(DatalinkFixture, AWatchMayUseTheManagerInItsMethod)
+    {
+        const Echo echo{m_ground.manager};
+        const NodeRecorder groundSeen{m_ground.manager, NodeType::FLIGHT_CONTROLLER};
+        const GroundRecorder<datalink_test_TestGround> records{m_ground.manager};
+        const MessageRecorder<datalink_test_TestNoAck> replies{m_drone.manager};
+        std::array<GroundRecordSlot, 1> slots{};
+        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        advance(ANNOUNCE_PERIOD);
+
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(VALUE)), SendResult::OK);
+        EXPECT_EQ(sender.send(ground(VALUE)), GroundSendResult::OK);
+        settle();
+
+        EXPECT_EQ(echo.replies, (std::vector<SendResult>{SendResult::OK}));
+        EXPECT_EQ(replies.values, (std::vector<std::uint32_t>{VALUE}));
+        EXPECT_EQ(groundSeen.events, (std::vector<std::string>{"appeared d1"}));
+        EXPECT_EQ(records.values, (std::vector<std::uint32_t>{VALUE}));
+    }
+
+    TEST_F(DatalinkFixture, TheLogsAndTheLinksAreCalledWithTheLockReleased)
+    {
+        // A ground whose logs and link take the lock of its driver, in place of the one of the
+        // fixture: a log or a block sent with the lock held fails the test.
+        m_ground.manager.stop();
+        LockCheckingSink sink;
+        diag::DiagManager diag{m_time, sink};
+        ManualDatalinkDriver driver;
+        MemoryLink memoryLink{GROUND_ADDRESS, std::nullopt};
+        LockCheckingLink link{memoryLink, driver};
+        DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, GROUND_RECEIVERS> buffers;
+        const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
+        DatalinkManager lockedGround{
+            m_time,
+            diag,
+            driver,
+            links,
+            {.id = GROUND_ID, .type = NodeType::BACKEND, .start = FIRST_START},
+            buffers.storage()};
+        sink.driver = &driver;
+        MemoryLink::Connect(m_drone.link(), memoryLink);
+        ASSERT_TRUE(diag.init());
+        ASSERT_TRUE(lockedGround.init());
+        settleAlso(driver);
+        const MessageRecorder<datalink_test_TestAcked> received{lockedGround};
+        const MessageRecorder<datalink_test_TestAcked> duplicate{lockedGround};
+        const GroundRecorder<datalink_test_TestGround> records{lockedGround};
+        const NodeRecorder groundSeen{lockedGround, NodeType::FLIGHT_CONTROLLER};
+        std::array<GroundRecordSlot, 1> slots{};
+        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+
+        advance(ANNOUNCE_PERIOD);
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(VALUE)), SendResult::OK);
+        EXPECT_EQ(sender.send(ground(VALUE)), GroundSendResult::OK);
+        advance(GROUND_ACK_PERIOD);
+        static_cast<void>(lockedGround.counters());
+        m_drone.link().setDown(true);
+        advance(LOST_AFTER + TICK_PERIOD);
+        lockedGround.stop();
+
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
+        EXPECT_EQ(records.values, (std::vector<std::uint32_t>{VALUE}));
+        EXPECT_EQ(groundSeen.events, (std::vector<std::string>{"appeared d1", "lost d1"}));
+        // The second watch, the node appeared, the node lost.
+        EXPECT_EQ(countLines(sink.lines, " datalink: "), 3U);
+    }
+
+} // namespace
+} // namespace quadrille::datalink

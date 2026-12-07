@@ -71,4 +71,11 @@ constexpr std::size_t GROUND_WINDOW = 64;
 /** @brief The period of the work of the thread of datalink, on the system clock */
 constexpr time::Duration TICK_PERIOD = std::chrono::milliseconds(10);
 
+/** @brief The blocks received that wait for the thread of datalink by default, and the most
+ *         taken in one turn; one more is dropped */
+constexpr std::size_t RECEIVED_FRAMES = 16;
+
+/** @brief The messages sent that wait for the thread of datalink; one more is refused */
+constexpr std::size_t OUTGOING_FRAMES = 16;
+
 } // namespace quadrille::datalink
