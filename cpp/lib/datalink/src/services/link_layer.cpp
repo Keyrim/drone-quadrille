@@ -51,7 +51,10 @@ namespace
 
     /** @brief An id ahead of the highest received by less than this is new; else it is behind */
     constexpr unsigned HALF_OF_THE_IDS = 128;
-    /** @brief How many ids below the highest received are told apart: the bits of seenBelow */
+    /**
+     * @brief How many ids below the highest received are told apart: the bits of seenBelow; the
+     *        ids in flight to a neighbour span fewer than this, so a retry is always told apart
+     */
     constexpr unsigned IDS_BELOW = 64;
 
     /** @brief Whether a DATA received is given up */
@@ -375,7 +378,7 @@ LinkLayer::SendResult LinkLayer::send(Neighbour to,
         sendBlock(to, header, envelope, now);
         return SendResult::OK;
     }
-    if (!windowHasRoom(to))
+    if (!windowHasRoom(*entry))
     {
         ++m_counters.refusedWindowFull;
         return SendResult::WINDOW_FULL;
@@ -399,7 +402,8 @@ LinkLayer::SendResult LinkLayer::send(Neighbour to,
 
 bool LinkLayer::hasRoom(Neighbour to) const
 {
-    return isUp(to) && windowHasRoom(to);
+    const NeighbourEntry *entry = find(to);
+    return entry != nullptr && entry->state == NeighbourState::UP && windowHasRoom(*entry);
 }
 
 bool LinkLayer::isUp(Neighbour to) const
@@ -570,9 +574,21 @@ std::size_t LinkLayer::inFlightTo(Neighbour to) const
         }));
 }
 
-bool LinkLayer::windowHasRoom(Neighbour to) const
+bool LinkLayer::windowHasRoom(const NeighbourEntry &entry) const
 {
-    return inFlightTo(to) < MAX_IN_FLIGHT_PER_NEIGHBOUR &&
+    // The span from the oldest id in flight to the next id stays inside the bitmap of the
+    // receiver: a retry is never taken there as new, nor a new DATA as a duplicate.
+    std::size_t inFlight = 0;
+    unsigned span = 0;
+    for (const InFlightFrame &frame : m_storage.inFlight)
+    {
+        if (frame.used && frame.to == entry.address)
+        {
+            ++inFlight;
+            span = std::max(span, unsigned{static_cast<std::uint8_t>(entry.nextId - frame.id)});
+        }
+    }
+    return inFlight < MAX_IN_FLIGHT_PER_NEIGHBOUR && span < IDS_BELOW &&
            std::ranges::any_of(
                m_storage.inFlight,
                [](const InFlightFrame &frame) { return !frame.used; });
