@@ -22,3 +22,6 @@
 [submodule "libs/RTT"]
 	path = libs/RTT
 	url = https://github.com/SEGGERMicro/RTT.git
+[submodule "libs/nanopb"]
+	path = libs/nanopb
+	url = https://github.com/nanopb/nanopb.git

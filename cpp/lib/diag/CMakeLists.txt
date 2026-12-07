@@ -14,6 +14,7 @@ endif()
 
 add_library(quadrille-diag STATIC
     src/services/diag_manager.cpp
+    src/services/ground_log_writer.cpp
     src/services/log_stream.cpp
     src/services/logger.cpp
 )
@@ -25,7 +26,7 @@ target_link_libraries(quadrille-diag
 )
 
 if(QUADRILLE_NODE STREQUAL "linux")
-    add_library(quadrille-diag-linux STATIC src/linux/stdout_log_sink.cpp)
+    add_library(quadrille-diag-linux STATIC src/linux/file_log_sink.cpp src/linux/stdout_log_sink.cpp)
     target_link_libraries(quadrille-diag-linux
         PUBLIC quadrille-diag
         PRIVATE quadrille-warnings
@@ -33,6 +34,9 @@ if(QUADRILLE_NODE STREQUAL "linux")
 
     quadrille_unit_test(diag-tests
         SOURCES
+            tests/test_added_sinks.cpp
+            tests/test_file_log_sink.cpp
+            tests/test_ground_log_writer.cpp
             tests/test_log_stream.cpp
             tests/test_logger.cpp
             tests/test_stdout_log_sink.cpp

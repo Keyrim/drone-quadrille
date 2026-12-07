@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <type_traits>
 
 namespace quadrille::time
@@ -92,6 +93,12 @@ class TimeManager : public act::foundation::AbsManager
      * @param offset The time since the epoch of Unix when the system clock was at zero
      */
     void setDisplayOffset(Duration offset);
+
+    /**
+     * @brief Get the display offset, once it is known
+     * @return The offset given to setDisplayOffset(); none until then
+     */
+    [[nodiscard]] std::optional<Duration> displayOffset() const;
 
   private:
     /** @brief Get the clock service of a clock */

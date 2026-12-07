@@ -52,6 +52,47 @@ if(QUADRILLE_NODE STREQUAL "linux")
     endfunction()
 endif()
 
+# nanopb: the Protocol Buffers of the messages between the drone and the ground, third-party code
+# built with its own flags (rules/coding-rules/cpp.md, CPP-4).
+set(nanopb_dir ${CMAKE_CURRENT_SOURCE_DIR}/../libs/nanopb)
+add_library(nanopb STATIC
+    ${nanopb_dir}/pb_common.c
+    ${nanopb_dir}/pb_encode.c
+    ${nanopb_dir}/pb_decode.c
+)
+target_include_directories(nanopb SYSTEM PUBLIC ${nanopb_dir})
+
+# Makes <name>.pb.c and <name>.pb.h of each .proto file of PROTOS, in the binary folder of
+# <target>, and builds them into it. The generator runs with the Python of the image, which has
+# protobuf: the Python of ESP-IDF, first on the path on esp32c3, has not. --cpp-descriptors adds
+# the nanopb::MessageDescriptor of each message. A .options file next to the .proto, of the same
+# name, is read by the generator.
+function(quadrille_nanopb target)
+    cmake_parse_arguments(arg "" "" "PROTOS" ${ARGN})
+    set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/${target}-nanopb)
+    file(MAKE_DIRECTORY ${out_dir})
+    foreach(proto ${arg_PROTOS})
+        cmake_path(ABSOLUTE_PATH proto BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} OUTPUT_VARIABLE proto_path)
+        cmake_path(GET proto_path PARENT_PATH proto_dir)
+        cmake_path(GET proto_path STEM name)
+        set(options_path ${proto_dir}/${name}.options)
+        set(depends ${proto_path})
+        if(EXISTS ${options_path})
+            list(APPEND depends ${options_path})
+        endif()
+        add_custom_command(
+            OUTPUT ${out_dir}/${name}.pb.c ${out_dir}/${name}.pb.h
+            COMMAND /usr/bin/python3 ${nanopb_dir}/generator/nanopb_generator.py --cpp-descriptors
+                -I ${proto_dir} -D ${out_dir} ${proto_path}
+            DEPENDS ${depends} ${nanopb_dir}/generator/nanopb_generator.py
+            COMMENT "nanopb: ${name}.proto"
+            VERBATIM)
+        target_sources(${target} PRIVATE ${out_dir}/${name}.pb.c)
+    endforeach()
+    target_include_directories(${target} SYSTEM PUBLIC ${out_dir})
+    target_link_libraries(${target} PUBLIC nanopb)
+endfunction()
+
 # The libraries of cpp/, built on every node.
 add_subdirectory(lib/time)
 add_subdirectory(lib/diag)
