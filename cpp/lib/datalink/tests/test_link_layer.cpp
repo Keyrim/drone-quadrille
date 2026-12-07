@@ -544,6 +544,28 @@ namespace
     }
 
     /**
+     * @brief From A to B, sends the numbered DATA first to first + count - 1, one at a time, and
+     *        pumps after each: each is acknowledged before the next, unless a block is lost
+     * @return How many send() took
+     */
+    std::size_t sendEachAndPump(LinkLayerPair &pair,
+                                std::size_t first,
+                                std::size_t count,
+                                SysTime now)
+    {
+        std::size_t taken = 0;
+        for (std::size_t number = first; number < first + count; ++number)
+        {
+            taken += sendNumbered(pair.a(), B, number, 1, now);
+            pair.pump(now);
+        }
+        return taken;
+    }
+
+    /** @brief The ids the receiver tells apart below the highest: the span of the ids in flight */
+    constexpr std::size_t DUPLICATE_WINDOW = 64;
+
+    /**
      * @brief Counts how many times each numbered envelope was given to a listener
      * @return One count per number, from 0 to count - 1; other envelopes are left out
      */
@@ -717,6 +739,49 @@ namespace
         EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), COUNT + (COUNT / DROP_EVERY));
         EXPECT_EQ(pair.a().counters().failedAfterRetries, 0U);
         EXPECT_EQ(pair.b().counters().duplicates, 0U);
+    }
+
+    TEST(LinkLayer, ARetryPastManyAcknowledgedDataIsDeliveredOnce)
+    {
+        constexpr std::size_t COUNT = 100; // more than DUPLICATE_WINDOW after the first
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.listenerB.clear();
+        const SysTime sent = T0 + STEP;
+        const SysTime retried = sent + TIMING.ackTimeout;
+        pair.linkB.dropNext(1, LinkKind::ACK); // the ACK of the first DATA
+
+        // Before the retry of the first, only the ids less than DUPLICATE_WINDOW past it go.
+        const std::size_t taken = sendEachAndPump(pair, 0, COUNT, sent);
+        EXPECT_EQ(taken, DUPLICATE_WINDOW);
+        EXPECT_EQ(pair.a().counters().refusedWindowFull, COUNT - DUPLICATE_WINDOW);
+        runUntil(pair, sent, retried);
+        EXPECT_EQ(sendEachAndPump(pair, taken, COUNT - taken, retried), COUNT - taken);
+        runUntil(pair, retried, retried + seconds(1));
+
+        EXPECT_EQ(pair.listenerB.count(Kind::ENVELOPE), COUNT);
+        EXPECT_EQ(timesDelivered(pair.listenerB, COUNT), std::vector<std::size_t>(COUNT, 1));
+        EXPECT_EQ(pair.b().counters().duplicates, 1U);
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 0U);
+    }
+
+    TEST(LinkLayer, AStuckFrameStopsTheIdsPastTheDuplicateWindow)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const SysTime sent = T0 + STEP;
+        pair.linkA.dropNext(1, LinkKind::DATA); // the first DATA, stuck until its retry
+
+        ASSERT_EQ(sendEachAndPump(pair, 0, DUPLICATE_WINDOW, sent), DUPLICATE_WINDOW);
+
+        EXPECT_FALSE(pair.a().hasRoom(B)); // one DATA in flight only, but the ids are too far
+        EXPECT_EQ(pair.a().send(B, Delivery::ACKED, numbered(DUPLICATE_WINDOW), sent),
+                  LinkLayer::SendResult::WINDOW_FULL);
+        EXPECT_EQ(pair.a().counters().refusedWindowFull, 1U);
+        pair.process(sent + TIMING.ackTimeout); // the retry of the stuck one is acknowledged
+        EXPECT_TRUE(pair.a().hasRoom(B));
+        EXPECT_EQ(pair.a().send(B, Delivery::ACKED, numbered(DUPLICATE_WINDOW), sent),
+                  LinkLayer::SendResult::OK);
     }
 
     TEST(LinkLayer, AFrameInFlightFailsWhenItsNeighbourRestarts)

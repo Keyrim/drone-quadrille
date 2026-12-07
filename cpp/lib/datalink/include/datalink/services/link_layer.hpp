@@ -36,8 +36,10 @@ namespace quadrille::datalink
  * was sent to for keepaliveAfter; a neighbour up silent for neighbourLostAfter is down.
  *
  * A DATA takes the next 8-bit id of its neighbour and a place in the window, at most
- * MAX_IN_FLIGHT_PER_NEIGHBOUR per neighbour. It is sent again every ackTimeout until its ACK
- * comes, retries times at most, then it fails: dropped and counted. It fails too when its
+ * MAX_IN_FLIGHT_PER_NEIGHBOUR per neighbour, and only while its id is less than 64 ids past the
+ * oldest DATA in flight to that neighbour: the ids in flight then stay inside the bitmap of the
+ * receiver, and an id is never used twice while in flight. It is sent again every ackTimeout until
+ * its ACK comes, retries times at most, then it fails: dropped and counted. It fails too when its
  * neighbour goes down or sends a HELLO, and is never sent again once its receiver may have
  * forgotten its ids. The receiver acknowledges every DATA at once, and gives up its envelope only
  * when its id is new: it keeps the highest id received and a bitmap of the 64 ids below it,
@@ -110,7 +112,8 @@ class LinkLayer
      * @param delivery How to carry it
      * @param envelope The encoded envelope, at most MAX_ENVELOPE_SIZE bytes
      * @param now The time
-     * @return OK when sent, else why it is dropped; WINDOW_FULL is counted in refusedWindowFull
+     * @return OK when sent, else why it is dropped; WINDOW_FULL, counted in refusedWindowFull and
+     *         using no id, when hasRoom() is false for a neighbour up
      */
     [[nodiscard]] SendResult send(Neighbour to,
                                   Delivery delivery,
@@ -121,7 +124,8 @@ class LinkLayer
      * @brief Tell whether send() would take a DATA to a neighbour now
      * @param to The neighbour
      * @return True when it is up, fewer than MAX_IN_FLIGHT_PER_NEIGHBOUR DATA are in flight to
-     *         it, and a place of the storage is free
+     *         it, its next id is less than 64 ids past the oldest DATA in flight to it, and a
+     *         place of the storage is free
      */
     [[nodiscard]] bool hasRoom(Neighbour to) const;
 
@@ -221,8 +225,11 @@ class LinkLayer
     [[nodiscard]] const NeighbourEntry *find(Neighbour address) const;
     /** @brief How many DATA are in flight to a neighbour */
     [[nodiscard]] std::size_t inFlightTo(Neighbour to) const;
-    /** @brief Tell whether a DATA to a neighbour would get a place in the window */
-    [[nodiscard]] bool windowHasRoom(Neighbour to) const;
+    /**
+     * @brief Tell whether a DATA to a neighbour would get a place in the window: few enough in
+     *        flight to it, its next id close enough to the oldest of them, a place free
+     */
+    [[nodiscard]] bool windowHasRoom(const NeighbourEntry &entry) const;
     /** @brief A place of the storage for a DATA in flight, or nullptr */
     [[nodiscard]] InFlightFrame *freeInFlight();
     /** @brief A place for a new neighbour: a free one, else the one not up heard the longest ago */
