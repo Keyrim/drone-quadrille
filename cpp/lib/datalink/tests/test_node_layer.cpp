@@ -216,6 +216,28 @@ namespace
         EXPECT_FALSE(entry->lost);
     }
 
+    TEST(NodeLayer, ARestartBehindARelayIsReportedLostThenAppeared)
+    {
+        ThreeNodes nodes;
+        ASSERT_EQ(nodes.b.listener.about(Kind::APPEARED, A_ID).size(), 1U);
+        nodes.b.listener.clear();
+        const SysTime restart = nodes.rig.now();
+
+        // The link of B stays up: only its announcement tells B that A started again.
+        nodes.rig.restart(nodes.a, 2);
+        nodes.rig.advance(ANNOUNCE_PERIOD);
+
+        EXPECT_EQ(nodes.b.listener.kindsAbout(A_ID),
+                  (std::vector<Kind>{Kind::LOST, Kind::APPEARED}));
+        const std::vector<LayerRig::Event> lost = nodes.b.listener.about(Kind::LOST, A_ID);
+        ASSERT_EQ(lost.size(), 1U);
+        EXPECT_LE(lost[0].time, restart + ANNOUNCE_PERIOD); // not by silence: LOST_AFTER is 1 s
+        const NodeEntry *entry = nodes.b.layer().nodes().find(A_ID);
+        ASSERT_NE(entry, nullptr);
+        EXPECT_EQ(entry->start, 2U);
+        EXPECT_FALSE(entry->lost);
+    }
+
     TEST(NodeLayer, AMessageFromANodeNotHeardIsDroppedAndCounted)
     {
         TwoNodes nodes;
