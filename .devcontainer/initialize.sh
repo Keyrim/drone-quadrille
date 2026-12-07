@@ -5,8 +5,8 @@
 # 1. Writes host.yml, the Compose override for this host: its name, and its display, GPU and
 #    sound server, from WSLg under a WSL kernel, from the native Linux session otherwise. Compose cannot make a mount conditional, hence a generated file.
 # 2. Pulls the image (:dev unless QUADRILLE_IMAGE says otherwise), so that each start runs the
-#    image of the last green main. Offline or not logged in, the local image is used; with no
-#    local image either, it stops with the login commands.
+#    image of the last green main. The image is public: no login needed. Offline, the local
+#    image is used; with no local image either, it stops with what to check.
 set -uo pipefail
 
 dir=.devcontainer
@@ -76,10 +76,10 @@ if ! docker image inspect "$image" > /dev/null 2>&1; then
     cat >&2 <<EOF
 
 ERROR: no local image $image, and the pull failed.
-Log in to ghcr.io once on this machine, then reopen the container:
-
-  gh auth refresh -s read:packages
-  gh auth token | docker login ghcr.io -u \$(gh api user --jq .login) --password-stdin
+The image is public, so no login is needed. Check, then reopen the container:
+- the network: ghcr.io must be reachable from this machine;
+- the tag, when QUADRILLE_IMAGE is set in .devcontainer/.env: it must exist on
+  ghcr.io/keyrim/drone-quadrille.
 EOF
     exit 1
 fi
