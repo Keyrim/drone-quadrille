@@ -33,8 +33,17 @@ target_link_libraries(quadrille-datalink
 )
 
 if(QUADRILLE_NODE STREQUAL "linux")
-    # The laptop: a thread of the OS, a link over UDP, and a random number from the OS. It has no
-    # source yet: it is added with the first of them.
+    # The laptop: a thread of the OS, a link over UDP, and a random number from the OS.
+    find_package(Threads REQUIRED)
+    add_library(quadrille-datalink-linux STATIC
+        src/linux/random_number.cpp
+        src/linux/thread_datalink_driver.cpp
+        src/linux/udp_link.cpp
+    )
+    target_link_libraries(quadrille-datalink-linux
+        PUBLIC quadrille-datalink Threads::Threads
+        PRIVATE quadrille-warnings
+    )
 
     # What the tests of datalink share with the tests of the components that use it: the messages
     # of the tests, the test doubles and the fixture of three managers (tests/), with the manual
@@ -51,6 +60,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
         SOURCES
             tests/test_crc16.cpp
             tests/test_datalink_manager.cpp
+            tests/test_datalink_over_udp.cpp
             tests/test_envelope_codec.cpp
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
@@ -60,6 +70,9 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_node_id_text.cpp
             tests/test_node_layer.cpp
             tests/test_node_table.cpp
-        LIBS datalink-test-support quadrille-time-linux
+            tests/test_random_number.cpp
+            tests/test_thread_datalink_driver.cpp
+            tests/test_udp_link.cpp
+        LIBS datalink-test-support quadrille-datalink-linux quadrille-time-linux
     )
 endif()
