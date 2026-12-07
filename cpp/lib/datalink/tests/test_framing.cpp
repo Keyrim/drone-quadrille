@@ -182,13 +182,127 @@ namespace
 
     TEST(Framing, EncodesAsTheReferenceDoes)
     {
-        for (const std::size_t size : {0U, 1U, 5U, 253U, 254U, 255U, 256U})
+        for (const std::size_t size : {0U, 1U, 5U, 251U, 252U, 253U, 254U, 255U, 256U})
         {
             const Bytes block = patternBlock(size);
             EXPECT_EQ(frameOf(block), referenceFrame(block)) << size;
         }
         const Bytes zeros(BLOCK_SIZE, 0x00);
         EXPECT_EQ(frameOf(zeros), referenceFrame(zeros));
+    }
+
+    constexpr std::uint8_t FULL_CODE = 0xFF;
+    constexpr std::size_t FULL_RUN = 254;
+
+    /** A block of n non-zero bytes whose two CRC bytes are non-zero too: the payload (block and
+     *  CRC) then has a run of n + 2 non-zero bytes. */
+    Bytes nonZeroBlockWithNonZeroCrc(std::size_t size)
+    {
+        for (std::size_t offset = 0; offset < FULL_RUN; ++offset)
+        {
+            Bytes block(size);
+            for (std::size_t i = 0; i < size; ++i)
+            {
+                block[i] = static_cast<std::uint8_t>(((i + offset) % FULL_RUN) + 1U);
+            }
+            const std::uint16_t crc = checksum::crc16CcittFalse(block);
+            if ((crc >> BYTE_SHIFT) != 0 && (crc & BYTE_MAX) != 0)
+            {
+                return block;
+            }
+        }
+        return {};
+    }
+
+    void appendCrc(Bytes &bytes, std::span<const std::uint8_t> block)
+    {
+        const std::uint16_t crc = checksum::crc16CcittFalse(block);
+        bytes.push_back(static_cast<std::uint8_t>(crc >> BYTE_SHIFT));
+        bytes.push_back(static_cast<std::uint8_t>(crc & BYTE_MAX));
+    }
+
+    TEST(Framing, RoundTripsNonZeroBlocksAroundTheGroupBoundary)
+    {
+        // The payload is the block and 2 CRC bytes: 252 gives a run of exactly 254.
+        for (const std::size_t size : {251U, 252U, 253U, 254U, 255U, 256U})
+        {
+            const Bytes block = nonZeroBlockWithNonZeroCrc(size);
+            ASSERT_EQ(block.size(), size);
+            Fixture f;
+
+            f.feed(frameOf(block));
+
+            ASSERT_EQ(f.blocks.size(), 1U) << size;
+            EXPECT_EQ(f.blocks[0], block) << size;
+            EXPECT_EQ(f.dropped(), 0U) << size;
+        }
+    }
+
+    TEST(Framing, RoundTripsARunFollowedByAZeroAroundTheGroupBoundary)
+    {
+        for (const std::size_t run : {252U, 253U, 254U, 255U})
+        {
+            Bytes block = nonZeroBlockWithNonZeroCrc(run);
+            block.push_back(0x00);
+            Fixture f;
+
+            f.feed(frameOf(block));
+
+            ASSERT_EQ(f.blocks.size(), 1U) << run;
+            EXPECT_EQ(f.blocks[0], block) << run;
+            EXPECT_EQ(f.dropped(), 0U) << run;
+        }
+    }
+
+    TEST(Framing, EncodesAFullGroupAsItsLiteralBytes)
+    {
+        // Block of 252 non-zero bytes: with the CRC, 254 non-zero bytes, one full group, then end.
+        const Bytes block = nonZeroBlockWithNonZeroCrc(252);
+        Bytes expected{FULL_CODE};
+        expected.insert(expected.end(), block.begin(), block.end());
+        appendCrc(expected, block);
+        expected.push_back(0x00);
+        Fixture f;
+
+        EXPECT_EQ(frameOf(block), expected);
+        f.feed(expected);
+        ASSERT_EQ(f.blocks.size(), 1U);
+        EXPECT_EQ(f.blocks[0], block);
+    }
+
+    TEST(Framing, EncodesAFullGroupAndOneMoreByteAsItsLiteralBytes)
+    {
+        // 253 non-zero bytes and the CRC: a full group, then a group of one byte (code 2).
+        const Bytes block = nonZeroBlockWithNonZeroCrc(253);
+        Bytes payload = block;
+        appendCrc(payload, block);
+        Bytes expected{FULL_CODE};
+        expected.insert(expected.end(), payload.begin(), payload.begin() + FULL_RUN);
+        expected.push_back(2);
+        expected.push_back(payload.back());
+        expected.push_back(0x00);
+
+        EXPECT_EQ(frameOf(block), expected);
+    }
+
+    TEST(Framing, EncodesAFullGroupThenAZeroAsItsLiteralBytes)
+    {
+        // 254 non-zero bytes, a zero, the CRC: FF, the run, 01 for the empty group before the
+        // zero, then the group of the CRC.
+        Bytes block = nonZeroBlockWithNonZeroCrc(FULL_RUN);
+        block.push_back(0x00);
+        Bytes expected{FULL_CODE};
+        expected.insert(expected.end(), block.begin(), block.begin() + FULL_RUN);
+        expected.push_back(1);
+        expected.push_back(3);
+        appendCrc(expected, block);
+        expected.push_back(0x00);
+        Fixture f;
+
+        EXPECT_EQ(frameOf(block), expected);
+        f.feed(expected);
+        ASSERT_EQ(f.blocks.size(), 1U);
+        EXPECT_EQ(f.blocks[0], block);
     }
 
     TEST(Framing, TakesBytesInAnyChunks)
