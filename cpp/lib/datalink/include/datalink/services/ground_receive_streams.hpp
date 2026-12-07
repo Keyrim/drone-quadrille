@@ -1,0 +1,121 @@
+#pragma once
+
+#include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/ground_counters.hpp"
+#include "datalink/models/ground_receive_state.hpp"
+#include "datalink/models/ground_record_view.hpp"
+#include "datalink/types/node_id.hpp"
+#include "time/types/clocks.hpp"
+
+#include <cstdint>
+#include <span>
+
+namespace quadrille::datalink
+{
+
+/**
+ * @brief The receiver of the ground delivery: tells which records to deliver, in any order, and
+ *        acknowledges those taken, for every sender and every message type
+ *
+ * A stream is one start of a sender and one message type. It keeps the number up to which every
+ * record is taken, and a bitmap of the GROUND_WINDOW records above it; a record further ahead is
+ * dropped, and comes again. A stream with no history starts below the oldest record its sender
+ * holds; a record of another start of the sender replaces the stream of its type.
+ *
+ * Passive: it reads no clock and sends nothing itself; the time and the sending are given to
+ * process(). Not reentrant. It allocates nothing: its places are given by the program.
+ */
+class GroundReceiveStreams
+{
+  public:
+    /** @brief What to do with a record */
+    enum class Accept : std::uint8_t
+    {
+        DELIVER,   ///< New: give it to its watch, then markTaken() if it took it
+        DUPLICATE, ///< Already taken: markDuplicate(), so it is acknowledged again
+        TOO_FAR,   ///< Past the window of its stream: dropped, counted in droppedTooFar
+        NO_PLACE   ///< A new stream, and no place for it: dropped, counted in receiversFull
+    };
+
+    /**
+     * @brief Makes a receiver with no stream
+     * @param states The places of the streams, emptied here
+     */
+    explicit GroundReceiveStreams(std::span<GroundReceiveState> states);
+
+    /**
+     * @brief Tells what to do with a record, and makes its stream if it has none
+     * @param source The node that sent it
+     * @param record The record
+     * @return Whether to deliver it, or why not
+     */
+    [[nodiscard]] Accept accept(NodeId source, const GroundRecordView &record);
+
+    /**
+     * @brief Marks a record delivered and taken: the ack of its stream is due
+     * @param source The node that sent it
+     * @param record The record, for which accept() returned DELIVER
+     * @param now The time
+     */
+    void markTaken(NodeId source,
+                   const GroundRecordView &record,
+                   time::TimePoint<time::SystemClock> now);
+
+    /**
+     * @brief Marks a record received again: the ack of its stream is due again
+     * @param source The node that sent it
+     * @param record The record, for which accept() returned DUPLICATE
+     * @param now The time
+     */
+    void markDuplicate(NodeId source,
+                       const GroundRecordView &record,
+                       time::TimePoint<time::SystemClock> now);
+
+    /**
+     * @brief Sends the acks due, at most one per stream every GROUND_ACK_PERIOD
+     * @tparam TSendAck A callable taking the source, the sender start, the message id, upTo and
+     *         above of a stream: `(NodeId, std::uint32_t, std::uint32_t, std::uint32_t,
+     *         std::uint64_t)`
+     * @param now The time
+     * @param sendAck Called once per stream whose ack is due and was not sent for
+     *        GROUND_ACK_PERIOD; it must not call this receiver
+     */
+    template <class TSendAck>
+    void process(time::TimePoint<time::SystemClock> now, TSendAck sendAck)
+    {
+        for (GroundReceiveState &state : m_states)
+        {
+            if (!state.used || !state.ackDue ||
+                (state.lastAck.has_value() && now - *state.lastAck < GROUND_ACK_PERIOD))
+            {
+                continue;
+            }
+            sendAck(state.source, state.senderStart, state.messageId, state.upTo, state.above);
+            state.ackDue = false;
+            state.lastAck = now;
+        }
+    }
+
+    /**
+     * @brief Forgets every stream of a node: it is lost, or it restarted
+     * @param source The node
+     */
+    void forget(NodeId source);
+
+    /**
+     * @brief Get what the receiver dropped
+     * @return The counts since it was made; refusedFull is not used
+     */
+    [[nodiscard]] GroundCounters counters() const;
+
+  private:
+    /** @brief The stream of a source and a message type, whatever its start, or nullptr */
+    [[nodiscard]] GroundReceiveState *findOfType(NodeId source, std::uint32_t messageId);
+    /** @brief The stream of a record: its source, its type and its start, or nullptr */
+    [[nodiscard]] GroundReceiveState *findOfRecord(NodeId source, const GroundRecordView &record);
+
+    std::span<GroundReceiveState> m_states;
+    GroundCounters m_counters{};
+};
+
+} // namespace quadrille::datalink

@@ -10,6 +10,8 @@ add_library(quadrille-datalink STATIC
     src/models/destination.cpp
     src/services/frame_queue.cpp
     src/services/framing_decoder.cpp
+    src/services/ground_receive_streams.cpp
+    src/services/ground_stream.cpp
     src/services/link_layer.cpp
     src/services/node_layer.cpp
     src/services/node_table.cpp
@@ -46,6 +48,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_envelope_codec.cpp
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
+            tests/test_ground_receive_streams.cpp
+            tests/test_ground_stream.cpp
             tests/test_link_layer.cpp
             tests/test_node_id_text.cpp
             tests/test_node_layer.cpp
