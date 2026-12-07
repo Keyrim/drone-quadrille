@@ -56,10 +56,10 @@ namespace
         EXPECT_EQ(actual.destination, expected.destination);
         EXPECT_EQ(actual.messageId, expected.messageId);
         ASSERT_EQ(actual.payloadSize, expected.payloadSize);
-        EXPECT_TRUE(std::equal(expected.payload.begin(),
-                               std::next(expected.payload.begin(),
-                                         static_cast<std::ptrdiff_t>(expected.payloadSize)),
-                               actual.payload.begin()));
+        EXPECT_TRUE(std::equal(
+            expected.payload.begin(),
+            std::next(expected.payload.begin(), static_cast<std::ptrdiff_t>(expected.payloadSize)),
+            actual.payload.begin()));
     }
 
     TEST(EnvelopeCodec, RoundTripsToANode)

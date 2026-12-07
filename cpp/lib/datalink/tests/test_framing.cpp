@@ -214,6 +214,30 @@ namespace
         return {};
     }
 
+    /** A block of BLOCK_SIZE non-zero bytes whose CRC has a non-zero high byte and a zero low
+     *  byte: the payload (block and CRC) is a run of FULL_RUN non-zero bytes, then a zero. About
+     *  one CRC in 256 has a zero low byte; the first two bytes of the block are varied until one
+     *  does. */
+    Bytes fullBlockWithZeroCrcLowByte()
+    {
+        for (std::size_t variant = 0; variant < FULL_RUN * FULL_RUN; ++variant)
+        {
+            Bytes block(BLOCK_SIZE);
+            for (std::size_t i = 0; i < BLOCK_SIZE; ++i)
+            {
+                block[i] = static_cast<std::uint8_t>((i % FULL_RUN) + 1U);
+            }
+            block[0] = static_cast<std::uint8_t>((variant % FULL_RUN) + 1U);
+            block[1] = static_cast<std::uint8_t>((variant / FULL_RUN) + 1U);
+            const std::uint16_t crc = checksum::crc16CcittFalse(block);
+            if ((crc >> BYTE_SHIFT) != 0 && (crc & BYTE_MAX) == 0)
+            {
+                return block;
+            }
+        }
+        return {};
+    }
+
     void appendCrc(Bytes &bytes, std::span<const std::uint8_t> block)
     {
         const std::uint16_t crc = checksum::crc16CcittFalse(block);
@@ -285,6 +309,30 @@ namespace
         expected.push_back(0x00);
 
         EXPECT_EQ(frameOf(block), expected);
+    }
+
+    TEST(Framing, EncodesAFullGroupThenTheZeroCrcLowByteAsItsLiteralBytes)
+    {
+        // A block of BLOCK_SIZE non-zero bytes and a CRC that ends with a zero: FF, the 254
+        // non-zero bytes (the block and the high byte of the CRC), 01 for the empty group before
+        // the zero byte of the CRC, then the delimiter.
+        const Bytes block = fullBlockWithZeroCrcLowByte();
+        ASSERT_EQ(block.size(), BLOCK_SIZE);
+        Bytes expected{FULL_CODE};
+        expected.insert(expected.end(), block.begin(), block.end());
+        expected.push_back(
+            static_cast<std::uint8_t>(checksum::crc16CcittFalse(block) >> BYTE_SHIFT));
+        expected.push_back(1);
+        expected.push_back(1);
+        expected.push_back(0x00);
+        Fixture f;
+
+        EXPECT_EQ(frameOf(block), expected);
+        EXPECT_EQ(referenceFrame(block), expected);
+        f.feed(expected);
+        ASSERT_EQ(f.blocks.size(), 1U);
+        EXPECT_EQ(f.blocks[0], block);
+        EXPECT_EQ(f.dropped(), 0U);
     }
 
     TEST(Framing, TakesBytesInAnyChunks)
