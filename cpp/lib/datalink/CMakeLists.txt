@@ -9,7 +9,10 @@
 add_library(quadrille-datalink STATIC
     src/models/destination.cpp
     src/services/frame_queue.cpp
+    src/services/framing_decoder.cpp
     src/types/node_type.cpp
+    src/utilities/crc16.cpp
+    src/utilities/stream_frame.cpp
 )
 target_include_directories(quadrille-datalink PUBLIC include)
 target_link_libraries(quadrille-datalink
@@ -23,7 +26,9 @@ if(QUADRILLE_NODE STREQUAL "linux")
 
     quadrille_unit_test(datalink-tests
         SOURCES
+            tests/test_crc16.cpp
             tests/test_frame_queue.cpp
+            tests/test_framing.cpp
             tests/test_node_id_text.cpp
         LIBS quadrille-datalink quadrille-time-linux
     )
