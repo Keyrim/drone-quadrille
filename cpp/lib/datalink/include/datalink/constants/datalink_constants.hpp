@@ -13,17 +13,6 @@ namespace quadrille::datalink
 /** @brief The version of the protocol of the links */
 constexpr std::uint8_t PROTOCOL_VERSION = 1;
 
-/** @name The kinds of a link block */
-///@{
-constexpr std::uint8_t LINK_KIND_DATA = 1;        ///< A block of data, acknowledged
-constexpr std::uint8_t LINK_KIND_ACK = 2;         ///< The acknowledgement of a data block
-constexpr std::uint8_t LINK_KIND_HELLO = 3;       ///< The greeting of a neighbour
-constexpr std::uint8_t LINK_KIND_HELLO_ACK = 4;   ///< The answer to a greeting
-constexpr std::uint8_t LINK_KIND_NACK = 5;        ///< The refusal of a data block
-constexpr std::uint8_t LINK_KIND_KEEPALIVE = 6;   ///< Sent to a quiet neighbour to keep it
-constexpr std::uint8_t LINK_KIND_DATA_NO_ACK = 7; ///< A block of data that is not acknowledged
-///@}
-
 /** @name The ids of the messages; the ids 4 to 15 are reserved to datalink */
 ///@{
 constexpr std::uint32_t ANNOUNCEMENT_ID = 1;  ///< datalink.Announcement
