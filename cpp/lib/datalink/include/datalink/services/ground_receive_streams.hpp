@@ -19,8 +19,9 @@ namespace quadrille::datalink
  *
  * A stream is one start of a sender and one message type. It keeps the number up to which every
  * record is taken, and a bitmap of the GROUND_WINDOW records above it; a record further ahead is
- * dropped, and comes again. A stream with no history starts below the oldest record its sender
- * holds; a record of another start of the sender replaces the stream of its type.
+ * dropped, and comes again. A stream is never below the oldest record its sender holds: a new
+ * one starts right below it, and an existing one moves up to it, never back. A record of another
+ * start of the sender replaces the stream of its type.
  *
  * Passive: it reads no clock and sends nothing itself; the time and the sending are given to
  * process(). Not reentrant. It allocates nothing: its places are given by the program.
@@ -45,6 +46,11 @@ class GroundReceiveStreams
 
     /**
      * @brief Tells what to do with a record, and makes its stream if it has none
+     *
+     * The oldest number the sender holds moves the window of an existing stream forward, never
+     * back: every record below it was freed by an ack, so the stream takes them as taken before
+     * the record itself is judged.
+     *
      * @param source The node that sent it
      * @param record The record
      * @return Whether to deliver it, or why not
@@ -97,7 +103,9 @@ class GroundReceiveStreams
     }
 
     /**
-     * @brief Forgets every stream of a node: it is lost, or it restarted
+     * @brief Forgets every stream of a node; its records are new again, so a stream is forgotten
+     *        only with its node, not on a loss of the link: a record taken whose ack was lost
+     *        would be delivered twice
      * @param source The node
      */
     void forget(NodeId source);

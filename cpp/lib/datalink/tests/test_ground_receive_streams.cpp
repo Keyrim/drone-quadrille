@@ -140,6 +140,42 @@ namespace
             (std::vector<SentAck>{{DRONE, START, MESSAGE_ID, 2, bitOf(2, 4) | bitOf(2, FIFTH)}}));
     }
 
+    TEST(GroundReceiveStreams, AnOldestHeldAheadMovesTheWindowUp)
+    {
+        // The stream starts at 5 and takes 5, then 11 in its bitmap; the sender then frees 6 to
+        // 10, acknowledged by an older stream, so its records carry oldestHeld 11
+        constexpr std::uint32_t FIRST = 5;
+        constexpr std::uint32_t KEPT_FROM = 11;
+        constexpr std::uint32_t LAST_IN = KEPT_FROM + GROUND_WINDOW;
+        Receiver rig;
+        ASSERT_EQ(rig.take(record(FIRST, FIRST)), Accept::DELIVER);
+        ASSERT_EQ(rig.take(record(KEPT_FROM, FIRST)), Accept::DELIVER);
+
+        EXPECT_EQ(rig.take(record(LAST_IN, KEPT_FROM)), Accept::DELIVER);
+        EXPECT_EQ(rig.take(record(LAST_IN + 1, KEPT_FROM)), Accept::TOO_FAR);
+        EXPECT_EQ(rig.take(record(KEPT_FROM, KEPT_FROM)), Accept::DUPLICATE);
+
+        EXPECT_EQ(rig.turn(T0),
+                  (std::vector<SentAck>{
+                      {DRONE, START, MESSAGE_ID, KEPT_FROM, bitOf(KEPT_FROM, LAST_IN)}}));
+    }
+
+    TEST(GroundReceiveStreams, AnOldestHeldBehindChangesNothing)
+    {
+        constexpr std::uint32_t FOURTH = 4;
+        Receiver rig;
+        for (const std::uint32_t number : {1U, 2U, FOURTH})
+        {
+            ASSERT_EQ(rig.take(record(number)), Accept::DELIVER);
+        }
+
+        EXPECT_EQ(rig.streams.accept(DRONE, record(2, 1)), Accept::DUPLICATE);
+        EXPECT_EQ(rig.streams.accept(DRONE, record(3, 1)), Accept::DELIVER);
+
+        EXPECT_EQ(rig.turn(T0),
+                  (std::vector<SentAck>{{DRONE, START, MESSAGE_ID, 2, bitOf(2, FOURTH)}}));
+    }
+
     TEST(GroundReceiveStreams, ARecordNotTakenIsNotAcknowledged)
     {
         Receiver rig;
