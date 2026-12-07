@@ -23,7 +23,9 @@ struct DatalinkCounters
     std::array<LinkLayerCounters, MAX_LINKS> link{}; ///< Per link: what its link layer dropped
     /** @brief Per link: the blocks dropped because the queue of the thread was full */
     std::array<std::uint32_t, MAX_LINKS> receivedQueueFull{};
-    NodeLayerCounters node{}; ///< What the node layer dropped
+    /** @brief What the node layer dropped; its `malformed` also counts the messages and the
+     *         ground records whose payload does not decode, for datalink or for their watch */
+    NodeLayerCounters node{};
     /** @brief What the ground delivery dropped: the senders, then the receiver of a backend */
     GroundCounters ground{};
 };

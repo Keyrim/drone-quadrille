@@ -311,6 +311,7 @@ DatalinkCounters DatalinkManager::counters() const
         counters.receivedQueueFull.at(i) = m_receivedQueueFull.at(i);
     }
     counters.node = m_nodeLayer.counters();
+    counters.node.malformed += m_malformedPayloads;
     counters.ground = m_groundReceivers.counters();
     for (const GroundSenderBase *sender = m_firstSender; sender != nullptr; sender = sender->m_next)
     {
@@ -842,11 +843,15 @@ void DatalinkManager::deliverMessage(NodeId source,
         return;
     }
     // The payload is in the envelope the node layer decoded, which nothing else touches.
-    const DriverUnlock unlocked{m_driver};
-    if (call->deliver(call->owner, source, payload) == MessageWatch::DeliverResult::MALFORMED)
+    MessageWatch::DeliverResult delivered = MessageWatch::DeliverResult::OK;
     {
-        m_logger.warning() << "message " << messageId << " from " << NodeIdText{source}.text()
-                           << " does not decode: dropped";
+        const DriverUnlock unlocked{m_driver};
+        delivered = call->deliver(call->owner, source, payload);
+    }
+    // Counted, not logged: anything that reaches a link could flood the logs.
+    if (delivered == MessageWatch::DeliverResult::MALFORMED)
+    {
+        ++m_malformedPayloads;
     }
 }
 
@@ -861,6 +866,7 @@ void DatalinkManager::onGroundRecord(NodeId source,
     const std::optional<datalink_GroundRecord> message = decode<datalink_GroundRecord>(payload);
     if (!message.has_value())
     {
+        ++m_malformedPayloads;
         return;
     }
     const GroundRecordView record{
@@ -900,11 +906,11 @@ void DatalinkManager::onGroundRecord(NodeId source,
     {
         const DriverUnlock unlocked{m_driver};
         delivered = call->deliver(call->owner, source, record.payload);
-        if (delivered == GroundWatch::DeliverResult::MALFORMED)
-        {
-            m_logger.warning() << "ground record of message " << record.messageId << " from "
-                               << NodeIdText{source}.text() << " does not decode: dropped";
-        }
+    }
+    // Counted, not logged: anything that reaches a link could flood the logs.
+    if (delivered == GroundWatch::DeliverResult::MALFORMED)
+    {
+        ++m_malformedPayloads;
     }
     // A record that does not decode is taken all the same: it would never decode.
     if (delivered != GroundWatch::DeliverResult::NO_ROOM)
@@ -924,6 +930,7 @@ void DatalinkManager::onGroundAck(NodeId source, std::span<const std::uint8_t> p
     const std::optional<datalink_GroundAck> ack = decode<datalink_GroundAck>(payload);
     if (!ack.has_value())
     {
+        ++m_malformedPayloads;
         return;
     }
     for (GroundSenderBase *sender = m_firstSender; sender != nullptr; sender = sender->m_next)
