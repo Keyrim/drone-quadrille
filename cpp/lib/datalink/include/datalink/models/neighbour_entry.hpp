@@ -20,6 +20,10 @@ struct NeighbourEntry
     std::uint8_t nextId{};                        ///< The id of the next DATA sent to it
     time::TimePoint<time::SystemClock> lastHeard; ///< The last block that refreshed it
     time::TimePoint<time::SystemClock> lastSent;  ///< The last block sent to it, or when up
+    bool idSeen{false};        ///< A DATA came from it since its ids were last forgotten
+    std::uint8_t highestId{};  ///< The highest id of a DATA from it, modulo 256
+    std::uint64_t seenBelow{}; ///< Bit k set: the id highestId - 1 - k came from it
+    time::TimePoint<time::SystemClock> lastData; ///< The last DATA from it, duplicate or not
 };
 
 } // namespace quadrille::datalink

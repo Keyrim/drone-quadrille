@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/in_flight_frame.hpp"
 #include "datalink/models/link_layer_counters.hpp"
 #include "datalink/models/link_layer_storage.hpp"
 #include "datalink/models/link_timing.hpp"
@@ -24,7 +25,7 @@ namespace quadrille::datalink
 
 /**
  * @brief The link layer of one link: knows its neighbours by a handshake, keeps them by a
- *        heartbeat, and carries the envelopes to them and from them
+ *        heartbeat, and carries the envelopes to them and from them, acknowledged or not
  *
  * A neighbour is down until a HELLO or a HELLO_ACK of the same version comes from it. While the
  * fixed neighbour of the link, if any, is not up, a HELLO goes to it every helloPeriod; every
@@ -33,6 +34,15 @@ namespace quadrille::datalink
  * Any other block from a neighbour not up is answered by a NACK; a NACK puts the neighbour down,
  * and a HELLO goes to the fixed neighbour at once. A KEEPALIVE goes to a neighbour up that nothing
  * was sent to for keepaliveAfter; a neighbour up silent for neighbourLostAfter is down.
+ *
+ * A DATA takes the next 8-bit id of its neighbour and a place in the window, at most
+ * MAX_IN_FLIGHT_PER_NEIGHBOUR per neighbour. It is sent again every ackTimeout until its ACK
+ * comes, retries times at most, then it fails: dropped and counted. It fails too when its
+ * neighbour goes down or sends a HELLO, and is never sent again once its receiver may have
+ * forgotten its ids. The receiver acknowledges every DATA at once, and gives up its envelope only
+ * when its id is new: it keeps the highest id received and a bitmap of the 64 ids below it,
+ * forgotten when the neighbour goes down or up, on a HELLO, and after neighbourLostAfter with no
+ * DATA. Order is not kept: a DATA sent again comes after those sent behind it.
  *
  * Passive: it reads no clock, arms no timer and starts no thread; the time is given to each call.
  * Not reentrant: onBlock() and process() are never called from inside a call of this layer, from
@@ -94,13 +104,13 @@ class LinkLayer
                  time::TimePoint<time::SystemClock> now);
 
     /**
-     * @brief Sends an envelope to a neighbour up, as a DATA when ACKED, as a DATA_NO_ACK when
-     *        NO_ACK
+     * @brief Sends an envelope to a neighbour up: when ACKED, as a DATA kept in the window until
+     *        acknowledged or failed; when NO_ACK, as a DATA_NO_ACK sent once
      * @param to The neighbour
      * @param delivery How to carry it
      * @param envelope The encoded envelope, at most MAX_ENVELOPE_SIZE bytes
      * @param now The time
-     * @return OK when sent, else why it is dropped
+     * @return OK when sent, else why it is dropped; WINDOW_FULL is counted in refusedWindowFull
      */
     [[nodiscard]] SendResult send(Neighbour to,
                                   Delivery delivery,
@@ -110,7 +120,8 @@ class LinkLayer
     /**
      * @brief Tell whether send() would take a DATA to a neighbour now
      * @param to The neighbour
-     * @return True when it is up and its window has room
+     * @return True when it is up, fewer than MAX_IN_FLIGHT_PER_NEIGHBOUR DATA are in flight to
+     *         it, and a place of the storage is free
      */
     [[nodiscard]] bool hasRoom(Neighbour to) const;
 
@@ -139,9 +150,14 @@ class LinkLayer
     }
 
     /**
-     * @brief Does what is due: the HELLO, the KEEPALIVE, the neighbours lost
+     * @brief Does what is due: the neighbours lost, the DATA sent again or failed, the KEEPALIVE,
+     *        the HELLO
+     * @note onBlock() and send() can bring a deadline earlier than the last value returned: a
+     *       DATA sent is due again after ackTimeout, a neighbour up needs its KEEPALIVE. The
+     *       caller runs process() again after them.
      * @param now The time
-     * @return The next time something is due; now + IDLE_WAIT when nothing is
+     * @return The next time something is due, among them lastSent + ackTimeout of each DATA in
+     *         flight; now + IDLE_WAIT when nothing is
      */
     [[nodiscard]] time::TimePoint<time::SystemClock> process(
         time::TimePoint<time::SystemClock> now);
@@ -172,8 +188,23 @@ class LinkLayer
                  std::span<const std::uint8_t> block,
                  time::TimePoint<time::SystemClock> now);
 
-    /** @brief Puts a neighbour up down, and tells it; the HELLO start again to the fixed one */
+    /** @brief Takes an ACK: frees the DATA in flight it names, if any */
+    void onAck(Neighbour from, std::uint8_t id);
+
+    /**
+     * @brief Puts a neighbour up down: fails its DATA in flight, forgets its ids, and tells it;
+     *        the HELLO start again to the fixed one
+     */
     void goDown(NeighbourEntry &entry, time::TimePoint<time::SystemClock> now);
+    /** @brief Fails every DATA in flight to a neighbour, counted in failedAfterRetries */
+    void failInFlight(Neighbour to);
+    /**
+     * @brief Sends again, or fails, the DATA in flight to a neighbour whose ACK is late
+     * @param next Lowered to the earliest time one of them is due
+     */
+    void retry(Neighbour to,
+               time::TimePoint<time::SystemClock> now,
+               time::TimePoint<time::SystemClock> &next);
     /** @brief Sends a HELLO to the fixed neighbour, and schedules the next one */
     void sendHello(Neighbour to, time::TimePoint<time::SystemClock> now);
     /** @brief Sends a HELLO or a HELLO_ACK */
@@ -188,6 +219,12 @@ class LinkLayer
     [[nodiscard]] NeighbourEntry *find(Neighbour address);
     /** @brief The entry of a neighbour, or nullptr */
     [[nodiscard]] const NeighbourEntry *find(Neighbour address) const;
+    /** @brief How many DATA are in flight to a neighbour */
+    [[nodiscard]] std::size_t inFlightTo(Neighbour to) const;
+    /** @brief Tell whether a DATA to a neighbour would get a place in the window */
+    [[nodiscard]] bool windowHasRoom(Neighbour to) const;
+    /** @brief A place of the storage for a DATA in flight, or nullptr */
+    [[nodiscard]] InFlightFrame *freeInFlight();
     /** @brief A place for a new neighbour: a free one, else the one not up heard the longest ago */
     [[nodiscard]] NeighbourEntry *place(Neighbour address, time::TimePoint<time::SystemClock> now);
 

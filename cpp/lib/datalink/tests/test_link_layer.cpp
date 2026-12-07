@@ -22,6 +22,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <random>
 #include <span>
 #include <vector>
 
@@ -223,7 +225,10 @@ namespace
         pair.start(T0);
         const std::size_t hellos = pair.linkA.countSent(LinkKind::HELLO);
         const std::array<std::uint8_t, 2> nack{byteOf(LinkKind::NACK), 0};
+        const std::array<std::uint8_t, 1> envelope{1};
         const SysTime now = T0 + LATER;
+        pair.linkA.dropNext(1, LinkKind::DATA);
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, envelope, now), LinkLayer::SendResult::OK);
 
         pair.linkA.inject(B, nack);
         ASSERT_TRUE(pair.deliverOneToA(now));
@@ -231,7 +236,9 @@ namespace
         EXPECT_FALSE(pair.a().isUp(B));
         EXPECT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN}));
         EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), hellos + 1);
+        // The frame in flight fails: counted as refused by the NACK, and as failed.
         EXPECT_EQ(pair.a().counters().refusedNack, 1U);
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U);
 
         pair.pump(now);
         EXPECT_TRUE(pair.a().isUp(B));
@@ -433,6 +440,12 @@ namespace
         ASSERT_TRUE(up.a().isUp(B));
         EXPECT_EQ(up.a().process(T0), T0 + TIMING.keepaliveAfter);
         EXPECT_EQ(up.b().process(T0), T0 + TIMING.keepaliveAfter);
+
+        // A DATA in flight is due again after ackTimeout, before the KEEPALIVE.
+        const std::array<std::uint8_t, 1> envelope{1};
+        up.linkA.dropNext(1, LinkKind::DATA);
+        ASSERT_EQ(up.a().send(B, Delivery::ACKED, envelope, T0), LinkLayer::SendResult::OK);
+        EXPECT_EQ(up.a().process(T0), T0 + TIMING.ackTimeout);
     }
 
     TEST(LinkLayer, AMalformedBlockIsDroppedAndCounted)
@@ -467,6 +480,387 @@ namespace
         EXPECT_FALSE(pair.b().isUp(A));
         EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO_ACK), 0U);
         EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), 0U);
+    }
+
+    /** @brief An envelope of two bytes that holds a number, big-endian */
+    std::vector<std::uint8_t> numbered(std::size_t number)
+    {
+        constexpr unsigned BYTE = 8;
+        return {static_cast<std::uint8_t>(number >> BYTE), static_cast<std::uint8_t>(number)};
+    }
+
+    /** @brief The number held by an envelope made by numbered() */
+    std::size_t numberOf(const std::vector<std::uint8_t> &envelope)
+    {
+        constexpr unsigned BYTE = 8;
+        return (static_cast<std::size_t>(envelope.at(0)) << BYTE) | envelope.at(1);
+    }
+
+    /** @brief How long a DATA lives with no ACK: its first send and its retries */
+    constexpr time::Duration FRAME_LIFE = TIMING.ackTimeout * (TIMING.retries + 1);
+
+    /**
+     * @brief Sends the envelopes numbered first to first + count - 1 as DATA, all at once
+     * @return How many send() took
+     */
+    std::size_t sendNumbered(
+        LinkLayer &layer, Neighbour to, std::size_t first, std::size_t count, SysTime now)
+    {
+        std::size_t taken = 0;
+        for (std::size_t number = first; number < first + count; ++number)
+        {
+            if (layer.send(to, Delivery::ACKED, numbered(number), now) == LinkLayer::SendResult::OK)
+            {
+                ++taken;
+            }
+        }
+        return taken;
+    }
+
+    /**
+     * @brief From A to B, sends one numbered DATA per STEP, from 0 to count - 1, and loses one in
+     *        dropEvery; both layers run their process() and are pumped at each step
+     * @param now The time before the first step, moved to the time of the last
+     * @return How many send() took
+     */
+    std::size_t sendOnePerStep(LinkLayerPair &pair,
+                               std::size_t count,
+                               std::size_t dropEvery,
+                               SysTime &now)
+    {
+        std::size_t taken = 0;
+        for (std::size_t number = 0; number < count; ++number)
+        {
+            now += STEP;
+            pair.process(now);
+            if (number % dropEvery == 0)
+            {
+                pair.linkA.dropNext(1, LinkKind::DATA);
+            }
+            taken += sendNumbered(pair.a(), B, number, 1, now);
+            pair.pump(now);
+        }
+        return taken;
+    }
+
+    /**
+     * @brief Counts how many times each numbered envelope was given to a listener
+     * @return One count per number, from 0 to count - 1; other envelopes are left out
+     */
+    std::vector<std::size_t> timesDelivered(const RecordingLinkLayerListener &listener,
+                                            std::size_t count)
+    {
+        std::vector<std::size_t> times(count, 0);
+        for (const LinkLayerEvent &event : listener.events())
+        {
+            if (event.kind == Kind::ENVELOPE && numberOf(event.envelope) < count)
+            {
+                ++times[numberOf(event.envelope)];
+            }
+        }
+        return times;
+    }
+
+    TEST(LinkLayer, AnAckedEnvelopeIsDeliveredOnce)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.listenerB.clear();
+        const std::vector<std::uint8_t> envelope{1, 2, 3};
+        const SysTime sent = T0 + STEP;
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, envelope, sent), LinkLayer::SendResult::OK);
+        pair.pump(sent);
+        runUntil(pair, sent, T0 + seconds(1));
+
+        ASSERT_EQ(pair.listenerB.kinds(), std::vector<Kind>{Kind::ENVELOPE});
+        EXPECT_EQ(pair.listenerB.events()[0].delivery, Delivery::ACKED);
+        EXPECT_EQ(pair.listenerB.events()[0].envelope, envelope);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 1U);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::ACK), 1U);
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 0U);
+        EXPECT_EQ(pair.b().counters().duplicates, 0U);
+    }
+
+    TEST(LinkLayer, ALostDataIsSentAgainAfterAckTimeout)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.listenerB.clear();
+        const SysTime sent = T0 + STEP;
+        pair.linkA.dropNext(1, LinkKind::DATA);
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        pair.pump(sent);
+        runUntil(pair, sent, sent + TIMING.ackTimeout - STEP);
+        EXPECT_TRUE(pair.listenerB.events().empty());
+        pair.process(sent + TIMING.ackTimeout);
+
+        ASSERT_EQ(pair.listenerB.kinds(), std::vector<Kind>{Kind::ENVELOPE});
+        EXPECT_EQ(pair.listenerB.events()[0].time, sent + TIMING.ackTimeout);
+        EXPECT_EQ(pair.listenerB.events()[0].envelope, numbered(1));
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 2U);
+    }
+
+    TEST(LinkLayer, ALostAckGivesADuplicateNotDeliveredTwice)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.listenerB.clear();
+        const SysTime sent = T0 + STEP;
+        pair.linkB.dropNext(1, LinkKind::ACK);
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        pair.pump(sent);
+        runUntil(pair, sent, T0 + seconds(1));
+
+        EXPECT_EQ(pair.listenerB.count(Kind::ENVELOPE), 1U);
+        EXPECT_EQ(pair.b().counters().duplicates, 1U);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 2U);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::ACK), 2U); // the duplicate is acknowledged too
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 0U);
+    }
+
+    TEST(LinkLayer, AFrameFailsAfterItsRetries)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.linkA.setDown(true); // B unplugged: nothing A sends reaches it
+        const SysTime sent = T0 + STEP;
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        runUntil(pair, sent, sent + FRAME_LIFE - STEP);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), TIMING.retries + 1U);
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 0U);
+        pair.process(sent + FRAME_LIFE);
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U);
+        runUntil(pair, sent + FRAME_LIFE, T0 + seconds(1));
+
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), TIMING.retries + 1U);
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U);
+        EXPECT_TRUE(pair.a().isUp(B));
+    }
+
+    TEST(LinkLayer, ANoAckEnvelopeLostIsNotSentAgain)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.listenerB.clear();
+        const SysTime sent = T0 + STEP;
+        pair.linkA.dropNext(1, LinkKind::DATA_NO_ACK);
+
+        ASSERT_EQ(pair.a().send(B, Delivery::NO_ACK, numbered(1), sent), LinkLayer::SendResult::OK);
+        pair.pump(sent);
+        runUntil(pair, sent, T0 + seconds(1));
+
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA_NO_ACK), 1U);
+        EXPECT_EQ(pair.listenerB.count(Kind::ENVELOPE), 0U);
+    }
+
+    TEST(LinkLayer, AFullWindowRefusesTheFrame)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.linkB.setDown(true); // B mute: no ACK comes back
+        const SysTime sent = T0 + STEP;
+
+        EXPECT_EQ(sendNumbered(pair.a(), B, 0, MAX_IN_FLIGHT_PER_NEIGHBOUR, sent),
+                  MAX_IN_FLIGHT_PER_NEIGHBOUR);
+        pair.pump(sent);
+
+        EXPECT_FALSE(pair.a().hasRoom(B));
+        EXPECT_TRUE(pair.a().isUp(B));
+        EXPECT_EQ(pair.a().send(B, Delivery::ACKED, numbered(MAX_IN_FLIGHT_PER_NEIGHBOUR), sent),
+                  LinkLayer::SendResult::WINDOW_FULL);
+        EXPECT_EQ(pair.a().counters().refusedWindowFull, 1U);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), MAX_IN_FLIGHT_PER_NEIGHBOUR);
+        // A NO_ACK envelope takes no place in the window.
+        EXPECT_EQ(pair.a().send(B, Delivery::NO_ACK, numbered(1), sent), LinkLayer::SendResult::OK);
+
+        runUntil(pair, sent, sent + FRAME_LIFE);
+        EXPECT_TRUE(pair.a().hasRoom(B)); // the frames failed: their places are free again
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, MAX_IN_FLIGHT_PER_NEIGHBOUR);
+    }
+
+    TEST(LinkLayer, OrderIsNotKeptAfterARetry)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.listenerB.clear();
+        const SysTime sent = T0 + STEP;
+        pair.linkA.dropNext(1, LinkKind::DATA);
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(2), sent), LinkLayer::SendResult::OK);
+        pair.pump(sent);
+        runUntil(pair, sent, T0 + seconds(1));
+
+        ASSERT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::ENVELOPE, Kind::ENVELOPE}));
+        EXPECT_EQ(pair.listenerB.events()[0].envelope, numbered(2));
+        EXPECT_EQ(pair.listenerB.events()[1].envelope, numbered(1));
+    }
+
+    TEST(LinkLayer, IdsWrapAroundPast255)
+    {
+        constexpr std::size_t COUNT = 600;
+        constexpr std::size_t DROP_EVERY = 10;
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.listenerB.clear();
+        SysTime now = T0;
+
+        ASSERT_EQ(sendOnePerStep(pair, COUNT, DROP_EVERY, now), COUNT);
+        runUntil(pair, now, now + seconds(1));
+
+        EXPECT_EQ(pair.listenerB.count(Kind::ENVELOPE), COUNT);
+        EXPECT_EQ(timesDelivered(pair.listenerB, COUNT), std::vector<std::size_t>(COUNT, 1));
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), COUNT + (COUNT / DROP_EVERY));
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 0U);
+        EXPECT_EQ(pair.b().counters().duplicates, 0U);
+    }
+
+    TEST(LinkLayer, AFrameInFlightFailsWhenItsNeighbourRestarts)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const SysTime sent = T0 + STEP;
+        pair.linkA.dropNext(1, LinkKind::DATA);
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        pair.pump(sent);
+        const SysTime restart = sent + STEP;
+
+        pair.makeB(2);
+        pair.b().start(pair.listenerB, restart);
+        runUntil(pair, restart, T0 + seconds(1));
+
+        EXPECT_EQ(pair.listenerB.count(Kind::ENVELOPE), 0U);
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 2U); // its retry got the NACK
+        EXPECT_TRUE(pair.a().isUp(B));
+        EXPECT_TRUE(pair.b().isUp(A));
+        EXPECT_TRUE(pair.a().hasRoom(B));
+    }
+
+    TEST(LinkLayer, ARestartedNeighbourWithNoFixedNeighbourHasItsNewIdsDelivered)
+    {
+        constexpr std::size_t COUNT = 3;
+        LinkLayerPair pair;
+        pair.start(T0);
+        const SysTime sent = T0 + STEP;
+        ASSERT_EQ(sendNumbered(pair.b(), A, 0, COUNT, sent), COUNT);
+        pair.pump(sent);
+        ASSERT_EQ(pair.listenerA.count(Kind::ENVELOPE), COUNT);
+        pair.listenerA.clear();
+        const SysTime restart = sent + STEP;
+
+        // B sends no HELLO: A finds the restart by the NACK of its KEEPALIVE, and keeps its entry.
+        pair.makeB(2);
+        pair.b().start(pair.listenerB, restart);
+        runUntil(pair, restart, T0 + seconds(1));
+        ASSERT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::DOWN, Kind::UP}));
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 0U);
+        const SysTime now = T0 + seconds(1);
+        ASSERT_EQ(sendNumbered(pair.b(), A, 0, COUNT, now), COUNT);
+        pair.pump(now);
+
+        EXPECT_EQ(pair.listenerA.count(Kind::ENVELOPE), COUNT); // ids 0 to 2 again, all new
+        EXPECT_EQ(pair.a().counters().duplicates, 0U);
+    }
+
+    TEST(LinkLayer, TheDuplicatesAreForgottenAfterNeighbourLostAfterWithNoData)
+    {
+        constexpr std::uint8_t ANY_ID = 200;
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.listenerB.clear();
+        const std::array<std::uint8_t, 3> data{byteOf(LinkKind::DATA), ANY_ID, 0xAB};
+        const SysTime first = T0 + STEP;
+        const SysTime again = first + TIMING.neighbourLostAfter - STEP;
+        const SysTime late = again + TIMING.neighbourLostAfter;
+
+        pair.linkB.inject(A, data);
+        pair.pump(first);
+        runUntil(pair, first, again);
+        pair.linkB.inject(A, data);
+        pair.pump(again);
+        EXPECT_EQ(pair.listenerB.count(Kind::ENVELOPE), 1U);
+        EXPECT_EQ(pair.b().counters().duplicates, 1U);
+        runUntil(pair, again, late);
+        pair.linkB.inject(A, data);
+        pair.pump(late);
+
+        EXPECT_TRUE(pair.b().isUp(A)); // kept up by the KEEPALIVE
+        EXPECT_EQ(pair.listenerB.count(Kind::ENVELOPE), 2U);
+        EXPECT_EQ(pair.b().counters().duplicates, 1U);
+    }
+
+    TEST(LinkLayer, AFrameIsNotSentAgainOnceItsDuplicatesCanBeForgotten)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.linkA.setDown(true);
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), T0), LinkLayer::SendResult::OK);
+
+        // A keeps hearing B, and runs process() late, once the frame is as old as the time
+        // after which B forgets its duplicates.
+        for (SysTime now = T0 + STEP; now < T0 + TIMING.neighbourLostAfter; now += STEP)
+        {
+            static_cast<void>(pair.b().process(now));
+            pair.pump(now);
+        }
+        static_cast<void>(pair.a().process(T0 + TIMING.neighbourLostAfter));
+
+        EXPECT_TRUE(pair.a().isUp(B));
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 1U);
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U);
+    }
+
+    TEST(LinkLayer, RandomBlocksNeverCrash)
+    {
+        constexpr std::size_t BLOCKS = 10000;
+        constexpr std::uint32_t SEED = 1234;
+        constexpr int LAST_KIND = 8;        // one past the last kind known
+        constexpr std::size_t SHORT = 8;    // half of the blocks are at most this long
+        constexpr std::size_t B_EVERY = 10; // B sends a DATA and both process at this period
+        constexpr milliseconds BLOCK_STEP{1};
+        // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a fixed seed, so that a failure comes again
+        std::mt19937 random(SEED);
+        std::uniform_int_distribution<int> kindOf(0, LAST_KIND);
+        std::uniform_int_distribution<int> anyByte(0, std::numeric_limits<std::uint8_t>::max());
+        std::uniform_int_distribution<std::size_t> shortSize(0, SHORT);
+        std::uniform_int_distribution<std::size_t> anySize(0, BLOCK_SIZE);
+        LinkLayerPair pair;
+        pair.start(T0);
+        SysTime now = T0;
+        std::vector<std::uint8_t> block;
+
+        for (std::size_t i = 0; i < BLOCKS; ++i)
+        {
+            now += BLOCK_STEP;
+            block.resize(i % 2 == 0 ? shortSize(random) : anySize(random));
+            for (std::uint8_t &byte : block)
+            {
+                byte = static_cast<std::uint8_t>(anyByte(random));
+            }
+            if (!block.empty())
+            {
+                block.front() = static_cast<std::uint8_t>(kindOf(random));
+            }
+            pair.linkB.inject(A, block);
+            if (i % B_EVERY == 0)
+            {
+                static_cast<void>(pair.b().send(A, Delivery::ACKED, numbered(i), now));
+                pair.process(now);
+            }
+            else
+            {
+                pair.pump(now);
+            }
+        }
+        runUntil(pair, now, now + LONG_RUN);
+
+        EXPECT_TRUE(pair.a().isUp(B));
+        EXPECT_TRUE(pair.b().isUp(A));
     }
 
     TEST(LinkLayerTiming, TheConstantsAreConsistent)
