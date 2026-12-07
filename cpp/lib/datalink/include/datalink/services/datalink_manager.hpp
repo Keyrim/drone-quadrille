@@ -176,7 +176,8 @@ class DatalinkManager : public act::foundation::AbsManager,
      *       called.
      * @tparam TMessage The structure nanopb makes of the message, with a msgid of a component
      * @tparam Method `void (Owner::*)(NodeId source, const TMessage &message)`: called in the
-     *                thread of datalink for each message of the type
+     *                thread of datalink for each message of the type; a payload that does not
+     *                decode is counted in NodeLayerCounters::malformed, not logged
      * @param owner The object whose method is called; must outlive the watch
      * @return The watch, linked
      */
@@ -238,7 +239,9 @@ class DatalinkManager : public act::foundation::AbsManager,
      * @tparam TMessage The structure nanopb makes of the message, with a msgid of a component
      * @tparam Method `TakeResult (Owner::*)(NodeId source, const TMessage &message)`: called in
      *                the thread of datalink once for each record of the type, in the order they
-     *                come; the record is acknowledged once it answers OK
+     *                come; the record is acknowledged once it answers OK. A payload that does
+     *                not decode is counted in NodeLayerCounters::malformed, not logged, and
+     *                acknowledged.
      * @param owner The object whose method is called; must outlive the watch
      * @return The watch, linked
      */
@@ -482,6 +485,9 @@ class DatalinkManager : public act::foundation::AbsManager,
     std::array<std::uint32_t, MAX_LINKS> m_receivedQueueFull{};
     /** @brief Under the lock: the blocks dropped per link, longer than BLOCK_SIZE */
     std::array<std::uint32_t, MAX_LINKS> m_oversize{};
+    /** @brief Under the lock: the payloads of datalink or of a watch that do not decode, counted
+     *         in NodeLayerCounters::malformed */
+    std::uint32_t m_malformedPayloads{0};
     /** @brief Under the lock */
     MessageWatch *m_firstMessageWatch{nullptr};
     /** @brief Under the lock */

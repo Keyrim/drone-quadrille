@@ -25,6 +25,11 @@ namespace quadrille::datalink
  * record held when the backend appears. The due records are offered oldest first, only while the
  * backend is heard, until the caller has no more room.
  *
+ * Only the records numbered below the oldest held plus GROUND_WINDOW are offered: the backend
+ * has taken every record before the oldest held, and drops a record GROUND_WINDOW or more past
+ * the last it took in order (GroundReceiveStreams, TOO_FAR). The records past it wait, as with no
+ * room, until an acknowledgement frees the oldest.
+ *
  * Passive: it reads no clock and sends nothing itself; the time and the sending are given to
  * process(). Not reentrant. It allocates nothing: its places are given by the program.
  */
@@ -57,7 +62,9 @@ class GroundStream
     [[nodiscard]] PushResult push(std::span<const std::uint8_t> payload);
 
     /**
-     * @brief Offers the due records, oldest first, until one is refused
+     * @brief Offers the due records, oldest first, until one is refused or the window is reached
+     * @note A record numbered the oldest held plus GROUND_WINDOW or more is not offered: it would
+     *       be dropped as too far by the backend. It waits, and nothing is counted.
      * @tparam TTrySend A callable taking a `const GroundRecordView &` and returning true when it
      *         sent the record, false when there is no room for it
      * @param now The time
@@ -74,6 +81,10 @@ class GroundStream
         }
         for (std::uint32_t number = m_oldest; number != m_next; ++number)
         {
+            if (number - m_oldest >= GROUND_WINDOW)
+            {
+                return;
+            }
             GroundRecordSlot &slot = slotOf(number);
             if (!slot.used || (slot.sent && now - slot.lastSent < GROUND_RETRY))
             {

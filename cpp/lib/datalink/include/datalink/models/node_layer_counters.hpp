@@ -10,10 +10,12 @@ struct NodeLayerCounters
 {
     std::uint32_t noRoute{};       ///< Messages to a node unknown, lost, or reached on their link
     std::uint32_t unknownSource{}; ///< Messages from a node not heard, or lost
-    std::uint32_t malformed{};     ///< Envelopes, or announcements, that do not decode
-    std::uint32_t noNodeOfType{};  ///< Messages to a type with no node heard to send them to
-    std::uint32_t linkRefused{};   ///< Blocks a link layer refused: not up, window full
-    std::uint32_t tableFull{};     ///< Announcements of a new node ignored: no place in the table
+    /** @brief Envelopes, or announcements, that do not decode; DatalinkManager::counters() adds
+     *         the payloads of the messages and ground records that do not decode */
+    std::uint32_t malformed{};
+    std::uint32_t noNodeOfType{}; ///< Messages to a type with no node heard to send them to
+    std::uint32_t linkRefused{};  ///< Blocks a link layer refused: not up, window full
+    std::uint32_t tableFull{};    ///< Announcements of a new node ignored: no place in the table
 };
 
 } // namespace quadrille::datalink

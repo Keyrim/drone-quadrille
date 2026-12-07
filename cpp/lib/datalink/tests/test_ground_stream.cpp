@@ -136,6 +136,8 @@ namespace
             const std::vector<std::uint32_t> sent = rig.turn(now, ROOM_PER_TURN);
             ASSERT_EQ(sent.size(), ROOM_PER_TURN);
             all.insert(all.end(), sent.begin(), sent.end());
+            // Acknowledged as they go, so that the window moves past the records taken.
+            rig.stream.onAck(OWN_START, sent.back(), 0);
             now += 10ms;
         }
 
@@ -143,6 +145,30 @@ namespace
         std::iota(inOrder.begin(), inOrder.end(), 1U);
         EXPECT_EQ(all, inOrder);
         EXPECT_TRUE(rig.turn(now).empty());
+        EXPECT_EQ(rig.stream.counters().refusedFull, 0U);
+    }
+
+    TEST(GroundStream, NoRecordIsSentPastTheWindowOfTheOldestHeld)
+    {
+        Sender rig;
+        constexpr std::uint32_t ACKED = 10;
+        rig.pushRecords(BACKLOG);
+
+        const std::vector<std::uint32_t> first = rig.turn(T0);
+        ASSERT_EQ(first.size(), GROUND_WINDOW);
+        EXPECT_EQ(first.front(), 1U);
+        EXPECT_EQ(first.back(), GROUND_WINDOW);
+        EXPECT_EQ(rig.triedCount, GROUND_WINDOW);
+        EXPECT_TRUE(rig.turn(T0 + 10ms).empty());
+        EXPECT_EQ(rig.triedCount, GROUND_WINDOW);
+
+        // The oldest ACKED taken: the window moves by as many.
+        rig.stream.onAck(OWN_START, ACKED, 0);
+        const std::vector<std::uint32_t> next = rig.turn(T0 + 20ms);
+        std::vector<std::uint32_t> expected(ACKED);
+        std::iota(expected.begin(), expected.end(), GROUND_WINDOW + 1);
+        EXPECT_EQ(next, expected);
+        EXPECT_EQ(rig.triedCount, GROUND_WINDOW + ACKED);
         EXPECT_EQ(rig.stream.counters().refusedFull, 0U);
     }
 

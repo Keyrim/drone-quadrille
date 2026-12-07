@@ -71,6 +71,13 @@ namespace
     constexpr std::uint8_t KIND_UNKNOWN = 0xFF;
     constexpr std::uint8_t NOT_AN_ENVELOPE = 0xFF;
     constexpr std::size_t STRANGER_TRIES = 10;
+    constexpr std::size_t LINK_DOWN_SLOTS = 512;
+    // From the hop to the ground back up to the last record received. When the gateway runs last,
+    // it drops about every other block it relays (its window to the ground is full), and those come
+    // again after GROUND_RETRY: about GROUND_WINDOW / 2 records get through per GROUND_RETRY, so
+    // the 400 records sent in the 4 s from the cut take about 13 s. 15 s holds in both orders;
+    // measured: 1.35 s with the gateway before the ground, 11.05 s with it last.
+    constexpr time::Duration LINK_DOWN_DRAIN_BOUND = 15s;
     constexpr std::size_t START_BYTES = 4;
     constexpr unsigned BYTE_BITS = 8;
 
@@ -126,20 +133,18 @@ namespace
         return block;
     }
 
-    /** @brief The DATA_NO_ACK of the announcement of a node, of start FIRST_START */
-    std::vector<std::uint8_t> announcementOf(NodeId node, datalink_NodeType type)
+    /** @brief The DATA_NO_ACK of an envelope of a node to the node `to`, its payload given */
+    std::vector<std::uint8_t> dataNoAckOf(NodeId source,
+                                          NodeId to,
+                                          std::uint32_t messageId,
+                                          std::span<const std::uint8_t> payload)
     {
-        datalink_Announcement announcement = datalink_Announcement_init_zero;
-        announcement.type = type;
-        announcement.start = DatalinkFixture::FIRST_START;
         Envelope envelope;
-        envelope.source = node;
-        envelope.destination = Destination::ToNode(0);
-        envelope.messageId = ANNOUNCEMENT_ID;
-        pb_ostream_t stream =
-            pb_ostream_from_buffer(envelope.payload.data(), envelope.payload.size());
-        EXPECT_TRUE(pb_encode(&stream, datalink_Announcement_fields, &announcement));
-        envelope.payloadSize = stream.bytes_written;
+        envelope.source = source;
+        envelope.destination = Destination::ToNode(to);
+        envelope.messageId = messageId;
+        std::ranges::copy(payload, envelope.payload.begin());
+        envelope.payloadSize = payload.size();
 
         std::vector<std::uint8_t> block(BLOCK_SIZE);
         block.front() = static_cast<std::uint8_t>(LinkKind::DATA_NO_ACK);
@@ -147,6 +152,42 @@ namespace
         EXPECT_GT(size, 0U);
         block.resize(1 + size);
         return block;
+    }
+
+    /** @brief The DATA_NO_ACK of the announcement of a node, of start FIRST_START */
+    std::vector<std::uint8_t> announcementOf(NodeId node, datalink_NodeType type)
+    {
+        datalink_Announcement announcement = datalink_Announcement_init_zero;
+        announcement.type = type;
+        announcement.start = DatalinkFixture::FIRST_START;
+        std::array<std::uint8_t, PAYLOAD_SIZE> payload{};
+        pb_ostream_t stream = pb_ostream_from_buffer(payload.data(), payload.size());
+        EXPECT_TRUE(pb_encode(&stream, datalink_Announcement_fields, &announcement));
+        return dataNoAckOf(node,
+                           0,
+                           ANNOUNCEMENT_ID,
+                           std::span(payload).first(stream.bytes_written));
+    }
+
+    /** @brief The DATA_NO_ACK of a ground record of the drone to the ground, its payload given */
+    std::vector<std::uint8_t> groundRecordOf(std::uint32_t number,
+                                             std::uint32_t messageId,
+                                             std::span<const std::uint8_t> payload)
+    {
+        datalink_GroundRecord record = datalink_GroundRecord_init_zero;
+        record.sender_start = DatalinkFixture::FIRST_START;
+        record.number = number;
+        record.oldest_held = 1;
+        record.message_id = messageId;
+        std::ranges::copy(payload, std::begin(record.payload.bytes));
+        record.payload.size = static_cast<pb_size_t>(payload.size());
+        std::array<std::uint8_t, PAYLOAD_SIZE> encoded{};
+        pb_ostream_t stream = pb_ostream_from_buffer(encoded.data(), encoded.size());
+        EXPECT_TRUE(pb_encode(&stream, datalink_GroundRecord_fields, &record));
+        return dataNoAckOf(DatalinkFixture::DRONE_ID,
+                           DatalinkFixture::GROUND_ID,
+                           GROUND_RECORD_ID,
+                           std::span(encoded).first(stream.bytes_written));
     }
 
     /** @brief Count the lines of a sink that hold a text */
@@ -360,6 +401,58 @@ namespace
         MemoryLink &m_link;
         ManualDatalinkDriver &m_driver;
     };
+
+    /** @brief What loseTheHopToTheGround() saw */
+    struct LinkDownRun
+    {
+        std::uint32_t sent{0};  ///< The records sent, numbered from 0
+        std::size_t refused{0}; ///< The sends the sender refused
+        time::Duration drain{}; ///< From the hop back up to the last record received
+    };
+
+    /**
+     * @brief Send a record per tick for 1 s, then 3 s with the hop to the ground down, then 1 s
+     *        with it up again; then move the time until every record is received, at most
+     *        LINK_DOWN_DRAIN_BOUND past the hop back up
+     * @param advance Moves the time of the nodes, settling them
+     * @param sender The sender of the drone
+     * @param hop The two ends of the hop to the ground
+     * @param received The watch of the ground
+     * @return What was sent, and how long the backlog took to drain
+     */
+    template <class TAdvance>
+    LinkDownRun loseTheHopToTheGround(TAdvance advance,
+                                      GroundSender<datalink_test_TestGround> &sender,
+                                      std::array<MemoryLink *, 2> hop,
+                                      const GroundRecorder<datalink_test_TestGround> &received)
+    {
+        LinkDownRun run;
+        const auto sendFor = [&](time::Duration duration) {
+            for (time::Duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
+            {
+                run.refused += sender.send(ground(run.sent++)) == GroundSendResult::OK ? 0 : 1;
+                advance(TICK_PERIOD);
+            }
+        };
+        const auto setDown = [&hop](bool down) {
+            for (MemoryLink *end : hop)
+            {
+                end->setDown(down);
+            }
+        };
+        sendFor(1s);
+        setDown(true);
+        sendFor(3s);
+        setDown(false);
+        sendFor(1s);
+        run.drain = 1s;
+        while (received.values.size() < run.sent && run.drain <= LINK_DOWN_DRAIN_BOUND)
+        {
+            advance(TICK_PERIOD);
+            run.drain += TICK_PERIOD;
+        }
+        return run;
+    }
 
     TEST_F(DatalinkFixture, ATypedMessageReachesItsWatch)
     {
@@ -575,6 +668,45 @@ namespace
         EXPECT_GT(m_drone.manager.counters().transport.at(0).droppedCrc, 0U);
     }
 
+    TEST_F(DatalinkFixture, APayloadThatDoesNotDecodeIsCountedNotLogged)
+    {
+        const MessageRecorder<datalink_test_TestNoAck> messages{m_ground.manager};
+        const GroundRecorder<datalink_test_TestGround> records{m_ground.manager};
+        advance(ANNOUNCE_PERIOD);
+        const std::size_t groundLines = m_ground.sink.lines.size();
+        const std::size_t droneLines = m_drone.sink.lines.size();
+        const std::uint32_t groundBefore = m_ground.manager.counters().node.malformed;
+        const std::uint32_t droneBefore = m_drone.manager.counters().node.malformed;
+        constexpr std::array<std::uint8_t, 3> BAD{NOT_AN_ENVELOPE,
+                                                  NOT_AN_ENVELOPE,
+                                                  NOT_AN_ENVELOPE};
+        constexpr std::uint32_t TEST_NO_ACK_ID =
+            nanopb::MessageDescriptor<datalink_test_TestNoAck>::msgid();
+        constexpr std::uint32_t TEST_GROUND_ID =
+            nanopb::MessageDescriptor<datalink_test_TestGround>::msgid();
+
+        // At the ground, per try: a watched message, a record for a watch, a record itself bad.
+        for (std::uint32_t i = 1; i <= STRANGER_TRIES; ++i)
+        {
+            m_ground.link().inject(DRONE_ADDRESS,
+                                   dataNoAckOf(DRONE_ID, GROUND_ID, TEST_NO_ACK_ID, BAD));
+            m_ground.link().inject(DRONE_ADDRESS, groundRecordOf(i, TEST_GROUND_ID, BAD));
+            m_ground.link().inject(DRONE_ADDRESS,
+                                   dataNoAckOf(DRONE_ID, GROUND_ID, GROUND_RECORD_ID, BAD));
+            advance(TICK_PERIOD);
+        }
+        // At the drone: an acknowledgement of the backend that does not decode.
+        m_drone.link().inject(GROUND_ADDRESS, dataNoAckOf(GROUND_ID, DRONE_ID, GROUND_ACK_ID, BAD));
+        advance(TICK_PERIOD);
+
+        EXPECT_EQ(m_ground.manager.counters().node.malformed, groundBefore + (3 * STRANGER_TRIES));
+        EXPECT_EQ(m_drone.manager.counters().node.malformed, droneBefore + 1);
+        EXPECT_TRUE(messages.values.empty());
+        EXPECT_TRUE(records.values.empty());
+        EXPECT_EQ(m_ground.sink.lines.size(), groundLines);
+        EXPECT_EQ(m_drone.sink.lines.size(), droneLines);
+    }
+
     TEST_F(DatalinkFixture, ANodeOfAnotherVersionIsRefusedAndLoggedOnce)
     {
         advance(ANNOUNCE_PERIOD);
@@ -619,37 +751,48 @@ namespace
 
     TEST_F(DatalinkFixture, ALinkDownForAFewSecondsLosesNoGroundRecord)
     {
-        constexpr std::size_t SLOTS = 512;
         connectThroughGateway();
         const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
-        std::vector<GroundRecordSlot> slots(SLOTS);
+        std::vector<GroundRecordSlot> slots(LINK_DOWN_SLOTS);
         GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
         advance(2 * ANNOUNCE_PERIOD);
         ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
 
-        // One record per tick.
-        std::uint32_t next = 0;
-        std::size_t refused = 0;
-        const auto sendFor = [&](time::Duration duration) {
-            for (time::Duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
-            {
-                refused += sender.send(ground(next++)) == GroundSendResult::OK ? 0 : 1;
-                advance(TICK_PERIOD);
-            }
-        };
-        sendFor(1s);
-        m_gateway.link(1).setDown(true);
-        m_ground.link().setDown(true);
-        sendFor(3s);
-        m_gateway.link(1).setDown(false);
-        m_ground.link().setDown(false);
-        sendFor(1s);
-        advance(3s);
+        const LinkDownRun run =
+            loseTheHopToTheGround([this](time::Duration duration) { advance(duration); },
+                                  sender,
+                                  {&m_gateway.link(1), &m_ground.link()},
+                                  received);
 
-        EXPECT_EQ(refused, 0U);
-        EXPECT_EQ(received.values.size(), next);
-        EXPECT_EQ(sorted(received.values), upTo(next));
+        EXPECT_EQ(run.refused, 0U);
+        EXPECT_LE(run.drain, LINK_DOWN_DRAIN_BOUND);
+        EXPECT_EQ(sorted(received.values), upTo(run.sent));
         EXPECT_EQ(m_drone.manager.counters().ground.refusedFull, 0U);
+    }
+
+    TEST_F(DatalinkFixture, ALinkDownLosesNoGroundRecordWhenTheGatewayRunsLast)
+    {
+        // The gateway takes the next DATA of the drone before the ACKs of the ground: its window
+        // to the ground is full, and it drops what it cannot forward, counted (linkRefused).
+        m_drivers = {&m_drone.driver, &m_ground.driver, &m_gateway.driver};
+        connectThroughGateway();
+        const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
+        std::vector<GroundRecordSlot> slots(LINK_DOWN_SLOTS);
+        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        advance(2 * ANNOUNCE_PERIOD);
+        ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
+
+        const LinkDownRun run =
+            loseTheHopToTheGround([this](time::Duration duration) { advance(duration); },
+                                  sender,
+                                  {&m_gateway.link(1), &m_ground.link()},
+                                  received);
+
+        EXPECT_EQ(run.refused, 0U);
+        EXPECT_LE(run.drain, LINK_DOWN_DRAIN_BOUND);
+        EXPECT_EQ(sorted(received.values), upTo(run.sent));
+        EXPECT_EQ(m_drone.manager.counters().ground.refusedFull, 0U);
+        EXPECT_GT(m_gateway.manager.counters().node.linkRefused, 0U);
     }
 
     TEST_F(DatalinkFixture, TheGroundRecordsReachANewBackend)
