@@ -33,15 +33,8 @@ ESP-IDF is not loaded in every shell, which it slows down: `get_idf` loads it.
 
 ## First start on a machine
 
-The image is in a private registry: log in to it once per machine, with your own GitHub
-account.
-
-```sh
-gh auth refresh -s read:packages
-gh auth token | docker login ghcr.io -u "$(gh api user --jq .login)" --password-stdin
-```
-
-Then "Reopen in Container" in VS Code. The first pull downloads several GB and takes a few
+The image is public: pulling it needs no `docker login`. "Reopen in Container" in VS Code. The
+first pull downloads several GB and takes a few
 minutes; the next starts only download what changed. Offline, the local image is used.
 
 ## gh and Claude Code
