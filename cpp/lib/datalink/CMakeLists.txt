@@ -11,6 +11,8 @@ add_library(quadrille-datalink STATIC
     src/services/frame_queue.cpp
     src/services/framing_decoder.cpp
     src/services/link_layer.cpp
+    src/services/node_layer.cpp
+    src/services/node_table.cpp
     src/types/node_type.cpp
     src/utilities/crc16.cpp
     src/utilities/envelope_codec.cpp
@@ -46,6 +48,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_framing.cpp
             tests/test_link_layer.cpp
             tests/test_node_id_text.cpp
+            tests/test_node_layer.cpp
+            tests/test_node_table.cpp
         LIBS datalink-test-support quadrille-time-linux
     )
 endif()
