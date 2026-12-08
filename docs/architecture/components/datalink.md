@@ -369,9 +369,12 @@ and each `GroundSender` its slots; nothing is allocated
 The program of each node holds its own capacities. The table of the
 `backend` holds 100 nodes at least, 50 `flight-controller` and 50
 `gateway` ([QG-4](../../specs/context.md#quality-goals)); the table of a
-drone, its `backend`, its `gateway`, and room to spare. A node that relays,
-and the `backend`, receive the window of each neighbour at once: their
-queue of the blocks received is larger than the default.
+drone, its `backend`, its `gateway`, and room to spare. The `backend`
+holds a stream per sender and message type of the ground delivery, freed
+only when its sender is forgotten from the table: its `GROUND_RECEIVERS`
+are the nodes of its table times the message types sent that way. A node
+that relays, and the `backend`, receive the window of each neighbour at
+once: their queue of the blocks received is larger than the default.
 
 On the flight controller board, a node of one link, with its window full
 and its queues, takes about 14 KB, and a record held 216 bytes.
