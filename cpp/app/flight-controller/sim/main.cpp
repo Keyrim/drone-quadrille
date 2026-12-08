@@ -1,17 +1,68 @@
 // flight-controller, sim variant: the flight software on the laptop, the hardware played by
-// Gazebo.
+// Gazebo. Its logs go to its console, and to the backend through the ground delivery.
 
+#include "datalink/constants/link_timings.hpp"
+#include "datalink/linux/random_number.hpp"
+#include "datalink/linux/thread_datalink_driver.hpp"
+#include "datalink/linux/udp_link.hpp"
+#include "datalink/models/datalink_buffers.hpp"
+#include "datalink/models/ground_record_slot.hpp"
+#include "datalink/models/link_config.hpp"
+#include "datalink/services/datalink_manager.hpp"
+#include "datalink/types/node_id_text.hpp"
+#include "datalink/types/node_type.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
+#include "diag/services/ground_log_sink.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
 
+#include <netinet/in.h>
+// The POSIX signals, which <csignal> does not declare.
+#include <signal.h> // NOLINT(modernize-deprecated-headers,hicpp-deprecated-headers)
+
+#include <array>
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
-#include <thread>
+#include <ctime>
+
+namespace
+{
+
+constexpr std::size_t NODES = 8;      ///< The backend, the nodes of the drone, and room
+constexpr std::size_t NEIGHBOURS = 4; ///< The backend, and room
+constexpr std::size_t IN_FLIGHT = 32; ///< The DATA in flight to the backend: two windows
+/** @brief The lines kept while the backend is not heard, or has not acknowledged them */
+constexpr std::size_t KEPT_LINES = 256;
+/** @brief Between two lines that tell the program runs, so that the backend has lines to
+ *         receive when it comes back */
+constexpr std::time_t HEARTBEAT_SECONDS = 1;
+
+/**
+ * @brief Block SIGINT and SIGTERM in this thread, and in each thread it makes from now on, so
+ *        that main() waits for them
+ * @return The signals blocked
+ */
+sigset_t blockStopSignals()
+{
+    sigset_t signals{};
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGINT);
+    sigaddset(&signals, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &signals, nullptr);
+    return signals;
+}
+
+} // namespace
 
 int main()
 {
+    // Before any thread is made: each one inherits the mask.
+    const sigset_t stopSignals = blockStopSignals();
+
     // The managers in the order of their dependencies, each used once its init() succeeded
     // (CPP-21). The logical clock is the simulated time of Gazebo; the system clock stays real
     // time.
@@ -35,11 +86,54 @@ int main()
     {
         return EXIT_FAILURE;
     }
-    diag.rootLogger().info() << "flight-controller-sim started";
 
-    // Nothing else runs yet: the threads of the clocks do the work.
-    for (;;)
+    // The data link: one link, to the backend, whose port is known.
+    quadrille::datalink::ThreadDatalinkDriver driver;
+    quadrille::datalink::UdpLink link{
+        diag,
+        0,
+        quadrille::datalink::UdpLink::NeighbourOf(INADDR_LOOPBACK, QUADRILLE_DATALINK_PORT)};
+    const std::array<quadrille::datalink::LinkConfig, 1> links{
+        {{.link = &link, .timing = quadrille::datalink::UDP_TIMING}}};
+    quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, 0> buffers;
+    const std::uint64_t id = quadrille::datalink::drawRandomNumber();
+    quadrille::datalink::DatalinkManager datalink{
+        time,
+        diag,
+        driver,
+        links,
+        {.id = id,
+         .type = quadrille::datalink::NodeType::FLIGHT_CONTROLLER,
+         .start = static_cast<std::uint32_t>(quadrille::datalink::drawRandomNumber())},
+        buffers.storage()};
+    if (!datalink.init())
     {
-        std::this_thread::sleep_for(std::chrono::hours{1});
+        return EXIT_FAILURE;
     }
+
+    // The logs go to the backend too, kept until it acknowledges them. datalink is stopped
+    // before the sink goes, and nothing logs once it is stopped.
+    std::array<quadrille::datalink::GroundRecordSlot, KEPT_LINES> lines{};
+    quadrille::diag::GroundLogSink groundSink{time, datalink, lines};
+    if (diag.addSink(groundSink) != quadrille::diag::DiagManager::AddSinkResult::OK)
+    {
+        datalink.stop();
+        return EXIT_FAILURE;
+    }
+    diag.rootLogger().info() << "flight-controller-sim started, identity "
+                             << quadrille::datalink::NodeIdText{id}.text();
+
+    // The threads of the clocks and of the data link do the work, until SIGINT or SIGTERM.
+    const timespec heartbeat{.tv_sec = HEARTBEAT_SECONDS, .tv_nsec = 0};
+    std::uint32_t beats = 0;
+    while (sigtimedwait(&stopSignals, nullptr, &heartbeat) < 0)
+    {
+        if (errno == EAGAIN)
+        {
+            ++beats;
+            diag.rootLogger().info() << "heartbeat " << beats;
+        }
+    }
+    datalink.stop();
+    return EXIT_SUCCESS;
 }
