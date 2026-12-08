@@ -1,6 +1,6 @@
 #include "diag/services/ground_log_sink.hpp"
 
-#include "datalink/models/ground_record_slot.hpp"
+#include "datalink/models/reliable_record_slot.hpp"
 #include "datalink/services/ground_sender_base.hpp"
 #include "diag/constants/log_constants.hpp"
 #include "diag/services/abs_log_sink.hpp"
@@ -40,7 +40,7 @@ namespace
 
 GroundLogSink::GroundLogSink(const time::TimeManager &time,
                              datalink::DatalinkManager &datalink,
-                             std::span<datalink::GroundRecordSlot> slots)
+                             std::span<datalink::ReliableRecordSlot> slots)
     : m_time(time),
       m_lines(datalink, slots)
 {

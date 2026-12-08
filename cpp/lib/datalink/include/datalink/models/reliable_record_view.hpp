@@ -6,8 +6,8 @@
 namespace quadrille::datalink
 {
 
-/** @brief A record of the ground delivery, as sent or received; its payload is not owned */
-struct GroundRecordView
+/** @brief A record of the reliable delivery, as sent or received; its payload is not owned */
+struct ReliableRecordView
 {
     std::uint32_t senderStart{};           ///< The start number of the sender
     std::uint32_t number{};                ///< Its number in the stream of its type, from 1

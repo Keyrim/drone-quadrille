@@ -1,7 +1,7 @@
 #pragma once
 
-#include "datalink/models/ground_record_slot.hpp"
-#include "datalink/services/ground_stream.hpp"
+#include "datalink/models/reliable_record_slot.hpp"
+#include "datalink/services/reliable_stream.hpp"
 
 #include <cstdint>
 #include <span>
@@ -15,14 +15,14 @@ class DatalinkManager;
 enum class GroundSendResult : std::uint8_t
 {
     OK, ///< Kept until the backend acknowledges it, and sent by the thread of datalink
-    /** @brief No place: dropped, and counted in GroundCounters::refusedFull; or the sender is a
+    /** @brief No place: dropped, and counted in ReliableCounters::refusedFull; or the sender is a
      *         second one of its type, which never sends, and is not counted */
     BUFFER_FULL,
-    TOO_LARGE ///< Larger than GROUND_PAYLOAD_SIZE once encoded: dropped
+    TOO_LARGE ///< Larger than RELIABLE_PAYLOAD_SIZE once encoded: dropped
 };
 
 /**
- * @brief What a GroundSender of any message type shares: its GroundStream, linked in its manager,
+ * @brief What a GroundSender of any message type shares: its ReliableStream, linked in its manager,
  *        which runs it in the thread of datalink
  * @note Made at start-up, as a member of its owner: neither copied nor moved, since the manager
  *       keeps its address. A second sender of a type already sent is logged as an error, and
@@ -47,7 +47,7 @@ class GroundSenderBase
      */
     GroundSenderBase(DatalinkManager &manager,
                      std::uint32_t messageId,
-                     std::span<GroundRecordSlot> slots);
+                     std::span<ReliableRecordSlot> slots);
 
     /** @brief The manager sends its records no more */
     ~GroundSenderBase();
@@ -55,7 +55,7 @@ class GroundSenderBase
     /**
      * @brief Keeps an encoded message, under the lock of the manager, and wakes its thread
      * @note From any thread, never from an interrupt.
-     * @param payload The encoded message, at most GROUND_PAYLOAD_SIZE bytes; copied
+     * @param payload The encoded message, at most RELIABLE_PAYLOAD_SIZE bytes; copied
      * @return OK when kept, else why it is dropped
      */
     [[nodiscard]] GroundSendResult push(std::span<const std::uint8_t> payload);
@@ -64,8 +64,8 @@ class GroundSenderBase
     friend class DatalinkManager;
 
     DatalinkManager &m_manager;
-    GroundStream m_stream; ///< Under the lock of the manager
-    bool m_linked{false};  ///< Linked in the manager: not a second sender of its type
+    ReliableStream m_stream; ///< Under the lock of the manager
+    bool m_linked{false};    ///< Linked in the manager: not a second sender of its type
     GroundSenderBase *m_next{nullptr};
 };
 

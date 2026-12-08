@@ -2,7 +2,7 @@
 
 /**
  * @file
- * @brief LogLine, a line of log of a node, as datalink carries it: through the ground delivery
+ * @brief LogLine, a line of log of a node, as datalink carries it: through the reliable delivery
  *        only, so it needs no MessageDelivery
  */
 
@@ -12,8 +12,8 @@
 namespace quadrille::diag
 {
 
-// the largest LogLine fits the payload of a record of the ground delivery
-static_assert(diag_LogLine_size <= datalink::GROUND_PAYLOAD_SIZE,
-              "a LogLine must fit the payload of a ground record");
+// the largest LogLine fits the payload of a record of the reliable delivery
+static_assert(diag_LogLine_size <= datalink::RELIABLE_PAYLOAD_SIZE,
+              "a LogLine must fit the payload of a reliable record");
 
 } // namespace quadrille::diag

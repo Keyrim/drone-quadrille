@@ -1,13 +1,13 @@
 // flight-controller, sim variant: the flight software on the laptop, the hardware played by
-// Gazebo. Its logs go to its console, and to the backend through the ground delivery.
+// Gazebo. Its logs go to its console, and to the backend through the reliable delivery.
 
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
 #include "datalink/linux/thread_datalink_driver.hpp"
 #include "datalink/linux/udp_link.hpp"
 #include "datalink/models/datalink_buffers.hpp"
-#include "datalink/models/ground_record_slot.hpp"
 #include "datalink/models/link_config.hpp"
+#include "datalink/models/reliable_record_slot.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
@@ -113,7 +113,7 @@ int main()
 
     // The logs go to the backend too, kept until it acknowledges them. datalink is stopped
     // before the sink goes, and nothing logs once it is stopped.
-    std::array<quadrille::datalink::GroundRecordSlot, KEPT_LINES> lines{};
+    std::array<quadrille::datalink::ReliableRecordSlot, KEPT_LINES> lines{};
     quadrille::diag::GroundLogSink groundSink{time, datalink, lines};
     if (diag.addSink(groundSink) != quadrille::diag::DiagManager::AddSinkResult::OK)
     {

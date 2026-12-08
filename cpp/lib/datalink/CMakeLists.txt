@@ -11,9 +11,9 @@ add_library(quadrille-datalink STATIC
     src/services/datalink_manager.cpp
     src/services/frame_queue.cpp
     src/services/framing_decoder.cpp
-    src/services/ground_receive_streams.cpp
+    src/services/reliable_receive_streams.cpp
     src/services/ground_sender_base.cpp
-    src/services/ground_stream.cpp
+    src/services/reliable_stream.cpp
     src/services/ground_watch.cpp
     src/services/link_layer.cpp
     src/services/message_watch.cpp
@@ -65,8 +65,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_envelope_codec.cpp
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
-            tests/test_ground_receive_streams.cpp
-            tests/test_ground_stream.cpp
+            tests/test_reliable_receive_streams.cpp
+            tests/test_reliable_stream.cpp
             tests/test_link_layer.cpp
             tests/test_node_id_text.cpp
             tests/test_node_layer.cpp

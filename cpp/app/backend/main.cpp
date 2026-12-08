@@ -37,9 +37,9 @@ namespace
 constexpr std::size_t NODES = 128;      ///< The nodes heard at once
 constexpr std::size_t NEIGHBOURS = 128; ///< The nodes that reach it straight
 constexpr std::size_t IN_FLIGHT = 256;  ///< The DATA in flight, all its neighbours together
-/** @brief The message types the nodes send through the ground delivery: diag.LogLine */
+/** @brief The message types the nodes send through the reliable delivery: diag.LogLine */
 constexpr std::size_t GROUND_MESSAGE_TYPES = 1;
-/** @brief The streams of the ground delivery received: one per node of the table and message
+/** @brief The streams of the reliable delivery received: one per node of the table and message
  *         type, as a stream is freed only when its node is forgotten from the table */
 constexpr std::size_t GROUND_RECEIVERS = NODES * GROUND_MESSAGE_TYPES;
 constexpr std::size_t RECEIVED = 64; ///< The blocks queued, for the backlog of the drones

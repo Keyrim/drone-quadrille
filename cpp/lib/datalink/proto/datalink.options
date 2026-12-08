@@ -1,5 +1,5 @@
 datalink.Envelope.payload max_size:224
-datalink.GroundRecord.payload max_size:192
+datalink.ReliableRecord.payload max_size:192
 datalink.Announcement msgid:1
-datalink.GroundRecord msgid:2
-datalink.GroundAck msgid:3
+datalink.ReliableRecord msgid:2
+datalink.ReliableAck msgid:3

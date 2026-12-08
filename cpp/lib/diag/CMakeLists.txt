@@ -25,7 +25,7 @@ target_link_libraries(quadrille-diag
     PRIVATE quadrille-warnings
 )
 
-# The lines sent to the ground through the ground delivery of datalink, and written there.
+# The lines sent to the ground through the reliable delivery of datalink, and written there.
 # quadrille-datalink links quadrille-diag: the lines are in their own target, so that there is no
 # cycle.
 add_library(quadrille-diag-ground STATIC
