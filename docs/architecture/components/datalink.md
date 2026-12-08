@@ -159,6 +159,10 @@ Its header says how it behaves. What it does not say is why:
   0, "not connected": putting the neighbour down fails every frame in
   flight to it, so naming one would change nothing, and the ids of a
   `DATA` use 0 too.
+- The `NACK` that puts the fixed neighbour down greets it at once; the
+  `NACK` of the other frames of the same window find it down, and the
+  `HELLO` keep their period: each `HELLO` makes the other side fail its
+  frames in flight.
 - A neighbour of another version is **incompatible**: only greetings are
   exchanged with it, with no `NACK`, and the node logs it once. Its place,
   as the place of a neighbour down, may go to a new neighbour.
@@ -433,7 +437,7 @@ The start number is big-endian.
 | `DATA`        | The id, then the envelope                         | `ACK` with the same id, duplicate or not; `NACK` from a receiver to which the sender is not up. |
 | `DATA_NO_ACK` | The envelope                                      | None; `NACK` from a receiver to which the sender is not up.                                     |
 | `ACK`         | The id acknowledged                               | None.                                                                                           |
-| `NACK`        | 0: the receiver is not connected                  | None. The sender puts the neighbour down, failing every `DATA` in flight to it, and greets it.  |
+| `NACK`        | 0: the receiver is not connected                  | None. Puts a neighbour up down, failing every `DATA` in flight to it, and greets it if fixed.   |
 | `KEEPALIVE`   | None                                              | None; `NACK` from a receiver to which the sender is not up.                                     |
 
 The version is the byte after the kind of a greeting in every version of

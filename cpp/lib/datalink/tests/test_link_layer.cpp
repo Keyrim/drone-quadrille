@@ -245,6 +245,35 @@ namespace
         EXPECT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN, Kind::UP}));
     }
 
+    TEST(LinkLayer, NacksWhileDownSendNoHelloBeforeHelloPeriod)
+    {
+        // A burst of NACK, one per frame that was in flight, must not answer each by a HELLO: each
+        // HELLO makes the peer fail its own frames in flight.
+        constexpr std::size_t NACKS = MAX_IN_FLIGHT_PER_NEIGHBOUR;
+        LinkLayerPair pair;
+        pair.start(T0);
+        const std::array<std::uint8_t, 2> nack{byteOf(LinkKind::NACK), 0};
+        const SysTime now = T0 + LATER;
+
+        // The first NACK puts B down, and greets it at once.
+        pair.linkA.inject(B, nack);
+        ASSERT_TRUE(pair.deliverOneToA(now));
+        ASSERT_FALSE(pair.a().isUp(B));
+        const std::size_t hellos = pair.linkA.countSent(LinkKind::HELLO);
+
+        // The others find B down: the HELLO keep their period.
+        for (std::size_t i = 1; i < NACKS; ++i)
+        {
+            pair.linkA.inject(B, nack);
+            ASSERT_TRUE(pair.deliverOneToA(now + STEP));
+        }
+        static_cast<void>(pair.a().process(now + TIMING.helloPeriod - STEP));
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), hellos);
+
+        static_cast<void>(pair.a().process(now + TIMING.helloPeriod));
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), hellos + 1);
+    }
+
     TEST(LinkLayer, ARestartIsToldDownThenUp)
     {
         LinkLayerPair pair;

@@ -31,8 +31,9 @@ namespace quadrille::datalink
  * fixed neighbour of the link, if any, is not up, a HELLO goes to it every helloPeriod; every
  * HELLO is answered by a HELLO_ACK. A HELLO with another start number from a neighbour up is a
  * restart, told down then up. A greeting of another version leaves the neighbour incompatible.
- * Any other block from a neighbour not up is answered by a NACK; a NACK puts the neighbour down,
- * and a HELLO goes to the fixed neighbour at once. A KEEPALIVE goes to a neighbour up that nothing
+ * Any other block from a neighbour not up is answered by a NACK; a NACK puts a neighbour up down,
+ * and a HELLO goes to it at once if it is the fixed neighbour. A NACK from a neighbour not up
+ * changes nothing: its HELLO keep their period. A KEEPALIVE goes to a neighbour up that nothing
  * was sent to for keepaliveAfter; a neighbour up silent for neighbourLostAfter is down.
  *
  * A DATA takes the next 8-bit id of its neighbour and a place in the window, at most
