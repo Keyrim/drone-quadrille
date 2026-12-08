@@ -250,11 +250,11 @@ bool DatalinkManager::init()
         const AbsLink::StartResult linkStarted = m_ports.at(i).link().start(m_ports.at(i));
         if (linkStarted != AbsLink::StartResult::OK)
         {
+            m_driver.stop();
             for (std::size_t started = 0; started < i; ++started)
             {
                 m_ports.at(started).link().stop();
             }
-            m_driver.stop();
             m_logger.error() << "link " << i
                              << " did not start: " << static_cast<unsigned>(linkStarted);
             return false;
@@ -269,11 +269,12 @@ bool DatalinkManager::init()
 void DatalinkManager::stop()
 {
     m_tick.stop();
+    // The thread first: once it is stopped, nothing gives a block to a link stopped.
+    m_driver.stop();
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         m_ports.at(i).link().stop();
     }
-    m_driver.stop();
 }
 
 std::optional<time::Duration> DatalinkManager::displayOffsetOf(NodeId node) const
