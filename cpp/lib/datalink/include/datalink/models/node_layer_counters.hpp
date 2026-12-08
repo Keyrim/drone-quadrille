@@ -14,8 +14,10 @@ struct NodeLayerCounters
      *         the payloads of the messages and ground records that do not decode */
     std::uint32_t malformed{};
     std::uint32_t noNodeOfType{}; ///< Messages to a type with no node heard to send them to
-    std::uint32_t linkRefused{};  ///< Blocks a link layer refused: not up, window full
-    std::uint32_t tableFull{};    ///< Announcements of a new node ignored: no place in the table
+    /** @brief Blocks not given to a link: its link layer refused them (not up, window full, too
+     *         large), or the link of their route is missing */
+    std::uint32_t linkRefused{};
+    std::uint32_t tableFull{}; ///< Announcements of a new node ignored: no place in the table
 };
 
 } // namespace quadrille::datalink

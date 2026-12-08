@@ -14,9 +14,11 @@ class DatalinkManager;
 /** @brief Why GroundSender::send() did not keep a message */
 enum class GroundSendResult : std::uint8_t
 {
-    OK,          ///< Kept until the backend acknowledges it, and sent by the thread of datalink
-    BUFFER_FULL, ///< No place: dropped, and counted in GroundCounters::refusedFull
-    TOO_LARGE    ///< Larger than GROUND_PAYLOAD_SIZE once encoded: dropped
+    OK, ///< Kept until the backend acknowledges it, and sent by the thread of datalink
+    /** @brief No place: dropped, and counted in GroundCounters::refusedFull; or the sender is a
+     *         second one of its type, which never sends, and is not counted */
+    BUFFER_FULL,
+    TOO_LARGE ///< Larger than GROUND_PAYLOAD_SIZE once encoded: dropped
 };
 
 /**
