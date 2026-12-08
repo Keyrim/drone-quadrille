@@ -6,8 +6,8 @@
 #       build/stm32f405/lib/datalink/datalink-board-check.elf
 #
 # It takes about 10 s. Expected (board_scenario.hpp): scenario.done 1, groundReceived 200,
-# groundDuplicates 0, ackedReceived 50, ackedDuplicates 0, refusedFull 0, backendLost at least 1
-# (the hop to the ground went down); relayDropped and drainMs are measured, with nothing
+# groundDuplicates 0, ackedReceived 50, ackedDuplicates 0, refusedFull 0, logReceived at least 1,
+# backendLost at least 1 (the hop to the ground went down); relayDropped and drainMs are measured, with nothing
 # expected; scenario.droneStackFree, gatewayStackLeftWords and groundStackLeftWords each at least
 # 256, a quarter of the 1024 words of the stack of a task of datalink; scenarioStackLeftWords at
 # least 192, a quarter of its 768.

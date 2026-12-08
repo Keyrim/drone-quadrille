@@ -21,3 +21,9 @@ message TestLarge {
 message TestGround {
   uint32 value = 1;
 }
+
+// A message of the tests sent through the ground delivery, of the size of a line of log.
+message TestLog {
+  sint64 system_time_us = 1;
+  string text = 2;
+}
