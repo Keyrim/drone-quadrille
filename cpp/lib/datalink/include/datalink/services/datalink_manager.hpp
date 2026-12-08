@@ -128,7 +128,9 @@ class DatalinkManager : public act::foundation::AbsManager,
     bool init() override;
 
     /**
-     * @brief Stop the tick, the links, then the thread; nothing when not started
+     * @brief Stop the tick, the thread, then the links; nothing when not started
+     * @note A link may still give a block between the stop of the thread and its own: it is
+     *       queued, and taken by no thread.
      * @note Never called from the thread of datalink, so never from a watch.
      */
     void stop();
