@@ -1,0 +1,67 @@
+#include "board_scenario.hpp"
+
+#include "datalink/linux/thread_datalink_driver.hpp"
+#include "diag/linux/stdout_log_sink.hpp"
+#include "diag/services/diag_manager.hpp"
+#include "time/linux/steady_clock_driver.hpp"
+#include "time/services/time_manager.hpp"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <thread>
+
+namespace quadrille::datalink
+{
+namespace
+{
+
+    /** @brief Waits in the thread of the test */
+    void sleepMs(std::uint32_t milliseconds)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+    }
+
+    // The scenario of the checks on the boards, on the threads of the laptop: the counts expected
+    // are those of the boards (tests/stm32f405/check.gdb, tests/esp32c3/datalink_check.cpp).
+    TEST(BoardScenario, PassesOnTheLaptop)
+    {
+        time::SteadyClockDriver system;
+        time::SteadyClockDriver logical;
+        time::TimeManager time{system, logical};
+        ASSERT_TRUE(time.init());
+        diag::StdoutLogSink sink;
+        diag::DiagManager diag{time, sink};
+        ASSERT_TRUE(diag.init());
+        // Made before the scenario, so they outlive it.
+        ThreadDatalinkDriver drone;
+        ThreadDatalinkDriver gateway;
+        ThreadDatalinkDriver ground;
+        // On the heap: the memory of three nodes is too large for the stack of a test.
+        const auto scenario = std::make_unique<BoardScenario>(time, diag, drone, gateway, ground);
+        BoardScenarioResults results{};
+
+        scenario->run(&sleepMs, results);
+        scenario->stop();
+
+        EXPECT_EQ(results.done, 1U);
+        EXPECT_EQ(results.groundReceived, BoardScenario::GROUND_MESSAGES);
+        EXPECT_EQ(results.groundDuplicates, 0U);
+        EXPECT_EQ(results.ackedReceived, BoardScenario::ACKED_MESSAGES);
+        EXPECT_EQ(results.ackedDuplicates, 0U);
+        EXPECT_EQ(results.refusedFull, 0U);
+        // The hop to the ground went down, longer than the drone takes to lose the ground.
+        EXPECT_GE(results.backendLost, 1U);
+        std::cout << "board scenario: groundReceived " << results.groundReceived
+                  << ", groundDuplicates " << results.groundDuplicates << ", ackedReceived "
+                  << results.ackedReceived << ", ackedDuplicates " << results.ackedDuplicates
+                  << ", refusedFull " << results.refusedFull << ", backendLost "
+                  << results.backendLost << ", relayDropped " << results.relayDropped
+                  << ", drainMs " << results.drainMs << '\n';
+    }
+
+} // namespace
+} // namespace quadrille::datalink

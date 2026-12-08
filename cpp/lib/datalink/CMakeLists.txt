@@ -58,6 +58,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
 
     quadrille_unit_test(datalink-tests
         SOURCES
+            tests/test_board_scenario.cpp
             tests/test_crc16.cpp
             tests/test_datalink_manager.cpp
             tests/test_datalink_over_udp.cpp
@@ -74,5 +75,48 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_thread_datalink_driver.cpp
             tests/test_udp_link.cpp
         LIBS datalink-test-support quadrille-datalink-linux quadrille-time-linux
+            quadrille-diag-linux
+    )
+endif()
+
+if(QUADRILLE_NODE STREQUAL "stm32f405")
+    add_library(quadrille-datalink-stm32f405 STATIC src/stm32f405/freertos_datalink_driver.cpp)
+    target_link_libraries(quadrille-datalink-stm32f405
+        PUBLIC quadrille-datalink freertos_kernel
+        PRIVATE quadrille-warnings
+    )
+
+    # The check of datalink on the board, read with a debugger: tests/stm32f405/check.gdb says how.
+    # It generates the test messages itself and takes the scenario and the test doubles from tests/.
+    quadrille_stm32f405_executable(datalink-board-check tests/stm32f405/main.cpp)
+    quadrille_nanopb(datalink-board-check PROTOS tests/proto/test_messages.proto)
+    target_include_directories(datalink-board-check PRIVATE tests)
+    target_link_libraries(datalink-board-check
+        PRIVATE
+            quadrille-datalink-stm32f405
+            quadrille-time-stm32f405
+            quadrille-diag-stm32f405
+            stm32f405-device
+    )
+endif()
+
+if(QUADRILLE_NODE STREQUAL "esp32c3")
+    add_library(quadrille-datalink-esp32c3 STATIC src/esp32c3/esp_datalink_driver.cpp)
+    target_link_libraries(quadrille-datalink-esp32c3
+        PUBLIC quadrille-datalink idf::freertos
+        PRIVATE quadrille-warnings
+    )
+
+    # The check of datalink on the module, run by the board check of the module. It generates the
+    # test messages itself and takes the scenario and the test doubles from tests/.
+    add_library(datalink-esp32c3-check STATIC tests/esp32c3/datalink_check.cpp)
+    quadrille_nanopb(datalink-esp32c3-check PROTOS tests/proto/test_messages.proto)
+    target_include_directories(datalink-esp32c3-check
+        PUBLIC tests/esp32c3
+        PRIVATE tests
+    )
+    target_link_libraries(datalink-esp32c3-check
+        PUBLIC quadrille-datalink-esp32c3
+        PRIVATE quadrille-time-esp32c3 quadrille-diag-esp32c3 quadrille-warnings
     )
 endif()
