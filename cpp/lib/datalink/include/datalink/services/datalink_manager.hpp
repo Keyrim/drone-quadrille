@@ -142,6 +142,11 @@ class DatalinkManager : public act::foundation::AbsManager,
      *       layer. Callable from any thread, never from an interrupt. What happens on the links is
      *       counted, not returned: a message to a type with no node heard, or that a hop drops,
      *       is lost.
+     * @note OK does not mean that the first hop took it. An ACKED message whose first hop has its
+     *       window full, as is normal while the ground delivery drains a backlog, is refused by
+     *       the link layer, counted in NodeLayerCounters::linkRefused and
+     *       LinkLayerCounters::refusedWindowFull, and dropped. What must reach the backend goes
+     *       through a GroundSender.
      * @note Logs nothing, the failure being returned: a log would come back into it through a
      *       sink that sends to the ground.
      * @tparam TMessage The structure nanopb makes of the message, with a msgid of a component

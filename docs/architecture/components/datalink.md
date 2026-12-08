@@ -220,7 +220,12 @@ A message to a node goes to the neighbour of its route; a message to a
 type, to the neighbour of the route of each node of that type heard, each
 neighbour once. A message to a type with no node heard, or to a node lost,
 is dropped and counted: a program sends to a node once its watch of the
-nodes tells it appeared. A message from a node not heard, or lost, is
+nodes tells it appeared. A block the link layer refuses, its neighbour not
+up or its window full, is dropped and counted (`linkRefused`), and `send()`
+has already answered `OK`, as it only queues the message. So an `ACKED`
+message whose first hop has its window full is lost at its own node: the
+ground delivery fills that window while it drains a backlog, which is
+normal traffic for it. A message from a node not heard, or lost, is
 dropped and counted, though its hop acknowledged it: the receiver must
 have heard the sender before its messages count. Over UDP, the `backend`
 can only reach the addresses it has heard: a simulated
@@ -496,6 +501,12 @@ the registry is checked. The ids 1 to 15 are reserved to `datalink`, and
   relay holds a block until its next hop has room, or takes the
   acknowledgements before the frames in a turn; blocked by the owner's
   choice, and by the timing of the real `gateway`.
+- An `ACKED` message sent while the window of its first hop is full, as
+  while the ground delivery drains a backlog, is dropped at its own node,
+  counted in `linkRefused` and `refusedWindowFull`, though `send()`
+  answered `OK`. TBD: whether `send()` holds such a message, or refuses it,
+  as a back-pressure at the origin; blocked by the owner's choice, with the
+  relay above.
 - The relay assumes a tree, only the `gateway` relaying: a cycle of relays
   would carry a message round and round. TBD: a count of hops, or the
   messages seen dropped; blocked by the owner's choice.
