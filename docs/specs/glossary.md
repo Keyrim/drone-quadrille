@@ -35,11 +35,13 @@ approval.
 
 Defined where they are introduced.
 
-| Term          | Defined in                                         |
-| ------------- | -------------------------------------------------- |
-| Display time  | [concepts](../architecture/concepts.md#time)       |
-| Ground        | [context](context.md#actors)                       |
-| Logical clock | [concepts](../architecture/concepts.md#time)       |
-| Parameter     | [concepts](../architecture/concepts.md#parameters) |
-| System clock  | [concepts](../architecture/concepts.md#time)       |
-| System error  | [concepts](../architecture/concepts.md#errors)     |
+| Term            | Defined in                                                             |
+| --------------- | ---------------------------------------------------------------------- |
+| Display time    | [concepts](../architecture/concepts.md#time)                           |
+| Ground          | [context](context.md#actors)                                           |
+| Ground delivery | [datalink](../architecture/components/datalink.md#the-ground-delivery) |
+| Identity        | [concepts](../architecture/concepts.md#identity)                       |
+| Logical clock   | [concepts](../architecture/concepts.md#time)                           |
+| Parameter       | [concepts](../architecture/concepts.md#parameters)                     |
+| System clock    | [concepts](../architecture/concepts.md#time)                           |
+| System error    | [concepts](../architecture/concepts.md#errors)                         |

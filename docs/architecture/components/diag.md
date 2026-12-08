@@ -9,6 +9,7 @@ approval.
 - [Code](#code)
 - [Variants](#variants)
 - [Inside](#inside)
+- [The log of the ground](#the-log-of-the-ground)
 - [Rules not followed](#rules-not-followed)
 - [Risks](#risks)
 - [Debt](#debt)
@@ -53,11 +54,70 @@ compiled, `QUADRILLE_LOG_MIN_LEVEL` of
 [default.cmake](../../../cpp/config/default.cmake), a logger returns a
 `NullLogStream`, which the compiler removes with its text.
 
+## The log of the ground
+
+In simulation, the lines of every program end in one file on the laptop,
+the log of the ground. The programs of the boards do not start `datalink`:
+their logs are read over RTT and USB
+([setup](../../process/setup.md#logs)); TBD: the lines of the boards in
+that file, blocked by the links of the boards to the `backend`
+([datalink](datalink.md#links)). A program adds its sinks once
+`DiagManager` is started, with `addSink()`: up to `ADDED_SINKS` beside the
+sink given to the constructor, each started when it is added, and never
+removed.
+
+The sinks and the receiver of the log of the ground are in
+`quadrille-diag-ground`, which links `quadrille-datalink`. The core
+`quadrille-diag` stays free of `datalink`, which logs through it: no cycle
+between the targets.
+
+- On a node that sends its logs to the ground: `GroundLogSink`. It sends
+  each line, as a `LogLine` with the system time of the line
+  ([log_line.proto](../../../cpp/lib/diag/proto/log_line.proto)), through
+  the [ground delivery](datalink.md#the-ground-delivery) of `datalink`,
+  over slots its program gives: each line is held while no `backend` is
+  heard, and until the `backend` acknowledges it. A line that finds the
+  slots full is counted, and the count is sent before the next line kept,
+  as a warning of `diag`. It is made and added once `datalink` is started.
+- On the laptop: a `FileLogSink` opened on the file, and a `GroundLogWriter`,
+  which writes the lines of the laptop to the file, and the lines of the
+  other nodes to the file and to the console.
+- On the `backend`: a `LogReceiver`, which watches the records of
+  `LogLine`, and gives each line to the `GroundLogWriter` in the thread of
+  `datalink`, one `write()` per line, before the line is acknowledged: a
+  line acknowledged is in the file. The lines reach the file in the order
+  they come, not the order they were written: the display time sorts them.
+
+A line of the file starts with a prefix that the node never wrote: its
+display time in Unix seconds with six decimals, its type, its identity in
+hexadecimal, then the line as its node wrote it. A negative display time is
+written as its sign and its magnitude. When the display time of a line is not
+known, `+` then the system time of its node stands for it. A line of the file
+is never parsed.
+
+What a node sends is not trusted: its text is made one line of the file, its
+end of line taken off, an end of line or a carriage return inside it replaced
+with a space, and one end of line appended, within `LINE_SIZE`. A display time
+that overflows when the display offset of the node is added to the system time
+of the line is unknown, and the line is written with its system time.
+
+`GroundLogSink::write()` is called from any thread, the thread of
+`datalink` included, when `datalink` itself logs, its lock released
+([datalink](datalink.md#the-thread-and-the-lock)): it logs nothing, as its
+log would come back to it.
+
+The lines written before `datalink` starts reach the sink of their node
+only, not the ground: the sinks are added once it runs.
+
 ## Rules not followed
 
 - [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
   a sink that fails to start cannot log it: `DiagManager::init()` returns
   the failure, and the program stops.
+- [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
+  `GroundLogSink` logs nothing when it fails to keep a line: the log would
+  come back into it, through `datalink` that logs from its own thread. The
+  failure is counted, and reported in the lines that follow.
 
 ## Risks
 
@@ -76,12 +136,24 @@ compiled, `QUADRILLE_LOG_MIN_LEVEL` of
   one line may be dropped, as the driver takes its lock with no wait.
 - On the laptop, a standard output that is a pipe nobody empties holds the
   caller once it is full.
+- The log file of the ground grows with no limit: each start of the
+  `backend` makes a new one.
+- On a board, each line held for the ground takes a slot of the ground
+  delivery, 216 bytes, and `GroundLogSink` encodes a line on the stack of
+  its caller, about 170 bytes then a payload of 192, below the line of the
+  log.
+- An added sink must outlive `DiagManager`, as `addSink()` says, yet
+  `GroundLogSink` needs `datalink`, made after `diag`, and is destroyed
+  before `diag`: no log may come once `datalink` is stopped. TBD: a sink
+  that can be removed, or the note of `addSink()` relaxed; blocked by the
+  owner's choice.
+- `LogReceiver` takes every line, even one whose write to the file fails:
+  that line is acknowledged, and lost.
+- A line taken by a `backend` that stops before its acknowledgement goes is
+  written again by the next one: it is then in both files.
 
 ## Debt
 
-- The software of the laptop writes its logs to its console only, not to
-  the file that [concepts](../concepts.md#logs) asks for. The file comes
-  with the first need to keep the logs of the ground.
 - The line of a log is built on the stack of its caller, at the cost given
   in [Risks](#risks). It moves off the stack, to a static pool of lines,
   when the RAM of a board gets tight.
