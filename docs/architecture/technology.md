@@ -47,9 +47,15 @@ language and its own build:
 | Build system | None: the files are served as is.                                                                                                                                                                                                                                                                                  | `web/`                                | No framework, so nothing to build.                                                                                                                                                                                                                                                 |
 | Versions     | The most recent stable release of each tool and library, when it is installed.                                                                                                                                                                                                                                     | Every line above                      | Nothing holds an older one back.                                                                                                                                                                                                                                                   |
 
-Each TBD is decided when the first piece of code needs it:
+Each TBD but the active object is decided when the first piece of code
+needs it:
 
 - the library that serves the web page: the first version of the web
   page;
-- the active object, and the libraries of ACT-Cpp-Packages used on a
-  board: the first piece of software that needs one on a board.
+- the libraries of ACT-Cpp-Packages used on a board: the first piece of
+  software that needs one on a board.
+
+The active object is decided when the owner chooses it.
+[datalink](components/datalink.md#debt), the first piece of software that
+needs one on a board, writes its thread and its lock for each node until
+then.
