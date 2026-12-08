@@ -23,8 +23,8 @@ constexpr std::uint32_t FIRST_COMPONENT_MESSAGE_ID =
 constexpr std::uint32_t FIRST_TEST_MESSAGE_ID = 100; ///< The first id of the test messages
 ///@}
 
-/** @brief The size of a block, in bytes: the kind and the version of the link, and the largest an
- *         envelope encodes to */
+/** @brief The size of a block, in bytes: the kind and the id of the link layer, and the largest
+ *         an envelope encodes to */
 constexpr std::size_t BLOCK_SIZE = 2 + datalink_Envelope_size;
 
 /** @brief The size of the payload of an envelope, in bytes; a larger message is refused */
