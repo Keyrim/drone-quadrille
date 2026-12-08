@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package diag;
+
+// A line of log of a node, sent to the ground.
+message LogLine {
+  // The system clock of the node when the line was written.
+  sint64 system_time_us = 1;
+  // The line as the node wrote it, its end of line included.
+  string text = 2;
+}

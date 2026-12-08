@@ -25,8 +25,7 @@
 13 - datalink reserved
 14 - datalink reserved
 15 - datalink reserved
-# Task 12 of datalink v2 adds diag.LogLine with `msgid:16`, and turns this line to `used`.
-16 diag.LogLine diag reserved
+16 diag.LogLine diag used
 100 datalink_test.TestNoAck datalink used
 101 datalink_test.TestAcked datalink used
 102 datalink_test.TestLarge datalink used
