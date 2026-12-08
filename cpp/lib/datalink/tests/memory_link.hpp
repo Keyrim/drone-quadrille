@@ -30,7 +30,8 @@ namespace quadrille::datalink
  * FramingDecoder: a bit flipped on the way, by flipBitEvery(), is caught there, and counted in
  * its counters().
  * @note No GoogleTest and no allocation: the checks on the boards use it. Connected and framed at
- *       start-up; setDown() and dropNext() may be called from any thread.
+ *       start-up; setDown() and dropNext() may be called from any thread. loseAtRandom() is for the
+ *       tests that run every node in one thread: its generator is not shared safely.
  * @note The listener is called from inside send(): it queues the block, and the caller gives it to
  *       its layer later, as the thread of datalink does (BlockInbox).
  */
@@ -107,6 +108,10 @@ class MemoryLink : public AbsLink
         const std::uint8_t kind = block.empty() ? 0 : block.front();
         ++m_sent.at(kind);
         if (m_down.load())
+        {
+            return SendResult::OK;
+        }
+        if (m_loseOneIn != 0 && m_loseKinds.at(kind) && nextRandom() % m_loseOneIn == 0)
         {
             return SendResult::OK;
         }
@@ -194,6 +199,26 @@ class MemoryLink : public AbsLink
     }
 
     /**
+     * @brief Lose at random the blocks sent of some kinds, from now on; the blocks of the other
+     *        kinds go through
+     * @note Drawn by a generator of a fixed seed: a test that sends the same blocks loses the
+     *       same ones.
+     * @param kinds The kinds lost at random; the earlier ones are forgotten
+     * @param oneIn A block of these kinds is lost one time in this many, on average; 0 loses none
+     * @param seed The seed of the generator; 0 is taken as 1
+     */
+    void loseAtRandom(std::span<const LinkKind> kinds, std::uint32_t oneIn, std::uint32_t seed)
+    {
+        m_loseKinds.fill(false);
+        for (const LinkKind kind : kinds)
+        {
+            m_loseKinds.at(static_cast<std::uint8_t>(kind)) = true;
+        }
+        m_loseOneIn = oneIn;
+        m_random = seed == 0 ? 1 : seed;
+    }
+
+    /**
      * @brief Give a block to the listener of this end, as if a neighbour sent it
      * @param from The neighbour it comes from
      * @param block Any bytes
@@ -239,6 +264,18 @@ class MemoryLink : public AbsLink
                             });
     }
 
+    /** @brief The next number of the generator of loseAtRandom(), a xorshift of 32 bits */
+    std::uint32_t nextRandom()
+    {
+        constexpr unsigned SHIFT_1 = 13;
+        constexpr unsigned SHIFT_2 = 17;
+        constexpr unsigned SHIFT_3 = 5;
+        m_random ^= m_random << SHIFT_1;
+        m_random ^= m_random >> SHIFT_2;
+        m_random ^= m_random << SHIFT_3;
+        return m_random;
+    }
+
     /** @brief Leave the ends joined to this one; each forgets this one */
     void detach()
     {
@@ -274,6 +311,9 @@ class MemoryLink : public AbsLink
     std::atomic<std::size_t> m_toDrop{0};
     std::atomic<std::uint8_t> m_dropKind{0};
     std::array<std::size_t, KINDS> m_sent{};
+    std::array<bool, KINDS> m_loseKinds{}; ///< The kinds loseAtRandom() loses
+    std::uint32_t m_loseOneIn{0};          ///< One block of those kinds lost in this many
+    std::uint32_t m_random{1};             ///< The state of the generator of loseAtRandom()
     bool m_framed{false};
     std::size_t m_flipEvery{0};
     std::size_t m_framesSent{0};

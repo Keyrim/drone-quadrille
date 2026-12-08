@@ -80,6 +80,18 @@ namespace
     constexpr time::Duration LINK_DOWN_DRAIN_BOUND = 15s;
     constexpr std::size_t START_BYTES = 4;
     constexpr unsigned BYTE_BITS = 8;
+    // The hops flapping: each goes down or up after 1 to FLAP_MAX_TICKS ticks, drawn from
+    // FLAP_SEED, for FLAP_TICKS ticks, a record sent every RECORD_EVERY_TICKS; each end loses one
+    // block in LOSE_ONE_IN of the kinds lost.
+    constexpr std::uint32_t FLAP_SEED = 2026;
+    constexpr int FLAP_MAX_TICKS = 60;
+    constexpr int FLAP_TICKS = 1000;
+    constexpr int RECORD_EVERY_TICKS = 2;
+    constexpr std::uint32_t LOSE_ONE_IN = 10;
+    constexpr std::array<LinkKind, 4> KINDS_LOST{
+        LinkKind::DATA, LinkKind::ACK, LinkKind::DATA_NO_ACK, LinkKind::HELLO_ACK};
+    // From the hops back up, with no loss, to the last record received.
+    constexpr time::Duration FLAP_DRAIN_BOUND = 30s;
 
     const Destination TO_GROUND = Destination::EveryNodeOf(NodeType::BACKEND);
 
@@ -401,6 +413,145 @@ namespace
         MemoryLink &m_link;
         ManualDatalinkDriver &m_driver;
     };
+
+    /**
+     * @brief Move the time until a watch has taken a count of records, at most a bound
+     * @param advance Moves the time of the nodes, settling them
+     * @param received The watch of the ground
+     * @param count The records awaited
+     * @param bound The longest wait
+     * @return The time waited
+     */
+    template <class TAdvance>
+    time::Duration waitForRecords(TAdvance advance,
+                                  const GroundRecorder<datalink_test_TestGround> &received,
+                                  std::size_t count,
+                                  time::Duration bound)
+    {
+        time::Duration waited{};
+        while (received.values.size() < count && waited <= bound)
+        {
+            advance(TICK_PERIOD);
+            waited += TICK_PERIOD;
+        }
+        return waited;
+    }
+
+    /**
+     * @brief Send records at once, numbered from the count sent so far
+     * @param sender The sender
+     * @param sent The records numbered so far
+     * @param count How many to send
+     * @return The records numbered, those the sender kept added; one refused is not numbered
+     */
+    std::uint32_t sendRecords(GroundSender<datalink_test_TestGround> &sender,
+                              std::uint32_t sent,
+                              std::size_t count)
+    {
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            sent += sender.send(ground(sent)) == GroundSendResult::OK ? 1U : 0U;
+        }
+        return sent;
+    }
+
+    /**
+     * @brief Send a record per tick for a time, numbered from the count sent so far
+     * @param advance Moves the time of the nodes, settling them
+     * @param sender The sender
+     * @param sent The records numbered so far
+     * @param duration How long
+     * @return The records numbered, those the sender kept added
+     */
+    template <class TAdvance>
+    std::uint32_t sendEachTick(TAdvance advance,
+                               GroundSender<datalink_test_TestGround> &sender,
+                               std::uint32_t sent,
+                               time::Duration duration)
+    {
+        for (time::Duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
+        {
+            sent = sendRecords(sender, sent, 1);
+            advance(TICK_PERIOD);
+        }
+        return sent;
+    }
+
+    /** @brief The two ends of a hop */
+    using Hop = std::array<MemoryLink *, 2>;
+
+    /** @brief Set both ends of a hop down, losing every block, or up */
+    void setHopDown(const Hop &hop, bool down)
+    {
+        for (MemoryLink *end : hop)
+        {
+            end->setDown(down);
+        }
+    }
+
+    /** @brief Make each end of the hops lose at random one block in LOSE_ONE_IN of KINDS_LOST,
+     *         each end from its own seed; or lose none */
+    void loseOnHops(std::span<const Hop> hops, bool lose)
+    {
+        std::uint32_t seed = FLAP_SEED;
+        for (const Hop &hop : hops)
+        {
+            for (MemoryLink *end : hop)
+            {
+                end->loseAtRandom(lose ? std::span<const LinkKind>(KINDS_LOST)
+                                       : std::span<const LinkKind>(),
+                                  lose ? LOSE_ONE_IN : 0,
+                                  ++seed);
+            }
+        }
+    }
+
+    /** @brief What flapTheHops() did */
+    struct FlapRun
+    {
+        std::uint32_t sent{0}; ///< The records numbered, from 0
+        std::size_t flaps{0};  ///< The times a hop went down or up
+    };
+
+    /**
+     * @brief For FLAP_TICKS ticks, send a record every RECORD_EVERY_TICKS, while each hop goes
+     *        down or up after 1 to FLAP_MAX_TICKS ticks, drawn from FLAP_SEED
+     * @param advance Moves the time of the nodes, settling them
+     * @param sender The sender of the drone
+     * @param hops The hops, each flapping on its own
+     * @return What was sent, and how many times the hops flapped
+     */
+    template <class TAdvance>
+    FlapRun flapTheHops(TAdvance advance,
+                        GroundSender<datalink_test_TestGround> &sender,
+                        const std::array<Hop, 2> &hops)
+    {
+        FlapRun run;
+        // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a fixed seed, so that a failure comes again
+        std::mt19937 random{FLAP_SEED};
+        std::uniform_int_distribution<int> flapTicks{1, FLAP_MAX_TICKS};
+        std::array<int, 2> untilFlap{flapTicks(random), flapTicks(random)};
+        std::array<bool, 2> down{false, false};
+        for (int tick = 0; tick < FLAP_TICKS; ++tick)
+        {
+            if (tick % RECORD_EVERY_TICKS == 0)
+            {
+                run.sent = sendRecords(sender, run.sent, 1);
+            }
+            for (std::size_t hop = 0; hop < hops.size(); ++hop)
+            {
+                if (--untilFlap.at(hop) == 0)
+                {
+                    down.at(hop) = !down.at(hop);
+                    setHopDown(hops.at(hop), down.at(hop));
+                    untilFlap.at(hop) = flapTicks(random);
+                    ++run.flaps;
+                }
+            }
+            advance(TICK_PERIOD);
+        }
+        return run;
+    }
 
     /** @brief What loseTheHopToTheGround() saw */
     struct LinkDownRun
@@ -793,6 +944,104 @@ namespace
         EXPECT_EQ(sorted(received.values), upTo(run.sent));
         EXPECT_EQ(m_drone.manager.counters().ground.refusedFull, 0U);
         EXPECT_GT(m_gateway.manager.counters().node.linkRefused, 0U);
+    }
+
+    TEST_F(DatalinkFixture, AGatewayRestartedMidStreamDeliversEachGroundRecordOnce)
+    {
+        connectThroughGateway();
+        const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
+        std::vector<GroundRecordSlot> slots(LINK_DOWN_SLOTS);
+        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        const auto advanceBy = [this](time::Duration duration) { advance(duration); };
+        advance(2 * ANNOUNCE_PERIOD);
+        ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
+        std::uint32_t sent = sendEachTick(advanceBy, sender, 0, 1s);
+
+        // Frames in flight on both hops: the drone and the gateway run, not the ground. The drone
+        // has its DATA in flight to the gateway, the gateway its own to the ground, whose queue
+        // holds them.
+        sent = sendRecords(sender, sent, MAX_IN_FLIGHT_PER_NEIGHBOUR);
+        ASSERT_TRUE(m_drone.driver.runPending() && m_gateway.driver.runPending() &&
+                    m_ground.driver.isPending());
+
+        // The gateway restarts, with another start number, before the ground runs.
+        m_gateway.manager.stop();
+        GatewayNode newGateway{
+            m_time,
+            {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = SECOND_START},
+            {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt},
+              {.address = GATEWAY_GROUND_SIDE, .fixedNeighbour = GROUND_ADDRESS}}}};
+        MemoryLink::Connect(m_drone.link(), newGateway.link(0));
+        MemoryLink::Connect(newGateway.link(1), m_ground.link());
+        ASSERT_TRUE(newGateway.start());
+        settleAlso(newGateway.driver);
+        sent = sendEachTick(advanceBy, sender, sent, 2s);
+
+        EXPECT_LE(waitForRecords(advanceBy, received, sent, LINK_DOWN_DRAIN_BOUND),
+                  LINK_DOWN_DRAIN_BOUND);
+        // Any record sent again comes before GROUND_RETRY: none is taken twice.
+        advance(2 * GROUND_RETRY);
+        EXPECT_EQ(sorted(received.values), upTo(sent));
+        EXPECT_EQ(received.calls, sent);
+        newGateway.manager.stop();
+    }
+
+    TEST_F(DatalinkFixture, BothHopsFlappingWithRandomLossesDeliverEachGroundRecordOnce)
+    {
+        connectThroughGateway();
+        const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
+        std::vector<GroundRecordSlot> slots(LINK_DOWN_SLOTS);
+        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        const auto advanceBy = [this](time::Duration duration) { advance(duration); };
+        advance(2 * ANNOUNCE_PERIOD);
+        ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
+
+        // Hop 0 is drone - gateway, hop 1 gateway - ground.
+        const std::array<Hop, 2> hops{
+            {{&m_drone.link(), &m_gateway.link(0)}, {&m_gateway.link(1), &m_ground.link()}}};
+        loseOnHops(hops, true);
+        const FlapRun run = flapTheHops(advanceBy, sender, hops);
+        ASSERT_GT(run.flaps, 4U);
+
+        // The hops up, with no loss: every record held reaches the ground.
+        for (const Hop &hop : hops)
+        {
+            setHopDown(hop, false);
+        }
+        loseOnHops(hops, false);
+        EXPECT_LE(waitForRecords(advanceBy, received, run.sent, FLAP_DRAIN_BOUND),
+                  FLAP_DRAIN_BOUND);
+        advance(2 * GROUND_RETRY);
+        EXPECT_EQ(sorted(received.values), upTo(run.sent));
+        EXPECT_EQ(received.calls, run.sent);
+    }
+
+    TEST_F(DatalinkFixture, AnAckedSendIntoAWindowFullOfGroundRecordsIsDroppedThoughSendIsOk)
+    {
+        // As built (R21): the ground delivery fills the window of the first hop, which is normal
+        // while it drains a backlog; an ACKED message sent then is refused by the link layer, and
+        // dropped and counted by the node layer, though send() answered OK. Back-pressure at the
+        // origin is an open question of the owner: the Risks of
+        // docs/architecture/components/datalink.md.
+        const MessageRecorder<datalink_test_TestAcked> ackedReceived{m_ground.manager};
+        const GroundRecorder<datalink_test_TestGround> groundReceived{m_ground.manager};
+        std::array<GroundRecordSlot, 2 * MAX_IN_FLIGHT_PER_NEIGHBOUR> slots{};
+        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        advance(ANNOUNCE_PERIOD);
+        ASSERT_EQ(sendRecords(sender, 0, slots.size()), slots.size());
+        // The drone alone runs: its window to the ground fills, and no ACK comes back yet.
+        ASSERT_TRUE(m_drone.driver.runPending());
+        ASSERT_EQ(m_drone.manager.counters().link.at(0).refusedWindowFull, 0U);
+
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(VALUE)), SendResult::OK);
+        ASSERT_TRUE(m_drone.driver.runPending());
+        const DatalinkCounters counters = m_drone.manager.counters();
+        EXPECT_EQ(counters.node.linkRefused, 1U);
+        EXPECT_EQ(counters.link.at(0).refusedWindowFull, 1U);
+
+        advance(GROUND_RETRY);
+        EXPECT_TRUE(ackedReceived.values.empty());
+        EXPECT_EQ(sorted(groundReceived.values), upTo(slots.size()));
     }
 
     TEST_F(DatalinkFixture, TheGroundRecordsReachANewBackend)
