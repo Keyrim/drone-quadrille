@@ -1,7 +1,7 @@
 #include "datalink/constants/datalink_constants.hpp"
-#include "datalink/models/ground_receive_state.hpp"
-#include "datalink/models/ground_record_view.hpp"
-#include "datalink/services/ground_receive_streams.hpp"
+#include "datalink/models/reliable_receive_state.hpp"
+#include "datalink/models/reliable_record_view.hpp"
+#include "datalink/services/reliable_receive_streams.hpp"
 #include "datalink/types/node_id.hpp"
 #include "time/types/clocks.hpp"
 
@@ -19,7 +19,7 @@ namespace
 {
 
     using std::chrono_literals::operator""ms;
-    using Accept = GroundReceiveStreams::Accept;
+    using Accept = ReliableReceiveStreams::Accept;
     using Now = time::TimePoint<time::SystemClock>;
 
     constexpr NodeId DRONE = 11;
@@ -39,12 +39,12 @@ namespace
     }
 
     /** @brief A record of the test type, from a sender that holds every record from 1 */
-    GroundRecordView record(std::uint32_t number,
-                            std::uint32_t oldestHeld = 1,
-                            std::uint32_t senderStart = START,
-                            std::uint32_t messageId = MESSAGE_ID)
+    ReliableRecordView record(std::uint32_t number,
+                              std::uint32_t oldestHeld = 1,
+                              std::uint32_t senderStart = START,
+                              std::uint32_t messageId = MESSAGE_ID)
     {
-        return GroundRecordView{
+        return ReliableRecordView{
             .senderStart = senderStart,
             .number = number,
             .oldestHeld = oldestHeld,
@@ -69,7 +69,7 @@ namespace
     struct Receiver
     {
         /** @brief Accepts a record from DRONE, and marks it taken when it is to deliver */
-        Accept take(const GroundRecordView &view, Now now = T0)
+        Accept take(const ReliableRecordView &view, Now now = T0)
         {
             const Accept accepted = streams.accept(DRONE, view);
             if (accepted == Accept::DELIVER)
@@ -94,11 +94,11 @@ namespace
             return acks;
         }
 
-        std::array<GroundReceiveState, STATES> states{};
-        GroundReceiveStreams streams{states};
+        std::array<ReliableReceiveState, STATES> states{};
+        ReliableReceiveStreams streams{states};
     };
 
-    TEST(GroundReceiveStreams, RecordsOutOfOrderAreEachDeliveredOnce)
+    TEST(ReliableReceiveStreams, RecordsOutOfOrderAreEachDeliveredOnce)
     {
         Receiver rig;
         EXPECT_EQ(rig.take(record(2)), Accept::DELIVER);
@@ -108,12 +108,12 @@ namespace
         EXPECT_EQ(rig.take(record(1)), Accept::DUPLICATE);
     }
 
-    TEST(GroundReceiveStreams, ARecordFurtherThanTheWindowIsTooFar)
+    TEST(ReliableReceiveStreams, ARecordFurtherThanTheWindowIsTooFar)
     {
         Receiver rig;
-        constexpr std::uint32_t TOO_FAR = GROUND_WINDOW + 2;
-        constexpr std::uint32_t JUST_PAST = GROUND_WINDOW + 1;
-        constexpr std::uint32_t LAST_IN = GROUND_WINDOW;
+        constexpr std::uint32_t TOO_FAR = RELIABLE_WINDOW + 2;
+        constexpr std::uint32_t JUST_PAST = RELIABLE_WINDOW + 1;
+        constexpr std::uint32_t LAST_IN = RELIABLE_WINDOW;
 
         EXPECT_EQ(rig.take(record(TOO_FAR)), Accept::TOO_FAR);
         EXPECT_EQ(rig.streams.counters().droppedTooFar, 1U);
@@ -126,7 +126,7 @@ namespace
         EXPECT_EQ(rig.take(record(LAST_IN)), Accept::DUPLICATE);
     }
 
-    TEST(GroundReceiveStreams, TheAckCarriesUpToAndTheBitmap)
+    TEST(ReliableReceiveStreams, TheAckCarriesUpToAndTheBitmap)
     {
         Receiver rig;
         constexpr std::uint32_t FIFTH = 5;
@@ -140,13 +140,13 @@ namespace
             (std::vector<SentAck>{{DRONE, START, MESSAGE_ID, 2, bitOf(2, 4) | bitOf(2, FIFTH)}}));
     }
 
-    TEST(GroundReceiveStreams, AnOldestHeldAheadMovesTheWindowUp)
+    TEST(ReliableReceiveStreams, AnOldestHeldAheadMovesTheWindowUp)
     {
         // The stream starts at 5 and takes 5, then 11 in its bitmap; the sender then frees 6 to
         // 10, acknowledged by an older stream, so its records carry oldestHeld 11
         constexpr std::uint32_t FIRST = 5;
         constexpr std::uint32_t KEPT_FROM = 11;
-        constexpr std::uint32_t LAST_IN = KEPT_FROM + GROUND_WINDOW;
+        constexpr std::uint32_t LAST_IN = KEPT_FROM + RELIABLE_WINDOW;
         Receiver rig;
         ASSERT_EQ(rig.take(record(FIRST, FIRST)), Accept::DELIVER);
         ASSERT_EQ(rig.take(record(KEPT_FROM, FIRST)), Accept::DELIVER);
@@ -160,7 +160,7 @@ namespace
                       {DRONE, START, MESSAGE_ID, KEPT_FROM, bitOf(KEPT_FROM, LAST_IN)}}));
     }
 
-    TEST(GroundReceiveStreams, AnOldestHeldBehindChangesNothing)
+    TEST(ReliableReceiveStreams, AnOldestHeldBehindChangesNothing)
     {
         constexpr std::uint32_t FOURTH = 4;
         Receiver rig;
@@ -176,7 +176,7 @@ namespace
                   (std::vector<SentAck>{{DRONE, START, MESSAGE_ID, 2, bitOf(2, FOURTH)}}));
     }
 
-    TEST(GroundReceiveStreams, ARecordNotTakenIsNotAcknowledged)
+    TEST(ReliableReceiveStreams, ARecordNotTakenIsNotAcknowledged)
     {
         Receiver rig;
         EXPECT_EQ(rig.streams.accept(DRONE, record(1)), Accept::DELIVER);
@@ -185,7 +185,7 @@ namespace
         EXPECT_EQ(rig.streams.accept(DRONE, record(1)), Accept::DELIVER);
     }
 
-    TEST(GroundReceiveStreams, ANewStartOfTheSenderStartsOver)
+    TEST(ReliableReceiveStreams, ANewStartOfTheSenderStartsOver)
     {
         Receiver rig;
         for (const std::uint32_t number : {1U, 2U, 3U})
@@ -199,7 +199,7 @@ namespace
         EXPECT_EQ(rig.take(record(2, 1, NEW_START)), Accept::DELIVER);
     }
 
-    TEST(GroundReceiveStreams, AStateWithNoHistoryStartsAtTheOldestHeld)
+    TEST(ReliableReceiveStreams, AStateWithNoHistoryStartsAtTheOldestHeld)
     {
         Receiver rig;
         constexpr std::uint32_t OLDEST = 38;
@@ -214,7 +214,7 @@ namespace
             (std::vector<SentAck>{{DRONE, START, MESSAGE_ID, OLDEST, bitOf(OLDEST, FIRST_SEEN)}}));
     }
 
-    TEST(GroundReceiveStreams, AcksAreSentAtMostEveryGroundAckPeriod)
+    TEST(ReliableReceiveStreams, AcksAreSentAtMostEveryReliableAckPeriod)
     {
         Receiver rig;
         ASSERT_EQ(rig.take(record(1), T0), Accept::DELIVER);
@@ -222,27 +222,27 @@ namespace
 
         ASSERT_EQ(rig.take(record(2), T0 + 10ms), Accept::DELIVER);
         EXPECT_TRUE(rig.turn(T0 + 10ms).empty());
-        EXPECT_TRUE(rig.turn(T0 + GROUND_ACK_PERIOD - 1ms).empty());
-        EXPECT_EQ(rig.turn(T0 + GROUND_ACK_PERIOD),
+        EXPECT_TRUE(rig.turn(T0 + RELIABLE_ACK_PERIOD - 1ms).empty());
+        EXPECT_EQ(rig.turn(T0 + RELIABLE_ACK_PERIOD),
                   (std::vector<SentAck>{{DRONE, START, MESSAGE_ID, 2, 0}}));
 
-        EXPECT_TRUE(rig.turn(T0 + (3 * GROUND_ACK_PERIOD)).empty());
+        EXPECT_TRUE(rig.turn(T0 + (3 * RELIABLE_ACK_PERIOD)).empty());
     }
 
-    TEST(GroundReceiveStreams, ADuplicateIsAcknowledgedAgain)
+    TEST(ReliableReceiveStreams, ADuplicateIsAcknowledgedAgain)
     {
         Receiver rig;
         ASSERT_EQ(rig.take(record(1)), Accept::DELIVER);
         ASSERT_EQ(rig.turn(T0).size(), 1U);
 
         ASSERT_EQ(rig.streams.accept(DRONE, record(1)), Accept::DUPLICATE);
-        rig.streams.markDuplicate(DRONE, record(1), T0 + GROUND_ACK_PERIOD);
+        rig.streams.markDuplicate(DRONE, record(1), T0 + RELIABLE_ACK_PERIOD);
 
-        EXPECT_EQ(rig.turn(T0 + GROUND_ACK_PERIOD),
+        EXPECT_EQ(rig.turn(T0 + RELIABLE_ACK_PERIOD),
                   (std::vector<SentAck>{{DRONE, START, MESSAGE_ID, 1, 0}}));
     }
 
-    TEST(GroundReceiveStreams, AStreamWithNoPlaceLeftIsRefused)
+    TEST(ReliableReceiveStreams, AStreamWithNoPlaceLeftIsRefused)
     {
         Receiver rig;
         ASSERT_EQ(rig.take(record(1)), Accept::DELIVER);
@@ -255,7 +255,7 @@ namespace
         EXPECT_EQ(rig.streams.accept(OTHER_DRONE, record(1)), Accept::DELIVER);
     }
 
-    TEST(GroundReceiveStreams, AForgottenSenderStartsAtTheOldestHeld)
+    TEST(ReliableReceiveStreams, AForgottenSenderStartsAtTheOldestHeld)
     {
         Receiver rig;
         constexpr std::uint32_t OLDEST = 3;

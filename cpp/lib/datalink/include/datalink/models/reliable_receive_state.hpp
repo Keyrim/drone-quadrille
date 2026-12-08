@@ -10,10 +10,10 @@ namespace quadrille::datalink
 {
 
 /**
- * @brief What the receiver of the ground delivery knows of the stream of one start of a sender
+ * @brief What the receiver of the reliable delivery knows of the stream of one start of a sender
  *        and one message type, in a place given by the program
  */
-struct GroundReceiveState
+struct ReliableReceiveState
 {
     bool used{false};            ///< The place holds a stream
     NodeId source{};             ///< The node that sends it

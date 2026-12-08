@@ -28,8 +28,8 @@ message Announcement {
   sint64 display_offset_us = 4;
 }
 
-// A record of the ground delivery: a message of the drone to the ground, numbered.
-message GroundRecord {
+// A record of the reliable delivery: a message of the drone to the ground, numbered.
+message ReliableRecord {
   uint32 sender_start = 1;
   uint32 number = 2;
   uint32 oldest_held = 3;
@@ -37,8 +37,8 @@ message GroundRecord {
   bytes payload = 5;
 }
 
-// The acknowledgement of the records of the ground delivery.
-message GroundAck {
+// The acknowledgement of the records of the reliable delivery.
+message ReliableAck {
   uint32 sender_start = 1;
   uint32 message_id = 2;
   uint32 up_to = 3;

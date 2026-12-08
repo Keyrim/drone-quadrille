@@ -7,22 +7,22 @@
 #include "datalink/models/destination.hpp"
 #include "datalink/models/envelope.hpp"
 #include "datalink/models/frame.hpp"
-#include "datalink/models/ground_record_view.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_entry.hpp"
 #include "datalink/models/node_identity.hpp"
+#include "datalink/models/reliable_record_view.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/frame_queue.hpp"
-#include "datalink/services/ground_receive_streams.hpp"
 #include "datalink/services/ground_sender_base.hpp"
-#include "datalink/services/ground_stream.hpp"
 #include "datalink/services/ground_watch.hpp"
 #include "datalink/services/link_layer.hpp"
 #include "datalink/services/message_watch.hpp"
 #include "datalink/services/node_layer.hpp"
 #include "datalink/services/node_watch.hpp"
+#include "datalink/services/reliable_receive_streams.hpp"
+#include "datalink/services/reliable_stream.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
@@ -56,8 +56,9 @@ namespace
 
     static_assert(DELIVERY_SIZE + LinkLayer::MAX_ENVELOPE_SIZE <= BLOCK_SIZE,
                   "a message queued is its delivery and its envelope, in a frame");
-    static_assert(datalink_GroundAck_size <= PAYLOAD_SIZE,
-                  "an acknowledgement of the ground delivery must fit the payload of an envelope");
+    static_assert(
+        datalink_ReliableAck_size <= PAYLOAD_SIZE,
+        "an acknowledgement of the reliable delivery must fit the payload of an envelope");
 
     /** @brief Holds the lock of a driver for its scope */
     class DriverLock
@@ -413,7 +414,7 @@ void DatalinkManager::receive(std::uint8_t link,
 GroundSendResult DatalinkManager::pushGround(GroundSenderBase &sender,
                                              std::span<const std::uint8_t> payload)
 {
-    GroundStream::PushResult pushed = GroundStream::PushResult::FULL;
+    ReliableStream::PushResult pushed = ReliableStream::PushResult::FULL;
     {
         const DriverLock lock{m_driver};
         if (!sender.m_linked)
@@ -424,12 +425,12 @@ GroundSendResult DatalinkManager::pushGround(GroundSenderBase &sender,
     }
     switch (pushed)
     {
-        case GroundStream::PushResult::OK:
+        case ReliableStream::PushResult::OK:
             m_driver.wakeUp();
             return GroundSendResult::OK;
-        case GroundStream::PushResult::TOO_LARGE:
+        case ReliableStream::PushResult::TOO_LARGE:
             return GroundSendResult::TOO_LARGE;
-        case GroundStream::PushResult::FULL:
+        case ReliableStream::PushResult::FULL:
             break;
     }
     return GroundSendResult::BUFFER_FULL;
@@ -496,7 +497,7 @@ void DatalinkManager::linkWatch(GroundWatch &watch)
     }
     if (watched)
     {
-        m_logger.error() << "ground records of message " << watch.m_messageId
+        m_logger.error() << "reliable records of message " << watch.m_messageId
                          << " already watched: the new watch is never called";
     }
 }
@@ -563,7 +564,7 @@ void DatalinkManager::linkSender(GroundSenderBase &sender)
     }
     if (sent)
     {
-        m_logger.error() << "ground records of message " << sender.m_stream.messageId()
+        m_logger.error() << "reliable records of message " << sender.m_stream.messageId()
                          << " already sent: the new sender never sends";
     }
 }
@@ -678,13 +679,13 @@ void DatalinkManager::runGroundSenders(SysTime now)
     // stream offers it in the same call. The senders are not unlinked while the manager runs.
     for (GroundSenderBase *sender = m_firstSender; sender != nullptr; sender = sender->m_next)
     {
-        sender->m_stream.process(now, heard, [this, now](const GroundRecordView &record) {
+        sender->m_stream.process(now, heard, [this, now](const ReliableRecordView &record) {
             return sendRecord(record, now);
         });
     }
 }
 
-bool DatalinkManager::sendRecord(const GroundRecordView &record, SysTime now)
+bool DatalinkManager::sendRecord(const ReliableRecordView &record, SysTime now)
 {
     // Only into the room of the first hop: a backlog drains at its pace, and is not dropped by a
     // full window.
@@ -692,7 +693,7 @@ bool DatalinkManager::sendRecord(const GroundRecordView &record, SysTime now)
     {
         return false;
     }
-    datalink_GroundRecord message = datalink_GroundRecord_init_zero;
+    datalink_ReliableRecord message = datalink_ReliableRecord_init_zero;
     message.sender_start = record.senderStart;
     message.number = record.number;
     message.oldest_held = record.oldestHeld;
@@ -702,13 +703,13 @@ bool DatalinkManager::sendRecord(const GroundRecordView &record, SysTime now)
 
     std::array<std::uint8_t, PAYLOAD_SIZE> bytes{};
     pb_ostream_t stream = pb_ostream_from_buffer(bytes.data(), bytes.size());
-    // Always fits: datalink_GroundRecord_size <= PAYLOAD_SIZE.
-    if (!pb_encode(&stream, datalink_GroundRecord_fields, &message))
+    // Always fits: datalink_ReliableRecord_size <= PAYLOAD_SIZE.
+    if (!pb_encode(&stream, datalink_ReliableRecord_fields, &message))
     {
         return false;
     }
     return m_nodeLayer.send(Destination::EveryNodeOf(NodeType::BACKEND),
-                            GROUND_RECORD_ID,
+                            RELIABLE_RECORD_ID,
                             Delivery::ACKED,
                             std::span(bytes).first(stream.bytes_written),
                             now) == NodeLayer::SendResult::OK;
@@ -721,20 +722,20 @@ void DatalinkManager::sendGroundAck(NodeId source,
                                     std::uint64_t above,
                                     SysTime now)
 {
-    datalink_GroundAck ack = datalink_GroundAck_init_zero;
+    datalink_ReliableAck ack = datalink_ReliableAck_init_zero;
     ack.sender_start = senderStart;
     ack.message_id = messageId;
     ack.up_to = upTo;
     ack.above = above;
     std::array<std::uint8_t, PAYLOAD_SIZE> bytes{};
     pb_ostream_t stream = pb_ostream_from_buffer(bytes.data(), bytes.size());
-    if (!pb_encode(&stream, datalink_GroundAck_fields, &ack))
+    if (!pb_encode(&stream, datalink_ReliableAck_fields, &ack))
     {
         return;
     }
     // An acknowledgement lost is sent again at the next record of its stream, a duplicate.
     static_cast<void>(m_nodeLayer.send(Destination::ToNode(source),
-                                       GROUND_ACK_ID,
+                                       RELIABLE_ACK_ID,
                                        Delivery::ACKED,
                                        std::span(bytes).first(stream.bytes_written),
                                        now));
@@ -745,11 +746,11 @@ void DatalinkManager::onMessage(NodeId source,
                                 std::span<const std::uint8_t> payload,
                                 SysTime now)
 {
-    if (messageId == GROUND_RECORD_ID)
+    if (messageId == RELIABLE_RECORD_ID)
     {
-        onGroundRecord(source, payload, now);
+        onReliableRecord(source, payload, now);
     }
-    else if (messageId == GROUND_ACK_ID)
+    else if (messageId == RELIABLE_ACK_ID)
     {
         onGroundAck(source, payload);
     }
@@ -766,7 +767,7 @@ void DatalinkManager::onAppeared(NodeId node, NodeType type)
         // Every record held goes again to the backend: new, or started again.
         for (GroundSenderBase *sender = m_firstSender; sender != nullptr; sender = sender->m_next)
         {
-            sender->m_stream.onBackendAppeared();
+            sender->m_stream.onTargetAppeared();
         }
     }
     const bool restarted = m_restarting == node;
@@ -856,21 +857,21 @@ void DatalinkManager::deliverMessage(NodeId source,
     }
 }
 
-void DatalinkManager::onGroundRecord(NodeId source,
-                                     std::span<const std::uint8_t> payload,
-                                     SysTime now)
+void DatalinkManager::onReliableRecord(NodeId source,
+                                       std::span<const std::uint8_t> payload,
+                                       SysTime now)
 {
     if (m_self.type != NodeType::BACKEND)
     {
         return;
     }
-    const std::optional<datalink_GroundRecord> message = decode<datalink_GroundRecord>(payload);
+    const std::optional<datalink_ReliableRecord> message = decode<datalink_ReliableRecord>(payload);
     if (!message.has_value())
     {
         ++m_malformedPayloads;
         return;
     }
-    const GroundRecordView record{
+    const ReliableRecordView record{
         .senderStart = message->sender_start,
         .number = message->number,
         .oldestHeld = message->oldest_held,
@@ -879,13 +880,13 @@ void DatalinkManager::onGroundRecord(NodeId source,
     };
     switch (m_groundReceivers.accept(source, record))
     {
-        case GroundReceiveStreams::Accept::DELIVER:
+        case ReliableReceiveStreams::Accept::DELIVER:
             break;
-        case GroundReceiveStreams::Accept::DUPLICATE:
+        case ReliableReceiveStreams::Accept::DUPLICATE:
             m_groundReceivers.markDuplicate(source, record, now);
             return;
-        case GroundReceiveStreams::Accept::TOO_FAR:
-        case GroundReceiveStreams::Accept::NO_PLACE:
+        case ReliableReceiveStreams::Accept::TOO_FAR:
+        case ReliableReceiveStreams::Accept::NO_PLACE:
             return; // counted: it comes again
     }
 
@@ -898,7 +899,7 @@ void DatalinkManager::onGroundRecord(NodeId source,
             break;
         }
     }
-    // No watch yet: not acknowledged, the record comes again after GROUND_RETRY.
+    // No watch yet: not acknowledged, the record comes again after RELIABLE_RETRY.
     if (!call.has_value())
     {
         return;
@@ -928,7 +929,7 @@ void DatalinkManager::onGroundAck(NodeId source, std::span<const std::uint8_t> p
     {
         return;
     }
-    const std::optional<datalink_GroundAck> ack = decode<datalink_GroundAck>(payload);
+    const std::optional<datalink_ReliableAck> ack = decode<datalink_ReliableAck>(payload);
     if (!ack.has_value())
     {
         ++m_malformedPayloads;

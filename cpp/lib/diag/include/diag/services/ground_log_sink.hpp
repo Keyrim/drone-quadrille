@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datalink/models/ground_record_slot.hpp"
+#include "datalink/models/reliable_record_slot.hpp"
 #include "datalink/services/ground_sender.hpp"
 #include "diag/services/abs_log_sink.hpp"
 #include "log_line.pb.h"
@@ -24,7 +24,7 @@ namespace quadrille::diag
 {
 
 /**
- * @brief A sink that sends each line to the backend, through the ground delivery of datalink, to
+ * @brief A sink that sends each line to the backend, through the reliable delivery of datalink, to
  *        be written in its log
  * @note Each line is held in the slots given until the backend acknowledges it, and the lines
  *       held while no backend is heard are sent once one is. A line that finds the slots full is
@@ -48,7 +48,7 @@ class GroundLogSink : public AbsLogSink
      */
     GroundLogSink(const time::TimeManager &time,
                   datalink::DatalinkManager &datalink,
-                  std::span<datalink::GroundRecordSlot> slots);
+                  std::span<datalink::ReliableRecordSlot> slots);
 
   public:
     /**

@@ -1,5 +1,5 @@
 #include "datalink/services/ground_sender_base.hpp"
-#include "datalink/models/ground_record_slot.hpp"
+#include "datalink/models/reliable_record_slot.hpp"
 #include "datalink/services/datalink_manager.hpp"
 
 #include <cstdint>
@@ -10,7 +10,7 @@ namespace quadrille::datalink
 
 GroundSenderBase::GroundSenderBase(DatalinkManager &manager,
                                    std::uint32_t messageId,
-                                   std::span<GroundRecordSlot> slots)
+                                   std::span<ReliableRecordSlot> slots)
     : m_manager(manager),
       m_stream(messageId, manager.self().start, slots)
 {

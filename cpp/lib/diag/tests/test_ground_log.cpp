@@ -6,8 +6,8 @@
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/datalink_buffers.hpp"
-#include "datalink/models/ground_record_slot.hpp"
 #include "datalink/models/link_config.hpp"
+#include "datalink/models/reliable_record_slot.hpp"
 #include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/abs_datalink_driver_listener.hpp"
 #include "datalink/services/datalink_manager.hpp"
@@ -56,9 +56,9 @@ namespace
     /**
      * @brief Long enough for a record kept by the drone to be in the file of the ground: the
      *        nodes hear each other, and a record the ground dropped, as it did not know the
-     *        drone yet, comes again after GROUND_RETRY
+     *        drone yet, comes again after RELIABLE_RETRY
      */
-    constexpr time::Duration DELIVERED = datalink::ANNOUNCE_PERIOD + (2 * datalink::GROUND_RETRY);
+    constexpr time::Duration DELIVERED = datalink::ANNOUNCE_PERIOD + (2 * datalink::RELIABLE_RETRY);
 
     /** @brief The drone and the ground over a link in memory, the ground writing what it receives
      *         to a file and a console it captures */
@@ -122,7 +122,7 @@ namespace
         CaptureLogSink m_console;
         GroundLogWriter m_writer{m_time, "backend", GROUND_ID, m_file, m_console};
         std::optional<LogReceiver> m_receiver;
-        std::vector<datalink::GroundRecordSlot> m_slots;
+        std::vector<datalink::ReliableRecordSlot> m_slots;
         std::optional<GroundLogSink> m_groundSink;
         std::optional<datalink::GroundSender<diag_LogLine>> m_craftedLines;
     };
@@ -281,7 +281,7 @@ namespace
         }
         advance(DELIVERED);
 
-        // The ground delivery keeps no order: the texts are compared sorted.
+        // The reliable delivery keeps no order: the texts are compared sorted.
         ASSERT_EQ(m_file.lines.size(), 4U);
         const auto received = m_file.lines | std::views::transform(textOf);
         std::vector<std::string> texts(received.begin(), received.end());
@@ -429,7 +429,7 @@ namespace
         GroundLogWriter m_writer{
             m_time, "backend", datalink::DatalinkFixture::GROUND_ID, m_file, m_console};
         std::optional<LogReceiver> m_receiver;
-        std::array<datalink::GroundRecordSlot, KEPT> m_slots{};
+        std::array<datalink::ReliableRecordSlot, KEPT> m_slots{};
         std::optional<GroundLogSink> m_sink;
     };
 

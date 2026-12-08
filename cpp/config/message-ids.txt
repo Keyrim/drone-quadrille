@@ -11,8 +11,8 @@
 # messages of datalink.
 
 1 datalink.Announcement datalink used
-2 datalink.GroundRecord datalink used
-3 datalink.GroundAck datalink used
+2 datalink.ReliableRecord datalink used
+3 datalink.ReliableAck datalink used
 4 - datalink reserved
 5 - datalink reserved
 6 - datalink reserved

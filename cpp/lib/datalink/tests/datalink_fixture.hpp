@@ -237,7 +237,7 @@ class DatalinkFixture : public ::testing::Test
      *        gateway takes the ACKs of the ground before the next DATA of the drone, as a gateway
      *        whose hop to the ground is the quicker. In the other order, every other window the
      *        drone sends finds the window of the gateway to the ground full, and is dropped there
-     *        (NodeLayerCounters::linkRefused), to come again after GROUND_RETRY. A real gateway
+     *        (NodeLayerCounters::linkRefused), to come again after RELIABLE_RETRY. A real gateway
      * gives no such order: a test that depends on it sets m_drivers to the other order too.
      */
     std::vector<ManualDatalinkDriver *> m_drivers{

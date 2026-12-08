@@ -1,7 +1,7 @@
 #pragma once
 
 #include "datalink/constants/datalink_constants.hpp"
-#include "datalink/models/ground_record_slot.hpp"
+#include "datalink/models/reliable_record_slot.hpp"
 #include "datalink/services/ground_sender_base.hpp"
 
 #include <pb.h>
@@ -17,7 +17,7 @@ namespace quadrille::datalink
 class DatalinkManager;
 
 /**
- * @brief The sender of a message type through the ground delivery: each message is kept until the
+ * @brief The sender of a message type through the reliable delivery: each message is kept until the
  *        backend acknowledges it, and sent again while it does not
  *
  * The records are sent by the thread of datalink while a backend is heard, into the room of the
@@ -42,7 +42,7 @@ class GroundSender : public GroundSenderBase
      * @param slots The places of the records held, emptied here; their number bounds the records
      *              held, and must outlive the sender
      */
-    GroundSender(DatalinkManager &manager, std::span<GroundRecordSlot> slots)
+    GroundSender(DatalinkManager &manager, std::span<ReliableRecordSlot> slots)
         : GroundSenderBase(manager, Descriptor::msgid(), slots)
     {
     }
@@ -64,7 +64,7 @@ class GroundSender : public GroundSenderBase
      */
     [[nodiscard]] GroundSendResult send(const TMessage &message)
     {
-        std::array<std::uint8_t, GROUND_PAYLOAD_SIZE> payload{};
+        std::array<std::uint8_t, RELIABLE_PAYLOAD_SIZE> payload{};
         pb_ostream_t stream = pb_ostream_from_buffer(payload.data(), payload.size());
         if (!pb_encode(&stream, Descriptor::fields(), &message))
         {

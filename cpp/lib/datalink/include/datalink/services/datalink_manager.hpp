@@ -5,16 +5,15 @@
 #include "datalink/models/datalink_storage.hpp"
 #include "datalink/models/destination.hpp"
 #include "datalink/models/envelope.hpp"
-#include "datalink/models/ground_record_view.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_identity.hpp"
+#include "datalink/models/reliable_record_view.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_datalink_driver_listener.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/services/abs_node_layer_listener.hpp"
 #include "datalink/services/frame_queue.hpp"
-#include "datalink/services/ground_receive_streams.hpp"
 #include "datalink/services/ground_sender_base.hpp"
 #include "datalink/services/ground_watch.hpp"
 #include "datalink/services/link_layer.hpp"
@@ -22,6 +21,7 @@
 #include "datalink/services/message_watch.hpp"
 #include "datalink/services/node_layer.hpp"
 #include "datalink/services/node_watch.hpp"
+#include "datalink/services/reliable_receive_streams.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
@@ -59,7 +59,7 @@ class AbsDatalinkDriver;
 
 /**
  * @brief The messages between the nodes, over the links of this node: the link layer of each
- *        link, the node layer above them, the ground delivery on top, and the watches of the
+ *        link, the node layer above them, the reliable delivery on top, and the watches of the
  *        components (docs/architecture/components/datalink.md)
  *
  * One thread does all the work, the one of the driver, and is the only caller of the layers. At
@@ -143,7 +143,7 @@ class DatalinkManager : public act::foundation::AbsManager,
      *       counted, not returned: a message to a type with no node heard, or that a hop drops,
      *       is lost.
      * @note OK does not mean that the first hop took it. An ACKED message whose first hop has its
-     *       window full, as is normal while the ground delivery drains a backlog, is refused by
+     *       window full, as is normal while the reliable delivery drains a backlog, is refused by
      *       the link layer, counted in NodeLayerCounters::linkRefused and
      *       LinkLayerCounters::refusedWindowFull, and dropped. What must reach the backend goes
      *       through a GroundSender.
@@ -238,7 +238,7 @@ class DatalinkManager : public act::foundation::AbsManager,
     }
 
     /**
-     * @brief Make the watch of the records of the ground delivery of a message type, on a
+     * @brief Make the watch of the records of the reliable delivery of a message type, on a
      *        backend, bound to a method of its owner
      * @note At start-up, once the manager is started: the watch is a member of its owner, made
      *       with it. A type already watched is logged as an error, and the new watch is never
@@ -430,7 +430,7 @@ class DatalinkManager : public act::foundation::AbsManager,
     /** @brief Offer the records due of each sender to the node layer; the lock held */
     void runGroundSenders(time::TimePoint<time::SystemClock> now);
     /** @brief Send one record to the backend if the first hop has room; true when sent */
-    [[nodiscard]] bool sendRecord(const GroundRecordView &record,
+    [[nodiscard]] bool sendRecord(const ReliableRecordView &record,
                                   time::TimePoint<time::SystemClock> now);
     /** @brief Send the acknowledgement of a stream received to its sender */
     void sendGroundAck(NodeId source,
@@ -455,11 +455,11 @@ class DatalinkManager : public act::foundation::AbsManager,
     void deliverMessage(NodeId source,
                         std::uint32_t messageId,
                         std::span<const std::uint8_t> payload);
-    /** @brief Take a record of the ground delivery, on a backend; the lock held */
-    void onGroundRecord(NodeId source,
-                        std::span<const std::uint8_t> payload,
-                        time::TimePoint<time::SystemClock> now);
-    /** @brief Take an acknowledgement of the ground delivery from a backend; the lock held */
+    /** @brief Take a record of the reliable delivery, on a backend; the lock held */
+    void onReliableRecord(NodeId source,
+                          std::span<const std::uint8_t> payload,
+                          time::TimePoint<time::SystemClock> now);
+    /** @brief Take an acknowledgement of the reliable delivery from a backend; the lock held */
     void onGroundAck(NodeId source, std::span<const std::uint8_t> payload);
     /** @brief Tell each watch of a type, made before this turn, of a node; the lock held */
     void notifyNodeWatches(NodeType type, NodeId node, bool appeared);
@@ -483,7 +483,7 @@ class DatalinkManager : public act::foundation::AbsManager,
     /** @brief Under the lock, run by the thread only; its table is written by the thread only */
     NodeLayer m_nodeLayer;
     /** @brief Used by the thread only */
-    GroundReceiveStreams m_groundReceivers;
+    ReliableReceiveStreams m_groundReceivers;
     /** @brief Under the lock */
     FrameQueue m_received;
     /** @brief Under the lock */

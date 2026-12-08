@@ -1,7 +1,7 @@
-#include "datalink/services/ground_stream.hpp"
+#include "datalink/services/reliable_stream.hpp"
 #include "datalink/constants/datalink_constants.hpp"
-#include "datalink/models/ground_counters.hpp"
-#include "datalink/models/ground_record_slot.hpp"
+#include "datalink/models/reliable_counters.hpp"
+#include "datalink/models/reliable_record_slot.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -11,19 +11,19 @@
 namespace quadrille::datalink
 {
 
-GroundStream::GroundStream(std::uint32_t messageId,
-                           std::uint32_t ownStart,
-                           std::span<GroundRecordSlot> slots)
+ReliableStream::ReliableStream(std::uint32_t messageId,
+                               std::uint32_t ownStart,
+                               std::span<ReliableRecordSlot> slots)
     : m_messageId(messageId),
       m_ownStart(ownStart),
       m_slots(slots)
 {
-    std::ranges::fill(m_slots, GroundRecordSlot{});
+    std::ranges::fill(m_slots, ReliableRecordSlot{});
 }
 
-GroundStream::PushResult GroundStream::push(std::span<const std::uint8_t> payload)
+ReliableStream::PushResult ReliableStream::push(std::span<const std::uint8_t> payload)
 {
-    if (payload.size() > GROUND_PAYLOAD_SIZE)
+    if (payload.size() > RELIABLE_PAYLOAD_SIZE)
     {
         return PushResult::TOO_LARGE;
     }
@@ -32,7 +32,7 @@ GroundStream::PushResult GroundStream::push(std::span<const std::uint8_t> payloa
         ++m_counters.refusedFull;
         return PushResult::FULL;
     }
-    GroundRecordSlot &slot = slotOf(m_next);
+    ReliableRecordSlot &slot = slotOf(m_next);
     slot.used = true;
     slot.sent = false;
     slot.number = m_next;
@@ -42,7 +42,7 @@ GroundStream::PushResult GroundStream::push(std::span<const std::uint8_t> payloa
     return PushResult::OK;
 }
 
-void GroundStream::onAck(std::uint32_t senderStart, std::uint32_t upTo, std::uint64_t above)
+void ReliableStream::onAck(std::uint32_t senderStart, std::uint32_t upTo, std::uint64_t above)
 {
     if (senderStart != m_ownStart)
     {
@@ -68,36 +68,36 @@ void GroundStream::onAck(std::uint32_t senderStart, std::uint32_t upTo, std::uin
     }
 }
 
-void GroundStream::onBackendAppeared()
+void ReliableStream::onTargetAppeared()
 {
-    for (GroundRecordSlot &slot : m_slots)
+    for (ReliableRecordSlot &slot : m_slots)
     {
         slot.sent = false;
     }
 }
 
-std::uint32_t GroundStream::messageId() const
+std::uint32_t ReliableStream::messageId() const
 {
     return m_messageId;
 }
 
-GroundCounters GroundStream::counters() const
+ReliableCounters ReliableStream::counters() const
 {
     return m_counters;
 }
 
-GroundRecordSlot &GroundStream::slotOf(std::uint32_t number)
+ReliableRecordSlot &ReliableStream::slotOf(std::uint32_t number)
 {
     return m_slots[number % m_slots.size()];
 }
 
-void GroundStream::release(std::uint32_t number)
+void ReliableStream::release(std::uint32_t number)
 {
     if (number < m_oldest || number >= m_next)
     {
         return;
     }
-    GroundRecordSlot &slot = slotOf(number);
+    ReliableRecordSlot &slot = slotOf(number);
     if (slot.number == number)
     {
         slot.used = false;

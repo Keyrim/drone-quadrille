@@ -8,8 +8,8 @@
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/datalink_counters.hpp"
 #include "datalink/models/destination.hpp"
-#include "datalink/models/ground_record_slot.hpp"
 #include "datalink/models/link_config.hpp"
+#include "datalink/models/reliable_record_slot.hpp"
 #include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/services/ground_sender.hpp"
@@ -59,7 +59,7 @@ struct BoardScenarioResults
     std::uint32_t backendLost;
     /** @brief Blocks the gateway could not give to its next hop (NodeLayerCounters::linkRefused):
      *         while the hop to the ground is down, or its window is full; the records among them
-     *         come again, as the ground delivery sends them again. For information: 0 when every
+     *         come again, as the reliable delivery sends them again. For information: 0 when every
      *         record the drone sent during the link down was already in flight on the hop when it
      *         went down, and failed there with no ACK */
     std::uint32_t relayDropped;
@@ -93,7 +93,7 @@ struct BoardScenarioResults
  *
  * The TestAcked go before the records and before the link down, on purpose. A relay whose next
  * hop is down, or whose window to it is full, drops the message, counted in relayDropped; only the
- * ground delivery sends a message again from end to end. A TestAcked relayed while the window of
+ * reliable delivery sends a message again from end to end. A TestAcked relayed while the window of
  * the gateway is full of records, or while the hop is down, is lost for good: all of them arrive
  * only when nothing else fills the window of the relay.
  *
@@ -286,7 +286,7 @@ class BoardScenario
          */
         LogsToGround(const time::TimeManager &time,
                      DatalinkManager &drone,
-                     std::span<GroundRecordSlot> slots)
+                     std::span<ReliableRecordSlot> slots)
             : m_time(time),
               m_lines(drone, slots)
         {
@@ -338,7 +338,7 @@ class BoardScenario
         explicit Watches(BoardScenario &scenario)
             : backend(
                   scenario.m_drone
-                      .watchNodes<&BoardScenario::onBackendAppeared, &BoardScenario::onBackendLost>(
+                      .watchNodes<&BoardScenario::onTargetAppeared, &BoardScenario::onBackendLost>(
                           scenario, NodeType::BACKEND)),
               drone(scenario.m_ground
                         .watchNodes<&BoardScenario::onDroneAppeared, &BoardScenario::onDroneLost>(
@@ -380,7 +380,7 @@ class BoardScenario
     static constexpr std::size_t NEIGHBOURS = 1; ///< Each end of a link has one other end
     /** @brief The DATA in flight on each link layer: the window of its one neighbour */
     static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR;
-    /** @brief The streams the ground receives: its nodes that send through the ground delivery,
+    /** @brief The streams the ground receives: its nodes that send through the reliable delivery,
      *         the drone, times the types they send that way, TestGround and TestLog */
     static constexpr std::size_t GROUND_RECEIVERS = 2;
     /** @brief The lines of log the drone holds: those of the nodes lost and appeared again while
@@ -436,7 +436,7 @@ class BoardScenario
     }
 
     /** @brief The drone hears the ground; in the thread of the drone */
-    void onBackendAppeared(NodeId /*node*/)
+    void onTargetAppeared(NodeId /*node*/)
     {
         m_backendHeard.store(true);
     }
@@ -523,18 +523,18 @@ class BoardScenario
         m_groundBuffers;
     DatalinkManager m_ground;
 
-    std::array<GroundRecordSlot, SLOTS> m_slots{};        ///< The records the drone holds
-    std::array<GroundRecordSlot, LOG_SLOTS> m_logSlots{}; ///< The lines of log the drone holds
-    std::atomic<bool> m_backendHeard{false};              ///< Written by the thread of the drone
-    std::atomic<bool> m_droneHeard{false};                ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_backendLost{0};          ///< Written by the thread of the drone
-    std::array<bool, ACKED_MESSAGES> m_ackedSeen{};       ///< Used by the thread of the ground only
-    std::array<bool, GROUND_MESSAGES> m_groundSeen{};     ///< Used by the thread of the ground only
-    std::atomic<std::uint32_t> m_ackedReceived{0};        ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_ackedDuplicates{0};      ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_groundReceived{0};       ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_groundDuplicates{0};     ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_logReceived{0};          ///< Written by the thread of the ground
+    std::array<ReliableRecordSlot, SLOTS> m_slots{};        ///< The records the drone holds
+    std::array<ReliableRecordSlot, LOG_SLOTS> m_logSlots{}; ///< The lines of log the drone holds
+    std::atomic<bool> m_backendHeard{false};                ///< Written by the thread of the drone
+    std::atomic<bool> m_droneHeard{false};                  ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_backendLost{0};            ///< Written by the thread of the drone
+    std::array<bool, ACKED_MESSAGES> m_ackedSeen{};   ///< Used by the thread of the ground only
+    std::array<bool, GROUND_MESSAGES> m_groundSeen{}; ///< Used by the thread of the ground only
+    std::atomic<std::uint32_t> m_ackedReceived{0};    ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_ackedDuplicates{0};  ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_groundReceived{0};   ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_groundDuplicates{0}; ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_logReceived{0};      ///< Written by the thread of the ground
     /** @brief Last: gone first, once the managers are stopped */
     std::optional<Watches> m_watches;
 };

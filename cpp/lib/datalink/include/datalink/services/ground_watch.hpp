@@ -14,11 +14,11 @@ class DatalinkManager;
 enum class TakeResult : std::uint8_t
 {
     OK,     ///< Taken: the record is acknowledged to its sender, and never given again
-    NO_ROOM ///< Refused, as its owner has no room: the record comes back after GROUND_RETRY
+    NO_ROOM ///< Refused, as its owner has no room: the record comes back after RELIABLE_RETRY
 };
 
 /**
- * @brief The watch of the records of the ground delivery of a message type, on a backend: each
+ * @brief The watch of the records of the reliable delivery of a message type, on a backend: each
  *        record of the type is given once to a method of its owner, in the order it comes
  * @note Made by DatalinkManager::watchGround(), at start-up, as a member of its owner: neither
  *       copied nor moved, since the manager keeps its address. The method is called in the

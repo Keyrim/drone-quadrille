@@ -5,8 +5,8 @@
 namespace quadrille::datalink
 {
 
-/** @brief What a ground delivery refused or dropped, since it was made */
-struct GroundCounters
+/** @brief What a reliable delivery refused or dropped, since it was made */
+struct ReliableCounters
 {
     std::uint32_t refusedFull{};   ///< Records refused by the sender: its buffer was full
     std::uint32_t droppedTooFar{}; ///< Records dropped by the receiver: past its window

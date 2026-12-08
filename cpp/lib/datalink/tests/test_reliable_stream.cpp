@@ -1,7 +1,7 @@
 #include "datalink/constants/datalink_constants.hpp"
-#include "datalink/models/ground_record_slot.hpp"
-#include "datalink/models/ground_record_view.hpp"
-#include "datalink/services/ground_stream.hpp"
+#include "datalink/models/reliable_record_slot.hpp"
+#include "datalink/models/reliable_record_view.hpp"
+#include "datalink/services/reliable_stream.hpp"
 #include "time/types/clocks.hpp"
 
 #include <gtest/gtest.h>
@@ -56,7 +56,7 @@ namespace
             for (std::size_t i = 0; i < count; ++i)
             {
                 const std::array<std::uint8_t, 1> payload{static_cast<std::uint8_t>(pushed + 1)};
-                ASSERT_EQ(stream.push(payload), GroundStream::PushResult::OK);
+                ASSERT_EQ(stream.push(payload), ReliableStream::PushResult::OK);
                 ++pushed;
             }
         }
@@ -68,7 +68,7 @@ namespace
         std::vector<std::uint32_t> turn(Now now, std::size_t room = NO_LIMIT, bool heard = true)
         {
             std::vector<std::uint32_t> sent;
-            stream.process(now, heard, [&](const GroundRecordView &record) {
+            stream.process(now, heard, [&](const ReliableRecordView &record) {
                 ++triedCount;
                 if (sent.size() >= room)
                 {
@@ -87,14 +87,14 @@ namespace
             return sent;
         }
 
-        std::array<GroundRecordSlot, SLOTS> slots{};
-        GroundStream stream{MESSAGE_ID, OWN_START, slots};
+        std::array<ReliableRecordSlot, SLOTS> slots{};
+        ReliableStream stream{MESSAGE_ID, OWN_START, slots};
         std::size_t pushed{0};
         std::size_t triedCount{0};
         std::vector<Tried> tried;
     };
 
-    TEST(GroundStream, NothingIsSentWhileTheBackendIsNotHeard)
+    TEST(ReliableStream, NothingIsSentWhileTheBackendIsNotHeard)
     {
         Sender rig;
         rig.pushRecords(3);
@@ -105,14 +105,14 @@ namespace
         EXPECT_EQ(rig.turn(T0 + 10ms), (std::vector<std::uint32_t>{1, 2, 3}));
     }
 
-    TEST(GroundStream, SendsEachRecordOnceThenWaits)
+    TEST(ReliableStream, SendsEachRecordOnceThenWaits)
     {
         Sender rig;
         rig.pushRecords(3);
 
         EXPECT_EQ(rig.turn(T0), (std::vector<std::uint32_t>{1, 2, 3}));
         EXPECT_TRUE(rig.turn(T0 + 10ms).empty());
-        EXPECT_TRUE(rig.turn(T0 + GROUND_RETRY - 1ms).empty());
+        EXPECT_TRUE(rig.turn(T0 + RELIABLE_RETRY - 1ms).empty());
 
         ASSERT_EQ(rig.tried.size(), 3U);
         const Tried &first = rig.tried.front();
@@ -124,7 +124,7 @@ namespace
         EXPECT_EQ(rig.stream.messageId(), MESSAGE_ID);
     }
 
-    TEST(GroundStream, ABacklogDrainsAtThePaceOfTheRoom)
+    TEST(ReliableStream, ABacklogDrainsAtThePaceOfTheRoom)
     {
         Sender rig;
         rig.pushRecords(BACKLOG);
@@ -148,31 +148,31 @@ namespace
         EXPECT_EQ(rig.stream.counters().refusedFull, 0U);
     }
 
-    TEST(GroundStream, NoRecordIsSentPastTheWindowOfTheOldestHeld)
+    TEST(ReliableStream, NoRecordIsSentPastTheWindowOfTheOldestHeld)
     {
         Sender rig;
         constexpr std::uint32_t ACKED = 10;
         rig.pushRecords(BACKLOG);
 
         const std::vector<std::uint32_t> first = rig.turn(T0);
-        ASSERT_EQ(first.size(), GROUND_WINDOW);
+        ASSERT_EQ(first.size(), RELIABLE_WINDOW);
         EXPECT_EQ(first.front(), 1U);
-        EXPECT_EQ(first.back(), GROUND_WINDOW);
-        EXPECT_EQ(rig.triedCount, GROUND_WINDOW);
+        EXPECT_EQ(first.back(), RELIABLE_WINDOW);
+        EXPECT_EQ(rig.triedCount, RELIABLE_WINDOW);
         EXPECT_TRUE(rig.turn(T0 + 10ms).empty());
-        EXPECT_EQ(rig.triedCount, GROUND_WINDOW);
+        EXPECT_EQ(rig.triedCount, RELIABLE_WINDOW);
 
         // The oldest ACKED taken: the window moves by as many.
         rig.stream.onAck(OWN_START, ACKED, 0);
         const std::vector<std::uint32_t> next = rig.turn(T0 + 20ms);
         std::vector<std::uint32_t> expected(ACKED);
-        std::iota(expected.begin(), expected.end(), GROUND_WINDOW + 1);
+        std::iota(expected.begin(), expected.end(), RELIABLE_WINDOW + 1);
         EXPECT_EQ(next, expected);
-        EXPECT_EQ(rig.triedCount, GROUND_WINDOW + ACKED);
+        EXPECT_EQ(rig.triedCount, RELIABLE_WINDOW + ACKED);
         EXPECT_EQ(rig.stream.counters().refusedFull, 0U);
     }
 
-    TEST(GroundStream, ARecordNotAckedIsSentAgainAloneAfterGroundRetry)
+    TEST(ReliableStream, ARecordNotAckedIsSentAgainAloneAfterReliableRetry)
     {
         Sender rig;
         constexpr std::uint32_t RECORDS = 5;
@@ -181,12 +181,12 @@ namespace
 
         rig.stream.onAck(OWN_START, 1, bitOf(1, 3) | bitOf(1, 4) | bitOf(1, RECORDS));
 
-        EXPECT_TRUE(rig.turn(T0 + GROUND_RETRY - 1ms).empty());
-        EXPECT_EQ(rig.turn(T0 + GROUND_RETRY), (std::vector<std::uint32_t>{2}));
-        EXPECT_TRUE(rig.turn(T0 + GROUND_RETRY + 10ms).empty());
+        EXPECT_TRUE(rig.turn(T0 + RELIABLE_RETRY - 1ms).empty());
+        EXPECT_EQ(rig.turn(T0 + RELIABLE_RETRY), (std::vector<std::uint32_t>{2}));
+        EXPECT_TRUE(rig.turn(T0 + RELIABLE_RETRY + 10ms).empty());
     }
 
-    TEST(GroundStream, TheAckFreesEveryRecordItCovers)
+    TEST(ReliableStream, TheAckFreesEveryRecordItCovers)
     {
         Sender rig;
         constexpr std::uint32_t RECORDS = 8;
@@ -198,10 +198,10 @@ namespace
 
         rig.stream.onAck(OWN_START, UP_TO, bitOf(UP_TO, FIFTH) | bitOf(UP_TO, SIXTH));
 
-        EXPECT_EQ(rig.turn(T0 + GROUND_RETRY), (std::vector<std::uint32_t>{4, 7, 8}));
+        EXPECT_EQ(rig.turn(T0 + RELIABLE_RETRY), (std::vector<std::uint32_t>{4, 7, 8}));
     }
 
-    TEST(GroundStream, AnAckOfAnotherStartFreesNothing)
+    TEST(ReliableStream, AnAckOfAnotherStartFreesNothing)
     {
         Sender rig;
         rig.pushRecords(3);
@@ -209,49 +209,49 @@ namespace
 
         rig.stream.onAck(OWN_START + 1, 3, bitOf(3, 4));
 
-        EXPECT_EQ(rig.turn(T0 + GROUND_RETRY), (std::vector<std::uint32_t>{1, 2, 3}));
+        EXPECT_EQ(rig.turn(T0 + RELIABLE_RETRY), (std::vector<std::uint32_t>{1, 2, 3}));
     }
 
-    TEST(GroundStream, AFullBufferFailsThePush)
+    TEST(ReliableStream, AFullBufferFailsThePush)
     {
         Sender rig;
         rig.pushRecords(SLOTS);
         const std::array<std::uint8_t, 1> payload{0};
 
-        EXPECT_EQ(rig.stream.push(payload), GroundStream::PushResult::FULL);
+        EXPECT_EQ(rig.stream.push(payload), ReliableStream::PushResult::FULL);
 
         EXPECT_EQ(rig.stream.counters().refusedFull, 1U);
         rig.stream.onAck(OWN_START, 1, 0);
-        EXPECT_EQ(rig.stream.push(payload), GroundStream::PushResult::OK);
+        EXPECT_EQ(rig.stream.push(payload), ReliableStream::PushResult::OK);
     }
 
-    TEST(GroundStream, APayloadLargerThanGroundPayloadSizeFailsThePush)
+    TEST(ReliableStream, APayloadLargerThanReliablePayloadSizeFailsThePush)
     {
         Sender rig;
-        const std::array<std::uint8_t, GROUND_PAYLOAD_SIZE + 1> tooLarge{};
-        const std::array<std::uint8_t, GROUND_PAYLOAD_SIZE> largest{};
+        const std::array<std::uint8_t, RELIABLE_PAYLOAD_SIZE + 1> tooLarge{};
+        const std::array<std::uint8_t, RELIABLE_PAYLOAD_SIZE> largest{};
 
-        EXPECT_EQ(rig.stream.push(tooLarge), GroundStream::PushResult::TOO_LARGE);
-        EXPECT_EQ(rig.stream.push(largest), GroundStream::PushResult::OK);
+        EXPECT_EQ(rig.stream.push(tooLarge), ReliableStream::PushResult::TOO_LARGE);
+        EXPECT_EQ(rig.stream.push(largest), ReliableStream::PushResult::OK);
 
         EXPECT_EQ(rig.turn(T0), (std::vector<std::uint32_t>{1}));
-        EXPECT_EQ(rig.tried.front().payload.size(), GROUND_PAYLOAD_SIZE);
+        EXPECT_EQ(rig.tried.front().payload.size(), RELIABLE_PAYLOAD_SIZE);
         EXPECT_EQ(rig.stream.counters().refusedFull, 0U);
     }
 
-    TEST(GroundStream, EveryRecordIsDueWhenTheBackendAppears)
+    TEST(ReliableStream, EveryRecordIsDueWhenTheBackendAppears)
     {
         Sender rig;
         rig.pushRecords(3);
         ASSERT_EQ(rig.turn(T0).size(), 3U);
 
-        rig.stream.onBackendAppeared();
+        rig.stream.onTargetAppeared();
 
         EXPECT_EQ(rig.turn(T0 + 10ms), (std::vector<std::uint32_t>{1, 2, 3}));
         EXPECT_TRUE(rig.turn(T0 + 20ms).empty());
     }
 
-    TEST(GroundStream, OldestHeldIsTheOldestKept)
+    TEST(ReliableStream, OldestHeldIsTheOldestKept)
     {
         Sender rig;
         constexpr std::uint32_t RECORDS = 5;
