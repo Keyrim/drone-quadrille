@@ -30,3 +30,4 @@
 101 datalink_test.TestAcked datalink used
 102 datalink_test.TestLarge datalink used
 103 datalink_test.TestGround datalink used
+104 datalink_test.TestLog datalink used

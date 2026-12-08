@@ -138,6 +138,7 @@ bool runBoardCheck()
     passed &= expect("ackedReceived", results.ackedReceived, ackedMessages, ackedMessages);
     passed &= expect("ackedDuplicates", results.ackedDuplicates, 0, 0);
     passed &= expect("refusedFull", results.refusedFull, 0, 0);
+    passed &= expectAtLeast("logReceived", results.logReceived, 1);
     // The hop to the ground went down, longer than the drone takes to lose the ground.
     passed &= expectAtLeast("backendLost", results.backendLost, 1);
     show("relayDropped", results.relayDropped);

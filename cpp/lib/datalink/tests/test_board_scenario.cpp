@@ -53,14 +53,16 @@ namespace
         EXPECT_EQ(results.ackedReceived, BoardScenario::ACKED_MESSAGES);
         EXPECT_EQ(results.ackedDuplicates, 0U);
         EXPECT_EQ(results.refusedFull, 0U);
+        EXPECT_GE(results.logReceived, 1U);
         // The hop to the ground went down, longer than the drone takes to lose the ground.
         EXPECT_GE(results.backendLost, 1U);
         std::cout << "board scenario: groundReceived " << results.groundReceived
                   << ", groundDuplicates " << results.groundDuplicates << ", ackedReceived "
                   << results.ackedReceived << ", ackedDuplicates " << results.ackedDuplicates
-                  << ", refusedFull " << results.refusedFull << ", backendLost "
-                  << results.backendLost << ", relayDropped " << results.relayDropped
-                  << ", drainMs " << results.drainMs << '\n';
+                  << ", refusedFull " << results.refusedFull << ", logReceived "
+                  << results.logReceived << ", backendLost " << results.backendLost
+                  << ", relayDropped " << results.relayDropped << ", drainMs " << results.drainMs
+                  << '\n';
     }
 
 } // namespace

@@ -110,8 +110,9 @@ Each node has its own code, as in [time](time.md#variants), by the
 owner's choice: the drivers of the two boards share nothing, with each
 other nor with the drivers of `time`. On a board, the task of `datalink`
 has the priority below the tasks of the clocks, so that its work never
-delays a clock, and a stack sized so that a quarter of it stays free, as
-the check of the board measures.
+delays a clock, and a stack sized so that a quarter of it stays free. The
+check of the Wi-Fi module measures it; on the flight controller board, the
+stacks are estimated, and not measured yet ([Risks](#risks)).
 
 Each driver of a board is checked on its board, by the scenario of
 [board_scenario.hpp](../../../cpp/lib/datalink/tests/board_scenario.hpp),
@@ -119,7 +120,11 @@ which also runs on the laptop as a unit test: three nodes, a drone, a
 `gateway` and a ground, over two pairs of `MemoryLink` framed as on a
 UART, one frame in ten damaged on every end. The drone sends acknowledged
 messages, then records of the ground delivery, half of them while the hop
-to the ground is down for 2 s; every one arrives once.
+to the ground is down for 2 s; every one arrives once. Each line of log of
+the three nodes goes to the ground too, through a `GroundSender` of the
+drone, as the sink of [diag](diag.md#the-log-of-the-ground) does: the
+stacks measured hold the deepest chain of the task of `datalink`, a log of
+its own encoded into a record.
 [Build](../../process/build.md#commands) says how each check runs.
 
 ## Inside
@@ -539,10 +544,13 @@ the registry is checked. The ids 1 to 15 are reserved to `datalink`, and
   interrupts on, with no watchdog
   ([startup.cpp](../../../cpp/node/stm32f405/startup.cpp)). TBD: what the
   board does on such a fault in flight; blocked by the owner's choice.
-- On the flight controller board, the stack of the task of `datalink` is
-  sized from what the Wi-Fi module measures with the same scenario, and
-  from the frames the compiler gives, until the check of the board
-  measures it.
+- On the flight controller board, the stacks are estimated, not
+  measured: the check of the board has not run yet. The stack of the task
+  of `datalink` is sized from what the Wi-Fi module measures with the same
+  scenario, and from the frames the compiler gives (`-fstack-usage`): its
+  deepest chain, with a sink of the logs that sends to the ground, takes
+  about 2.2 KB of its 4 KB. TBD: the measure of the check of the board;
+  blocked by its run on the board.
 - `MemoryLink` is a test double, and not thread-safe: its ends are joined,
   framed and started before the threads of `datalink` run, and only
   `setDown()` and `dropNext()` are called while they run.
