@@ -275,11 +275,14 @@ void LinkLayer::onNack(Neighbour from, SysTime now)
     // A NACK does not refresh the neighbour: it says the other side does not know this one.
     // Whatever id it names, the neighbour goes down, which fails every DATA in flight to it.
     NeighbourEntry *entry = find(from);
-    if (entry != nullptr && entry->state == NeighbourState::UP)
+    if (entry == nullptr || entry->state != NeighbourState::UP)
     {
-        m_counters.refusedNack += static_cast<std::uint32_t>(inFlightTo(from));
-        goDown(*entry, now);
+        // Already down: the NACK of another frame of the same burst. The HELLO keep their
+        // period, as each one makes the neighbour fail its own frames in flight.
+        return;
     }
+    m_counters.refusedNack += static_cast<std::uint32_t>(inFlightTo(from));
+    goDown(*entry, now);
     if (m_fixedNeighbour == from)
     {
         sendHello(from, now);
