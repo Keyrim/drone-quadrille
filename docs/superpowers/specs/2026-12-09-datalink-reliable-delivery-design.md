@@ -1,4 +1,4 @@
-# Design: datalink, a reliable delivery to any node, as a service of the manager <!-- omit from toc -->
+# Design: datalink, a reliable delivery to any node <!-- omit from toc -->
 
 Read by: whoever plans or builds the reliable delivery of `datalink` on
 `feat/datalink-v2`, and the owner who approves it.
@@ -203,7 +203,7 @@ flowchart TB
 An interface, `AbsDatalinkService` (CPP-16), for what runs above the node
 layer, in the thread of `datalink`:
 
-- `onMessage(NodeId source, std::uint32_t messageId, std::span<const std::uint8_t> payload, now) -> bool`:
+- `onMessage(source, messageId, payload, now) -> bool`:
   a message of an id reserved to `datalink`, other than the announcement;
   `true` when the service took it. The manager offers it to each service
   in the order they were linked, until one takes it, and counts it as not

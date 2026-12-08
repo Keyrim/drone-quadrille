@@ -392,7 +392,8 @@ class ReliableSenderBase : public AbsDatalinkService   // not copied nor moved
     // Thread only, lock held: for the senders bound to a type
     [[nodiscard]] ReliableStream *streamOf(NodeId target);
     [[nodiscard]] ReliableStream *openStream(std::optional<NodeId> target);   // nullptr: none free
-    [[nodiscard]] ReliableSendResult pushInto(ReliableStream &stream, std::span<const std::uint8_t> payload);
+    [[nodiscard]] ReliableSendResult pushInto(ReliableStream &stream,
+                                              std::span<const std::uint8_t> payload);
     virtual void onTargetForgotten(ReliableStream &stream);   // default: close, count droppedForgotten
     AbsDatalinkServicePort &port();
     // AbsDatalinkService, overridable, each override calls the base:
