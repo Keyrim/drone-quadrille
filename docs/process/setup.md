@@ -110,7 +110,10 @@ flight-controller/sim/flight-controller-sim
 
 SIGINT or SIGTERM stops a program cleanly. The drone reaches the
 `backend` on the port `QUADRILLE_DATALINK_PORT` of
-[default.cmake](../../cpp/config/default.cmake).
+[default.cmake](../../cpp/config/default.cmake). The simulated drone logs
+`heartbeat <n>` every second, so that its lines keep reaching the file
+while the `backend` is away. TBD: whether this line stays; blocked by the
+owner's choice.
 
 ## Before a push
 

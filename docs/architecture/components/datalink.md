@@ -481,9 +481,10 @@ the registry is checked. The ids 1 to 15 are reserved to `datalink`, and
   ([context](../../specs/context.md#actors)).
 - An `ACKED` message that is not sent through the ground delivery is
   reliable on each hop only. A relay whose next hop is down, or whose
-  window towards it is full, drops it: with the scenario of the checks of
-  the boards, none of 50 acknowledged messages sent while the hop to the
-  ground is down arrived.
+  window towards it is full, drops it: an `ACKED` message relayed while
+  the next hop is down is lost. The scenario of the checks of the boards
+  therefore sends its acknowledged messages before the hop goes down, and
+  before the records fill the window of the relay.
   The ground delivery sends its records again, at the cost of a
   `GROUND_RETRY` each: in the unit tests, the drain after a hop down 3 s
   takes 1.35 s, or 11 s when the `gateway` runs its turn after the
