@@ -8,7 +8,7 @@
 include($ENV{IDF_PATH}/tools/cmake/idf.cmake)
 
 idf_build_process(esp32c3
-    COMPONENTS freertos esp_timer esp_driver_usb_serial_jtag esptool_py
+    COMPONENTS freertos esp_timer esp_driver_uart esp_driver_usb_serial_jtag esptool_py
     SDKCONFIG ${CMAKE_BINARY_DIR}/sdkconfig
     SDKCONFIG_DEFAULTS ${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults
     BUILD_DIR ${CMAKE_BINARY_DIR})

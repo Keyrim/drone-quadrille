@@ -97,6 +97,12 @@ class ReliableStream
     [[nodiscard]] std::uint32_t close();
 
     /**
+     * @brief Get how many records the stream holds: pushed, not yet acknowledged
+     * @return The places in use; 0 when closed
+     */
+    [[nodiscard]] std::uint32_t held() const;
+
+    /**
      * @brief Get the number the next record pushed gets
      * @return The number to give to open() to go on after close()
      */
@@ -181,6 +187,8 @@ class ReliableStream
   private:
     /** @brief The place of a record number */
     [[nodiscard]] ReliableRecordSlot &slotOf(std::uint32_t number);
+    /** @brief The place of a record number, to read */
+    [[nodiscard]] const ReliableRecordSlot &slotOf(std::uint32_t number) const;
     /** @brief Frees a record held, if it is */
     void release(std::uint32_t number);
 

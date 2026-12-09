@@ -291,6 +291,25 @@ namespace
         EXPECT_EQ(sender.counters().refusedFull, 0U);
     }
 
+    TEST_F(DatalinkFixture, OneOfTypeSenderHeldDropsToZeroOnceAcknowledged)
+    {
+        ReliableReceiverBuffers<NODES> receiverBuffers;
+        const GroundReceived received{m_ground.manager, receiverBuffers.streams()};
+        advance(ANNOUNCE_PERIOD);
+        ReliableSenderBuffers<1, VALUES> senderBuffers;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         senderBuffers.storage()};
+
+        ASSERT_TRUE(sendValues(sender, 1, VALUES));
+        EXPECT_EQ(sender.held(), VALUES);
+
+        advance(ACKED_WITHIN);
+
+        EXPECT_EQ(received.values, range(1, VALUES));
+        EXPECT_EQ(sender.held(), 0U);
+    }
+
     TEST_F(DatalinkFixture, OneKeepsItsRecordsWhileNoBackendIsHeard)
     {
         ReliableReceiverBuffers<NODES> receiverBuffers;

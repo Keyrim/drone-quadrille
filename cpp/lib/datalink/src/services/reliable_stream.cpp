@@ -54,6 +54,15 @@ void ReliableStream::retarget(std::optional<NodeId> target)
 
 std::uint32_t ReliableStream::close()
 {
+    const std::uint32_t held = this->held();
+    std::ranges::fill(m_slots, ReliableRecordSlot{});
+    m_oldest = m_next;
+    m_open = false;
+    return held;
+}
+
+std::uint32_t ReliableStream::held() const
+{
     std::uint32_t held = 0;
     for (std::uint32_t number = m_oldest; number != m_next; ++number)
     {
@@ -63,9 +72,6 @@ std::uint32_t ReliableStream::close()
             ++held;
         }
     }
-    std::ranges::fill(m_slots, ReliableRecordSlot{});
-    m_oldest = m_next;
-    m_open = false;
     return held;
 }
 
@@ -144,6 +150,11 @@ ReliableCounters ReliableStream::counters() const
 }
 
 ReliableRecordSlot &ReliableStream::slotOf(std::uint32_t number)
+{
+    return m_slots[number % m_slots.size()];
+}
+
+const ReliableRecordSlot &ReliableStream::slotOf(std::uint32_t number) const
 {
     return m_slots[number % m_slots.size()];
 }
