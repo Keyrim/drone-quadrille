@@ -93,14 +93,6 @@ class NodeLayer final : public AbsLinkLayerListener
                                   time::TimePoint<time::SystemClock> now);
 
     /**
-     * @brief Tell whether a message to a type would be taken by the link layers now, ACKED
-     * @param type The type
-     * @return True when a node of the type is heard, and the link layer of each route to the
-     *         nodes of the type has room towards its neighbour
-     */
-    [[nodiscard]] bool hasRoomTowards(NodeType type) const;
-
-    /**
      * @brief Tell whether a message to a node would be taken by the link layer now, ACKED
      * @param node The node
      * @return True when the node is in the table, is not lost, and the link layer of its route

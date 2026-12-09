@@ -100,7 +100,7 @@ namespace
         ThreadDatalinkDriver m_driver;
         UdpLink m_link;
         std::array<LinkConfig, 1> m_links{{{.link = &m_link, .timing = UDP_TIMING}}};
-        DatalinkBuffers<1, NODES, KEPT, KEPT * MAX_IN_FLIGHT_PER_NEIGHBOUR, KEPT> m_buffers;
+        DatalinkBuffers<1, NODES, KEPT, KEPT * MAX_IN_FLIGHT_PER_NEIGHBOUR> m_buffers;
         DatalinkManager m_manager;
     };
 

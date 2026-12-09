@@ -35,7 +35,7 @@ class AbsDatalinkService
      * @brief A message of an id reserved to datalink, other than the announcement, came for this
      *        node
      * @note Offered to each service in the order they were linked, until one takes it; one that
-     *       no service takes is counted in DatalinkCounters::notTaken.
+     *       no service takes is counted in DatalinkCounters::notTaken, and dropped.
      * @param source The node that sent it
      * @param messageId The id of the message
      * @param payload The encoded message; valid only during the call

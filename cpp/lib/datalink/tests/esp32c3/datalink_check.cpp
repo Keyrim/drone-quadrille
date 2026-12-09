@@ -127,7 +127,7 @@ bool runBoardCheck()
         return false;
     }
 
-    constexpr std::int64_t groundMessages = BoardScenario::GROUND_MESSAGES;
+    constexpr std::int64_t groundMessages = BoardScenario::RELIABLE_MESSAGES;
     constexpr std::int64_t ackedMessages = BoardScenario::ACKED_MESSAGES;
     constexpr std::int64_t driverStackMin = EspDatalinkDriver::STACK_DEPTH / STACK_MARGIN_DIVISOR;
     constexpr std::int64_t scenarioStackMin = SCENARIO_STACK_DEPTH / STACK_MARGIN_DIVISOR;

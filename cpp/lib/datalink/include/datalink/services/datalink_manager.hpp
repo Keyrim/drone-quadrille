@@ -17,14 +17,11 @@
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/services/abs_node_layer_listener.hpp"
 #include "datalink/services/frame_queue.hpp"
-#include "datalink/services/ground_sender_base.hpp"
-#include "datalink/services/ground_watch.hpp"
 #include "datalink/services/link_layer.hpp"
 #include "datalink/services/message_delivery.hpp"
 #include "datalink/services/message_watch.hpp"
 #include "datalink/services/node_layer.hpp"
 #include "datalink/services/node_watch.hpp"
-#include "datalink/services/reliable_receive_streams.hpp"
 #include "datalink/services/reliable_receiver.hpp"
 #include "datalink/services/service_list.hpp"
 #include "datalink/types/delivery.hpp"
@@ -70,23 +67,21 @@ class AbsDatalinkDriver;
  *
  * One thread does all the work, the one of the driver, and is the only caller of the layers. At
  * each turn it tells the new node watches of the nodes heard, gives each block received to the
- * link layer of its link, gives each message sent to the node layer, runs each GroundSender into
- * the room towards the backend, then process() of each service, and on a backend the
- * acknowledgements of the records received; then it runs process() of every layer. A Timer of the
- * system clock wakes it every TICK_PERIOD; a block received, a message sent, a record kept or a
- * call of runLocked() wake it at once. The methods of the watches and of the services are called
- * in it.
+ * link layer of its link, gives each message sent to the node layer, runs process() of each
+ * service; then it runs process() of every layer. A Timer of the system clock wakes it every
+ * TICK_PERIOD; a block received, a message sent or a call of runLocked() wake it at once. The
+ * methods of the watches and of the services are called in it.
  *
  * The services (AbsDatalinkService) are offered the messages of the ids reserved to datalink,
  * other than the announcement, in the order they were linked, until one takes it; they are told
  * of the nodes after the node watches. The manager serves them as their AbsDatalinkServicePort.
  *
  * @note The lock of the driver guards what the other threads share with the thread: the queues,
- *       the lists of the watches, of the senders and of the services, the records kept, and the
- *       layers. The thread holds it while it runs the layers and the services, and releases it
- *       around each call out of datalink: a block given to a link, a log, a watch,
- *       AbsDatalinkServicePort::callUnlocked(). So a watch may use the manager, and a log may come
- *       back into a GroundSender through a sink that sends to the ground.
+ *       the lists of the watches and of the services, and the layers. The thread holds it while it
+ *       runs the layers and the services, and releases it around each call out of datalink: a
+ *       block given to a link, a log, a watch, AbsDatalinkServicePort::callUnlocked(). So a watch
+ * may use the manager, and a log may come back into a reliable sender through a sink that sends to
+ * the ground.
  */
 class DatalinkManager : public act::foundation::AbsManager,
                         public AbsDatalinkDriverListener,
@@ -165,8 +160,8 @@ class DatalinkManager : public act::foundation::AbsManager,
      * @note OK does not mean that the first hop took it. An ACKED message whose first hop has its
      *       window full, as is normal while the reliable delivery drains a backlog, is refused by
      *       the link layer, counted in NodeLayerCounters::linkRefused and
-     *       LinkLayerCounters::refusedWindowFull, and dropped. What must reach the backend goes
-     *       through a GroundSender.
+     *       LinkLayerCounters::refusedWindowFull, and dropped. What must arrive goes
+     *       through a reliable sender (ReliableSender, OneOfTypeSender, EachOfTypeSender).
      * @note Logs nothing, the failure being returned: a log would come back into it through a
      *       sink that sends to the ground.
      * @tparam TMessage The structure nanopb makes of the message, with a msgid of a component
@@ -255,45 +250,6 @@ class DatalinkManager : public act::foundation::AbsManager,
             (static_cast<Owner *>(target)->*OnLost)(node);
         };
         return NodeWatch{*this, type, &owner, onAppeared, onLost};
-    }
-
-    /**
-     * @brief Make the watch of the records of the reliable delivery of a message type, on a
-     *        backend, bound to a method of its owner
-     * @note At start-up, once the manager is started: the watch is a member of its owner, made
-     *       with it. A type already watched is logged as an error, and the new watch is never
-     *       called.
-     * @tparam TMessage The structure nanopb makes of the message, with a msgid of a component
-     * @tparam Method `TakeResult (Owner::*)(NodeId source, const TMessage &message)`: called in
-     *                the thread of datalink once for each record of the type, in the order they
-     *                come; the record is acknowledged once it answers OK. A payload that does
-     *                not decode is counted in NodeLayerCounters::malformed, not logged, and
-     *                acknowledged.
-     * @param owner The object whose method is called; must outlive the watch
-     * @return The watch, linked
-     */
-    template <class TMessage, auto Method>
-    [[nodiscard]] GroundWatch watchGround(auto &owner)
-    {
-        using Descriptor = nanopb::MessageDescriptor<TMessage>;
-        using Owner = std::remove_reference_t<decltype(owner)>;
-        static_assert(Descriptor::has_msgid(), "the message has no msgid option");
-        static_assert(Descriptor::msgid() >= FIRST_COMPONENT_MESSAGE_ID,
-                      "the ids below FIRST_COMPONENT_MESSAGE_ID belong to datalink");
-
-        const GroundWatch::Deliver deliver =
-            [](void *target, NodeId source, std::span<const std::uint8_t> payload) {
-                TMessage message{};
-                pb_istream_t stream = pb_istream_from_buffer(payload.data(), payload.size());
-                if (!pb_decode(&stream, Descriptor::fields(), &message))
-                {
-                    return GroundWatch::DeliverResult::MALFORMED;
-                }
-                const TakeResult taken = (static_cast<Owner *>(target)->*Method)(source, message);
-                return taken == TakeResult::OK ? GroundWatch::DeliverResult::OK
-                                               : GroundWatch::DeliverResult::NO_ROOM;
-            };
-        return GroundWatch{*this, Descriptor::msgid(), &owner, deliver};
     }
 
     /**
@@ -387,9 +343,8 @@ class DatalinkManager : public act::foundation::AbsManager,
 
     /**
      * @brief Do the work of a turn: tell the new node watches, give the blocks received to their
-     *        link layer, the messages sent to the node layer, the records kept to the backend,
-     *        run process() of each service, the acknowledgements due on a backend, then run
-     *        process() of every layer; called by the driver, in its thread
+     *        link layer, the messages sent to the node layer, run process() of each service, then
+     *        run process() of every layer; called by the driver, in its thread
      * @note Takes at most RECEIVED_FRAMES blocks and OUTGOING_FRAMES messages, so that blocks
      *       that keep coming leave room for the rest; with some left, it asks another turn.
      */
@@ -398,8 +353,6 @@ class DatalinkManager : public act::foundation::AbsManager,
   private:
     friend class MessageWatch;
     friend class NodeWatch;
-    friend class GroundWatch;
-    friend class GroundSenderBase;
 
     /**
      * @brief A link as its link layer sees it, and the listener of the link: it releases the lock
@@ -463,22 +416,11 @@ class DatalinkManager : public act::foundation::AbsManager,
         MessageWatch::Deliver deliver; ///< Calls its method
     };
 
-    /** @brief What calls the watch of the records of a type, copied under the lock */
-    struct GroundCall
-    {
-        void *owner;                  ///< The owner of the watch
-        GroundWatch::Deliver deliver; ///< Calls its method
-    };
-
     /** @brief Queue an envelope encoded with its delivery for the thread; see send() */
     [[nodiscard]] SendResult queueMessage(const Envelope &envelope, Delivery delivery);
 
     /** @brief Queue a block received by a link for the thread; from its port */
     void receive(std::uint8_t link, Neighbour from, std::span<const std::uint8_t> block);
-
-    /** @brief Keep a record of a sender; see GroundSenderBase::push() */
-    [[nodiscard]] GroundSendResult pushGround(GroundSenderBase &sender,
-                                              std::span<const std::uint8_t> payload);
 
     /** @brief Called by the Timer, in the context of the time: wakes the thread up */
     void onTick();
@@ -487,18 +429,10 @@ class DatalinkManager : public act::foundation::AbsManager,
     void linkWatch(MessageWatch &watch);
     /** @brief Unlink a message watch; from its destructor */
     void unlinkWatch(MessageWatch &watch);
-    /** @brief Link a ground watch, unless its type is watched; from its constructor */
-    void linkWatch(GroundWatch &watch);
-    /** @brief Unlink a ground watch; from its destructor */
-    void unlinkWatch(GroundWatch &watch);
     /** @brief Link a node watch, to be told of the nodes heard; from its constructor */
     void linkWatch(NodeWatch &watch);
     /** @brief Unlink a node watch; from its destructor */
     void unlinkWatch(NodeWatch &watch);
-    /** @brief Link a sender, unless its type is sent; from its constructor */
-    void linkSender(GroundSenderBase &sender);
-    /** @brief Unlink a sender; from its destructor */
-    void unlinkSender(GroundSenderBase &sender);
 
     /** @brief Tell each node watch made since the last turn of the nodes of its type heard */
     void introduceNodeWatches();
@@ -508,19 +442,6 @@ class DatalinkManager : public act::foundation::AbsManager,
     [[nodiscard]] bool receiveBlocks(time::TimePoint<time::SystemClock> now);
     /** @brief Give the messages queued to the node layer; true when some may be left */
     [[nodiscard]] bool sendMessages(time::TimePoint<time::SystemClock> now);
-    /** @brief Offer the records due of each sender to the node layer; the lock held */
-    void runGroundSenders(time::TimePoint<time::SystemClock> now);
-    /** @brief Send one record to the backend if the first hop has room; true when sent */
-    [[nodiscard]] bool sendRecord(const ReliableRecordView &record,
-                                  time::TimePoint<time::SystemClock> now);
-    /** @brief Send the acknowledgement of a stream received to its sender */
-    void sendGroundAck(NodeId source,
-                       std::uint32_t senderStart,
-                       std::uint32_t messageId,
-                       std::uint32_t upTo,
-                       std::uint64_t above,
-                       time::TimePoint<time::SystemClock> now);
-
     // AbsDatalinkServicePort: see where each may be called there.
     [[nodiscard]] NodeLayer::SendResult sendFromService(
         const Destination &destination,
@@ -553,17 +474,8 @@ class DatalinkManager : public act::foundation::AbsManager,
     void deliverMessage(NodeId source,
                         std::uint32_t messageId,
                         std::span<const std::uint8_t> payload);
-    /** @brief Take a record of the reliable delivery, on a backend; the lock held */
-    void onReliableRecord(NodeId source,
-                          std::span<const std::uint8_t> payload,
-                          time::TimePoint<time::SystemClock> now);
-    /** @brief Take an acknowledgement of the reliable delivery from a backend; the lock held */
-    void onGroundAck(NodeId source, std::span<const std::uint8_t> payload);
     /** @brief Tell each watch of a type, made before this turn, of a node; the lock held */
     void notifyNodeWatches(NodeType type, NodeId node, bool appeared);
-
-    /** @brief Whether a node of the type backend is heard; the lock held, or in the thread */
-    [[nodiscard]] bool backendHeard() const;
 
   private:
     time::TimeManager &m_time;
@@ -580,8 +492,6 @@ class DatalinkManager : public act::foundation::AbsManager,
     std::array<LinkLayer *, MAX_LINKS> m_layerPointers{};
     /** @brief Under the lock, run by the thread only; its table is written by the thread only */
     NodeLayer m_nodeLayer;
-    /** @brief Used by the thread only */
-    ReliableReceiveStreams m_groundReceivers;
     /** @brief Under the lock */
     FrameQueue m_received;
     /** @brief Under the lock */
@@ -593,16 +503,12 @@ class DatalinkManager : public act::foundation::AbsManager,
     /** @brief Under the lock: the payloads of datalink or of a watch that do not decode, counted
      *         in NodeLayerCounters::malformed */
     std::uint32_t m_malformedPayloads{0};
-    /** @brief Under the lock: the messages of a reserved id no service took */
+    /** @brief Under the lock: the messages of a reserved id no service took, dropped */
     std::uint32_t m_notTaken{0};
     /** @brief Under the lock */
     MessageWatch *m_firstMessageWatch{nullptr};
-    /** @brief Under the lock */
-    GroundWatch *m_firstGroundWatch{nullptr};
     /** @brief Under the lock, as the flags of each watch */
     NodeWatch *m_firstNodeWatch{nullptr};
-    /** @brief Under the lock, as the stream of each sender */
-    GroundSenderBase *m_firstSender{nullptr};
     /** @brief Under the lock; its services are called by the thread only */
     ServiceList m_services;
     /** @brief Used by the thread only: the layers are started */

@@ -544,8 +544,7 @@ namespace
     {
         TwoNodes nodes;
         nodes.rig.advance(ANNOUNCE_PERIOD);
-        EXPECT_TRUE(nodes.a.layer().hasRoomTowards(NodeType::BACKEND));
-        EXPECT_FALSE(nodes.a.layer().hasRoomTowards(NodeType::GATEWAY));
+        EXPECT_TRUE(nodes.a.layer().hasRoomTowards(B_ID));
         nodes.b.link(0).memory.dropNext(EVERY_BLOCK, LinkKind::ACK);
 
         for (std::size_t sent = 0; sent < MAX_IN_FLIGHT_PER_NEIGHBOUR; ++sent)
@@ -557,7 +556,7 @@ namespace
                                            nodes.rig.now()),
                       SendResult::OK);
         }
-        EXPECT_FALSE(nodes.a.layer().hasRoomTowards(NodeType::BACKEND));
+        EXPECT_FALSE(nodes.a.layer().hasRoomTowards(B_ID));
         EXPECT_EQ(nodes.a.layer().send(Destination::ToNode(B_ID),
                                        TEST_ACKED_ID,
                                        Delivery::ACKED,

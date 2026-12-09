@@ -1,6 +1,5 @@
 #include "datalink/services/datalink_manager.hpp"
 
-#include "datalink.pb.h"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/datalink_counters.hpp"
 #include "datalink/models/datalink_storage.hpp"
@@ -10,20 +9,15 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_entry.hpp"
 #include "datalink/models/node_identity.hpp"
-#include "datalink/models/reliable_record_view.hpp"
 #include "datalink/models/service_link.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/frame_queue.hpp"
-#include "datalink/services/ground_sender_base.hpp"
-#include "datalink/services/ground_watch.hpp"
 #include "datalink/services/link_layer.hpp"
 #include "datalink/services/message_watch.hpp"
 #include "datalink/services/node_layer.hpp"
 #include "datalink/services/node_watch.hpp"
-#include "datalink/services/reliable_receive_streams.hpp"
-#include "datalink/services/reliable_stream.hpp"
 #include "datalink/services/service_list.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
@@ -35,11 +29,6 @@
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
-#include <pb.h>
-#include <pb_decode.h>
-#include <pb_encode.h>
-
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -58,9 +47,6 @@ namespace
 
     static_assert(DELIVERY_SIZE + LinkLayer::MAX_ENVELOPE_SIZE <= BLOCK_SIZE,
                   "a message queued is its delivery and its envelope, in a frame");
-    static_assert(
-        datalink_ReliableAck_size <= PAYLOAD_SIZE,
-        "an acknowledgement of the reliable delivery must fit the payload of an envelope");
 
     /** @brief Holds the lock of a driver for its scope */
     class DriverLock
@@ -129,22 +115,6 @@ namespace
         }
         return true;
     }
-
-    /**
-     * @brief Decode a message of datalink
-     * @return The message; none when the bytes are not one
-     */
-    template <class TMessage>
-    std::optional<TMessage> decode(std::span<const std::uint8_t> payload)
-    {
-        TMessage message{};
-        pb_istream_t stream = pb_istream_from_buffer(payload.data(), payload.size());
-        if (!pb_decode(&stream, nanopb::MessageDescriptor<TMessage>::fields(), &message))
-        {
-            return std::nullopt;
-        }
-        return message;
-    }
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -211,7 +181,6 @@ DatalinkManager::DatalinkManager(time::TimeManager &time,
       m_linkCount(areValid(links, storage) ? links.size() : 0),
       m_nodeLayer(
           self, std::span<LinkLayer *const>(m_layerPointers.data(), m_linkCount), storage.nodes),
-      m_groundReceivers(storage.groundReceivers),
       m_received(storage.received),
       m_outgoing(storage.outgoing),
       m_tick(time.createTimer<time::SystemClock, &DatalinkManager::onTick>(*this))
@@ -317,11 +286,6 @@ DatalinkCounters DatalinkManager::counters() const
     counters.node = m_nodeLayer.counters();
     counters.node.malformed += m_malformedPayloads;
     counters.notTaken = m_notTaken;
-    counters.ground = m_groundReceivers.counters();
-    for (const GroundSenderBase *sender = m_firstSender; sender != nullptr; sender = sender->m_next)
-    {
-        counters.ground.refusedFull += sender->m_stream.counters().refusedFull;
-    }
     return counters;
 }
 
@@ -337,20 +301,7 @@ void DatalinkManager::onWakeUp()
     }
     const bool blocksLeft = receiveBlocks(now);
     const bool messagesLeft = sendMessages(now);
-    runGroundSenders(now);
     m_services.process(now);
-    if (m_self.type == NodeType::BACKEND)
-    {
-        m_groundReceivers.process(
-            now,
-            [this, now](NodeId source,
-                        std::uint32_t senderStart,
-                        std::uint32_t messageId,
-                        std::uint32_t upTo,
-                        std::uint64_t above) {
-                sendGroundAck(source, senderStart, messageId, upTo, above, now);
-            });
-    }
     // After the blocks and the messages of the turn: they may bring a deadline earlier. The
     // times returned are not used: the tick wakes the thread at least every TICK_PERIOD.
     static_cast<void>(m_nodeLayer.process(now, m_time.displayOffset()));
@@ -415,31 +366,6 @@ void DatalinkManager::receive(std::uint8_t link,
     }
 }
 
-GroundSendResult DatalinkManager::pushGround(GroundSenderBase &sender,
-                                             std::span<const std::uint8_t> payload)
-{
-    ReliableStream::PushResult pushed = ReliableStream::PushResult::FULL;
-    {
-        const DriverLock lock{m_driver};
-        if (!sender.m_linked)
-        {
-            return GroundSendResult::BUFFER_FULL;
-        }
-        pushed = sender.m_stream.push(payload);
-    }
-    switch (pushed)
-    {
-        case ReliableStream::PushResult::OK:
-            m_driver.wakeUp();
-            return GroundSendResult::OK;
-        case ReliableStream::PushResult::TOO_LARGE:
-            return GroundSendResult::TOO_LARGE;
-        case ReliableStream::PushResult::FULL:
-            break;
-    }
-    return GroundSendResult::BUFFER_FULL;
-}
-
 void DatalinkManager::onTick()
 {
     m_driver.wakeUp();
@@ -483,43 +409,6 @@ void DatalinkManager::unlinkWatch(MessageWatch &watch)
     }
 }
 
-void DatalinkManager::linkWatch(GroundWatch &watch)
-{
-    bool watched = false;
-    {
-        const DriverLock lock{m_driver};
-        for (const GroundWatch *other = m_firstGroundWatch; other != nullptr; other = other->m_next)
-        {
-            watched = watched || other->m_messageId == watch.m_messageId;
-        }
-        if (!watched)
-        {
-            watch.m_manager = this;
-            watch.m_next = m_firstGroundWatch;
-            m_firstGroundWatch = &watch;
-        }
-    }
-    if (watched)
-    {
-        m_logger.error() << "reliable records of message " << watch.m_messageId
-                         << " already watched: the new watch is never called";
-    }
-}
-
-void DatalinkManager::unlinkWatch(GroundWatch &watch)
-{
-    const DriverLock lock{m_driver};
-    GroundWatch **link = &m_firstGroundWatch;
-    while (*link != nullptr && *link != &watch)
-    {
-        link = &(*link)->m_next;
-    }
-    if (*link != nullptr)
-    {
-        *link = watch.m_next;
-    }
-}
-
 void DatalinkManager::linkWatch(NodeWatch &watch)
 {
     {
@@ -548,44 +437,6 @@ void DatalinkManager::unlinkWatch(NodeWatch &watch)
     {
         *link = watch.m_next;
     }
-}
-
-void DatalinkManager::linkSender(GroundSenderBase &sender)
-{
-    bool sent = false;
-    {
-        const DriverLock lock{m_driver};
-        for (const GroundSenderBase *other = m_firstSender; other != nullptr; other = other->m_next)
-        {
-            sent = sent || other->m_stream.messageId() == sender.m_stream.messageId();
-        }
-        if (!sent)
-        {
-            sender.m_linked = true;
-            sender.m_next = m_firstSender;
-            m_firstSender = &sender;
-        }
-    }
-    if (sent)
-    {
-        m_logger.error() << "reliable records of message " << sender.m_stream.messageId()
-                         << " already sent: the new sender never sends";
-    }
-}
-
-void DatalinkManager::unlinkSender(GroundSenderBase &sender)
-{
-    const DriverLock lock{m_driver};
-    GroundSenderBase **link = &m_firstSender;
-    while (*link != nullptr && *link != &sender)
-    {
-        link = &(*link)->m_next;
-    }
-    if (*link != nullptr)
-    {
-        *link = sender.m_next;
-    }
-    sender.m_linked = false;
 }
 
 DatalinkManager::LinkServiceResult DatalinkManager::linkService(ServiceLink &link)
@@ -698,76 +549,6 @@ bool DatalinkManager::sendMessages(SysTime now)
     return true;
 }
 
-void DatalinkManager::runGroundSenders(SysTime now)
-{
-    const bool heard = backendHeard();
-    // The lock is released while a record goes to a link: a GroundSenderBase::push() of another
-    // thread then keeps its record past the newest one, in a place no record held uses, and the
-    // stream offers it in the same call. The senders are not unlinked while the manager runs.
-    for (GroundSenderBase *sender = m_firstSender; sender != nullptr; sender = sender->m_next)
-    {
-        sender->m_stream.process(now, heard, [this, now](const ReliableRecordView &record) {
-            return sendRecord(record, now);
-        });
-    }
-}
-
-bool DatalinkManager::sendRecord(const ReliableRecordView &record, SysTime now)
-{
-    // Only into the room of the first hop: a backlog drains at its pace, and is not dropped by a
-    // full window.
-    if (!m_nodeLayer.hasRoomTowards(NodeType::BACKEND))
-    {
-        return false;
-    }
-    datalink_ReliableRecord message = datalink_ReliableRecord_init_zero;
-    message.sender_start = record.senderStart;
-    message.number = record.number;
-    message.oldest_held = record.oldestHeld;
-    message.message_id = record.messageId;
-    message.payload.size = static_cast<pb_size_t>(record.payload.size());
-    std::ranges::copy(record.payload, std::span(message.payload.bytes).begin());
-
-    std::array<std::uint8_t, PAYLOAD_SIZE> bytes{};
-    pb_ostream_t stream = pb_ostream_from_buffer(bytes.data(), bytes.size());
-    // Always fits: datalink_ReliableRecord_size <= PAYLOAD_SIZE.
-    if (!pb_encode(&stream, datalink_ReliableRecord_fields, &message))
-    {
-        return false;
-    }
-    return m_nodeLayer.send(Destination::EveryNodeOf(NodeType::BACKEND),
-                            RELIABLE_RECORD_ID,
-                            Delivery::ACKED,
-                            std::span(bytes).first(stream.bytes_written),
-                            now) == NodeLayer::SendResult::OK;
-}
-
-void DatalinkManager::sendGroundAck(NodeId source,
-                                    std::uint32_t senderStart,
-                                    std::uint32_t messageId,
-                                    std::uint32_t upTo,
-                                    std::uint64_t above,
-                                    SysTime now)
-{
-    datalink_ReliableAck ack = datalink_ReliableAck_init_zero;
-    ack.sender_start = senderStart;
-    ack.message_id = messageId;
-    ack.up_to = upTo;
-    ack.above = above;
-    std::array<std::uint8_t, PAYLOAD_SIZE> bytes{};
-    pb_ostream_t stream = pb_ostream_from_buffer(bytes.data(), bytes.size());
-    if (!pb_encode(&stream, datalink_ReliableAck_fields, &ack))
-    {
-        return;
-    }
-    // An acknowledgement lost is sent again at the next record of its stream, a duplicate.
-    static_cast<void>(m_nodeLayer.send(Destination::ToNode(source),
-                                       RELIABLE_ACK_ID,
-                                       Delivery::ACKED,
-                                       std::span(bytes).first(stream.bytes_written),
-                                       now));
-}
-
 NodeLayer::SendResult DatalinkManager::sendFromService(const Destination &destination,
                                                        std::uint32_t messageId,
                                                        Delivery delivery,
@@ -849,28 +630,10 @@ void DatalinkManager::onMessage(NodeId source,
     }
     // Counted, not logged: anything that reaches a link could flood the logs.
     ++m_notTaken;
-    // What no service took of the reliable delivery goes to the ground code, until it is a
-    // service.
-    if (messageId == RELIABLE_RECORD_ID)
-    {
-        onReliableRecord(source, payload, now);
-    }
-    else if (messageId == RELIABLE_ACK_ID)
-    {
-        onGroundAck(source, payload);
-    }
 }
 
 void DatalinkManager::onAppeared(NodeId node, NodeType type)
 {
-    if (type == NodeType::BACKEND)
-    {
-        // Every record held goes again to the backend: new, or started again.
-        for (GroundSenderBase *sender = m_firstSender; sender != nullptr; sender = sender->m_next)
-        {
-            sender->m_stream.onTargetAppeared();
-        }
-    }
     const bool restarted = m_restarting == node;
     m_restarting.reset();
     {
@@ -902,8 +665,6 @@ void DatalinkManager::onLost(NodeId node, NodeType type)
 
 void DatalinkManager::onForgotten(NodeId node)
 {
-    // Its records start again at the oldest it holds, if it comes back.
-    m_groundReceivers.forget(node);
     // A place was taken again: a node ignored for a full table is logged again.
     m_tableFullLogged = false;
     m_services.tellForgotten(node);
@@ -961,94 +722,6 @@ void DatalinkManager::deliverMessage(NodeId source,
     }
 }
 
-void DatalinkManager::onReliableRecord(NodeId source,
-                                       std::span<const std::uint8_t> payload,
-                                       SysTime now)
-{
-    if (m_self.type != NodeType::BACKEND)
-    {
-        return;
-    }
-    const std::optional<datalink_ReliableRecord> message = decode<datalink_ReliableRecord>(payload);
-    if (!message.has_value())
-    {
-        ++m_malformedPayloads;
-        return;
-    }
-    const ReliableRecordView record{
-        .senderStart = message->sender_start,
-        .number = message->number,
-        .oldestHeld = message->oldest_held,
-        .messageId = message->message_id,
-        .payload = std::span(message->payload.bytes).first(message->payload.size),
-    };
-    switch (m_groundReceivers.accept(source, record))
-    {
-        case ReliableReceiveStreams::Accept::DELIVER:
-            break;
-        case ReliableReceiveStreams::Accept::DUPLICATE:
-            m_groundReceivers.markDuplicate(source, record, now);
-            return;
-        case ReliableReceiveStreams::Accept::TOO_FAR:
-        case ReliableReceiveStreams::Accept::NO_PLACE:
-            return; // counted: it comes again
-    }
-
-    std::optional<GroundCall> call;
-    for (const GroundWatch *watch = m_firstGroundWatch; watch != nullptr; watch = watch->m_next)
-    {
-        if (watch->m_messageId == record.messageId)
-        {
-            call = GroundCall{.owner = watch->m_owner, .deliver = watch->m_deliver};
-            break;
-        }
-    }
-    // No watch yet: not acknowledged, the record comes again after RELIABLE_RETRY.
-    if (!call.has_value())
-    {
-        return;
-    }
-    GroundWatch::DeliverResult delivered = GroundWatch::DeliverResult::OK;
-    {
-        const DriverUnlock unlocked{m_driver};
-        delivered = call->deliver(call->owner, source, record.payload);
-    }
-    // Counted, not logged: anything that reaches a link could flood the logs.
-    if (delivered == GroundWatch::DeliverResult::MALFORMED)
-    {
-        ++m_malformedPayloads;
-    }
-    // A record that does not decode is taken all the same: it would never decode.
-    if (delivered != GroundWatch::DeliverResult::NO_ROOM)
-    {
-        m_groundReceivers.markTaken(source, record, now);
-    }
-}
-
-void DatalinkManager::onGroundAck(NodeId source, std::span<const std::uint8_t> payload)
-{
-    // Only a backend acknowledges the records.
-    const NodeEntry *entry = m_nodeLayer.nodes().find(source);
-    if (entry == nullptr || entry->type != NodeType::BACKEND)
-    {
-        return;
-    }
-    const std::optional<datalink_ReliableAck> ack = decode<datalink_ReliableAck>(payload);
-    if (!ack.has_value())
-    {
-        ++m_malformedPayloads;
-        return;
-    }
-    for (GroundSenderBase *sender = m_firstSender; sender != nullptr; sender = sender->m_next)
-    {
-        if (sender->m_stream.messageId() == ack->message_id)
-        {
-            sender->m_stream.onAck(ack->sender_start, ack->up_to, ack->above);
-            return;
-        }
-    }
-}
-
 void DatalinkManager::notifyNodeWatches(NodeType type, NodeId node, bool appeared)
 {
     // Each watch of the type is marked, then called once with the lock released: a watch made or
@@ -1075,14 +748,6 @@ void DatalinkManager::notifyNodeWatches(NodeType type, NodeId node, bool appeare
         const DriverUnlock unlocked{m_driver};
         notify(owner, node);
     }
-}
-
-bool DatalinkManager::backendHeard() const
-{
-    bool heard = false;
-    m_nodeLayer.nodes().forEachHeard(NodeType::BACKEND,
-                                     [&heard](const NodeEntry &) { heard = true; });
-    return heard;
 }
 
 } // namespace quadrille::datalink

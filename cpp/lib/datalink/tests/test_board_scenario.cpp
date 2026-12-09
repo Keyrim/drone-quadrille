@@ -48,7 +48,7 @@ namespace
         scenario->stop();
 
         EXPECT_EQ(results.done, 1U);
-        EXPECT_EQ(results.groundReceived, BoardScenario::GROUND_MESSAGES);
+        EXPECT_EQ(results.groundReceived, BoardScenario::RELIABLE_MESSAGES);
         EXPECT_EQ(results.groundDuplicates, 0U);
         EXPECT_EQ(results.ackedReceived, BoardScenario::ACKED_MESSAGES);
         EXPECT_EQ(results.ackedDuplicates, 0U);
