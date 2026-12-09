@@ -15,7 +15,8 @@ namespace quadrille::datalink
  * @brief The services linked in a manager of datalink, in the order of linking, and the calls
  *        made to each of them
  * @note Guarded by the lock of its manager, which holds it around each call. A service called may
- *       have the lock released meanwhile (AbsDatalinkServicePort::callUnlocked()), and a service
+ *       have the lock released meanwhile (AbsDatalinkServicePort::callUnlocked(), and
+ *       AbsDatalinkServicePort::sendFromService() while a block goes to a link), and a service
  *       linked meanwhile: a walk reads the next link after each call, so it calls a service linked
  *       at the end during the walk too.
  * @note A link is not unlinked while a walk may call its service: a service is not destroyed
