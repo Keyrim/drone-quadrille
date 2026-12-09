@@ -9,6 +9,11 @@
 #include <cstdint>
 #include <span>
 
+#include "stm32f4xx_ll_bus.h"
+#include "stm32f4xx_ll_pwr.h"
+#include "stm32f4xx_ll_rcc.h"
+#include "stm32f4xx_ll_system.h"
+
 extern "C"
 {
     // Defined by the linker script.
@@ -156,8 +161,8 @@ extern "C"
 
     /**
      * @brief The frequency of the core clock, HCLK, in Hz, named as in CMSIS
-     * @note The reset value: the internal oscillator, HSI, at 16 MHz, with no prescaler. The code
-     *       that changes the clocks updates it.
+     * @note The reset value: the internal oscillator, HSI, at 16 MHz, with no prescaler.
+     *       Reset_Handler() sets it to the 168 MHz of the PLL, once it moved the core to it.
      */
     // NOLINTNEXTLINE(readability-identifier-naming,cppcoreguidelines-avoid-non-const-global-variables)
     std::uint32_t SystemCoreClock = 16'000'000U; // NOLINT(*-magic-numbers): the HSI, at reset
@@ -210,6 +215,69 @@ volatile std::uint32_t &cpacr()
     return *reinterpret_cast<volatile std::uint32_t *>(CPACR_ADDRESS);
 }
 
+/** @brief The frequency of the core clock, HCLK, once the clocks are set, in Hz */
+constexpr std::uint32_t CORE_CLOCK_HZ = 168'000'000U;
+
+/** @brief The loops of the wait for the HSE or for the PLL to be ready: far more than they need */
+constexpr std::uint32_t CLOCK_READY_LOOPS = 1'000'000U;
+
+/** @brief Stop the board where a debugger shows it: the HSE or the PLL did not come */
+[[noreturn]] [[gnu::noinline]] void clockFailed()
+{
+    for (;;)
+    {
+    }
+}
+
+/** @brief Wait, for a bounded time, until a flag of the RCC is set, or stop the board */
+template <typename Ready> void waitReadyOrStop(Ready ready)
+{
+    for (std::uint32_t loop = 0; loop < CLOCK_READY_LOOPS; ++loop)
+    {
+        if (ready())
+        {
+            return;
+        }
+    }
+    clockFailed();
+}
+
+/**
+ * @brief Set the clocks: SYSCLK 168 MHz from the 8 MHz crystal through the main PLL
+ * @note HSE 8 MHz, PLL M = 4 (2 MHz), N = 168 (336 MHz), P = 2 (SYSCLK 168 MHz), Q = 7 (48 MHz
+ *       for the RNG, USB and SDIO); AHB /1, APB1 /4 (42 MHz, its timers 84 MHz), APB2 /2 (84 MHz,
+ *       its timers 168 MHz). The flash gets its 5 wait states, the prefetch and the caches before
+ *       the core moves to the PLL. Runs from the HSI, before the static objects are made.
+ */
+void setClocks()
+{
+    LL_RCC_HSE_Enable();
+    waitReadyOrStop([] { return LL_RCC_HSE_IsReady() != 0U; });
+
+    // The regulator is on scale 1 from reset, the one 168 MHz needs: stated, not left implicit.
+    LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_PWR);
+    LL_PWR_SetRegulVoltageScaling(LL_PWR_REGU_VOLTAGE_SCALE1);
+
+    LL_FLASH_SetLatency(LL_FLASH_LATENCY_5);
+    LL_FLASH_EnablePrefetch();
+    LL_FLASH_EnableInstCache();
+    LL_FLASH_EnableDataCache();
+
+    LL_RCC_PLL_ConfigDomain_SYS(LL_RCC_PLLSOURCE_HSE, LL_RCC_PLLM_DIV_4, 168U, LL_RCC_PLLP_DIV_2);
+    LL_RCC_PLL_ConfigDomain_48M(LL_RCC_PLLSOURCE_HSE, LL_RCC_PLLM_DIV_4, 168U, LL_RCC_PLLQ_DIV_7);
+    LL_RCC_PLL_Enable();
+    waitReadyOrStop([] { return LL_RCC_PLL_IsReady() != 0U; });
+
+    LL_RCC_SetAHBPrescaler(LL_RCC_SYSCLK_DIV_1);
+    LL_RCC_SetAPB1Prescaler(LL_RCC_APB1_DIV_4);
+    LL_RCC_SetAPB2Prescaler(LL_RCC_APB2_DIV_2);
+
+    LL_RCC_SetSysClkSource(LL_RCC_SYS_CLKSOURCE_PLL);
+    waitReadyOrStop([] { return LL_RCC_GetSysClkSource() == LL_RCC_SYS_CLKSOURCE_STATUS_PLL; });
+
+    SystemCoreClock = CORE_CLOCK_HZ;
+}
+
 } // namespace
 
 extern "C" [[noreturn]] void Reset_Handler()
@@ -223,6 +291,10 @@ extern "C" [[noreturn]] void Reset_Handler()
     const std::span<std::uint32_t> data{&_sdata, &_edata};
     std::ranges::copy(std::span<const std::uint32_t>{&_sidata, data.size()}, data.begin());
     std::ranges::fill(std::span<std::uint32_t>{&_sbss, &_ebss}, 0U);
+
+    // The clocks after the copy of the data, which holds SystemCoreClock, and before the static
+    // objects, which may read it.
+    setClocks();
 
     __libc_init_array();
     main();
