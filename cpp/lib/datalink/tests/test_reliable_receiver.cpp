@@ -8,12 +8,12 @@
 #include "datalink/models/envelope.hpp"
 #include "datalink/models/reliable_receive_state.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
-#include "datalink/models/reliable_record_slot.hpp"
+#include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/models/service_claim.hpp"
 #include "datalink/services/datalink_manager.hpp"
-#include "datalink/services/ground_sender.hpp"
-#include "datalink/services/ground_sender_base.hpp"
+#include "datalink/services/one_of_type_sender.hpp"
 #include "datalink/services/reliable_receiver.hpp"
+#include "datalink/services/reliable_sender_base.hpp"
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
@@ -225,12 +225,12 @@ namespace
      * @brief Send the values 1 to count through a sender
      * @return True when the sender kept each
      */
-    bool sendValues(GroundSender<datalink_test_TestGround> &sender, std::size_t count)
+    bool sendValues(OneOfTypeSender<datalink_test_TestGround> &sender, std::size_t count)
     {
         bool kept = true;
         for (std::uint32_t value = 1; value <= count; ++value)
         {
-            kept = sender.send(ground(value)) == GroundSendResult::OK && kept;
+            kept = sender.send(ground(value)) == ReliableSendResult::OK && kept;
         }
         return kept;
     }
@@ -239,8 +239,10 @@ namespace
     {
         ReliableReceiverBuffers<NODES> buffers;
         const GroundReceived received{m_ground.manager, buffers.streams()};
-        std::array<ReliableRecordSlot, VALUES> slots{};
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, VALUES> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
 
         ASSERT_TRUE(sendValues(sender, VALUES));
         advance(ANNOUNCE_PERIOD);
@@ -260,15 +262,17 @@ namespace
         ReliableReceiverBuffers<NODES> buffers;
         GroundReceived received{m_ground.manager, buffers.streams()};
         received.answers.push_back(TakeResult::NO_ROOM);
-        std::array<ReliableRecordSlot, 1> slots{};
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, 1> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
 
-        ASSERT_EQ(sender.send(ground(VALUE)), GroundSendResult::OK);
+        ASSERT_EQ(sender.send(ground(VALUE)), ReliableSendResult::OK);
         advance(ANNOUNCE_PERIOD);
         EXPECT_EQ(received.calls, 1U);
         EXPECT_TRUE(received.values.empty());
         // Not acknowledged: still held.
-        EXPECT_EQ(sender.send(ground(VALUE + 1)), GroundSendResult::BUFFER_FULL);
+        EXPECT_EQ(sender.send(ground(VALUE + 1)), ReliableSendResult::FULL);
 
         advance(RELIABLE_RETRY + TICK_PERIOD);
         EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
@@ -276,7 +280,7 @@ namespace
         advance(2 * RELIABLE_RETRY);
         EXPECT_EQ(received.calls, 2U);
         EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
-        EXPECT_EQ(sender.send(ground(VALUE + 1)), GroundSendResult::OK);
+        EXPECT_EQ(sender.send(ground(VALUE + 1)), ReliableSendResult::OK);
     }
 
     TEST_F(DatalinkFixture, ARecordThatDoesNotDecodeIsCountedAndTaken)
@@ -328,10 +332,12 @@ namespace
         ReliableReceiverBuffers<NODES> secondBuffers;
         const GroundReceived first{m_ground.manager, firstBuffers.streams()};
         const GroundReceived second{m_ground.manager, secondBuffers.streams()};
-        std::array<ReliableRecordSlot, 1> slots{};
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, 1> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
 
-        ASSERT_EQ(sender.send(ground(VALUE)), GroundSendResult::OK);
+        ASSERT_EQ(sender.send(ground(VALUE)), ReliableSendResult::OK);
         advance(ANNOUNCE_PERIOD);
 
         EXPECT_TRUE(first.receiver.isLinked());
@@ -358,18 +364,22 @@ namespace
         MemoryLink::Join(smallGround.link(), m_drone.link());
         MemoryLink::Join(smallGround.link(), m_gateway.link(1));
         settleAlso(smallGround.driver);
-        std::array<ReliableRecordSlot, 1> droneSlots{};
-        GroundSender<datalink_test_TestGround> droneSender{m_drone.manager, droneSlots};
-        std::array<ReliableRecordSlot, 1> gatewaySlots{};
-        GroundSender<datalink_test_TestGround> gatewaySender{m_gateway.manager, gatewaySlots};
+        ReliableSenderBuffers<1, 1> droneSlots;
+        OneOfTypeSender<datalink_test_TestGround> droneSender{m_drone.manager,
+                                                              NodeType::BACKEND,
+                                                              droneSlots.storage()};
+        ReliableSenderBuffers<1, 1> gatewaySlots;
+        OneOfTypeSender<datalink_test_TestGround> gatewaySender{m_gateway.manager,
+                                                                NodeType::BACKEND,
+                                                                gatewaySlots.storage()};
 
         // The drone takes the only stream.
-        ASSERT_EQ(droneSender.send(ground(1)), GroundSendResult::OK);
+        ASSERT_EQ(droneSender.send(ground(1)), ReliableSendResult::OK);
         advance(ANNOUNCE_PERIOD);
         ASSERT_EQ(received.values, (std::vector<std::uint32_t>{1}));
 
         // The gateway, in the table too, finds no stream: dropped, counted, and it comes again.
-        ASSERT_EQ(gatewaySender.send(ground(2)), GroundSendResult::OK);
+        ASSERT_EQ(gatewaySender.send(ground(2)), ReliableSendResult::OK);
         advance(2 * RELIABLE_RETRY);
         EXPECT_EQ(received.values, (std::vector<std::uint32_t>{1}));
         EXPECT_GT(received.receiver.counters().receiversFull, 0U);

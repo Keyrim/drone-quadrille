@@ -7,12 +7,14 @@
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
-#include "datalink/models/reliable_record_slot.hpp"
+#include "datalink/models/reliable_receiver_buffers.hpp"
+#include "datalink/models/reliable_sender_buffers.hpp"
+#include "datalink/models/reliable_sender_storage.hpp"
 #include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/abs_datalink_driver_listener.hpp"
 #include "datalink/services/datalink_manager.hpp"
-#include "datalink/services/ground_sender.hpp"
-#include "datalink/services/ground_sender_base.hpp"
+#include "datalink/services/one_of_type_sender.hpp"
+#include "datalink/services/reliable_sender_base.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/constants/log_constants.hpp"
 #include "diag/services/diag_manager.hpp"
@@ -66,12 +68,13 @@ namespace
     {
       protected:
         static constexpr std::size_t SLOTS = 64; ///< The lines the drone holds, unless a test says
+        static constexpr std::size_t FEW_SLOTS = 4; ///< The lines the drone holds, in a small test
 
         void SetUp() override
         {
             DatalinkFixture::SetUp();
             m_time.setDisplayOffset(DISPLAY_OFFSET);
-            m_receiver.emplace(m_ground.manager, m_writer);
+            m_receiver.emplace(m_ground.manager, m_writer, m_receiverBuffers.streams());
         }
 
         /** @brief Stop the managers while the owners of the watches and of the senders live */
@@ -84,23 +87,30 @@ namespace
 
         /**
          * @brief Send the logs of the drone to the ground
-         * @param slots The lines the drone holds until the ground acknowledges them
+         * @param storage The streams and the lines the drone holds until the ground acknowledges
+         *                them
          */
-        void addGroundSink(std::size_t slots = SLOTS)
+        void addGroundSink(datalink::ReliableSenderStorage storage)
         {
-            m_slots.resize(slots);
-            m_groundSink.emplace(m_time, m_drone.manager, m_slots);
+            m_groundSink.emplace(m_time, m_drone.manager, storage);
             ASSERT_EQ(m_drone.diag.addSink(*m_groundSink), DiagManager::AddSinkResult::OK);
+        }
+
+        /** @brief Send the logs of the drone to the ground, the drone holding SLOTS lines */
+        void addGroundSink()
+        {
+            addGroundSink(m_buffers.storage());
         }
 
         /**
          * @brief Get a sender of lines made by the test, from the drone, in place of its sink
          * @return The sender, which holds SLOTS lines
          */
-        datalink::GroundSender<diag_LogLine> &craftedLines()
+        datalink::OneOfTypeSender<diag_LogLine> &craftedLines()
         {
-            m_slots.resize(SLOTS);
-            return m_craftedLines.emplace(m_drone.manager, m_slots);
+            return m_craftedLines.emplace(m_drone.manager,
+                                          datalink::NodeType::BACKEND,
+                                          m_buffers.storage());
         }
 
         /** @brief Make the drone log only what a test writes, not what datalink does */
@@ -121,10 +131,12 @@ namespace
         CaptureLogSink m_file;
         CaptureLogSink m_console;
         GroundLogWriter m_writer{m_time, "backend", GROUND_ID, m_file, m_console};
+        datalink::ReliableReceiverBuffers<datalink::DatalinkFixture::NODES> m_receiverBuffers;
         std::optional<LogReceiver> m_receiver;
-        std::vector<datalink::ReliableRecordSlot> m_slots;
+        datalink::ReliableSenderBuffers<1, SLOTS> m_buffers;        ///< The lines the drone holds
+        datalink::ReliableSenderBuffers<1, FEW_SLOTS> m_fewBuffers; ///< A few lines
         std::optional<GroundLogSink> m_groundSink;
-        std::optional<datalink::GroundSender<diag_LogLine>> m_craftedLines;
+        std::optional<datalink::OneOfTypeSender<diag_LogLine>> m_craftedLines;
     };
 
     bool endsWith(const std::string &text, const std::string &end)
@@ -159,9 +171,8 @@ namespace
 
     TEST_F(GroundLogTest, TheLinesLostToAFullBufferAreCountedInTheFile)
     {
-        constexpr std::size_t FEW_SLOTS = 4;
         constexpr std::size_t LINES = 10;
-        addGroundSink(FEW_SLOTS);
+        addGroundSink(m_fewBuffers.storage());
         silenceDatalinkOfTheDrone();
 
         // The ground is away: the drone holds 4 lines, and loses the others.
@@ -247,7 +258,8 @@ namespace
     {
         const std::int64_t huge = std::numeric_limits<std::int64_t>::max();
 
-        ASSERT_EQ(craftedLines().send(craftedLine(huge, "late\n")), datalink::GroundSendResult::OK);
+        ASSERT_EQ(craftedLines().send(craftedLine(huge, "late\n")),
+                  datalink::ReliableSendResult::OK);
         advance(DELIVERED);
 
         ASSERT_EQ(m_file.lines.size(), 1U);
@@ -271,13 +283,13 @@ namespace
 
     TEST_F(GroundLogTest, AReceivedTextIsOneLineOfTheFile)
     {
-        datalink::GroundSender<diag_LogLine> &lines = craftedLines();
+        datalink::OneOfTypeSender<diag_LogLine> &lines = craftedLines();
         for (const std::string &text : {std::string{"no end of line"},
                                         std::string{"two\nlines\r\nin one\n"},
                                         std::string{"\n\n"},
                                         std::string(LINE_SIZE, 'x')})
         {
-            ASSERT_EQ(lines.send(craftedLine(0, text)), datalink::GroundSendResult::OK);
+            ASSERT_EQ(lines.send(craftedLine(0, text)), datalink::ReliableSendResult::OK);
         }
         advance(DELIVERED);
 
@@ -333,8 +345,8 @@ namespace
             ASSERT_TRUE(m_groundDiag.init());
             ASSERT_TRUE(m_droneManager.init());
             ASSERT_TRUE(m_groundManager.init());
-            m_receiver.emplace(m_groundManager, m_writer);
-            m_sink.emplace(m_time, m_droneManager, m_slots);
+            m_receiver.emplace(m_groundManager, m_writer, m_receiverBuffers.streams());
+            m_sink.emplace(m_time, m_droneManager, m_buffers.storage());
         }
 
         /** @brief Stop the managers while the owners of the watches and of the senders live */
@@ -428,8 +440,9 @@ namespace
         CaptureLogSink m_console;
         GroundLogWriter m_writer{
             m_time, "backend", datalink::DatalinkFixture::GROUND_ID, m_file, m_console};
+        datalink::ReliableReceiverBuffers<NODES> m_receiverBuffers;
         std::optional<LogReceiver> m_receiver;
-        std::array<datalink::ReliableRecordSlot, KEPT> m_slots{};
+        datalink::ReliableSenderBuffers<1, KEPT> m_buffers;
         std::optional<GroundLogSink> m_sink;
     };
 

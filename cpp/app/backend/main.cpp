@@ -6,6 +6,7 @@
 #include "datalink/linux/udp_link.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
+#include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
@@ -137,9 +138,11 @@ int main(int argc, char **argv)
     {
         return EXIT_FAILURE;
     }
-    // The lines of the nodes: each one acknowledged is in the file. datalink is stopped before
-    // the receiver goes.
-    const quadrille::diag::LogReceiver receiver{datalink, writer};
+    // The lines of the nodes: each one acknowledged is in the file. One stream per node that may
+    // send its lines; a stream is freed when its node is forgotten from the table. datalink is
+    // stopped before the receiver goes.
+    quadrille::datalink::ReliableReceiverBuffers<NODES> lineStreams;
+    const quadrille::diag::LogReceiver receiver{datalink, writer, lineStreams.streams()};
 
     diag.rootLogger().info() << "backend started, identity "
                              << quadrille::datalink::NodeIdText{id}.text() << ", log file " << path;
