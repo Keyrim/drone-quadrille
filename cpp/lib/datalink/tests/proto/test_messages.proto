@@ -27,3 +27,9 @@ message TestLog {
   sint64 system_time_us = 1;
   string text = 2;
 }
+
+// A record of the speed test of a link: its number, and a filler up to a full record.
+message TestSpeed {
+  uint32 number = 1;
+  bytes filler = 2;
+}
