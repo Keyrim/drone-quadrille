@@ -62,11 +62,15 @@ add_library(nanopb STATIC
 )
 target_include_directories(nanopb SYSTEM PUBLIC ${nanopb_dir})
 
+# Makes every file of quadrille_nanopb() and nothing else: for clang-tidy, which reads the sources
+# without building them (scripts/lint-cpp.sh).
+add_custom_target(quadrille-nanopb)
+
 # Makes <name>.pb.c and <name>.pb.h of each .proto file of PROTOS, in the binary folder of
 # <target>, and builds them into it. The generator runs with the Python of the image, which has
 # protobuf: the Python of ESP-IDF, first on the path on esp32c3, has not. --cpp-descriptors adds
 # the nanopb::MessageDescriptor of each message. A .options file next to the .proto, of the same
-# name, is read by the generator.
+# name, is read by the generator. The target quadrille-nanopb makes them too.
 function(quadrille_nanopb target)
     cmake_parse_arguments(arg "" "" "PROTOS" ${ARGN})
     set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/${target}-nanopb)
@@ -88,7 +92,10 @@ function(quadrille_nanopb target)
             COMMENT "nanopb: ${name}.proto"
             VERBATIM)
         target_sources(${target} PRIVATE ${out_dir}/${name}.pb.c)
+        list(APPEND generated ${out_dir}/${name}.pb.c ${out_dir}/${name}.pb.h)
     endforeach()
+    add_custom_target(${target}-nanopb DEPENDS ${generated})
+    add_dependencies(quadrille-nanopb ${target}-nanopb)
     target_include_directories(${target} SYSTEM PUBLIC ${out_dir})
     target_link_libraries(${target} PUBLIC nanopb)
 endfunction()
