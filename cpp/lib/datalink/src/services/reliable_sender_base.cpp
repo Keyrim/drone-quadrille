@@ -173,6 +173,11 @@ void ReliableSenderBase::onTargetForgotten(ReliableStream &stream)
     m_counters.droppedForgotten += stream.close();
 }
 
+void ReliableSenderBase::countNoStream()
+{
+    ++m_counters.refusedNoStream;
+}
+
 AbsDatalinkServicePort &ReliableSenderBase::port()
 {
     return m_port;
@@ -277,7 +282,7 @@ ReliableSendResult ReliableSenderBase::pushToLockHeld(NodeId destination,
     }
     if (stream == nullptr)
     {
-        ++m_counters.refusedNoStream;
+        countNoStream();
         return ReliableSendResult::NO_STREAM;
     }
     return pushInto(*stream, payload);

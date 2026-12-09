@@ -79,6 +79,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_node_table.cpp
             tests/test_random_number.cpp
             tests/test_service_list.cpp
+            tests/test_type_senders.cpp
             tests/test_thread_datalink_driver.cpp
             tests/test_udp_link.cpp
         LIBS datalink-test-support quadrille-datalink-linux quadrille-time-linux

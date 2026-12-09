@@ -180,6 +180,13 @@ class ReliableSenderBase : public AbsDatalinkService
     virtual void onTargetForgotten(ReliableStream &stream);
 
     /**
+     * @brief Count a destination the sender found no free stream for, in refusedNoStream
+     * @note The lock held: from a method of AbsDatalinkService, or in a call of
+     *       AbsDatalinkServicePort::runLocked().
+     */
+    void countNoStream();
+
+    /**
      * @brief Get the manager, as it serves its services
      * @return The port of the manager
      */
