@@ -9,14 +9,17 @@
 #include "datalink/models/datalink_counters.hpp"
 #include "datalink/models/destination.hpp"
 #include "datalink/models/link_config.hpp"
-#include "datalink/models/reliable_record_slot.hpp"
+#include "datalink/models/reliable_receive_state.hpp"
+#include "datalink/models/reliable_receiver_buffers.hpp"
+#include "datalink/models/reliable_sender_buffers.hpp"
+#include "datalink/models/reliable_sender_storage.hpp"
 #include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/datalink_manager.hpp"
-#include "datalink/services/ground_sender.hpp"
-#include "datalink/services/ground_sender_base.hpp"
-#include "datalink/services/ground_watch.hpp"
 #include "datalink/services/message_watch.hpp"
 #include "datalink/services/node_watch.hpp"
+#include "datalink/services/one_of_type_sender.hpp"
+#include "datalink/services/reliable_receiver.hpp"
+#include "datalink/services/reliable_sender_base.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
@@ -34,7 +37,6 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
-#include <span>
 #include <string_view>
 
 namespace quadrille::datalink
@@ -78,7 +80,7 @@ struct BoardScenarioResults
  *
  * run() makes the nodes meet, then the drone sends:
  * 1. ACKED_MESSAGES TestAcked to the ground, one per SEND_PERIOD_MS, and waits for them;
- * 2. the first half of GROUND_MESSAGES TestGround, through its GroundSender, one per
+ * 2. the first half of GROUND_MESSAGES TestGround, through its OneOfTypeSender, one per
  *    SEND_PERIOD_MS, and waits for them;
  * 3. the other half while the hop gateway - ground is down, for LINK_DOWN_MS;
  * then the hop comes back, and run() waits for every record.
@@ -86,8 +88,8 @@ struct BoardScenarioResults
  * Every end of both hops loses one frame in LOSE_ONE_FRAME_IN from the start: a bit flipped,
  * caught by the CRC of the end that receives it. The link layers send each lost DATA again.
  *
- * Each line of log of the three nodes goes to the ground too, through a GroundSender of the drone,
- * as the sink of diag that sends to the ground does on a drone: a log of datalink in its own
+ * Each line of log of the three nodes goes to the ground too, through a OneOfTypeSender of the
+ * drone, as the sink of diag that sends to the ground does on a drone: a log of datalink in its own
  * thread then goes down to a record encoded, the deepest chain of a task of datalink, which the
  * stacks measured by the checks of the boards hold.
  *
@@ -246,13 +248,12 @@ class BoardScenario
             return m_groundReceived.load() >= GROUND_MESSAGES;
         });
 
-        const DatalinkCounters drone = m_drone.counters();
         const DatalinkCounters gateway = m_gateway.counters();
         results.groundReceived = m_groundReceived.load();
         results.groundDuplicates = m_groundDuplicates.load();
         results.ackedReceived = m_ackedReceived.load();
         results.ackedDuplicates = m_ackedDuplicates.load();
-        results.refusedFull = drone.ground.refusedFull;
+        results.refusedFull = watches.sender.counters().refusedFull + watches.logs.refusedFull();
         results.logReceived = m_logReceived.load();
         results.backendLost = m_backendLost.load();
         results.relayDropped = gateway.node.linkRefused;
@@ -270,7 +271,7 @@ class BoardScenario
 
   private:
     /**
-     * @brief A sink of the logs that sends each line to the ground through a GroundSender of the
+     * @brief A sink of the logs that sends each line to the ground through a OneOfTypeSender of the
      *        drone, a TestLog of the size of a line of log, as the sink of diag that sends to the
      *        ground does
      * @note Called from the thread of each node, its lock released, as the logs of datalink are.
@@ -282,13 +283,13 @@ class BoardScenario
          * @brief Constructor: links its sender in the drone
          * @param time The time, for the system time of each line; must outlive the sink
          * @param drone The manager of the drone, started; must outlive the sink
-         * @param slots The places of the lines held; must outlive the sink
+         * @param storage The stream and the places of the lines held; must outlive the sink
          */
         LogsToGround(const time::TimeManager &time,
                      DatalinkManager &drone,
-                     std::span<ReliableRecordSlot> slots)
+                     ReliableSenderStorage storage)
             : m_time(time),
-              m_lines(drone, slots)
+              m_lines(drone, NodeType::BACKEND, storage)
         {
         }
 
@@ -306,7 +307,7 @@ class BoardScenario
             const std::size_t size = std::min(line.size(), diag::LINE_SIZE);
             std::ranges::copy(line.substr(0, size), std::begin(message.text));
             message.text[size] = '\0';
-            if (m_lines.send(message) == GroundSendResult::OK)
+            if (m_lines.send(message) == ReliableSendResult::OK)
             {
                 m_kept.fetch_add(1U);
             }
@@ -321,13 +322,22 @@ class BoardScenario
             return m_kept.load();
         }
 
+        /**
+         * @brief Get the lines its sender refused, its places full
+         * @return Their count since the sink was made
+         */
+        [[nodiscard]] std::uint32_t refusedFull() const
+        {
+            return m_lines.counters().refusedFull;
+        }
+
       private:
         static_assert(sizeof(datalink_test_TestLog::text) == diag::LINE_SIZE + 1,
                       "test_messages.options: TestLog.text max_size must be the size of a line "
                       "of log and its nul");
 
         const time::TimeManager &m_time;
-        GroundSender<datalink_test_TestLog> m_lines;
+        OneOfTypeSender<datalink_test_TestLog> m_lines;
         std::atomic<std::uint32_t> m_kept{0};
     };
 
@@ -346,24 +356,24 @@ class BoardScenario
               acked(
                   scenario.m_ground.watchMessages<datalink_test_TestAcked, &BoardScenario::onAcked>(
                       scenario)),
-              ground(
-                  scenario.m_ground.watchGround<datalink_test_TestGround, &BoardScenario::onGround>(
-                      scenario)),
+              ground(scenario.m_ground
+                         .receiveReliable<datalink_test_TestGround, &BoardScenario::onGround>(
+                             scenario, scenario.m_groundStreams.streams())),
               logReceiver(
-                  scenario.m_ground.watchGround<datalink_test_TestLog, &BoardScenario::onLog>(
-                      scenario)),
-              sender(scenario.m_drone, scenario.m_slots),
-              logs(scenario.m_time, scenario.m_drone, scenario.m_logSlots)
+                  scenario.m_ground.receiveReliable<datalink_test_TestLog, &BoardScenario::onLog>(
+                      scenario, scenario.m_logStreams.streams())),
+              sender(scenario.m_drone, NodeType::BACKEND, scenario.m_slots.storage()),
+              logs(scenario.m_time, scenario.m_drone, scenario.m_logSlots.storage())
         {
         }
 
-        NodeWatch backend;                             ///< The drone hears the ground
-        NodeWatch drone;                               ///< The ground hears the drone
-        MessageWatch acked;                            ///< The ground receives the TestAcked
-        GroundWatch ground;                            ///< The ground takes the TestGround
-        GroundWatch logReceiver;                       ///< The ground takes the TestLog
-        GroundSender<datalink_test_TestGround> sender; ///< The drone sends the TestGround
-        LogsToGround logs;                             ///< The drone sends the lines of log
+        NodeWatch backend;                                ///< The drone hears the ground
+        NodeWatch drone;                                  ///< The ground hears the drone
+        MessageWatch acked;                               ///< The ground receives the TestAcked
+        ReliableReceiver ground;                          ///< The ground takes the TestGround
+        ReliableReceiver logReceiver;                     ///< The ground takes the TestLog
+        OneOfTypeSender<datalink_test_TestGround> sender; ///< The drone sends the TestGround
+        LogsToGround logs;                                ///< The drone sends the lines of log
     };
 
     /** @brief The start number of every node */
@@ -380,8 +390,11 @@ class BoardScenario
     static constexpr std::size_t NEIGHBOURS = 1; ///< Each end of a link has one other end
     /** @brief The DATA in flight on each link layer: the window of its one neighbour */
     static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR;
-    /** @brief The streams the ground receives: its nodes that send through the reliable delivery,
-     *         the drone, times the types they send that way, TestGround and TestLog */
+    /** @brief The streams the ground receives of each type: one per node that sends it through the
+     *         reliable delivery, the drone alone */
+    static constexpr std::size_t SENDERS = 1;
+    /** @brief The streams the ground receives, for the old ground code of the manager, which
+     *         DatalinkBuffers still sizes: the drone, times TestGround and TestLog */
     static constexpr std::size_t GROUND_RECEIVERS = 2;
     /** @brief The lines of log the drone holds: those of the nodes lost and appeared again while
      *         the hop is down, with a margin */
@@ -523,11 +536,15 @@ class BoardScenario
         m_groundBuffers;
     DatalinkManager m_ground;
 
-    std::array<ReliableRecordSlot, SLOTS> m_slots{};        ///< The records the drone holds
-    std::array<ReliableRecordSlot, LOG_SLOTS> m_logSlots{}; ///< The lines of log the drone holds
-    std::atomic<bool> m_backendHeard{false};                ///< Written by the thread of the drone
-    std::atomic<bool> m_droneHeard{false};                  ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_backendLost{0};            ///< Written by the thread of the drone
+    ReliableSenderBuffers<1, SLOTS> m_slots;        ///< The records the drone holds
+    ReliableSenderBuffers<1, LOG_SLOTS> m_logSlots; ///< The lines of log the drone holds
+    /** @brief The streams of the ground for the TestGround */
+    ReliableReceiverBuffers<SENDERS> m_groundStreams;
+    /** @brief The streams of the ground for the TestLog */
+    ReliableReceiverBuffers<SENDERS> m_logStreams;
+    std::atomic<bool> m_backendHeard{false};          ///< Written by the thread of the drone
+    std::atomic<bool> m_droneHeard{false};            ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_backendLost{0};      ///< Written by the thread of the drone
     std::array<bool, ACKED_MESSAGES> m_ackedSeen{};   ///< Used by the thread of the ground only
     std::array<bool, GROUND_MESSAGES> m_groundSeen{}; ///< Used by the thread of the ground only
     std::atomic<std::uint32_t> m_ackedReceived{0};    ///< Written by the thread of the ground

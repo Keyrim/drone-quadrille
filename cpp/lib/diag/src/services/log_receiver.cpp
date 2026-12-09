@@ -1,9 +1,10 @@
 #include "diag/services/log_receiver.hpp"
 
+#include "datalink/models/reliable_receive_state.hpp"
 #include "datalink/services/datalink_manager.hpp"
-#include "datalink/services/ground_watch.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
+#include "datalink/types/take_result.hpp"
 #include "diag/constants/log_constants.hpp"
 #include "diag/services/ground_log_writer.hpp"
 #include "log_line.pb.h"
@@ -14,6 +15,7 @@
 #include <cstddef>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace quadrille::diag
@@ -78,10 +80,12 @@ namespace
 
 } // namespace
 
-LogReceiver::LogReceiver(datalink::DatalinkManager &datalink, GroundLogWriter &writer)
+LogReceiver::LogReceiver(datalink::DatalinkManager &datalink,
+                         GroundLogWriter &writer,
+                         std::span<datalink::ReliableReceiveState> streams)
     : m_writer(writer),
       m_datalink(datalink),
-      m_lines(datalink.watchGround<diag_LogLine, &LogReceiver::onLine>(*this))
+      m_lines(datalink.receiveReliable<diag_LogLine, &LogReceiver::onLine>(*this, streams))
 {
 }
 

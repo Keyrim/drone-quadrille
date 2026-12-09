@@ -1,7 +1,8 @@
 #include "diag/services/ground_log_sink.hpp"
 
-#include "datalink/models/reliable_record_slot.hpp"
-#include "datalink/services/ground_sender_base.hpp"
+#include "datalink/models/reliable_sender_storage.hpp"
+#include "datalink/services/reliable_sender_base.hpp"
+#include "datalink/types/node_type.hpp"
 #include "diag/constants/log_constants.hpp"
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/log_line_message.hpp" // IWYU pragma: keep
@@ -16,7 +17,6 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
-#include <span>
 #include <string_view>
 
 namespace quadrille::diag
@@ -40,9 +40,9 @@ namespace
 
 GroundLogSink::GroundLogSink(const time::TimeManager &time,
                              datalink::DatalinkManager &datalink,
-                             std::span<datalink::ReliableRecordSlot> slots)
+                             datalink::ReliableSenderStorage storage)
     : m_time(time),
-      m_lines(datalink, slots)
+      m_lines(datalink, datalink::NodeType::BACKEND, storage)
 {
 }
 
@@ -54,7 +54,7 @@ AbsLogSink::StartResult GroundLogSink::start()
 void GroundLogSink::write(std::string_view line)
 {
     // The count is taken, so that a lost line is reported once, whatever the threads. A line that
-    // finds the slots full (BUFFER_FULL) is lost; a LogLine is never too large.
+    // finds the slots full (FULL) is lost; a LogLine is never too large.
     const std::uint32_t lost = m_lost.exchange(0);
     if (lost != 0)
     {
@@ -82,7 +82,7 @@ bool GroundLogSink::send(std::string_view text)
     const std::string_view kept = text.substr(0, std::min(text.size(), LINE_SIZE));
     std::ranges::copy(kept, std::begin(message.text));
     message.text[kept.size()] = '\0';
-    return m_lines.send(message) == datalink::GroundSendResult::OK;
+    return m_lines.send(message) == datalink::ReliableSendResult::OK;
 }
 
 } // namespace quadrille::diag

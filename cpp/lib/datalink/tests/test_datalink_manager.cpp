@@ -11,20 +11,22 @@
 #include "datalink/models/destination.hpp"
 #include "datalink/models/envelope.hpp"
 #include "datalink/models/link_config.hpp"
-#include "datalink/models/reliable_record_slot.hpp"
+#include "datalink/models/reliable_receiver_buffers.hpp"
+#include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/services/datalink_manager.hpp"
-#include "datalink/services/ground_sender.hpp"
-#include "datalink/services/ground_sender_base.hpp"
-#include "datalink/services/ground_watch.hpp"
 #include "datalink/services/message_watch.hpp"
 #include "datalink/services/node_watch.hpp"
+#include "datalink/services/one_of_type_sender.hpp"
+#include "datalink/services/reliable_receiver.hpp"
+#include "datalink/services/reliable_sender_base.hpp"
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
+#include "datalink/types/take_result.hpp"
 #include "datalink/utilities/envelope_codec.hpp"
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
@@ -258,7 +260,8 @@ namespace
       public:
         explicit GroundRecorder(DatalinkManager &manager)
             : m_manager(manager),
-              m_watch(manager.watchGround<TMessage, &GroundRecorder::onRecord>(*this))
+              m_watch(manager.receiveReliable<TMessage, &GroundRecorder::onRecord>(
+                  *this, m_streams.streams()))
         {
         }
 
@@ -289,7 +292,8 @@ namespace
         }
 
         DatalinkManager &m_manager;
-        GroundWatch m_watch;
+        ReliableReceiverBuffers<DatalinkFixture::NODES> m_streams;
+        ReliableReceiver m_watch;
     };
 
     /** @brief Writes down what a node watch is told, in order: "appeared d1", "lost d1" */
@@ -444,13 +448,13 @@ namespace
      * @param count How many to send
      * @return The records numbered, those the sender kept added; one refused is not numbered
      */
-    std::uint32_t sendRecords(GroundSender<datalink_test_TestGround> &sender,
+    std::uint32_t sendRecords(OneOfTypeSender<datalink_test_TestGround> &sender,
                               std::uint32_t sent,
                               std::size_t count)
     {
         for (std::size_t i = 0; i < count; ++i)
         {
-            sent += sender.send(ground(sent)) == GroundSendResult::OK ? 1U : 0U;
+            sent += sender.send(ground(sent)) == ReliableSendResult::OK ? 1U : 0U;
         }
         return sent;
     }
@@ -465,7 +469,7 @@ namespace
      */
     template <class TAdvance>
     std::uint32_t sendEachTick(TAdvance advance,
-                               GroundSender<datalink_test_TestGround> &sender,
+                               OneOfTypeSender<datalink_test_TestGround> &sender,
                                std::uint32_t sent,
                                time::Duration duration)
     {
@@ -523,7 +527,7 @@ namespace
      */
     template <class TAdvance>
     FlapRun flapTheHops(TAdvance advance,
-                        GroundSender<datalink_test_TestGround> &sender,
+                        OneOfTypeSender<datalink_test_TestGround> &sender,
                         const std::array<Hop, 2> &hops)
     {
         FlapRun run;
@@ -573,7 +577,7 @@ namespace
      */
     template <class TAdvance>
     LinkDownRun loseTheHopToTheGround(TAdvance advance,
-                                      GroundSender<datalink_test_TestGround> &sender,
+                                      OneOfTypeSender<datalink_test_TestGround> &sender,
                                       std::array<MemoryLink *, 2> hop,
                                       const GroundRecorder<datalink_test_TestGround> &received)
     {
@@ -581,7 +585,7 @@ namespace
         const auto sendFor = [&](time::Duration duration) {
             for (time::Duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
             {
-                run.refused += sender.send(ground(run.sent++)) == GroundSendResult::OK ? 0 : 1;
+                run.refused += sender.send(ground(run.sent++)) == ReliableSendResult::OK ? 0 : 1;
                 advance(TICK_PERIOD);
             }
         };
@@ -882,31 +886,35 @@ namespace
     TEST_F(DatalinkFixture, AReliableRecordReachesItsWatch)
     {
         const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
-        std::array<ReliableRecordSlot, 1> slots{};
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, 1> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
 
-        EXPECT_EQ(sender.send(ground(1)), GroundSendResult::OK);
-        EXPECT_EQ(sender.send(ground(2)), GroundSendResult::BUFFER_FULL);
+        EXPECT_EQ(sender.send(ground(1)), ReliableSendResult::OK);
+        EXPECT_EQ(sender.send(ground(2)), ReliableSendResult::FULL);
         advance(ANNOUNCE_PERIOD);
         EXPECT_EQ(received.values, (std::vector<std::uint32_t>{1}));
         EXPECT_EQ(received.sources, (std::vector<NodeId>{DRONE_ID}));
 
         // Acknowledged: its place is free.
         advance(RELIABLE_ACK_PERIOD);
-        EXPECT_EQ(sender.send(ground(3)), GroundSendResult::OK);
+        EXPECT_EQ(sender.send(ground(3)), ReliableSendResult::OK);
         settle();
         EXPECT_EQ(received.values, (std::vector<std::uint32_t>{1, 3}));
         advance(2 * RELIABLE_RETRY);
         EXPECT_EQ(received.calls, 2U);
-        EXPECT_EQ(m_drone.manager.counters().ground.refusedFull, 1U);
+        EXPECT_EQ(sender.counters().refusedFull, 1U);
     }
 
     TEST_F(DatalinkFixture, ALinkDownForAFewSecondsLosesNoReliableRecord)
     {
         connectThroughGateway();
         const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
-        std::vector<ReliableRecordSlot> slots(LINK_DOWN_SLOTS);
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, LINK_DOWN_SLOTS> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
         advance(2 * ANNOUNCE_PERIOD);
         ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
 
@@ -919,7 +927,7 @@ namespace
         EXPECT_EQ(run.refused, 0U);
         EXPECT_LE(run.drain, LINK_DOWN_DRAIN_BOUND);
         EXPECT_EQ(sorted(received.values), upTo(run.sent));
-        EXPECT_EQ(m_drone.manager.counters().ground.refusedFull, 0U);
+        EXPECT_EQ(sender.counters().refusedFull, 0U);
     }
 
     TEST_F(DatalinkFixture, ALinkDownLosesNoReliableRecordWhenTheGatewayRunsLast)
@@ -929,8 +937,10 @@ namespace
         m_drivers = {&m_drone.driver, &m_ground.driver, &m_gateway.driver};
         connectThroughGateway();
         const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
-        std::vector<ReliableRecordSlot> slots(LINK_DOWN_SLOTS);
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, LINK_DOWN_SLOTS> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
         advance(2 * ANNOUNCE_PERIOD);
         ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
 
@@ -943,7 +953,7 @@ namespace
         EXPECT_EQ(run.refused, 0U);
         EXPECT_LE(run.drain, LINK_DOWN_DRAIN_BOUND);
         EXPECT_EQ(sorted(received.values), upTo(run.sent));
-        EXPECT_EQ(m_drone.manager.counters().ground.refusedFull, 0U);
+        EXPECT_EQ(sender.counters().refusedFull, 0U);
         EXPECT_GT(m_gateway.manager.counters().node.linkRefused, 0U);
     }
 
@@ -951,8 +961,10 @@ namespace
     {
         connectThroughGateway();
         const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
-        std::vector<ReliableRecordSlot> slots(LINK_DOWN_SLOTS);
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, LINK_DOWN_SLOTS> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
         const auto advanceBy = [this](time::Duration duration) { advance(duration); };
         advance(2 * ANNOUNCE_PERIOD);
         ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
@@ -991,8 +1003,10 @@ namespace
     {
         connectThroughGateway();
         const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
-        std::vector<ReliableRecordSlot> slots(LINK_DOWN_SLOTS);
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, LINK_DOWN_SLOTS> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
         const auto advanceBy = [this](time::Duration duration) { advance(duration); };
         advance(2 * ANNOUNCE_PERIOD);
         ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
@@ -1026,10 +1040,13 @@ namespace
         // docs/architecture/components/datalink.md.
         const MessageRecorder<datalink_test_TestAcked> ackedReceived{m_ground.manager};
         const GroundRecorder<datalink_test_TestGround> groundReceived{m_ground.manager};
-        std::array<ReliableRecordSlot, 2 * MAX_IN_FLIGHT_PER_NEIGHBOUR> slots{};
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        constexpr std::size_t SLOT_COUNT = 2 * MAX_IN_FLIGHT_PER_NEIGHBOUR;
+        ReliableSenderBuffers<1, SLOT_COUNT> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
         advance(ANNOUNCE_PERIOD);
-        ASSERT_EQ(sendRecords(sender, 0, slots.size()), slots.size());
+        ASSERT_EQ(sendRecords(sender, 0, SLOT_COUNT), SLOT_COUNT);
         // The drone alone runs: its window to the ground fills, and no ACK comes back yet.
         ASSERT_TRUE(m_drone.driver.runPending());
         ASSERT_EQ(m_drone.manager.counters().link.at(0).refusedWindowFull, 0U);
@@ -1042,23 +1059,26 @@ namespace
 
         advance(RELIABLE_RETRY);
         EXPECT_TRUE(ackedReceived.values.empty());
-        EXPECT_EQ(sorted(groundReceived.values), upTo(slots.size()));
+        EXPECT_EQ(sorted(groundReceived.values), upTo(SLOT_COUNT));
     }
 
     TEST_F(DatalinkFixture, TheReliableRecordsReachANewBackend)
     {
         const GroundRecorder<datalink_test_TestGround> oldReceived{m_ground.manager};
-        std::array<ReliableRecordSlot, 4> slots{};
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        constexpr std::size_t SLOT_COUNT = 4;
+        ReliableSenderBuffers<1, SLOT_COUNT> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
         advance(ANNOUNCE_PERIOD);
-        ASSERT_EQ(sender.send(ground(1)), GroundSendResult::OK);
+        ASSERT_EQ(sender.send(ground(1)), ReliableSendResult::OK);
         advance(RELIABLE_ACK_PERIOD + TICK_PERIOD);
         ASSERT_EQ(oldReceived.values, (std::vector<std::uint32_t>{1}));
 
         // The ground stops; the records are kept for the next backend.
         m_ground.manager.stop();
-        ASSERT_EQ(sender.send(ground(2)), GroundSendResult::OK);
-        ASSERT_EQ(sender.send(ground(3)), GroundSendResult::OK);
+        ASSERT_EQ(sender.send(ground(2)), ReliableSendResult::OK);
+        ASSERT_EQ(sender.send(ground(3)), ReliableSendResult::OK);
         advance(ANNOUNCE_PERIOD);
 
         GroundNode newGround{
@@ -1075,23 +1095,25 @@ namespace
         EXPECT_EQ(newReceived.calls, 2U);
         EXPECT_EQ(oldReceived.values, (std::vector<std::uint32_t>{1}));
         // Every record is acknowledged: the places are free.
-        for (std::size_t i = 0; i < slots.size(); ++i)
+        for (std::size_t i = 0; i < SLOT_COUNT; ++i)
         {
-            EXPECT_EQ(sender.send(ground(VALUE)), GroundSendResult::OK);
+            EXPECT_EQ(sender.send(ground(VALUE)), ReliableSendResult::OK);
         }
         newGround.manager.stop();
     }
 
     TEST_F(DatalinkFixture, AReliableRecordNobodyWatchesIsDeliveredOnceAWatchIsMade)
     {
-        std::array<ReliableRecordSlot, 1> slots{};
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, 1> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
         advance(ANNOUNCE_PERIOD);
 
-        ASSERT_EQ(sender.send(ground(VALUE)), GroundSendResult::OK);
+        ASSERT_EQ(sender.send(ground(VALUE)), ReliableSendResult::OK);
         advance(2 * RELIABLE_RETRY);
         // Not acknowledged: still held.
-        EXPECT_EQ(sender.send(ground(VALUE + 1)), GroundSendResult::BUFFER_FULL);
+        EXPECT_EQ(sender.send(ground(VALUE + 1)), ReliableSendResult::FULL);
 
         const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
         advance(RELIABLE_RETRY + TICK_PERIOD);
@@ -1099,7 +1121,7 @@ namespace
 
         advance(2 * RELIABLE_RETRY);
         EXPECT_EQ(received.calls, 1U);
-        EXPECT_EQ(sender.send(ground(VALUE + 1)), GroundSendResult::OK);
+        EXPECT_EQ(sender.send(ground(VALUE + 1)), ReliableSendResult::OK);
     }
 
     TEST_F(DatalinkFixture, ANodeIgnoredForAFullTableIsLoggedOnce)
@@ -1143,12 +1165,14 @@ namespace
         const NodeRecorder groundSeen{m_ground.manager, NodeType::FLIGHT_CONTROLLER};
         const GroundRecorder<datalink_test_TestGround> records{m_ground.manager};
         const MessageRecorder<datalink_test_TestNoAck> replies{m_drone.manager};
-        std::array<ReliableRecordSlot, 1> slots{};
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, 1> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
         advance(ANNOUNCE_PERIOD);
 
         EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(VALUE)), SendResult::OK);
-        EXPECT_EQ(sender.send(ground(VALUE)), GroundSendResult::OK);
+        EXPECT_EQ(sender.send(ground(VALUE)), ReliableSendResult::OK);
         settle();
 
         EXPECT_EQ(echo.replies, (std::vector<SendResult>{SendResult::OK}));
@@ -1185,12 +1209,14 @@ namespace
         const MessageRecorder<datalink_test_TestAcked> duplicate{lockedGround};
         const GroundRecorder<datalink_test_TestGround> records{lockedGround};
         const NodeRecorder groundSeen{lockedGround, NodeType::FLIGHT_CONTROLLER};
-        std::array<ReliableRecordSlot, 1> slots{};
-        GroundSender<datalink_test_TestGround> sender{m_drone.manager, slots};
+        ReliableSenderBuffers<1, 1> slots;
+        OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                         NodeType::BACKEND,
+                                                         slots.storage()};
 
         advance(ANNOUNCE_PERIOD);
         EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(VALUE)), SendResult::OK);
-        EXPECT_EQ(sender.send(ground(VALUE)), GroundSendResult::OK);
+        EXPECT_EQ(sender.send(ground(VALUE)), ReliableSendResult::OK);
         advance(RELIABLE_ACK_PERIOD);
         static_cast<void>(lockedGround.counters());
         m_drone.link().setDown(true);

@@ -1,13 +1,12 @@
 #pragma once
 
-#include "datalink/models/reliable_record_slot.hpp"
-#include "datalink/services/ground_sender.hpp"
+#include "datalink/models/reliable_sender_storage.hpp"
+#include "datalink/services/one_of_type_sender.hpp"
 #include "diag/services/abs_log_sink.hpp"
 #include "log_line.pb.h"
 
 #include <atomic>
 #include <cstdint>
-#include <span>
 #include <string_view>
 
 namespace quadrille::time
@@ -26,8 +25,9 @@ namespace quadrille::diag
 /**
  * @brief A sink that sends each line to the backend, through the reliable delivery of datalink, to
  *        be written in its log
- * @note Each line is held in the slots given until the backend acknowledges it, and the lines
- *       held while no backend is heard are sent once one is. A line that finds the slots full is
+ * @note Sent through a OneOfTypeSender on the first backend heard. Each line is held in the slots
+ *       given until the backend acknowledges it, and the lines held while no backend is heard are
+ *       sent once one is. A line that finds the slots full is
  *       counted, and the count is reported by the next line kept: each lost line is reported
  *       once, and the report comes before the next line of the same thread; across threads the
  *       order is not kept.
@@ -43,12 +43,13 @@ class GroundLogSink : public AbsLogSink
      * @brief Constructor
      * @param time The time, for the system time of each line; must outlive the sink
      * @param datalink Where the lines are sent; must outlive the sink
-     * @param slots The places of the lines held until the backend acknowledges them; their
-     *              number bounds the lines held. Must outlive the sink.
+     * @param storage One stream and the places of the lines held until the backend acknowledges
+     *                them (ReliableSenderBuffers<1, SLOTS>); the places bound the lines held. Must
+     *                outlive the sink.
      */
     GroundLogSink(const time::TimeManager &time,
                   datalink::DatalinkManager &datalink,
-                  std::span<datalink::ReliableRecordSlot> slots);
+                  datalink::ReliableSenderStorage storage);
 
   public:
     /**
@@ -69,7 +70,7 @@ class GroundLogSink : public AbsLogSink
 
   private:
     const time::TimeManager &m_time;
-    datalink::GroundSender<diag_LogLine> m_lines;
+    datalink::OneOfTypeSender<diag_LogLine> m_lines;
     /** @brief The lines that found the slots full, not reported yet */
     std::atomic<std::uint32_t> m_lost{0};
 };
