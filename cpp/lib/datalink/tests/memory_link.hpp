@@ -170,11 +170,17 @@ class MemoryLink : public AbsLink
     /**
      * @brief Flip one bit of every n-th frame sent framed, in its middle, never into a delimiter
      * @param every n; 0 flips nothing
+     * @note A frame is not damaged again while it is among the last DAMAGED_MEMORY damaged: a
+     *       DATA sent again, with the same bytes, always comes through at its next send, whatever
+     *       the cadence of its retries against n. A count of frames alone would damage every
+     *       send of a DATA whose retries come every multiple of n frames.
      */
     void flipBitEvery(std::size_t every)
     {
         m_flipEvery = every;
         m_framesSent = 0;
+        m_damaged.fill(0);
+        m_nextDamaged = 0;
     }
 
     /**
@@ -252,7 +258,8 @@ class MemoryLink : public AbsLink
         std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> frame{};
         const std::size_t size = framing::encodeStreamFrame(block, frame);
         ++m_framesSent;
-        if (m_flipEvery != 0 && m_framesSent % m_flipEvery == 0 && size > 1)
+        if (m_flipEvery != 0 && m_framesSent % m_flipEvery == 0 && size > 1 &&
+            !rememberDamaged(block))
         {
             // In the middle, before the delimiter; a bit that would make a 0x00 is the next one.
             std::uint8_t &byte = frame.at((size - 1) / 2);
@@ -262,6 +269,28 @@ class MemoryLink : public AbsLink
                             [this, &peer](std::span<const std::uint8_t> decoded) {
                                 peer.m_listener->onFrame(m_self, decoded);
                             });
+    }
+
+    /** @brief Remember a frame about to be damaged, by its hash
+     * @return True when it is one of the last DAMAGED_MEMORY damaged: it is not damaged again
+     */
+    bool rememberDamaged(std::span<const std::uint8_t> block)
+    {
+        constexpr std::uint32_t FNV_OFFSET = 2166136261U;
+        constexpr std::uint32_t FNV_PRIME = 16777619U;
+        std::uint32_t hash = FNV_OFFSET;
+        for (const std::uint8_t byte : block)
+        {
+            hash = (hash ^ byte) * FNV_PRIME;
+        }
+        hash |= 1U; // 0 is an empty place
+        if (std::ranges::find(m_damaged, hash) != m_damaged.end())
+        {
+            return true;
+        }
+        m_damaged.at(m_nextDamaged) = hash;
+        m_nextDamaged = (m_nextDamaged + 1) % DAMAGED_MEMORY;
+        return false;
     }
 
     /** @brief The next number of the generator of loseAtRandom(), a xorshift of 32 bits */
@@ -317,6 +346,9 @@ class MemoryLink : public AbsLink
     bool m_framed{false};
     std::size_t m_flipEvery{0};
     std::size_t m_framesSent{0};
+    static constexpr std::size_t DAMAGED_MEMORY = 8;       ///< The damaged frames not damaged again
+    std::array<std::uint32_t, DAMAGED_MEMORY> m_damaged{}; ///< Their hashes
+    std::size_t m_nextDamaged{0};
     std::array<std::uint8_t, FramingDecoder::DECODER_BUFFER_SIZE> m_decoderBuffer{};
     FramingDecoder m_decoder{m_decoderBuffer}; ///< Cuts the framed blocks sent to this end
 };

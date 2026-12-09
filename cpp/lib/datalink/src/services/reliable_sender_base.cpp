@@ -102,6 +102,23 @@ ReliableCounters ReliableSenderBase::counters() const
     return read.read;
 }
 
+std::uint32_t ReliableSenderBase::held() const
+{
+    struct Read
+    {
+        std::span<const ReliableStream> streams;
+        std::uint32_t held{0};
+    } read{.streams = m_streams, .held = 0};
+    m_port.runLocked(&read, [](void *context) {
+        Read &each = *static_cast<Read *>(context);
+        for (const ReliableStream &stream : each.streams)
+        {
+            each.held += stream.held();
+        }
+    });
+    return read.held;
+}
+
 ReliableSendResult ReliableSenderBase::pushTo(NodeId destination,
                                               std::span<const std::uint8_t> payload)
 {

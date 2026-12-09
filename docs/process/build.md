@@ -97,6 +97,9 @@ chooses a container or a variant.
 | `gateway`                 | `esp32c3`   |
 | `backend`                 | `linux`     |
 
+The test programs of the boards are targets of their preset too, beside
+the containers: the board checks of [Commands](#commands).
+
 ## Commands
 
 From a clean checkout, in the devcontainer:
@@ -124,8 +127,18 @@ of that code on the board, `<library>-board-check`, built by the
 `check.gdb` next to its sources says how. They are `time-board-check` and
 `datalink-board-check`.
 
+Beside them, the flight controller board has a test program,
+`stm32f405-board-check`, for the checks that log their results rather
+than being read with a debugger: the speed test of the UART link of
+[datalink](../architecture/components/datalink.md#variants). It runs them
+in a task and logs each result over RTT, read as its
+[logs](setup.md#logs) are. The check of each library is a library of the
+`stm32f405` preset, `datalink-stm32f405-check` for `datalink`, and the
+program is built with every target: the CI compiles it.
+
 The Wi-Fi module has one check program for every library,
-`esp32c3-board-check`: the check of `time`, then the check of `datalink`.
+`esp32c3-board-check`: the check of `time`, then the checks of
+`datalink`, the scenario in memory and the speed test of its UART link.
 It prints its results on the USB serial port of the module, read as its
 [logs](setup.md#logs) are. ESP-IDF makes the image of one program per
 build, the `gateway`: this target configures `cpp/` a second time, in a

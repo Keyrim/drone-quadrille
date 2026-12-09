@@ -46,6 +46,19 @@ in French: pin assignment, power, connectors.
 That repository holds three boards. Only `flight-controller/` is used; the
 power board and the sensors board are not on the drone.
 
+Clocks: an 8 MHz crystal on PH0 and PH1 feeds the main PLL, which gives
+the core 168 MHz and the RNG 48 MHz. The buses run at:
+
+| Clock               | Frequency | Timers of the bus |
+| ------------------- | --------- | ----------------- |
+| SYSCLK, AHB         | 168 MHz   | -                 |
+| APB1                | 42 MHz    | 84 MHz            |
+| APB2, with USART1   | 84 MHz    | 168 MHz           |
+| PLLQ, with the RNG  | 48 MHz    | -                 |
+
+The reset handler of the node sets them, before `main()`
+([startup.cpp](../../cpp/node/stm32f405/startup.cpp)).
+
 Programming and debug: SWD only, on the `Prog` header. BOOT0 is tied to
 ground, so the bootloader of the STM32 cannot be reached, and no USB is
 wired.
@@ -130,17 +143,27 @@ program or debug it.
 What goes on which connector of the flight controller board. The pins of
 each connector are in the description of its schematic.
 
-| Hardware           | Connector                        |
-| ------------------ | -------------------------------- |
-| ESC, motor signals | `esc`, the four timer outputs    |
-| ESC, telemetry     | `esc`, the UART input            |
-| GY-86 board        | `sensor_board`, its I2C pins     |
-| Barometer          | `sensor_board`, its I2C pins     |
-| GPS                | `GPS?`                           |
-| Wi-Fi module       | TBD: `uart1`, `uart3` or `uart4` |
-| RC receiver        | TBD: `uart1`, `uart3` or `uart4` |
+| Hardware           | Connector                                                |
+| ------------------ | -------------------------------------------------------- |
+| ESC, motor signals | `esc`, the four timer outputs                            |
+| ESC, telemetry     | `esc`, the UART input                                    |
+| GY-86 board        | `sensor_board`, its I2C pins                             |
+| Barometer          | `sensor_board`, its I2C pins                             |
+| GPS                | `GPS?`                                                   |
+| Wi-Fi module       | `uart1`, USART1, crossed with `UART_NUM_1` of the module |
+| RC receiver        | TBD: `uart3` or `uart4`                                  |
 
-The two TBD are blocked by the owner's choice of a UART for each.
+The TBD is blocked by the owner's choice of a UART for it.
+
+The UARTs of the Wi-Fi module and of the board are crossed, the TX of each
+on the RX of the other: PB6 goes to GPIO3, GPIO4 to PB7. The grounds are
+joined.
+
+|            | Flight controller board | Wi-Fi module |
+| ---------- | ----------------------- | ------------ |
+| Peripheral | USART1                  | `UART_NUM_1` |
+| TX         | PB6 (AF7)               | GPIO4        |
+| RX         | PB7 (AF7)               | GPIO3        |
 
 The 5 V of the board comes from a buck converter fed by the battery. It is
 on no PCB: it is wired loose between the ESC and the board.

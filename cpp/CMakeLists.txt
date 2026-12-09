@@ -115,6 +115,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
     add_subdirectory(app/backend)
 elseif(QUADRILLE_NODE STREQUAL "stm32f405")
     add_subdirectory(app/flight-controller/board)
+    # The test program of the board, built with every target: the CI compiles it.
+    add_subdirectory(check/stm32f405)
 elseif(QUADRILLE_NODE STREQUAL "esp32c3")
     # ESP-IDF makes the image of one program per build: the gateway, or, in the build that
     # esp32c3-board-check configures, the board check. Set by that target only, never by hand.
