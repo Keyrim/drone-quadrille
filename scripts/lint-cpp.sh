@@ -6,6 +6,11 @@
 #   flags of the compiler of ESP-IDF.
 # The configurations are cpp/.clang-format and cpp/.clang-tidy, those of ACT-Cpp-Packages.
 #
+# clang-tidy runs through a cache, scripts/clang_tidy_cache.py, which says what makes two runs the
+# same: a file clean before, with the same includes, configuration and command, is not run again.
+# The cache is cpp/build/clang-tidy-cache/; after a run that passes, it holds only the entries that
+# run used or made. --fix runs without it.
+#
 # Usage, in the devcontainer, from anywhere in the repository:
 #   scripts/lint-cpp.sh          report the issues, exit non-zero if there is one
 #   scripts/lint-cpp.sh --fix    also reformat the files, and apply the fixes clang-tidy can make
@@ -39,6 +44,20 @@ fi
 step "clang-tidy configuration"
 (cd cpp && clang-tidy-21 --verify-config) || status=1
 
+cache="$PWD/cpp/build/clang-tidy-cache"
+if $fix; then
+    tidy_args=(-fix -format)
+else
+    mkdir -p "$cache"
+    # The calls of this run, and its start: an entry not used since is dropped at the end.
+    log=$(mktemp)
+    start=$(mktemp)
+    trap 'rm -f "$log" "$start"' EXIT
+    export CLANG_TIDY_CACHE_DIR="$cache" CLANG_TIDY_CACHE_BINARY=clang-tidy-21 \
+        CLANG_TIDY_CACHE_SCAN_DEPS=clang-scan-deps-21 CLANG_TIDY_CACHE_LOG="$log"
+    tidy_args=(-clang-tidy-binary "$PWD/scripts/clang_tidy_cache.py")
+fi
+
 for preset in linux stm32f405; do
     step "clang-tidy, preset $preset"
     build="cpp/build/$preset"
@@ -64,13 +83,21 @@ for preset in linux stm32f405; do
             | sed -n 's/^ //p')
     fi
 
-    fix_args=()
-    if $fix; then
-        fix_args=(-fix -format)
+    if ! $fix; then
+        : > "$log"
     fi
-
     run-clang-tidy-21 -p "$build" -quiet -warnings-as-errors='*' "${extra_args[@]}" \
-        "${fix_args[@]}" "$PWD/cpp/(app|check|lib|node)/" || status=1
+        "${tidy_args[@]}" "$PWD/cpp/(app|check|lib|node)/" || status=1
+    if ! $fix; then
+        printf '%s files from the cache, %s run\n' \
+            "$(grep -c '^hit ' "$log" || true)" "$(grep -c '^run ' "$log" || true)"
+    fi
 done
+
+# Only after a run that passes, which used every entry still valid: the cache then holds the clean
+# files of the tree it last linted, and does not grow from run to run.
+if ! $fix && ((status == 0)); then
+    find "$cache" -type f ! -newer "$start" -delete
+fi
 
 exit "$status"
