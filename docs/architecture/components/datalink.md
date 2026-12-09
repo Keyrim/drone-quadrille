@@ -117,8 +117,9 @@ owner's choice: the drivers of the two boards share nothing, with each
 other nor with the drivers of `time`. On a board, the receive task of a
 UART link has the priority below the tasks of the clocks, and the task of
 `datalink` the priority below it: the receive task empties a ring that the
-hardware fills, and is never late behind the work of `datalink`, which
-never delays a clock. The task of `datalink` has a stack sized so that a
+hardware fills, and is never preempted by the work of `datalink`, which
+never delays a clock; it waits at most a turn of `datalink` for its lock,
+under priority inheritance. The task of `datalink` has a stack sized so that a
 quarter of it stays free. The check of each board measures it:
 
 | Board                   | Stack of the task of `datalink` | Left free, at the least                 | A quarter |
@@ -148,7 +149,13 @@ on the board and a `gateway` on the Wi-Fi module, each in the test program
 of its board. A node sends its records of the reliable delivery to the
 other as fast as its sender takes them, takes those of the other, and logs
 what it measured: the throughput, the records lost or taken twice, and the
-counters.
+counters. The throughput is read against the theoretical one of the line.
+One way, it is expected close to it. Both ways at once, each `ACK` waits
+behind the frames of the other way in the send ring, so the window of the
+link bounds each way: the share of each is expected well below the one-way
+share, and that is the design, not a fault. A refused send is tried again
+after the sleep the node gives: 1 ms asked, 10 ms on the module, whose tick
+is 100 Hz.
 [speed_test_settings.hpp](../../../cpp/lib/datalink/tests/speed_test_settings.hpp)
 sets the way and the baud rate of a run, for both boards;
 [tests](../../process/tests.md#manual-tests) says how it runs.
@@ -572,11 +579,11 @@ The contract of the links between the containers that carry the drone
 data ([containers](../containers.md#links)), decided by their components:
 `datalink` at both ends. Agreed, both ends being in this repository.
 
-| Link                                    | Transport                                                                                             | Neighbour                                                                                                              |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                      | The IPv4 address and the port of the sender. The `backend` binds a port that each simulated `flight-controller` knows. |
-| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at the baud rate its programs give; by `Usart1Link` on the board. | None: one at each end.                                                                                                 |
-| `gateway` - `backend`                   | UDP on the Wi-Fi network.                                                                             | TBD, with how the `gateway` finds the `backend`; blocked by the programs of the boards.                                |
+| Link                                    | Transport                                                                                                                          | Neighbour                                                                                                              |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                   | The IPv4 address and the port of the sender. The `backend` binds a port that each simulated `flight-controller` knows. |
+| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at the baud rate its programs give; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                                 |
+| `gateway` - `backend`                   | UDP on the Wi-Fi network.                                                                                                          | TBD, with how the `gateway` finds the `backend`; blocked by the programs of the boards.                                |
 
 ### The transports
 
@@ -593,8 +600,8 @@ How it checks them is its own, and what it drops it counts:
   a frame cut or garbage is dropped at the next delimiter. A frame that
   fails COBS or the CRC, or is longer than a block, is dropped and
   counted, with no answer: the link layer sends it again.
-  A UART also counts the bytes it lost before its decoder (a FIFO or a
-  ring full, an overrun) and the errors of its line (framing, noise,
+  A UART also counts the bytes it lost before its decoder, where the link
+  can tell it (a FIFO or a ring full, an overrun) and the errors of its line (framing, noise,
   parity); a link that has none counts 0.
 - **Over UDP**: one datagram is one block, checked by the checksum of UDP:
   no CRC is added. A datagram longer than a block is dropped, counted, and
@@ -724,6 +731,15 @@ delivery take only the ids above.
   interrupts on, with no watchdog
   ([startup.cpp](../../../cpp/node/stm32f405/startup.cpp)). TBD: what the
   board does on such a fault in flight; blocked by the owner's choice.
+- On the flight controller board, the DMA overwrites the receive ring
+  when the task is too late, and nothing counts it: only the CRC of the
+  frames cut shows it.
+- On the Wi-Fi module, the interrupt of the UART runs from flash, not from
+  IRAM: while the flash cache is off, a flash write of the future
+  `gateway` can overflow the 128-byte FIFO.
+- On the flight controller board, the receive stream stops for good on a
+  DMA transfer error: its error interrupt is not enabled.
+- At 2 Mbaud, loose wires lose bytes, shown as `droppedCrc`.
 - `MemoryLink` is a test double, and not thread-safe: its ends are joined,
   framed and started before the threads of `datalink` run, and only
   `setDown()` and `dropNext()` are called while they run.
