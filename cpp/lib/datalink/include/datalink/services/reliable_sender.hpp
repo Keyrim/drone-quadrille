@@ -39,7 +39,8 @@ class ReliableSender final : public ReliableSenderBase
 
   public:
     /**
-     * @brief Constructor: links the sender in its manager, unless a sender of the type is
+     * @brief Constructor: links the sender in its manager once whole, unless its type is sent
+     *        already
      * @param manager The manager; must outlive the sender
      * @param storage The streams, one per destination at once, and their places
      *                (ReliableSenderBuffers), emptied here; must outlive the sender
@@ -47,10 +48,14 @@ class ReliableSender final : public ReliableSenderBase
     ReliableSender(DatalinkManager &manager, ReliableSenderStorage storage)
         : ReliableSenderBase(manager, Descriptor::msgid(), storage)
     {
+        link(); // last: the thread of datalink calls the sender from here on
     }
 
-    /** @brief Nothing special: the base unlinks it */
-    ~ReliableSender() = default;
+    /** @brief Unlinks the sender first: the thread of datalink calls it no more */
+    ~ReliableSender()
+    {
+        unlink();
+    }
 
     ReliableSender(const ReliableSender &) = delete;
     ReliableSender(ReliableSender &&) = delete;

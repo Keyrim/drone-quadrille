@@ -56,21 +56,30 @@ ReliableSenderBase::ReliableSenderBase(DatalinkManager &manager,
                                        ReliableSenderStorage storage)
     : m_manager(manager),
       m_port(manager),
-      // Bound before the sender is linked: the thread finds them closed.
       m_streams(bindStreams(storage, messageId, manager.self().start)),
       m_link{.service = this,
              .claim = {.kind = ServiceKind::RELIABLE_SENDER, .messageId = messageId},
-             .next = nullptr},
-      // Made in its place, as a member of its owner: the manager keeps the address of its link.
-      m_linked(manager.linkService(m_link) == DatalinkManager::LinkServiceResult::OK)
+             .next = nullptr}
 {
 }
 
 ReliableSenderBase::~ReliableSenderBase()
 {
+    unlink();
+}
+
+void ReliableSenderBase::link()
+{
+    // Made in its place, as a member of its owner: the manager keeps the address of its link.
+    m_linked = m_manager.linkService(m_link) == DatalinkManager::LinkServiceResult::OK;
+}
+
+void ReliableSenderBase::unlink()
+{
     if (m_linked)
     {
         m_manager.unlinkService(m_link);
+        m_linked = false;
     }
 }
 

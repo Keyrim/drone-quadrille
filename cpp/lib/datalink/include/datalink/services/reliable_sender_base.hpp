@@ -56,7 +56,9 @@ enum class ReliableSendResult : std::uint8_t
  * destination that kept its stream of this sender never takes the new records for duplicates.
  *
  * @note Made at start-up, once the manager is started, as a member of its owner: neither copied nor
- *       moved, since the manager keeps its address. A second sender of the same type is refused,
+ *       moved, since the manager keeps its address. The final class links it last in its
+ *       constructor, and unlinks it first in its destructor: link(), unlink(). A second sender of
+ *       the same type is refused,
  *       logged as an error by the manager, never called: isLinked() tells, and every send answers
  *       NOT_LINKED.
  * @note Logs nothing: a failure is returned to the caller of a send, which decides.
@@ -72,7 +74,8 @@ class ReliableSenderBase : public AbsDatalinkService
 
     /**
      * @brief Tell whether the sender is linked in its manager
-     * @return False when a sender of the same type was linked before it: this one never sends
+     * @return False before link(), after unlink(), and when a sender of the same type was linked
+     *         before it: this one never sends
      */
     [[nodiscard]] bool isLinked() const;
 
@@ -88,11 +91,9 @@ class ReliableSenderBase : public AbsDatalinkService
 
   protected:
     /**
-     * @brief Constructor: gives each stream its places, closed, and links the sender in its
-     *        manager, unless a sender of the type is
-     * @note Linked here, before the constructor of a derived class runs: the thread may call the
-     *       methods of this class meanwhile, not yet the overrides. A derived class that must see
-     *       every node asks the table for those already in it once constructed.
+     * @brief Constructor: gives each stream its places, closed; the sender is not linked
+     * @note The final class links it with link(), as the last statement of its constructor: the
+     *       thread of datalink never calls an object not yet whole.
      * @param manager The manager; must outlive the sender
      * @param messageId The id of the type sent
      * @param storage The streams, and as many places of records for each, emptied here
@@ -102,8 +103,29 @@ class ReliableSenderBase : public AbsDatalinkService
                        std::uint32_t messageId,
                        ReliableSenderStorage storage);
 
-    /** @brief Unlinks the sender: the manager calls it no more */
+    /** @brief Unlinks the sender, if the final class did not: the manager calls it no more */
     ~ReliableSenderBase();
+
+    /**
+     * @brief Link the sender in its manager, unless a sender of the type is
+     * @note Called once, by the final class, as the last statement of its constructor, the lock of
+     *       datalink not held: from then on, the thread of datalink calls the sender, overrides
+     *       included, so every member they read must be made before. A scan of the nodes already
+     *       in the table, or a stream opened at start, comes after link(), through
+     *       AbsDatalinkServicePort::runLocked(): a node that appears in between is told to the
+     *       sender as well, and streamOf() before openStream() keeps it from a second stream.
+     * @note A sender of the type already linked: logged as an error by the manager, isLinked()
+     *       answers false, and the sender is never called.
+     */
+    void link();
+
+    /**
+     * @brief Unlink the sender from its manager; nothing if it is not linked
+     * @note Called by the final class as the first statement of its destructor, the lock of
+     *       datalink not held: the thread of datalink no longer calls the sender while its members
+     *       are destroyed. The destructor of this class calls it again, which does nothing.
+     */
+    void unlink();
 
     /**
      * @brief Keep an encoded record for a node, in its stream, or in a stream opened for it
@@ -214,8 +236,8 @@ class ReliableSenderBase : public AbsDatalinkService
     std::uint32_t m_highWater{1};
     ReliableCounters m_counters{}; ///< Under the lock
     ServiceLink m_link;
-    /** @brief Written by the constructor only; after m_link, which it links */
-    bool m_linked;
+    /** @brief Written by link() and unlink(), in the thread that makes or destroys the sender */
+    bool m_linked{false};
 };
 
 } // namespace quadrille::datalink
