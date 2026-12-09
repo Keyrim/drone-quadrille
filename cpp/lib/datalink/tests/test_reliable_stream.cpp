@@ -2,6 +2,7 @@
 #include "datalink/models/reliable_record_slot.hpp"
 #include "datalink/models/reliable_record_view.hpp"
 #include "datalink/services/reliable_stream.hpp"
+#include "datalink/types/node_id.hpp"
 #include "time/types/clocks.hpp"
 
 #include <gtest/gtest.h>
@@ -12,6 +13,7 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <vector>
 
 namespace quadrille::datalink
@@ -50,6 +52,12 @@ namespace
     /** @brief The sender under test and what it was given */
     struct Sender
     {
+        Sender()
+        {
+            stream.bind(MESSAGE_ID, OWN_START, slots);
+            stream.open(std::nullopt, 1);
+        }
+
         /** @brief Pushes records numbered from the next one, each with its number as payload */
         void pushRecords(std::size_t count)
         {
@@ -88,7 +96,7 @@ namespace
         }
 
         std::array<ReliableRecordSlot, SLOTS> slots{};
-        ReliableStream stream{MESSAGE_ID, OWN_START, slots};
+        ReliableStream stream;
         std::size_t pushed{0};
         std::size_t triedCount{0};
         std::vector<Tried> tried;
@@ -265,6 +273,61 @@ namespace
 
         EXPECT_EQ(rig.turn(T0 + 10ms), (std::vector<std::uint32_t>{RECORDS + 1}));
         EXPECT_EQ(rig.tried.back().oldestHeld, OLDEST_LEFT);
+    }
+
+    TEST(ReliableStream, OpenNumbersFromTheFirstNumberGiven)
+    {
+        constexpr std::uint32_t FIRST = 41;
+        Sender rig;
+        rig.stream.open(std::nullopt, FIRST);
+        rig.pushRecords(2);
+
+        EXPECT_EQ(rig.turn(T0), (std::vector<std::uint32_t>{FIRST, FIRST + 1}));
+        EXPECT_EQ(rig.tried.front().oldestHeld, FIRST);
+        EXPECT_EQ(rig.stream.nextNumber(), FIRST + 2);
+    }
+
+    TEST(ReliableStream, RetargetMakesEveryRecordHeldDue)
+    {
+        constexpr NodeId TARGET{3};
+        Sender rig;
+        rig.stream.open(std::nullopt, 1);
+        rig.pushRecords(3);
+        ASSERT_EQ(rig.turn(T0).size(), 3U);
+        ASSERT_TRUE(rig.turn(T0 + 10ms).empty());
+
+        rig.stream.retarget(TARGET);
+
+        EXPECT_EQ(rig.stream.target(), std::optional<NodeId>{TARGET});
+        EXPECT_EQ(rig.turn(T0 + 20ms), (std::vector<std::uint32_t>{1, 2, 3}));
+    }
+
+    TEST(ReliableStream, CloseFreesEveryRecordAndCountsThem)
+    {
+        Sender rig;
+        rig.pushRecords(3);
+
+        EXPECT_EQ(rig.stream.close(), 3U);
+
+        EXPECT_FALSE(rig.stream.isOpen());
+        const std::array<std::uint8_t, 1> payload{1};
+        EXPECT_EQ(rig.stream.push(payload), ReliableStream::PushResult::FULL);
+        EXPECT_TRUE(rig.turn(T0).empty());
+    }
+
+    TEST(ReliableStream, ReopenedTheStreamStartsAtTheNumberGiven)
+    {
+        Sender rig;
+        rig.pushRecords(3);
+        const std::uint32_t next = rig.stream.nextNumber();
+        ASSERT_EQ(rig.stream.close(), 3U);
+
+        rig.stream.open(std::nullopt, next);
+        rig.pushRecords(1);
+
+        EXPECT_TRUE(rig.stream.isOpen());
+        EXPECT_EQ(rig.turn(T0), (std::vector<std::uint32_t>{next}));
+        EXPECT_EQ(rig.tried.back().oldestHeld, next);
     }
 
 } // namespace
