@@ -120,7 +120,7 @@ bool runUartSpeedTest()
                                                 &testTaskBuffer);
     if (xSemaphoreTake(testEnd, pdMS_TO_TICKS(TEST_TIMEOUT_MS)) != pdTRUE)
     {
-        std::printf("speed test: the test did not end  FAILED\n");
+        std::printf("speed test: the test did not end FAILED\n");
         return false;
     }
 

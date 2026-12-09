@@ -11,8 +11,8 @@ namespace quadrille::datalink
  * @brief A ring of bytes over a buffer of its owner: whole runs of bytes go in at the tail, and
  *        come out in order from the head
  *
- * It is pure logic with no lock: its owner guards it. The send ring of a UART link is one: the link
- * pushes whole frames, and the transmit DMA reads oldest(), then consume()s what it sent.
+ * It is pure logic with no lock: its owner guards it. It suits a queue of frames that one side
+ * pushes whole, and the other reads from oldest() in runs, then consume()s what it took.
  */
 class ByteRing
 {

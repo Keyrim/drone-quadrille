@@ -257,26 +257,34 @@ namespace
         }
 
         /**
-         * @brief Run both nodes, the gateway, which answers, started first
+         * @brief Run both nodes, the gateway, which answers, started first, with the same ways
          * @param flightControllerSends Whether the flight controller sends
          * @param gatewaySends Whether the gateway sends
          */
         void runPair(bool flightControllerSends, bool gatewaySends)
         {
+            runPair(optionsOf(NodeType::FLIGHT_CONTROLLER,
+                              flightControllerSends,
+                              gatewaySends,
+                              PAIR_PEER_WAIT_MS),
+                    optionsOf(NodeType::GATEWAY,
+                              flightControllerSends,
+                              gatewaySends,
+                              PAIR_PEER_WAIT_MS));
+        }
+
+        /**
+         * @brief Run both nodes, the gateway, which answers, started first
+         * @param flightControllerOptions The options of the flight controller
+         * @param gatewayOptions The options of the gateway
+         */
+        void runPair(const LinkSpeedTestOptions &flightControllerOptions,
+                     const LinkSpeedTestOptions &gatewayOptions)
+        {
             // On the heap: the memory of two nodes is large for the stack of a test.
-            const auto gateway = std::make_unique<Node>(m_time,
-                                                        m_gatewayLink,
-                                                        optionsOf(NodeType::GATEWAY,
-                                                                  flightControllerSends,
-                                                                  gatewaySends,
-                                                                  PAIR_PEER_WAIT_MS));
+            const auto gateway = std::make_unique<Node>(m_time, m_gatewayLink, gatewayOptions);
             const auto flightController =
-                std::make_unique<Node>(m_time,
-                                       m_flightControllerEnd,
-                                       optionsOf(NodeType::FLIGHT_CONTROLLER,
-                                                 flightControllerSends,
-                                                 gatewaySends,
-                                                 PAIR_PEER_WAIT_MS));
+                std::make_unique<Node>(m_time, m_flightControllerEnd, flightControllerOptions);
             ASSERT_TRUE(gateway->diag.init());
             ASSERT_TRUE(flightController->diag.init());
 
@@ -366,6 +374,22 @@ namespace
         EXPECT_LT(m_gateway.endMs, m_flightController.endMs + (LinkSpeedTest::IDLE_END_MS / 2));
         EXPECT_LT(m_flightController.endMs, LinkSpeedTest::RUN_BOUND_MS / 4);
         EXPECT_LT(m_gateway.endMs, LinkSpeedTest::RUN_BOUND_MS / 4);
+    }
+
+    TEST_F(LinkSpeedTestPair, PeerMetButItsRecordsNeverCome)
+    {
+        // The flight controller waits for the records of a gateway that, by its own options, sends
+        // none: it ends after IDLE_END_MS with all of them missing.
+        runPair(optionsOf(NodeType::FLIGHT_CONTROLLER, true, true, PAIR_PEER_WAIT_MS),
+                optionsOf(NodeType::GATEWAY, true, false, PAIR_PEER_WAIT_MS));
+
+        EXPECT_TRUE(m_flightController.result.peerMet);
+        EXPECT_FALSE(m_flightController.result.passed);
+        EXPECT_EQ(m_flightController.result.taken, LinkSpeedTest::RECORDS);
+        EXPECT_EQ(m_flightController.result.received, 0U);
+        EXPECT_TRUE(hasLine(m_flightController.lines, "received: records missing 2000"));
+        EXPECT_TRUE(hasLine(m_flightController.lines, "speed test: peer met: "));
+        EXPECT_TRUE(endsWith(m_flightController.lines, "speed test: done"));
     }
 
     TEST(LinkSpeedTest, EndsWithNoPeer)
