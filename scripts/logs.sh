@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Shows the logs of a board, from its first line, until Ctrl-C (docs/process/setup.md):
-# - stm32f405: read over RTT through the J-Link. The GDB server of the J-Link serves RTT on a
-#   telnet port; the reader connects first, then the board is reset, so that no line is read
-#   before it is there. The lines of the previous run that nobody read come first. JLinkRTTLogger,
-#   the tool made for it, does not find the control block of RTT through the J-Link of the
-#   bench, an ST-LINK turned into a J-Link.
+# - stm32f405: read over RTT through the J-Link. The board is reset first, then the GDB server of
+#   the J-Link is started; it serves RTT on a telnet port, and the reader connects to it. The
+#   J-Link of the bench, an ST-LINK turned into a J-Link, stops reading RTT after a reset made
+#   while it reads, so the reset cannot come after the reader. The lines written before the
+#   reader connects wait in the RTT buffer of the board (1 KB) and come first. JLinkRTTLogger,
+#   the tool made for it, does not find the control block of RTT through this J-Link.
 # - esp32c3: its USB serial port, in picocom; reset the module to see the first lines. ESPPORT
 #   picks the port, /dev/ttyACM0 by default.
 #
@@ -20,10 +21,16 @@ case $preset in
         rtt_port=19021
         script=$(mktemp)
         printf '%s\n' r g exit > "$script"
+        server=
+        trap 'kill "$server" 2> /dev/null; rm -f "$script"' EXIT
+
+        # The reset comes first: the J-Link stops reading RTT after one made while it reads.
+        JLinkExe -device STM32F405RG -if SWD -speed 4000 -autoconnect 1 -NoGui 1 -ExitOnError 1 \
+            -CommanderScript "$script" > /dev/null
+
         JLinkGDBServerCLExe -device STM32F405RG -if SWD -speed 4000 -port 2331 -nogui -silent \
             -nohalt -RTTTelnetPort "$rtt_port" > /dev/null &
         server=$!
-        trap 'kill "$server" 2> /dev/null; rm -f "$script"' EXIT
 
         # The server opens its RTT port once it is connected to the board. It takes one client
         # only, so the port is watched in /proc rather than tried (no ss in the image).
@@ -34,10 +41,6 @@ case $preset in
             sleep 0.1
         done
         exec 3<> "/dev/tcp/127.0.0.1/$rtt_port"
-
-        # The reset, through a second connection to the J-Link, once the reader is connected.
-        JLinkExe -device STM32F405RG -if SWD -speed 4000 -autoconnect 1 -NoGui 1 -ExitOnError 1 \
-            -CommanderScript "$script" > /dev/null
 
         cat <&3
         ;;
