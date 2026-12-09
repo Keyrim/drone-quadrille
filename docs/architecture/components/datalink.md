@@ -578,6 +578,9 @@ How it checks them is its own, and what it drops it counts:
   a frame cut or garbage is dropped at the next delimiter. A frame that
   fails COBS or the CRC, or is longer than a block, is dropped and
   counted, with no answer: the link layer sends it again.
+  A UART also counts the bytes it lost before its decoder (a FIFO or a
+  ring full, an overrun) and the errors of its line (framing, noise,
+  parity); a link that has none counts 0.
 - **Over UDP**: one datagram is one block, checked by the checksum of UDP:
   no CRC is added. A datagram longer than a block is dropped, counted, and
   logged once per second at most, whatever arrives between.
