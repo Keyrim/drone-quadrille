@@ -134,6 +134,24 @@ class NodeTable
         }
     }
 
+    /**
+     * @brief Visits the nodes of a type, lost or not
+     * @tparam TCallback A callable taking a `const NodeEntry &`
+     * @param type The type of the nodes
+     * @param callback Called for each such node
+     */
+    template <class TCallback>
+    void forEachOf(NodeType type, TCallback callback) const
+    {
+        for (const NodeEntry &entry : m_entries)
+        {
+            if (entry.used && entry.type == type)
+            {
+                callback(entry);
+            }
+        }
+    }
+
   private:
     /** @brief The entry of a node, lost or not, or nullptr */
     NodeEntry *findMutable(NodeId id);

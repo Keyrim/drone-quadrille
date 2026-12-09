@@ -11,6 +11,7 @@
 #include "datalink/models/node_entry.hpp"
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/reliable_record_view.hpp"
+#include "datalink/models/service_link.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/abs_link.hpp"
@@ -23,6 +24,7 @@
 #include "datalink/services/node_watch.hpp"
 #include "datalink/services/reliable_receive_streams.hpp"
 #include "datalink/services/reliable_stream.hpp"
+#include "datalink/services/service_list.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
@@ -314,6 +316,7 @@ DatalinkCounters DatalinkManager::counters() const
     }
     counters.node = m_nodeLayer.counters();
     counters.node.malformed += m_malformedPayloads;
+    counters.notTaken = m_notTaken;
     counters.ground = m_groundReceivers.counters();
     for (const GroundSenderBase *sender = m_firstSender; sender != nullptr; sender = sender->m_next)
     {
@@ -335,6 +338,7 @@ void DatalinkManager::onWakeUp()
     const bool blocksLeft = receiveBlocks(now);
     const bool messagesLeft = sendMessages(now);
     runGroundSenders(now);
+    m_services.process(now);
     if (m_self.type == NodeType::BACKEND)
     {
         m_groundReceivers.process(
@@ -584,6 +588,29 @@ void DatalinkManager::unlinkSender(GroundSenderBase &sender)
     sender.m_linked = false;
 }
 
+DatalinkManager::LinkServiceResult DatalinkManager::linkService(ServiceLink &link)
+{
+    ServiceList::LinkResult linked = ServiceList::LinkResult::OK;
+    {
+        const DriverLock lock{m_driver};
+        linked = m_services.link(link);
+    }
+    if (linked == ServiceList::LinkResult::CLAIMED)
+    {
+        m_logger.error() << "service of kind " << static_cast<unsigned>(link.claim.kind)
+                         << " and message " << link.claim.messageId
+                         << " already linked: the new service is never called";
+        return LinkServiceResult::CLAIMED;
+    }
+    return LinkServiceResult::OK;
+}
+
+void DatalinkManager::unlinkService(ServiceLink &link)
+{
+    const DriverLock lock{m_driver};
+    m_services.unlink(link);
+}
+
 void DatalinkManager::introduceNodeWatches()
 {
     for (;;)
@@ -741,11 +768,89 @@ void DatalinkManager::sendGroundAck(NodeId source,
                                        now));
 }
 
+NodeLayer::SendResult DatalinkManager::sendFromService(const Destination &destination,
+                                                       std::uint32_t messageId,
+                                                       Delivery delivery,
+                                                       std::span<const std::uint8_t> payload,
+                                                       SysTime now)
+{
+    return m_nodeLayer.send(destination, messageId, delivery, payload, now);
+}
+
+bool DatalinkManager::hasRoomTowards(NodeId node) const
+{
+    return m_nodeLayer.hasRoomTowards(node);
+}
+
+bool DatalinkManager::isHeard(NodeId node) const
+{
+    const NodeEntry *entry = m_nodeLayer.nodes().find(node);
+    return entry != nullptr && !entry->lost;
+}
+
+void DatalinkManager::callUnlocked(void *context, CallOut call)
+{
+    const DriverUnlock unlocked{m_driver};
+    call(context);
+}
+
+void DatalinkManager::countMalformed()
+{
+    ++m_malformedPayloads;
+}
+
+bool DatalinkManager::isKnownLockHeld(NodeId node) const
+{
+    return m_nodeLayer.nodes().find(node) != nullptr;
+}
+
+void DatalinkManager::forEachNodeOfLockHeld(NodeType type, void *context, NodeVisitor visit) const
+{
+    m_nodeLayer.nodes().forEachOf(type, [context, visit](const NodeEntry &entry) {
+        visit(context, entry.id, entry.lost);
+    });
+}
+
+bool DatalinkManager::isKnown(NodeId node) const
+{
+    const DriverLock lock{m_driver};
+    return isKnownLockHeld(node);
+}
+
+void DatalinkManager::forEachNodeOf(NodeType type, void *context, NodeVisitor visit) const
+{
+    const DriverLock lock{m_driver};
+    forEachNodeOfLockHeld(type, context, visit);
+}
+
+void DatalinkManager::runLocked(void *context, CallOut call)
+{
+    {
+        const DriverLock lock{m_driver};
+        call(context);
+    }
+    m_driver.wakeUp();
+}
+
 void DatalinkManager::onMessage(NodeId source,
                                 std::uint32_t messageId,
                                 std::span<const std::uint8_t> payload,
                                 SysTime now)
 {
+    if (messageId >= FIRST_COMPONENT_MESSAGE_ID)
+    {
+        deliverMessage(source, messageId, payload);
+        return;
+    }
+    // The announcement stays in the node layer: the ids above it are offered to the services.
+    if (messageId <= ANNOUNCEMENT_ID || m_services.offer(source, messageId, payload, now))
+    {
+        return;
+    }
+    // Counted, not logged: anything that reaches a link could flood the logs.
+    ++m_notTaken;
+    // What no service took of the reliable delivery goes to the ground code, until it is a
+    // service.
     if (messageId == RELIABLE_RECORD_ID)
     {
         onReliableRecord(source, payload, now);
@@ -753,10 +858,6 @@ void DatalinkManager::onMessage(NodeId source,
     else if (messageId == RELIABLE_ACK_ID)
     {
         onGroundAck(source, payload);
-    }
-    else if (messageId >= FIRST_COMPONENT_MESSAGE_ID)
-    {
-        deliverMessage(source, messageId, payload);
     }
 }
 
@@ -778,6 +879,7 @@ void DatalinkManager::onAppeared(NodeId node, NodeType type)
                         << nodeTypeName(type) << ' ' << NodeIdText{node}.text();
     }
     notifyNodeWatches(type, node, true);
+    m_services.tellAppeared(node, type);
 }
 
 void DatalinkManager::onLost(NodeId node, NodeType type)
@@ -795,6 +897,7 @@ void DatalinkManager::onLost(NodeId node, NodeType type)
         m_logger.info() << "node lost: " << nodeTypeName(type) << ' ' << NodeIdText{node}.text();
     }
     notifyNodeWatches(type, node, false);
+    m_services.tellLost(node, type);
 }
 
 void DatalinkManager::onForgotten(NodeId node)
@@ -803,6 +906,7 @@ void DatalinkManager::onForgotten(NodeId node)
     m_groundReceivers.forget(node);
     // A place was taken again: a node ignored for a full table is logged again.
     m_tableFullLogged = false;
+    m_services.tellForgotten(node);
 }
 
 void DatalinkManager::onTableFull(NodeId ignored)

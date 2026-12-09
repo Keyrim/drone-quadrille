@@ -71,6 +71,15 @@ class ManualDatalinkDriver : public AbsDatalinkDriver
         return m_listener != nullptr && m_pending;
     }
 
+    /**
+     * @brief Test if the lock is held
+     * @return True from a lock() to its unlock()
+     */
+    [[nodiscard]] bool isLocked() const
+    {
+        return m_lockDepth > 0;
+    }
+
   private:
     AbsDatalinkDriverListener *m_listener{nullptr};
     bool m_pending{false};

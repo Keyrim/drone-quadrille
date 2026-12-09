@@ -14,6 +14,7 @@ add_library(quadrille-datalink STATIC
     src/services/reliable_receive_streams.cpp
     src/services/ground_sender_base.cpp
     src/services/reliable_stream.cpp
+    src/services/service_list.cpp
     src/services/ground_watch.cpp
     src/services/link_layer.cpp
     src/services/message_watch.cpp
@@ -62,6 +63,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_crc16.cpp
             tests/test_datalink_manager.cpp
             tests/test_datalink_over_udp.cpp
+            tests/test_datalink_services.cpp
             tests/test_envelope_codec.cpp
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
@@ -72,6 +74,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_node_layer.cpp
             tests/test_node_table.cpp
             tests/test_random_number.cpp
+            tests/test_service_list.cpp
             tests/test_thread_datalink_driver.cpp
             tests/test_udp_link.cpp
         LIBS datalink-test-support quadrille-datalink-linux quadrille-time-linux
