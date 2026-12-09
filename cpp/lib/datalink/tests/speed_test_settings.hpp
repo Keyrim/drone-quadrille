@@ -20,6 +20,11 @@ constexpr bool FLIGHT_CONTROLLER_SENDS = true;
 /** @brief The Wi-Fi module sends its records */
 constexpr bool GATEWAY_SENDS = true;
 
+static_assert(
+    FLIGHT_CONTROLLER_SENDS || GATEWAY_SENDS,
+    "no board sends: the test would take nothing to count and report PASSED having tested "
+    "nothing");
+
 /**
  * @brief Tell whether a node sends its records in the speed test
  * @param type The type of the node

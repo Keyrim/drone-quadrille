@@ -22,6 +22,7 @@
 #include "datalink/services/reliable_receiver.hpp"
 #include "datalink/services/reliable_sender_base.hpp"
 #include "datalink/types/node_id.hpp"
+#include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
 #include "datalink/types/take_result.hpp"
 #include "diag/services/diag_manager.hpp"
@@ -62,10 +63,11 @@ struct LinkSpeedTestResult
      *         and acknowledged when it sends, RECORDS records taken once when its peer sends, none
      *         taken again, no number out of the run */
     bool passed;
-    std::uint32_t taken;       ///< The records the sender took, out of RECORDS
-    std::uint32_t refusedFull; ///< The sends refused, the stream full, each tried again after 1 ms
-    std::uint32_t received;    ///< The records of the peer taken once: numbers new to the bitmap
-    std::uint32_t duplicates;  ///< The records of the peer taken again: numbers marked already
+    std::uint32_t taken; ///< The records the sender took, out of RECORDS
+    std::uint32_t
+        refusedFull;        ///< The sends refused, the stream full, each tried again after a sleep
+    std::uint32_t received; ///< The records of the peer taken once: numbers new to the bitmap
+    std::uint32_t duplicates; ///< The records of the peer taken again: numbers marked already
     /** @brief From the first send to the last record acknowledged, in milliseconds, to the period
      *         of the polls; to the end of the run when some are not; 0 when this node sends none */
     std::uint32_t sendMs;
@@ -83,7 +85,7 @@ struct LinkSpeedTestResult
  *    peer, logging a line every WAIT_LINE_MS; past peerWaitMs, unless it is 0, it reports no peer;
  * 2. once the peer appeared, a node that sends sends RECORDS TestSpeed, full
  * (speed::fullMessage()), through a OneOfTypeSender to the type of the peer: a send refused, the
- * stream full, is tried again RETRY_MS later, and counted;
+ * stream full, is tried again after a sleep of RETRY_MS, and counted;
  * 3. meanwhile, each record of the peer, taken through a ReliableReceiver, marks its number in a
  *    bitmap of RECORDS; a number marked already is taken again, one past the run a defect;
  * 4. it ends when its own records are all acknowledged (ReliableSenderBase::held() at 0), or it
@@ -155,11 +157,12 @@ class LinkSpeedTest
   public:
     /**
      * @brief Run the test, then log its report; called once
-     * @param sleep Blocks the calling task for at least the time asked, and for at least one tick
-     *              of the scheduler for any time not zero, so that the tasks of lower priority run
-     *              (datalink, the receive of the link): a refused send is tried again RETRY_MS
-     *              later, less than a tick on the ESP32-C3. A longer sleep changes no count: the
-     *              times are read on the clock
+     * @param sleep Blocks the calling task until a later tick of the scheduler, about the time
+     *              asked, and for at least one tick for any time not zero, so that the tasks of
+     *              lower priority run (datalink, the receive of the link). A refused send is tried
+     *              again after the sleep RETRY_MS asks: the tick decides how long it lasts, 10 ms
+     *              on the ESP32-C3 whose tick is 100 Hz, so a longer sleep means more refusedFull
+     *              but the same run
      * @return What it measured, and whether it passed; all false and zero when datalink did not
      *         start, the reason logged
      */
@@ -275,8 +278,8 @@ class LinkSpeedTest
     }
 
     /**
-     * @brief Send the RECORDS records, each tried again RETRY_MS later while the stream is full,
-     *        until the bound of the run
+     * @brief Send the RECORDS records, each tried again after a sleep of RETRY_MS while the stream
+     * is full, until the bound of the run
      * @param sender The sender of the records
      * @param result Where taken and refusedFull are counted
      * @param endMs The bound of the run, from the start of run()
@@ -403,8 +406,10 @@ class LinkSpeedTest
              theoretical);
         if (m_options.sends && m_options.peerSends)
         {
-            line("theoretical: both ways at once, each line also carries the ACK of the other "
-                 "way: a few percent less");
+            line("theoretical: both ways at once, each ACK waits behind the frames of the other "
+                 "way: the window of the link, ",
+                 MAX_IN_FLIGHT_PER_NEIGHBOUR,
+                 " frames, bounds each way below the theoretical");
         }
 
         const DatalinkCounters counters = m_manager.counters();
@@ -474,13 +479,19 @@ class LinkSpeedTest
         {
             m_peerId = node;
             m_peerMet.store(true);
+            m_logger.info() << "speed test: peer met: " << NodeIdText{node}.text();
+            return;
         }
+        m_logger.warning() << "speed test: peer appeared again or another one: "
+                           << NodeIdText{node}.text() << ", the peer met is "
+                           << NodeIdText{m_peerId}.text();
     }
 
     /** @brief The peer is lost: its records and the acknowledgements of those of this node wait;
      *         in the thread of datalink */
-    void onPeerLost(NodeId /*node*/)
+    void onPeerLost(NodeId node)
     {
+        m_logger.warning() << "speed test: peer lost: " << NodeIdText{node}.text();
     }
 
     /** @brief Take a record of the peer: mark its number; in the thread of datalink */
