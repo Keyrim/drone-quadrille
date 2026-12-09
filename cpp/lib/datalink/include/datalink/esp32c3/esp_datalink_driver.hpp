@@ -21,7 +21,8 @@ class AbsDatalinkDriverListener;
  *        by a task notification, and a mutex
  * @note Never destroyed. Started by a task, as the scheduler of ESP-IDF runs before app_main():
  *       its task is published to the other tasks once made. Its task has the priority below the
- *       tasks of the clocks: the work of datalink never delays them.
+ *       receive tasks of the links and the tasks of the clocks: the work of datalink never delays
+ *       them.
  */
 class EspDatalinkDriver : public AbsDatalinkDriver
 {

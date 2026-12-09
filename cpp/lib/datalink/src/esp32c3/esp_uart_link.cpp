@@ -13,7 +13,6 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -41,9 +40,9 @@ namespace
     constexpr int TX_PIN = 4;
     constexpr int RX_PIN = 3;
 
-    /** @brief The bytes in the receive FIFO that raise an event: the FIFO has 128, full in 0.64 ms
-     *         at 2 Mbaud, so the task is told with a quarter of it, 0.16 ms of margin and more,
-     *         left before an overflow */
+    /** @brief The bytes in the receive FIFO that raise an event: the FIFO has 128, and the
+     *         interrupt of the driver empties it into the receive ring, so with a quarter of it
+     *         the interrupt has 96 bytes, 0.48 ms at 2 Mbaud, to come before an overflow */
     constexpr int RX_FIFO_THRESHOLD = 32;
 
     /** @brief The silence that raises an event for the bytes below the threshold, in times of a
@@ -53,6 +52,25 @@ namespace
     /** @brief How long the task waits for an event before it looks whether stop() asked it to end:
      *         the most stop() waits */
     constexpr TickType_t EVENT_WAIT = pdMS_TO_TICKS(20);
+
+    /** @brief The room above twice the frame that send() asks of the driver. A write makes a
+     *         descriptor item of 20 bytes in the NOSPLIT ring of the driver, then items of the
+     *         frame, each of which has to find its place in one piece, else uart_write_bytes()
+     *         waits for the interrupt to free the ring. uart_get_tx_buffer_free_size() is the
+     *         sum of the two free pieces of the ring, each less its item header, aligned down,
+     *         less the descriptor: at least 28 bytes under the real free space. With the real
+     *         free space G at least 2a + 36, a the frame aligned up to 4, the descriptor leaves
+     *         a piece of at least (G - 20) / 2 >= a + 8 whether it goes to the end of the ring or
+     *         wraps, so the frame is one item and fits. The interrupt only frees space, and
+     *         send() is the one writer. 16 bytes more than 2a + 8 cover the rounding of the
+     *         estimate of the driver. */
+    constexpr std::size_t SEND_ROOM_SLACK = 16;
+
+    /** @brief Get a size rounded up to a multiple of 4, as the ring of the driver aligns items */
+    constexpr std::size_t alignedUp(std::size_t size)
+    {
+        return (size + 3U) & ~static_cast<std::size_t>(3U);
+    }
 
     /** @brief The link that owns UART_NUM_1, while started */
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): one link at a time
@@ -118,8 +136,14 @@ EspUartLink::StartResult EspUartLink::start(AbsLinkListener &listener)
         return StartResult::NO_CONTEXT;
     }
     // The threshold and the timeout are those of the driver, set once it is installed.
-    uart_set_rx_full_threshold(PORT, RX_FIFO_THRESHOLD);
-    uart_set_rx_timeout(PORT, RX_TIMEOUT_SYMBOLS);
+    if (uart_set_rx_full_threshold(PORT, RX_FIFO_THRESHOLD) != ESP_OK ||
+        uart_set_rx_timeout(PORT, RX_TIMEOUT_SYMBOLS) != ESP_OK)
+    {
+        uart_driver_delete(PORT);
+        m_events = nullptr;
+        owner.store(nullptr);
+        return StartResult::NO_CONTEXT;
+    }
 
     // The task is parked: nothing else touches these until it is woken below.
     xSemaphoreTake(m_callMutex, portMAX_DELAY);
@@ -170,8 +194,10 @@ AbsLink::SendResult EspUartLink::send(Neighbour /*to*/, std::span<const std::uin
     {
         const std::size_t size = framing::encodeStreamFrame(block, m_frame);
         std::size_t free = 0;
-        // With room for the whole frame, the write copies it into the ring and does not wait.
-        if (size != 0 && uart_get_tx_buffer_free_size(PORT, &free) == ESP_OK && free >= size &&
+        // With this room, the write copies the frame into the ring and does not wait: see
+        // SEND_ROOM_SLACK.
+        if (size != 0 && uart_get_tx_buffer_free_size(PORT, &free) == ESP_OK &&
+            free >= 2U * alignedUp(size) + SEND_ROOM_SLACK &&
             uart_write_bytes(PORT, m_frame.data(), size) == static_cast<int>(size))
         {
             result = SendResult::OK;
@@ -240,7 +266,7 @@ void EspUartLink::handle(const uart_event_t &event)
     switch (event.type)
     {
         case UART_DATA:
-            readReceived(event.size);
+            readReceived();
             break;
         case UART_FIFO_OVF:
         case UART_BUFFER_FULL:
@@ -259,7 +285,7 @@ void EspUartLink::handle(const uart_event_t &event)
     }
 }
 
-void EspUartLink::readReceived(std::size_t size)
+void EspUartLink::readReceived()
 {
     if (m_listener == nullptr)
     {
@@ -269,13 +295,13 @@ void EspUartLink::readReceived(std::size_t size)
     const auto give = [&listener](std::span<const std::uint8_t> block) {
         listener.onFrame(NEIGHBOUR, block);
     };
-    std::size_t left = size;
-    while (left > 0)
+    // Until the driver holds nothing: a lost event, or an event of bytes read before, never leaves
+    // a backlog. A zero wait: the bytes are in the ring already.
+    for (;;)
     {
-        // A zero wait: the bytes of the event are in the ring already.
         const int read = uart_read_bytes(PORT,
                                          m_readBuffer.data(),
-                                         static_cast<std::uint32_t>(std::min(left, READ_SIZE)),
+                                         static_cast<std::uint32_t>(m_readBuffer.size()),
                                          0);
         if (read <= 0)
         {
@@ -284,7 +310,6 @@ void EspUartLink::readReceived(std::size_t size)
         m_decoder.feed(
             std::span<const std::uint8_t>(m_readBuffer).first(static_cast<std::size_t>(read)),
             give);
-        left -= static_cast<std::size_t>(read);
     }
 
     const TransportCounters decoded = m_decoder.counters();
