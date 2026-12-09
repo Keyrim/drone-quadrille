@@ -218,6 +218,9 @@ volatile std::uint32_t &cpacr()
 /** @brief The frequency of the core clock, HCLK, once the clocks are set, in Hz */
 constexpr std::uint32_t CORE_CLOCK_HZ = 168'000'000U;
 
+/** @brief The multiplier N of the PLL: 2 MHz in, 336 MHz out of the VCO */
+constexpr std::uint32_t PLL_MULTIPLIER_N = 168U;
+
 /** @brief The loops of the wait for the HSE or for the PLL to be ready: far more than they need */
 constexpr std::uint32_t CLOCK_READY_LOOPS = 1'000'000U;
 
@@ -230,7 +233,8 @@ constexpr std::uint32_t CLOCK_READY_LOOPS = 1'000'000U;
 }
 
 /** @brief Wait, for a bounded time, until a flag of the RCC is set, or stop the board */
-template <typename Ready> void waitReadyOrStop(Ready ready)
+template <typename Ready>
+void waitReadyOrStop(Ready ready)
 {
     for (std::uint32_t loop = 0; loop < CLOCK_READY_LOOPS; ++loop)
     {
@@ -263,8 +267,14 @@ void setClocks()
     LL_FLASH_EnableInstCache();
     LL_FLASH_EnableDataCache();
 
-    LL_RCC_PLL_ConfigDomain_SYS(LL_RCC_PLLSOURCE_HSE, LL_RCC_PLLM_DIV_4, 168U, LL_RCC_PLLP_DIV_2);
-    LL_RCC_PLL_ConfigDomain_48M(LL_RCC_PLLSOURCE_HSE, LL_RCC_PLLM_DIV_4, 168U, LL_RCC_PLLQ_DIV_7);
+    LL_RCC_PLL_ConfigDomain_SYS(LL_RCC_PLLSOURCE_HSE,
+                                LL_RCC_PLLM_DIV_4,
+                                PLL_MULTIPLIER_N,
+                                LL_RCC_PLLP_DIV_2);
+    LL_RCC_PLL_ConfigDomain_48M(LL_RCC_PLLSOURCE_HSE,
+                                LL_RCC_PLLM_DIV_4,
+                                PLL_MULTIPLIER_N,
+                                LL_RCC_PLLQ_DIV_7);
     LL_RCC_PLL_Enable();
     waitReadyOrStop([] { return LL_RCC_PLL_IsReady() != 0U; });
 
