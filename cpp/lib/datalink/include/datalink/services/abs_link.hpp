@@ -1,0 +1,83 @@
+#pragma once
+
+#include "datalink/models/transport_counters.hpp"
+#include "datalink/types/neighbour.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <span>
+
+namespace quadrille::datalink
+{
+
+class AbsLinkListener;
+
+/**
+ * @brief A transport from a node to its neighbours: it sends a block to one neighbour, and
+ *        receives blocks from any
+ * @note The contract: onFrame() gives only whole, intact blocks. What the transport frames (COBS,
+ *       CRC) it checks itself, drops what fails and counts it in counters().
+ * @note One implementation per transport, each in its own files: the target of the program picks
+ *       the ones it links (rules/coding-rules/cpp.md, CPP-10).
+ * @note The listener is called only between start() and the return of stop().
+ */
+class AbsLink
+{
+  public:
+    /** @brief Why start() failed */
+    enum class StartResult : std::uint8_t
+    {
+        OK,         ///< The link sends and receives
+        NO_SOCKET,  ///< The transport could not be opened
+        NO_CONTEXT, ///< The thread or the task that receives could not be made
+    };
+
+    /** @brief Why send() failed */
+    enum class SendResult : std::uint8_t
+    {
+        OK,     ///< The block is handed to the transport, which may still lose it
+        FAILED, ///< The transport refused the block
+    };
+
+  public:
+    /** @brief Destroyed through this interface by its owner */
+    virtual ~AbsLink() = default;
+
+  public:
+    /**
+     * @brief Open the transport, and give each block received to the listener
+     * @param listener Called for each block received, until stop() returns
+     * @return OK if the link runs, else why not
+     */
+    [[nodiscard]] virtual StartResult start(AbsLinkListener &listener) = 0;
+
+    /**
+     * @brief Stop receiving, and close the transport
+     * @note Returns once no call of the listener runs and none will come; nothing when not
+     *       started.
+     */
+    virtual void stop() = 0;
+
+    /**
+     * @brief Send a block to a neighbour; never waits for it
+     * @note Called by one thread at a time, never from an interrupt.
+     * @param to The neighbour, as onFrame() gave it, or the fixed neighbour
+     * @param block The bytes to send, at most BLOCK_SIZE
+     * @return OK when the block is handed to the transport, else why not
+     */
+    [[nodiscard]] virtual SendResult send(Neighbour to, std::span<const std::uint8_t> block) = 0;
+
+    /**
+     * @brief Get the neighbour reached before any is heard, as the peer of a simulated node
+     * @return The neighbour, or none when the link only answers the neighbours it hears
+     */
+    [[nodiscard]] virtual std::optional<Neighbour> fixedNeighbour() const = 0;
+
+    /**
+     * @brief Get what the transport dropped before it gave a block
+     * @return The counts since start()
+     */
+    [[nodiscard]] virtual TransportCounters counters() const = 0;
+};
+
+} // namespace quadrille::datalink

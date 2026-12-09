@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package datalink;
+
+// The type of a node.
+enum NodeType {
+  FLIGHT_CONTROLLER = 0;
+  GATEWAY = 1;
+  BACKEND = 2;
+}
+
+// What goes through the links: who sends it, where it goes, which message it holds.
+message Envelope {
+  fixed64 source = 1;
+  oneof destination {
+    fixed64 to_node = 2;
+    NodeType to_type = 3;
+  }
+  uint32 message_id = 4;
+  bytes payload = 5;
+}
+
+// What a node says of itself, on every link, every ANNOUNCE_PERIOD.
+message Announcement {
+  NodeType type = 1;
+  uint32 start = 2;
+  bool display_offset_known = 3;
+  sint64 display_offset_us = 4;
+}
+
+// A record of the reliable delivery: a message of a node to another, numbered.
+message ReliableRecord {
+  uint32 sender_start = 1;
+  uint32 number = 2;
+  uint32 oldest_held = 3;
+  uint32 message_id = 4;
+  bytes payload = 5;
+}
+
+// The acknowledgement of the records of the reliable delivery.
+message ReliableAck {
+  uint32 sender_start = 1;
+  uint32 message_id = 2;
+  uint32 up_to = 3;
+  fixed64 above = 4;
+}

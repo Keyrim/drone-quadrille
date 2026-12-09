@@ -1,0 +1,23 @@
+#pragma once
+
+#include <cstdint>
+
+namespace quadrille::datalink
+{
+
+/** @brief What a node layer dropped, since it was made */
+struct NodeLayerCounters
+{
+    std::uint32_t noRoute{};       ///< Messages to a node unknown, lost, or reached on their link
+    std::uint32_t unknownSource{}; ///< Messages from a node not heard, or lost
+    /** @brief Envelopes, or announcements, that do not decode; DatalinkManager::counters() adds
+     *         the payloads of the messages and reliable records that do not decode */
+    std::uint32_t malformed{};
+    std::uint32_t noNodeOfType{}; ///< Messages to a type with no node heard to send them to
+    /** @brief Blocks not given to a link: its link layer refused them (not up, window full, too
+     *         large), or the link of their route is missing */
+    std::uint32_t linkRefused{};
+    std::uint32_t tableFull{}; ///< Announcements of a new node ignored: no place in the table
+};
+
+} // namespace quadrille::datalink

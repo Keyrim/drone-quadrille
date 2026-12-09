@@ -251,6 +251,29 @@ extern "C" [[noreturn]] void __cxa_pure_virtual()
     }
 }
 
+// A failed assert(): a bug, which stops the board where a debugger finds it, rather than in the
+// assert of newlib, which prints with the system calls of newlib. Named by newlib.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
+extern "C" [[noreturn]] void __assert_func(const char * /*file*/,
+                                           int /*line*/,
+                                           const char * /*function*/,
+                                           const char * /*condition*/)
+{
+    for (;;)
+    {
+    }
+}
+
+// abort(), called by the standard library where it would throw, as std::array::at() out of
+// range with no exception (CPP-5): a bug, which stops the board where a debugger finds it, rather
+// than in the abort() of newlib, which needs its system calls. Never returns, as stdlib.h declares.
+extern "C" void abort()
+{
+    for (;;)
+    {
+    }
+}
+
 // No memory is allocated on the board (rules/coding-rules/cpp.md, CPP-7), so none is freed. A
 // class with a virtual destructor still names operator delete, in the destructor that deletes:
 // this one stops the board if it is ever called, and keeps the allocator of newlib out of the

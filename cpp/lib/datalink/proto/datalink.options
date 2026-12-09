@@ -1,0 +1,5 @@
+datalink.Envelope.payload max_size:224
+datalink.ReliableRecord.payload max_size:192
+datalink.Announcement msgid:1
+datalink.ReliableRecord msgid:2
+datalink.ReliableAck msgid:3

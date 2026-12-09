@@ -145,7 +145,14 @@ LogStream::~LogStream()
         m_line[m_size - 1] = '~';
     }
     m_line[m_size++] = '\n';
-    m_logger.m_manager.m_sink.write({m_line.data(), m_size});
+    DiagManager &manager = m_logger.m_manager;
+    const std::string_view line{m_line.data(), m_size};
+    manager.m_sink.write(line);
+    const std::size_t added = manager.m_addedCount.load(std::memory_order_acquire);
+    for (std::size_t i = 0; i < added; ++i)
+    {
+        manager.m_added[i]->write(line);
+    }
 }
 
 LogStream &LogStream::operator<<(const char *text)

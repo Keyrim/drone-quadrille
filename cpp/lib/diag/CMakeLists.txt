@@ -14,6 +14,7 @@ endif()
 
 add_library(quadrille-diag STATIC
     src/services/diag_manager.cpp
+    src/services/ground_log_writer.cpp
     src/services/log_stream.cpp
     src/services/logger.cpp
 )
@@ -24,8 +25,22 @@ target_link_libraries(quadrille-diag
     PRIVATE quadrille-warnings
 )
 
+# The lines sent to the ground through the reliable delivery of datalink, and written there.
+# quadrille-datalink links quadrille-diag: the lines are in their own target, so that there is no
+# cycle.
+add_library(quadrille-diag-ground STATIC
+    src/services/ground_log_sink.cpp
+    src/services/log_receiver.cpp
+)
+quadrille_nanopb(quadrille-diag-ground PROTOS proto/log_line.proto)
+target_include_directories(quadrille-diag-ground PUBLIC include)
+target_link_libraries(quadrille-diag-ground
+    PUBLIC quadrille-diag quadrille-datalink
+    PRIVATE quadrille-warnings
+)
+
 if(QUADRILLE_NODE STREQUAL "linux")
-    add_library(quadrille-diag-linux STATIC src/linux/stdout_log_sink.cpp)
+    add_library(quadrille-diag-linux STATIC src/linux/file_log_sink.cpp src/linux/stdout_log_sink.cpp)
     target_link_libraries(quadrille-diag-linux
         PUBLIC quadrille-diag
         PRIVATE quadrille-warnings
@@ -33,13 +48,17 @@ if(QUADRILLE_NODE STREQUAL "linux")
 
     quadrille_unit_test(diag-tests
         SOURCES
+            tests/test_added_sinks.cpp
+            tests/test_file_log_sink.cpp
+            tests/test_ground_log.cpp
+            tests/test_ground_log_writer.cpp
             tests/test_log_stream.cpp
             tests/test_logger.cpp
             tests/test_stdout_log_sink.cpp
-        LIBS quadrille-diag-linux quadrille-time-linux
+        LIBS quadrille-diag-ground quadrille-diag-linux quadrille-time-linux datalink-test-support
     )
-    # ManualClockDriver, the clock of the tests of time.
-    target_include_directories(diag-tests PRIVATE ../time/tests)
+    # ManualClockDriver, the clock of the tests of time, and DatalinkFixture, with the test doubles
+    # of datalink, come from datalink-test-support.
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
