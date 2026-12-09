@@ -331,7 +331,6 @@ namespace
         static constexpr std::size_t NODES = 8;
         static constexpr std::size_t NEIGHBOURS = 4;
         static constexpr std::size_t IN_FLIGHT = datalink::DatalinkFixture::IN_FLIGHT;
-        static constexpr std::size_t GROUND_RECEIVERS = 8;
         static constexpr std::size_t KEPT = 64;
         static constexpr int OVERFLOW = 6;
         /** @brief Long enough for the ground to receive and acknowledge every kept line */
@@ -411,7 +410,7 @@ namespace
                                          datalink::DatalinkFixture::GROUND_ADDRESS};
         std::array<datalink::LinkConfig, 1> m_droneLinks{
             {{.link = &m_droneLink, .timing = datalink::DatalinkFixture::TIMING}}};
-        datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, 0> m_droneBuffers;
+        datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> m_droneBuffers;
         datalink::DatalinkManager m_droneManager{m_time,
                                                  m_droneDiag,
                                                  m_droneDriver,
@@ -426,8 +425,7 @@ namespace
         datalink::MemoryLink m_groundLink{datalink::DatalinkFixture::GROUND_ADDRESS, std::nullopt};
         std::array<datalink::LinkConfig, 1> m_groundLinks{
             {{.link = &m_groundLink, .timing = datalink::DatalinkFixture::TIMING}}};
-        datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, GROUND_RECEIVERS>
-            m_groundBuffers;
+        datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> m_groundBuffers;
         datalink::DatalinkManager m_groundManager{m_time,
                                                   m_groundDiag,
                                                   m_groundDriver,

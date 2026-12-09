@@ -7,7 +7,6 @@
 #include "datalink/models/link_layer_storage.hpp"
 #include "datalink/models/neighbour_entry.hpp"
 #include "datalink/models/node_entry.hpp"
-#include "datalink/models/reliable_receive_state.hpp"
 
 #include <array>
 #include <cstddef>
@@ -23,8 +22,6 @@ namespace quadrille::datalink
  * @tparam NEIGHBOURS The neighbours each link layer knows at once, at least 1
  * @tparam IN_FLIGHT The DATA in flight on each link layer, all its neighbours together; up to
  *                   MAX_IN_FLIGHT_PER_NEIGHBOUR per neighbour are used
- * @tparam GROUND_RECEIVERS The streams of the reliable delivery a backend receives at once, one per
- *                          sender and message type; 0 on a node that is not a backend
  * @tparam RECEIVED The blocks from the links that wait for the thread of datalink,
  *                  RECEIVED_FRAMES by default; a node that relays receives the window of each
  *                  of its links at once
@@ -33,7 +30,6 @@ template <std::size_t LINKS,
           std::size_t NODES,
           std::size_t NEIGHBOURS,
           std::size_t IN_FLIGHT,
-          std::size_t GROUND_RECEIVERS,
           std::size_t RECEIVED = RECEIVED_FRAMES>
 class DatalinkBuffers
 {
@@ -51,7 +47,6 @@ class DatalinkBuffers
         DatalinkStorage storage{
             .links = {},
             .nodes = m_nodes,
-            .groundReceivers = m_groundReceivers,
             .received = m_received,
             .outgoing = m_outgoing,
         };
@@ -67,7 +62,6 @@ class DatalinkBuffers
     std::array<std::array<NeighbourEntry, NEIGHBOURS>, LINKS> m_neighbours{};
     std::array<std::array<InFlightFrame, IN_FLIGHT>, LINKS> m_inFlight{};
     std::array<NodeEntry, NODES> m_nodes{};
-    std::array<ReliableReceiveState, GROUND_RECEIVERS> m_groundReceivers{};
     std::array<Frame, RECEIVED> m_received{};
     std::array<Frame, OUTGOING_FRAMES> m_outgoing{};
 };

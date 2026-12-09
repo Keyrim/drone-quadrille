@@ -58,7 +58,6 @@ class DatalinkFixture : public ::testing::Test
     static constexpr std::size_t NEIGHBOURS = 4;    ///< The neighbours of each link layer
     /** @brief The DATA in flight on each link layer */
     static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR;
-    static constexpr std::size_t GROUND_RECEIVERS = 8; ///< The ground streams a node receives
     /** @brief The blocks a node that relays queues: the windows of both its links at once */
     static constexpr std::size_t RELAY_RECEIVED = 4 * MAX_IN_FLIGHT_PER_NEIGHBOUR;
     static constexpr int MAX_SETTLE_ROUNDS = 1000; ///< Beyond, the nodes never settle
@@ -123,8 +122,7 @@ class DatalinkFixture : public ::testing::Test
         std::array<std::unique_ptr<MemoryLink>, LINKS> links; ///< Its links
         std::array<LinkConfig, LINKS> configs;                ///< Its links, for the manager
         /** @brief The memory of datalink */
-        DatalinkBuffers<LINKS, NODE_PLACES, NEIGHBOURS, IN_FLIGHT, GROUND_RECEIVERS, RECEIVED>
-            buffers;
+        DatalinkBuffers<LINKS, NODE_PLACES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
         DatalinkManager manager; ///< The datalink of the node
 
       private:

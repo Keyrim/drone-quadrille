@@ -206,17 +206,6 @@ NodeLayer::SendResult NodeLayer::send(const Destination &destination,
     return SendResult::OK;
 }
 
-bool NodeLayer::hasRoomTowards(NodeType type) const
-{
-    bool heard = false;
-    bool room = true;
-    forEachRouteTo(m_table, type, std::nullopt, [this, &heard, &room](Route route) {
-        heard = true;
-        room = room && routeHasRoom(route);
-    });
-    return heard && room;
-}
-
 bool NodeLayer::hasRoomTowards(NodeId node) const
 {
     const NodeEntry *entry = m_table.find(node);

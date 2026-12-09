@@ -21,6 +21,7 @@
 #include "datalink/services/node_watch.hpp"
 #include "datalink/services/one_of_type_sender.hpp"
 #include "datalink/services/reliable_receiver.hpp"
+#include "datalink/services/reliable_sender.hpp"
 #include "datalink/services/reliable_sender_base.hpp"
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
@@ -827,6 +828,10 @@ namespace
     {
         const MessageRecorder<datalink_test_TestNoAck> messages{m_ground.manager};
         const GroundRecorder<datalink_test_TestGround> records{m_ground.manager};
+        // Its sender is what reads the acknowledgements at the drone.
+        ReliableSenderBuffers<1, 1> senderBuffers;
+        const ReliableSender<datalink_test_TestGround> sender{m_drone.manager,
+                                                              senderBuffers.storage()};
         advance(ANNOUNCE_PERIOD);
         const std::size_t groundLines = m_ground.sink.lines.size();
         const std::size_t droneLines = m_drone.sink.lines.size();
@@ -1191,7 +1196,7 @@ namespace
         ManualDatalinkDriver driver;
         MemoryLink memoryLink{GROUND_ADDRESS, std::nullopt};
         LockCheckingLink link{memoryLink, driver};
-        DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, GROUND_RECEIVERS> buffers;
+        DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
         const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
         DatalinkManager lockedGround{
             m_time,

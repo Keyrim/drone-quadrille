@@ -80,7 +80,7 @@ struct BoardScenarioResults
  *
  * run() makes the nodes meet, then the drone sends:
  * 1. ACKED_MESSAGES TestAcked to the ground, one per SEND_PERIOD_MS, and waits for them;
- * 2. the first half of GROUND_MESSAGES TestGround, through its OneOfTypeSender, one per
+ * 2. the first half of RELIABLE_MESSAGES TestGround, through its OneOfTypeSender, one per
  *    SEND_PERIOD_MS, and waits for them;
  * 3. the other half while the hop gateway - ground is down, for LINK_DOWN_MS;
  * then the hop comes back, and run() waits for every record.
@@ -107,16 +107,16 @@ struct BoardScenarioResults
 class BoardScenario
 {
   public:
-    static constexpr NodeId DRONE_ID = 0xD1;              ///< The identity of the drone
-    static constexpr NodeId GATEWAY_ID = 0xC1;            ///< The identity of the gateway
-    static constexpr NodeId GROUND_ID = 0xB1;             ///< The identity of the ground
-    static constexpr std::uint32_t GROUND_MESSAGES = 200; ///< The TestGround the drone sends
-    static constexpr std::uint32_t ACKED_MESSAGES = 50;   ///< The TestAcked the drone sends
-    static constexpr std::size_t LOSE_ONE_FRAME_IN = 10;  ///< Each end loses one frame in this many
-    static constexpr std::uint32_t LINK_DOWN_MS = 2000; ///< How long the hop to the ground is down
-    static constexpr std::uint32_t SEND_PERIOD_MS = 20; ///< The pause between two messages sent
+    static constexpr NodeId DRONE_ID = 0xD1;                ///< The identity of the drone
+    static constexpr NodeId GATEWAY_ID = 0xC1;              ///< The identity of the gateway
+    static constexpr NodeId GROUND_ID = 0xB1;               ///< The identity of the ground
+    static constexpr std::uint32_t RELIABLE_MESSAGES = 200; ///< The TestGround the drone sends
+    static constexpr std::uint32_t ACKED_MESSAGES = 50;     ///< The TestAcked the drone sends
+    static constexpr std::size_t LOSE_ONE_FRAME_IN = 10; ///< Each end loses one frame in this many
+    static constexpr std::uint32_t LINK_DOWN_MS = 2000;  ///< How long the hop to the ground is down
+    static constexpr std::uint32_t SEND_PERIOD_MS = 20;  ///< The pause between two messages sent
     /** @brief The records the sender of the drone holds: those sent while the hop is down, half
-     *         of GROUND_MESSAGES, and those not acknowledged yet, with a margin */
+     *         of RELIABLE_MESSAGES, and those not acknowledged yet, with a margin */
     static constexpr std::size_t SLOTS = 128;
 
   public:
@@ -224,7 +224,7 @@ class BoardScenario
 
         // The first half of the records, the hop up.
         std::uint32_t value = 0;
-        for (; value < GROUND_MESSAGES / 2; ++value)
+        for (; value < RELIABLE_MESSAGES / 2; ++value)
         {
             // A record refused is counted in refusedFull.
             (void)watches.sender.send(datalink_test_TestGround{.value = value});
@@ -237,15 +237,15 @@ class BoardScenario
         // The other half, the hop to the ground down.
         m_gatewayGroundSide.setDown(true);
         m_groundLink.setDown(true);
-        for (; value < GROUND_MESSAGES; ++value)
+        for (; value < RELIABLE_MESSAGES; ++value)
         {
             (void)watches.sender.send(datalink_test_TestGround{.value = value});
-            sleep(LINK_DOWN_MS / (GROUND_MESSAGES / 2));
+            sleep(LINK_DOWN_MS / (RELIABLE_MESSAGES / 2));
         }
         m_gatewayGroundSide.setDown(false);
         m_groundLink.setDown(false);
         const std::uint32_t drainMs = WaitUntil(sleep, DRAIN_TIMEOUT_MS, [this] {
-            return m_groundReceived.load() >= GROUND_MESSAGES;
+            return m_groundReceived.load() >= RELIABLE_MESSAGES;
         });
 
         const DatalinkCounters gateway = m_gateway.counters();
@@ -393,9 +393,6 @@ class BoardScenario
     /** @brief The streams the ground receives of each type: one per node that sends it through the
      *         reliable delivery, the drone alone */
     static constexpr std::size_t SENDERS = 1;
-    /** @brief The streams the ground receives, for the old ground code of the manager, which
-     *         DatalinkBuffers still sizes: the drone, times TestGround and TestLog */
-    static constexpr std::size_t GROUND_RECEIVERS = 2;
     /** @brief The lines of log the drone holds: those of the nodes lost and appeared again while
      *         the hop is down, with a margin */
     static constexpr std::size_t LOG_SLOTS = 32;
@@ -480,7 +477,7 @@ class BoardScenario
     /** @brief The ground takes a TestGround; in the thread of the ground */
     TakeResult onGround(NodeId /*source*/, const datalink_test_TestGround &message)
     {
-        Count(m_groundSeen, message.value, m_groundReceived, m_groundDuplicates);
+        Count(m_reliableSeen, message.value, m_groundReceived, m_groundDuplicates);
         return TakeResult::OK;
     }
 
@@ -517,7 +514,7 @@ class BoardScenario
     // The drone: one link, which greets the gateway.
     MemoryLink m_droneLink{DRONE_ADDRESS, GATEWAY_DRONE_SIDE};
     std::array<LinkConfig, 1> m_droneLinks{{{.link = &m_droneLink, .timing = UART_TIMING}}};
-    DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, 0> m_droneBuffers;
+    DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> m_droneBuffers;
     DatalinkManager m_drone;
 
     // The gateway: link 0 answers the drone, link 1 greets the ground.
@@ -526,14 +523,13 @@ class BoardScenario
     std::array<LinkConfig, 2> m_gatewayLinks{
         {{.link = &m_gatewayDroneSide, .timing = UART_TIMING},
          {.link = &m_gatewayGroundSide, .timing = UART_TIMING}}};
-    DatalinkBuffers<2, NODES, NEIGHBOURS, IN_FLIGHT, 0, RELAY_RECEIVED> m_gatewayBuffers;
+    DatalinkBuffers<2, NODES, NEIGHBOURS, IN_FLIGHT, RELAY_RECEIVED> m_gatewayBuffers;
     DatalinkManager m_gateway;
 
     // The ground: one link, which answers the gateway.
     MemoryLink m_groundLink{GROUND_ADDRESS, std::nullopt};
     std::array<LinkConfig, 1> m_groundLinks{{{.link = &m_groundLink, .timing = UART_TIMING}}};
-    DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, GROUND_RECEIVERS, RELAY_RECEIVED>
-        m_groundBuffers;
+    DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RELAY_RECEIVED> m_groundBuffers;
     DatalinkManager m_ground;
 
     ReliableSenderBuffers<1, SLOTS> m_slots;        ///< The records the drone holds
@@ -542,16 +538,16 @@ class BoardScenario
     ReliableReceiverBuffers<SENDERS> m_groundStreams;
     /** @brief The streams of the ground for the TestLog */
     ReliableReceiverBuffers<SENDERS> m_logStreams;
-    std::atomic<bool> m_backendHeard{false};          ///< Written by the thread of the drone
-    std::atomic<bool> m_droneHeard{false};            ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_backendLost{0};      ///< Written by the thread of the drone
-    std::array<bool, ACKED_MESSAGES> m_ackedSeen{};   ///< Used by the thread of the ground only
-    std::array<bool, GROUND_MESSAGES> m_groundSeen{}; ///< Used by the thread of the ground only
-    std::atomic<std::uint32_t> m_ackedReceived{0};    ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_ackedDuplicates{0};  ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_groundReceived{0};   ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_groundDuplicates{0}; ///< Written by the thread of the ground
-    std::atomic<std::uint32_t> m_logReceived{0};      ///< Written by the thread of the ground
+    std::atomic<bool> m_backendHeard{false};              ///< Written by the thread of the drone
+    std::atomic<bool> m_droneHeard{false};                ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_backendLost{0};          ///< Written by the thread of the drone
+    std::array<bool, ACKED_MESSAGES> m_ackedSeen{};       ///< Used by the thread of the ground only
+    std::array<bool, RELIABLE_MESSAGES> m_reliableSeen{}; ///< Used by the thread of the ground only
+    std::atomic<std::uint32_t> m_ackedReceived{0};        ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_ackedDuplicates{0};      ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_groundReceived{0};       ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_groundDuplicates{0};     ///< Written by the thread of the ground
+    std::atomic<std::uint32_t> m_logReceived{0};          ///< Written by the thread of the ground
     /** @brief Last: gone first, once the managers are stopped */
     std::optional<Watches> m_watches;
 };

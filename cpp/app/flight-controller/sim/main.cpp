@@ -95,7 +95,7 @@ int main()
         quadrille::datalink::UdpLink::NeighbourOf(INADDR_LOOPBACK, QUADRILLE_DATALINK_PORT)};
     const std::array<quadrille::datalink::LinkConfig, 1> links{
         {{.link = &link, .timing = quadrille::datalink::UDP_TIMING}}};
-    quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, 0> buffers;
+    quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
     const std::uint64_t id = quadrille::datalink::drawRandomNumber();
     quadrille::datalink::DatalinkManager datalink{
         time,
