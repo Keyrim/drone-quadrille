@@ -212,10 +212,21 @@ bool NodeLayer::hasRoomTowards(NodeType type) const
     bool room = true;
     forEachRouteTo(m_table, type, std::nullopt, [this, &heard, &room](Route route) {
         heard = true;
-        const LinkLayer *link = linkOf(route.link);
-        room = room && link != nullptr && link->hasRoom(route.neighbour);
+        room = room && routeHasRoom(route);
     });
     return heard && room;
+}
+
+bool NodeLayer::hasRoomTowards(NodeId node) const
+{
+    const NodeEntry *entry = m_table.find(node);
+    return entry != nullptr && !entry->lost && routeHasRoom(entry->route);
+}
+
+bool NodeLayer::routeHasRoom(Route route) const
+{
+    const LinkLayer *link = linkOf(route.link);
+    return link != nullptr && link->hasRoom(route.neighbour);
 }
 
 SysTime NodeLayer::process(SysTime now, std::optional<time::Duration> displayOffset)

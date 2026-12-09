@@ -101,6 +101,14 @@ class NodeLayer final : public AbsLinkLayerListener
     [[nodiscard]] bool hasRoomTowards(NodeType type) const;
 
     /**
+     * @brief Tell whether a message to a node would be taken by the link layer now, ACKED
+     * @param node The node
+     * @return True when the node is in the table, is not lost, and the link layer of its route
+     *         has room towards the neighbour of the route
+     */
+    [[nodiscard]] bool hasRoomTowards(NodeId node) const;
+
+    /**
      * @brief Does what is due: the announcements, the nodes lost
      * @param now The time
      * @param displayOffset The display offset of this node, if known, put in its announcements
@@ -175,6 +183,8 @@ class NodeLayer final : public AbsLinkLayerListener
                 Delivery delivery,
                 std::span<const std::uint8_t> envelope,
                 time::TimePoint<time::SystemClock> now);
+    /** @brief Tells whether the link layer of a route has room towards its neighbour */
+    [[nodiscard]] bool routeHasRoom(Route route) const;
     /** @brief The link layer of an index, or nullptr */
     [[nodiscard]] LinkLayer *linkOf(std::uint8_t index) const;
 
