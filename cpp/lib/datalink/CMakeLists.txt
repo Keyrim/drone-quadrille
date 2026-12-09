@@ -12,6 +12,7 @@ add_library(quadrille-datalink STATIC
     src/services/frame_queue.cpp
     src/services/framing_decoder.cpp
     src/services/reliable_receive_streams.cpp
+    src/services/reliable_receiver.cpp
     src/services/ground_sender_base.cpp
     src/services/reliable_stream.cpp
     src/services/service_list.cpp
@@ -68,6 +69,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
             tests/test_reliable_receive_streams.cpp
+            tests/test_reliable_receiver.cpp
             tests/test_reliable_stream.cpp
             tests/test_link_layer.cpp
             tests/test_node_id_text.cpp

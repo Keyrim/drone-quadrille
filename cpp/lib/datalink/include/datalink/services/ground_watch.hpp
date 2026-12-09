@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datalink/types/node_id.hpp"
+#include "datalink/types/take_result.hpp" // IWYU pragma: export
 
 #include <cstdint>
 #include <span>
@@ -9,13 +10,6 @@ namespace quadrille::datalink
 {
 
 class DatalinkManager;
-
-/** @brief What the method of a GroundWatch answers: whether it took the record */
-enum class TakeResult : std::uint8_t
-{
-    OK,     ///< Taken: the record is acknowledged to its sender, and never given again
-    NO_ROOM ///< Refused, as its owner has no room: the record comes back after RELIABLE_RETRY
-};
 
 /**
  * @brief The watch of the records of the reliable delivery of a message type, on a backend: each
