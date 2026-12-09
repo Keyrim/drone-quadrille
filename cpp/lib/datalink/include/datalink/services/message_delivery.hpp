@@ -11,7 +11,7 @@ namespace quadrille::datalink
  * @note Specialized next to its message by the component that owns it, with a constant
  *       `static constexpr Delivery DELIVERY`:
  *       `template <> struct MessageDelivery<fc_Status> { static constexpr Delivery DELIVERY =
- *       Delivery::NO_ACK; };`. A type sent through the ground delivery needs none.
+ *       Delivery::NO_ACK; };`. A type sent through the reliable delivery needs none.
  * @tparam TMessage The structure nanopb makes of the message
  */
 template <class TMessage>

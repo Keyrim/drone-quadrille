@@ -28,7 +28,7 @@ message Announcement {
   sint64 display_offset_us = 4;
 }
 
-// A record of the reliable delivery: a message of the drone to the ground, numbered.
+// A record of the reliable delivery: a message of a node to another, numbered.
 message ReliableRecord {
   uint32 sender_start = 1;
   uint32 number = 2;

@@ -21,7 +21,7 @@ namespace quadrille::datalink
  * @note Every method is called in the thread of datalink, with the lock of datalink held: a
  *       service calls a component only through AbsDatalinkServicePort::callUnlocked().
  * @note Writing a log is calling a component: a service logs only in a call of callUnlocked().
- *       A sink of the logs may send to the ground through a service, with runLocked(), which
+ *       A sink of the logs may send to another node through a service, with runLocked(), which
  *       would wait forever on the lock, not recursive, held by the thread.
  * @note The lock is released, and taken back, in two calls of the port: callUnlocked(), around
  *       its call, and sendFromService(), while a block goes to a link. Across either, other

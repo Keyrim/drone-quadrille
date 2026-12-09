@@ -88,7 +88,7 @@ struct BoardScenarioResults
  * Every end of both hops loses one frame in LOSE_ONE_FRAME_IN from the start: a bit flipped,
  * caught by the CRC of the end that receives it. The link layers send each lost DATA again.
  *
- * Each line of log of the three nodes goes to the ground too, through a OneOfTypeSender of the
+ * Each line of log of the three nodes goes to the ground too, through an OneOfTypeSender of the
  * drone, as the sink of diag that sends to the ground does on a drone: a log of datalink in its own
  * thread then goes down to a record encoded, the deepest chain of a task of datalink, which the
  * stacks measured by the checks of the boards hold.
@@ -271,9 +271,9 @@ class BoardScenario
 
   private:
     /**
-     * @brief A sink of the logs that sends each line to the ground through a OneOfTypeSender of the
-     *        drone, a TestLog of the size of a line of log, as the sink of diag that sends to the
-     *        ground does
+     * @brief A sink of the logs that sends each line to the ground through an OneOfTypeSender of
+     *        the drone, a TestLog of the size of a line of log, as the sink of diag that sends to
+     *        the ground does
      * @note Called from the thread of each node, its lock released, as the logs of datalink are.
      */
     class LogsToGround final : public diag::AbsLogSink

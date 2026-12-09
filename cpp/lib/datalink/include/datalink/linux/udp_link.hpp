@@ -36,7 +36,8 @@ class UdpLink : public AbsLink
      * @brief Constructor; nothing is opened
      * @param diag The logs; must outlive the link
      * @param localPort The port to bind; 0 for a port the OS picks
-     * @param fixedNeighbour The neighbour reached before any is heard; none on the backend
+     * @param fixedNeighbour The neighbour reached before any is heard; none if only the neighbours
+     *        it hears are answered
      */
     UdpLink(diag::DiagManager &diag,
             std::uint16_t localPort,

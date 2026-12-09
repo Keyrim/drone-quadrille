@@ -15,7 +15,7 @@ namespace quadrille::datalink
 
 /**
  * @brief The receiver of the reliable delivery: tells which records to deliver, in any order, and
- *        acknowledges those taken, for every sender and every message type
+ *        acknowledges those taken, for every sender and one message type, that of its receiver
  *
  * A stream is one start of a sender and one message type. It keeps the number up to which every
  * record is taken, and a bitmap of the RELIABLE_WINDOW records above it; a record further ahead is
@@ -32,7 +32,7 @@ class ReliableReceiveStreams
     /** @brief What to do with a record */
     enum class Accept : std::uint8_t
     {
-        DELIVER,   ///< New: give it to its watch, then markTaken() if it took it
+        DELIVER,   ///< New: give it to the receiver, then markTaken() if it took it
         DUPLICATE, ///< Already taken: markDuplicate(), so it is acknowledged again
         TOO_FAR,   ///< Past the window of its stream: dropped, counted in droppedTooFar
         NO_PLACE   ///< A new stream, and no place for it: dropped, counted in receiversFull

@@ -27,10 +27,9 @@ namespace quadrille::diag
  *        be written in its log
  * @note Sent through a OneOfTypeSender on the first backend heard. Each line is held in the slots
  *       given until the backend acknowledges it, and the lines held while no backend is heard are
- *       sent once one is. A line that finds the slots full is
- *       counted, and the count is reported by the next line kept: each lost line is reported
- *       once, and the report comes before the next line of the same thread; across threads the
- *       order is not kept.
+ *       sent once one is. A line that finds the slots full is counted, and the count is reported
+ *       by the next line kept: each lost line is reported once, and the report comes before the
+ *       next line of the same thread; across threads the order is not kept.
  * @note Made and added to DiagManager once datalink is started. It logs nothing: a log here
  *       would come back to it. Callable from any thread, the thread of datalink included, which
  *       releases its lock around its logs; never from an interrupt.

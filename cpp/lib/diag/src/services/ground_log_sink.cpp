@@ -54,7 +54,7 @@ AbsLogSink::StartResult GroundLogSink::start()
 void GroundLogSink::write(std::string_view line)
 {
     // The count is taken, so that a lost line is reported once, whatever the threads. A line that
-    // finds the slots full (FULL) is lost; a LogLine is never too large.
+    // gets any answer but OK (the slots full, say) is lost; a LogLine is never too large.
     const std::uint32_t lost = m_lost.exchange(0);
     if (lost != 0)
     {

@@ -25,7 +25,7 @@ struct DatalinkCounters
     /** @brief What the node layer dropped; its `malformed` also counts the messages whose
      *         payload does not decode, for datalink or for their watch */
     NodeLayerCounters node{};
-    /** @brief The messages of an id reserved to datalink, other than the announcement, that no
+    /** @brief The messages of an id reserved to datalink above the announcement that no
      *         service took: dropped, there is no other taker */
     std::uint32_t notTaken{};
 };
