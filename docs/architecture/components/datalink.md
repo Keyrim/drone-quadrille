@@ -106,10 +106,11 @@ links; the layers, in `quadrille-datalink`, are the same on every node.
 | `FreeRtosDatalinkDriver` | `quadrille-datalink-stm32f405` | A FreeRTOS task, woken by a task notification; a static FreeRTOS mutex.                                                                                                                    |
 | `Usart1Link`             | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, through the DMA both ways; received in a FreeRTOS task of its own.                                                                                  |
 | `EspDatalinkDriver`      | `quadrille-datalink-esp32c3`   | A task of the FreeRTOS of ESP-IDF, woken by a task notification; a static mutex.                                                                                                           |
+| `EspUartLink`            | `quadrille-datalink-esp32c3`   | UART_NUM_1 of the Wi-Fi module, over the UART driver of ESP-IDF; received in a FreeRTOS task of its own.                                                                                   |
 | `MemoryLink`             | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may frame its blocks as a byte stream does, and flip a bit of one frame in n. For the unit tests and the checks on the boards. |
 
-TBD: the UART link of the Wi-Fi module, and its UDP link; blocked by the
-programs of the boards starting `datalink`.
+TBD: the UDP link of the Wi-Fi module; blocked by the programs of the boards
+starting `datalink`.
 
 Each node has its own code, as in [time](time.md#variants), by the
 owner's choice: the drivers of the two boards share nothing, with each

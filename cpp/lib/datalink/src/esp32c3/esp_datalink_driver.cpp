@@ -14,9 +14,10 @@ namespace quadrille::datalink
 namespace
 {
 
-    /** @brief The priority of the task: below the tasks of the clocks, which have the priority of
-     *         the task of esp_timer */
-    constexpr UBaseType_t TASK_PRIORITY = configMAX_PRIORITIES - 4U;
+    /** @brief The priority of the task: below the receive task of the UART link, which must never
+     *         be late behind its work, and below the tasks of the clocks, which have the priority
+     *         of the task of esp_timer */
+    constexpr UBaseType_t TASK_PRIORITY = configMAX_PRIORITIES - 5U;
 
 } // namespace
 
