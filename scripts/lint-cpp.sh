@@ -64,7 +64,7 @@ for preset in linux stm32f405; do
     fi
 
     run-clang-tidy-21 -p "$build" -quiet -warnings-as-errors='*' "${extra_args[@]}" \
-        "${fix_args[@]}" "$PWD/cpp/(app|lib|node)/" || status=1
+        "${fix_args[@]}" "$PWD/cpp/(app|check|lib|node)/" || status=1
 done
 
 exit "$status"
