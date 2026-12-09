@@ -113,6 +113,20 @@ namespace
         EXPECT_EQ(rig.turn(T0 + 10ms), (std::vector<std::uint32_t>{1, 2, 3}));
     }
 
+    TEST(ReliableStream, HeldCountsTheRecordsUntilAcknowledged)
+    {
+        Sender rig;
+        rig.pushRecords(3);
+
+        EXPECT_EQ(rig.stream.held(), 3U);
+
+        rig.stream.onAck(OWN_START, 2, 0);
+        EXPECT_EQ(rig.stream.held(), 1U);
+
+        EXPECT_EQ(rig.stream.close(), 1U);
+        EXPECT_EQ(rig.stream.held(), 0U);
+    }
+
     TEST(ReliableStream, SendsEachRecordOnceThenWaits)
     {
         Sender rig;

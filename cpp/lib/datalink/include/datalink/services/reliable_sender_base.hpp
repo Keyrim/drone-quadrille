@@ -89,6 +89,15 @@ class ReliableSenderBase : public AbsDatalinkService
      */
     [[nodiscard]] ReliableCounters counters() const;
 
+    /**
+     * @brief Get how many records the sender holds: kept until acknowledged, over all its streams
+     * @note The same threading as counters(): read under the lock, through
+     *       AbsDatalinkServicePort::runLocked(); never from a method of a service of the manager.
+     * @return The records held; 0 once each was acknowledged, or dropped when its node was
+     *         forgotten
+     */
+    [[nodiscard]] std::uint32_t held() const;
+
   protected:
     /**
      * @brief Constructor: gives each stream its places, closed; the sender is not linked

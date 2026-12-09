@@ -42,7 +42,8 @@ nodes of the system. A component uses it through `DatalinkManager`
   ([reliable_sender.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_sender.hpp))
   or chosen from a node type
   ([one_of_type_sender.hpp](../../../cpp/lib/datalink/include/datalink/services/one_of_type_sender.hpp),
-  [each_of_type_sender.hpp](../../../cpp/lib/datalink/include/datalink/services/each_of_type_sender.hpp));
+  [each_of_type_sender.hpp](../../../cpp/lib/datalink/include/datalink/services/each_of_type_sender.hpp)),
+  which also tells, with `held()`, the records it still holds;
   and the receiver of a message type, made by `receiveReliable()`
   ([reliable_receiver.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_receiver.hpp)).
 
