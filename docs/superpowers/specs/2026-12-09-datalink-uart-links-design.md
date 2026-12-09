@@ -330,8 +330,9 @@ The owner chose to raise the times rather than shrink the window:
 | `keepaliveAfter`     | 100 ms | 100 ms | Unchanged: several heartbeats before `neighbourLostAfter`.                      |
 | `helloPeriod`        | 50 ms  | 50 ms  | Unchanged.                                                                      |
 
-The window stays full, so the line too, and the throughput measured is
-the closest to the theoretical. `RELIABLE_RETRY`, 1 s, stays above the
+One way, the window covers the round trip and keeps the line full, so the
+throughput measured is close to the theoretical; both ways at once, the
+window of the link bounds each way below it. `RELIABLE_RETRY`, 1 s, stays above the
 life of a frame on each hop, 600 ms on the UART. `UART_TIMING` also times
 the board scenario, its checks on the boards and the unit tests that take
 it: they run again, and a test that assumed 50 ms is fixed. The speed
@@ -427,8 +428,9 @@ The theoretical throughput is `baud / 10 x 192 / <bytes of the frame>`:
 about 70 KB/s at 921600 baud, about 152 KB/s at 2 Mbaud. It counts the
 frames of the records only. One way, the acknowledgements go on the other
 wire and cost nothing; both ways at once, each wire also carries the
-`ACK` of the other way, a few bytes per frame, and the report says the
-throughput is then a few percent below.
+`ACK` of the other way, which waits behind the frames of that way: the
+window of the link then bounds each way, and the throughput is expected
+well below the one-way share.
 
 ## The test programs of the boards
 
