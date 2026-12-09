@@ -104,20 +104,21 @@ links; the layers, in `quadrille-datalink`, are the same on every node.
 | `ThreadDatalinkDriver`   | `quadrille-datalink-linux`     | A thread of the OS, woken by a condition variable; a `std::mutex`.                                                                                                                         |
 | `UdpLink`                | `quadrille-datalink-linux`     | UDP on the laptop, received in a thread of its own.                                                                                                                                        |
 | `FreeRtosDatalinkDriver` | `quadrille-datalink-stm32f405` | A FreeRTOS task, woken by a task notification; a static FreeRTOS mutex.                                                                                                                    |
+| `Usart1Link`             | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, through the DMA both ways; received in a FreeRTOS task of its own.                                                                                  |
 | `EspDatalinkDriver`      | `quadrille-datalink-esp32c3`   | A task of the FreeRTOS of ESP-IDF, woken by a task notification; a static mutex.                                                                                                           |
 | `MemoryLink`             | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may frame its blocks as a byte stream does, and flip a bit of one frame in n. For the unit tests and the checks on the boards. |
 
-TBD: the UART link of each board, and the UDP link of the Wi-Fi module;
-blocked by the programs of the boards starting `datalink`. The framing of
-a byte stream is already there for the UART
-([The transports](#the-transports)).
+TBD: the UART link of the Wi-Fi module, and its UDP link; blocked by the
+programs of the boards starting `datalink`.
 
 Each node has its own code, as in [time](time.md#variants), by the
 owner's choice: the drivers of the two boards share nothing, with each
-other nor with the drivers of `time`. On a board, the task of `datalink`
-has the priority below the tasks of the clocks, so that its work never
-delays a clock, and a stack sized so that a quarter of it stays free. The
-check of each board measures it:
+other nor with the drivers of `time`. On a board, the receive task of a
+UART link has the priority below the tasks of the clocks, and the task of
+`datalink` the priority below it: the receive task empties a ring that the
+hardware fills, and is never late behind the work of `datalink`, which
+never delays a clock. The task of `datalink` has a stack sized so that a
+quarter of it stays free. The check of each board measures it:
 
 | Board                   | Stack of the task of `datalink` | Left free, at the least                 | A quarter |
 | ----------------------- | ------------------------------- | --------------------------------------- | --------- |
@@ -557,11 +558,11 @@ The contract of the links between the containers that carry the drone
 data ([containers](../containers.md#links)), decided by their components:
 `datalink` at both ends. Agreed, both ends being in this repository.
 
-| Link                                    | Transport                        | Neighbour                                                                                                              |
-| --------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`. | The IPv4 address and the port of the sender. The `backend` binds a port that each simulated `flight-controller` knows. |
-| `flight-controller` `board` - `gateway` | UART, framed.                    | None: one at each end. TBD: the UART link; blocked by the programs of the boards.                                      |
-| `gateway` - `backend`                   | UDP on the Wi-Fi network.        | TBD, with how the `gateway` finds the `backend`; blocked by the programs of the boards.                                |
+| Link                                    | Transport                                                                                             | Neighbour                                                                                                              |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                      | The IPv4 address and the port of the sender. The `backend` binds a port that each simulated `flight-controller` knows. |
+| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at the baud rate its programs give; by `Usart1Link` on the board. | None: one at each end.                                                                                                 |
+| `gateway` - `backend`                   | UDP on the Wi-Fi network.                                                                             | TBD, with how the `gateway` finds the `backend`; blocked by the programs of the boards.                                |
 
 ### The transports
 
