@@ -8,8 +8,10 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/reliable_record_view.hpp"
+#include "datalink/models/service_link.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_datalink_driver_listener.hpp"
+#include "datalink/services/abs_datalink_service_port.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/services/abs_node_layer_listener.hpp"
@@ -22,6 +24,7 @@
 #include "datalink/services/node_layer.hpp"
 #include "datalink/services/node_watch.hpp"
 #include "datalink/services/reliable_receive_streams.hpp"
+#include "datalink/services/service_list.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
@@ -59,25 +62,32 @@ class AbsDatalinkDriver;
 
 /**
  * @brief The messages between the nodes, over the links of this node: the link layer of each
- *        link, the node layer above them, the reliable delivery on top, and the watches of the
- *        components (docs/architecture/components/datalink.md)
+ *        link, the node layer above them, the services and the reliable delivery on top, and the
+ *        watches of the components (docs/architecture/components/datalink.md)
  *
  * One thread does all the work, the one of the driver, and is the only caller of the layers. At
  * each turn it tells the new node watches of the nodes heard, gives each block received to the
  * link layer of its link, gives each message sent to the node layer, runs each GroundSender into
- * the room towards the backend, and on a backend the acknowledgements of the records received;
- * then it runs process() of every layer. A Timer of the system clock wakes it every TICK_PERIOD;
- * a block received, a message sent or a record kept wake it at once. The methods of the watches
- * are called in it.
+ * the room towards the backend, then process() of each service, and on a backend the
+ * acknowledgements of the records received; then it runs process() of every layer. A Timer of the
+ * system clock wakes it every TICK_PERIOD; a block received, a message sent, a record kept or a
+ * call of runLocked() wake it at once. The methods of the watches and of the services are called
+ * in it.
+ *
+ * The services (AbsDatalinkService) are offered the messages of the ids reserved to datalink,
+ * other than the announcement, in the order they were linked, until one takes it; they are told
+ * of the nodes after the node watches. The manager serves them as their AbsDatalinkServicePort.
  *
  * @note The lock of the driver guards what the other threads share with the thread: the queues,
- *       the lists of the watches and of the senders, the records kept, and the layers. The thread
- *       holds it while it runs the layers, and releases it around each call out of datalink: a
- *       block given to a link, a log, a watch. So a watch may use the manager, and a log may come
+ *       the lists of the watches, of the senders and of the services, the records kept, and the
+ *       layers. The thread holds it while it runs the layers and the services, and releases it
+ *       around each call out of datalink: a block given to a link, a log, a watch,
+ *       AbsDatalinkServicePort::callUnlocked(). So a watch may use the manager, and a log may come
  *       back into a GroundSender through a sink that sends to the ground.
  */
 class DatalinkManager : public act::foundation::AbsManager,
                         public AbsDatalinkDriverListener,
+                        public AbsDatalinkServicePort,
                         private AbsNodeLayerListener
 {
   public:
@@ -88,6 +98,13 @@ class DatalinkManager : public act::foundation::AbsManager,
         QUEUE_FULL,  ///< OUTGOING_FRAMES messages wait for the thread already: dropped
         TOO_LARGE,   ///< The message is larger than PAYLOAD_SIZE once encoded: dropped
         UNKNOWN_NODE ///< The destination is a node the table does not hold: dropped
+    };
+
+    /** @brief Why linkService() did not link a service */
+    enum class LinkServiceResult : std::uint8_t
+    {
+        OK,     ///< Linked, after the services linked before it
+        CLAIMED ///< A service of the same claim is linked: logged as an error, never called
     };
 
   public:
@@ -277,6 +294,24 @@ class DatalinkManager : public act::foundation::AbsManager,
     }
 
     /**
+     * @brief Link a service, after those linked before it, unless a service of the same claim is
+     * @note From any thread but an interrupt, at start-up, once the manager is started: the
+     *       service is a member of its owner, made with it, neither copied nor moved, and not
+     *       destroyed while the manager runs. It is not told of the nodes already heard:
+     *       AbsDatalinkServicePort::forEachNodeOf() gives them.
+     * @param link The link of the service, with its claim; kept until unlinkService()
+     * @return OK, or CLAIMED: then logged as an error, and the service is never called
+     */
+    [[nodiscard]] LinkServiceResult linkService(ServiceLink &link);
+
+    /**
+     * @brief Unlink a service; nothing if it is not linked
+     * @note From any thread but an interrupt, never from a method of the service.
+     * @param link The link of the service
+     */
+    void unlinkService(ServiceLink &link);
+
+    /**
      * @brief Get the display offset a node announces
      * @param node The identity of the node
      * @return The offset of its last announcement; none when it does not know it, or when the
@@ -307,8 +342,8 @@ class DatalinkManager : public act::foundation::AbsManager,
     /**
      * @brief Do the work of a turn: tell the new node watches, give the blocks received to their
      *        link layer, the messages sent to the node layer, the records kept to the backend,
-     *        the acknowledgements due on a backend, then run process() of every layer; called by
-     *        the driver, in its thread
+     *        run process() of each service, the acknowledgements due on a backend, then run
+     *        process() of every layer; called by the driver, in its thread
      * @note Takes at most RECEIVED_FRAMES blocks and OUTGOING_FRAMES messages, so that blocks
      *       that keep coming leave room for the rest; with some left, it asks another turn.
      */
@@ -440,6 +475,23 @@ class DatalinkManager : public act::foundation::AbsManager,
                        std::uint64_t above,
                        time::TimePoint<time::SystemClock> now);
 
+    // AbsDatalinkServicePort: see where each may be called there.
+    [[nodiscard]] NodeLayer::SendResult sendFromService(
+        const Destination &destination,
+        std::uint32_t messageId,
+        Delivery delivery,
+        std::span<const std::uint8_t> payload,
+        time::TimePoint<time::SystemClock> now) override;
+    [[nodiscard]] bool hasRoomTowards(NodeId node) const override;
+    [[nodiscard]] bool isHeard(NodeId node) const override;
+    void callUnlocked(void *context, CallOut call) override;
+    void countMalformed() override;
+    [[nodiscard]] bool isKnownLockHeld(NodeId node) const override;
+    void forEachNodeOfLockHeld(NodeType type, void *context, NodeVisitor visit) const override;
+    [[nodiscard]] bool isKnown(NodeId node) const override;
+    void forEachNodeOf(NodeType type, void *context, NodeVisitor visit) const override;
+    void runLocked(void *context, CallOut call) override;
+
     // AbsNodeLayerListener: called by the node layer, in the thread, the lock held.
     void onMessage(NodeId source,
                    std::uint32_t messageId,
@@ -495,6 +547,8 @@ class DatalinkManager : public act::foundation::AbsManager,
     /** @brief Under the lock: the payloads of datalink or of a watch that do not decode, counted
      *         in NodeLayerCounters::malformed */
     std::uint32_t m_malformedPayloads{0};
+    /** @brief Under the lock: the messages of a reserved id no service took */
+    std::uint32_t m_notTaken{0};
     /** @brief Under the lock */
     MessageWatch *m_firstMessageWatch{nullptr};
     /** @brief Under the lock */
@@ -503,6 +557,8 @@ class DatalinkManager : public act::foundation::AbsManager,
     NodeWatch *m_firstNodeWatch{nullptr};
     /** @brief Under the lock, as the stream of each sender */
     GroundSenderBase *m_firstSender{nullptr};
+    /** @brief Under the lock; its services are called by the thread only */
+    ServiceList m_services;
     /** @brief Used by the thread only: the layers are started */
     bool m_layersStarted{false};
     /** @brief Used by the thread only: the table full was logged since a place was last freed */

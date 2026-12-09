@@ -247,5 +247,25 @@ namespace
         EXPECT_EQ(heard[0], NODE_B);
     }
 
+    TEST_F(NodeTableTest, ForEachOfVisitsTheLostNodesAndSkipsOtherTypes)
+    {
+        (void)m_table.onAnnouncement(NODE_A, START, NodeType::GATEWAY, std::nullopt, ROUTE_1, T0);
+        (void)m_table
+            .onAnnouncement(NODE_B, START, NodeType::GATEWAY, std::nullopt, ROUTE_1, at(900ms));
+        (void)m_table
+            .onAnnouncement(NODE_C, START, NodeType::BACKEND, std::nullopt, ROUTE_1, at(900ms));
+        m_table.collectLost(at(1000ms), [](const NodeEntry &) {});
+
+        std::vector<NodeId> nodes;
+        std::vector<bool> lost;
+        m_table.forEachOf(NodeType::GATEWAY, [&nodes, &lost](const NodeEntry &entry) {
+            nodes.push_back(entry.id);
+            lost.push_back(entry.lost);
+        });
+
+        EXPECT_EQ(nodes, (std::vector<NodeId>{NODE_A, NODE_B}));
+        EXPECT_EQ(lost, (std::vector<bool>{true, false}));
+    }
+
 } // namespace
 } // namespace quadrille::datalink

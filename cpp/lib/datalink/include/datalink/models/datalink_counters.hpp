@@ -28,6 +28,9 @@ struct DatalinkCounters
     NodeLayerCounters node{};
     /** @brief What the reliable delivery dropped: the senders, then the receiver of a backend */
     ReliableCounters ground{};
+    /** @brief The messages of an id reserved to datalink, other than the announcement, that no
+     *         service took */
+    std::uint32_t notTaken{};
 };
 
 } // namespace quadrille::datalink
