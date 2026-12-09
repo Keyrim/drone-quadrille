@@ -4,18 +4,23 @@
 #include "datalink/models/reliable_counters.hpp"
 #include "datalink/models/reliable_record_slot.hpp"
 #include "datalink/models/reliable_record_view.hpp"
+#include "datalink/types/node_id.hpp"
 #include "time/types/clocks.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace quadrille::datalink
 {
 
 /**
- * @brief The sender of the reliable delivery for one message type: numbers its records from 1, and
- *        keeps each until the backend acknowledges it
+ * @brief The sender of the reliable delivery towards one destination: numbers its records, and
+ *        keeps each until the destination acknowledges it
+ *
+ * Built unbound, it gets its places with bind() and starts with open(), at a first number and with
+ * an optional target node. A stream not opened is closed: it keeps nothing and offers nothing.
  *
  * The record numbered n is kept in the place n modulo the number of places, from the oldest
  * record held to the newest: a push fails while the oldest record held is as many numbers behind
@@ -44,8 +49,11 @@ class ReliableStream
         TOO_LARGE ///< The payload is longer than RELIABLE_PAYLOAD_SIZE: dropped
     };
 
+    /** @brief Makes a stream with no places, closed: bind() and open() make it work */
+    ReliableStream() = default;
+
     /**
-     * @brief Makes a sender with no record
+     * @brief Makes a sender with no record, bound, open with no target and numbered from 1
      * @param messageId The id of the message it sends
      * @param ownStart The start number of this run of the node, different at each start
      * @param slots The places of the records, emptied here; their number bounds the records held
@@ -55,9 +63,55 @@ class ReliableStream
                    std::span<ReliableRecordSlot> slots);
 
     /**
+     * @brief Gives the stream its message, its run and its places; closes it
+     * @param messageId The id of the message it sends
+     * @param ownStart The start number of this run of the node, different at each start
+     * @param slots The places of the records, emptied here; their number bounds the records held
+     */
+    void bind(std::uint32_t messageId, std::uint32_t ownStart, std::span<ReliableRecordSlot> slots);
+
+    /**
+     * @brief Opens the stream, with no record, numbering from a number
+     * @param target The node it sends to, if any
+     * @param firstNumber The number of the first record pushed; it is also the oldest held until a
+     *        record is acknowledged, so the receiver sees nothing below it outstanding
+     */
+    void open(std::optional<NodeId> target, std::uint32_t firstNumber);
+
+    /**
+     * @brief Tells whether the stream is open
+     * @return False until open(), and after close()
+     */
+    [[nodiscard]] bool isOpen() const;
+
+    /**
+     * @brief Get the node the stream sends to
+     * @return The target given to open() or retarget(), if any
+     */
+    [[nodiscard]] std::optional<NodeId> target() const;
+
+    /**
+     * @brief Changes the target, keeping every record; each is due at once
+     * @param target The new target, if any
+     */
+    void retarget(std::optional<NodeId> target);
+
+    /**
+     * @brief Frees every record and closes the stream
+     * @return How many records it held
+     */
+    [[nodiscard]] std::uint32_t close();
+
+    /**
+     * @brief Get the number the next record pushed gets
+     * @return The number to give to open() to go on after close()
+     */
+    [[nodiscard]] std::uint32_t nextNumber() const;
+
+    /**
      * @brief Keeps a record, numbered after the last one, due at once
      * @param payload The encoded message, at most RELIABLE_PAYLOAD_SIZE bytes; copied
-     * @return OK when kept, else why it is dropped
+     * @return OK when kept, else why it is dropped; FULL when the stream is closed
      */
     [[nodiscard]] PushResult push(std::span<const std::uint8_t> payload);
 
@@ -68,14 +122,14 @@ class ReliableStream
      * @tparam TTrySend A callable taking a `const ReliableRecordView &` and returning true when it
      *         sent the record, false when there is no room for it
      * @param now The time
-     * @param backendHeard Whether the backend is heard; nothing is offered while it is not
+     * @param targetHeard Whether the target is heard; nothing is offered while it is not
      * @param trySend Called once per record offered; a record it refuses is the first offered on
      *        the next call, and nothing is counted. It must not call this stream.
      */
     template <class TTrySend>
-    void process(time::TimePoint<time::SystemClock> now, bool backendHeard, TTrySend trySend)
+    void process(time::TimePoint<time::SystemClock> now, bool targetHeard, TTrySend trySend)
     {
-        if (!backendHeard)
+        if (!m_open || !targetHeard)
         {
             return;
         }
@@ -136,9 +190,11 @@ class ReliableStream
     /** @brief Frees a record held, if it is */
     void release(std::uint32_t number);
 
-    std::uint32_t m_messageId;
-    std::uint32_t m_ownStart;
+    std::uint32_t m_messageId{0};
+    std::uint32_t m_ownStart{0};
     std::span<ReliableRecordSlot> m_slots;
+    bool m_open{false};
+    std::optional<NodeId> m_target;
     std::uint32_t m_oldest{1}; ///< The oldest number held; m_next when none is
     std::uint32_t m_next{1};   ///< The number of the next record pushed
     ReliableCounters m_counters{};
