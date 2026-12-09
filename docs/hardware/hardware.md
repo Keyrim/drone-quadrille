@@ -46,6 +46,19 @@ in French: pin assignment, power, connectors.
 That repository holds three boards. Only `flight-controller/` is used; the
 power board and the sensors board are not on the drone.
 
+Clocks: an 8 MHz crystal on PH0 and PH1 feeds the main PLL, which gives
+the core 168 MHz and the RNG 48 MHz. The buses run at:
+
+| Clock               | Frequency | Timers of the bus |
+| ------------------- | --------- | ----------------- |
+| SYSCLK, AHB         | 168 MHz   | -                 |
+| APB1                | 42 MHz    | 84 MHz            |
+| APB2, with USART1   | 84 MHz    | 168 MHz           |
+| PLLQ, with the RNG  | 48 MHz    | -                 |
+
+The reset handler of the node sets them, before `main()`
+([startup.cpp](../../cpp/node/stm32f405/startup.cpp)).
+
 Programming and debug: SWD only, on the `Prog` header. BOOT0 is tied to
 ground, so the bootloader of the STM32 cannot be reached, and no USB is
 wired.
