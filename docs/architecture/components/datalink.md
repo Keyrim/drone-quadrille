@@ -535,7 +535,7 @@ accelerated or paused simulation does not touch them.
 
 | Value                         | Why                                                                                                                                                           |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ackTimeout`                  | Longer than a round trip on the transport.                                                                                                                    |
+| `ackTimeout`                  | Longer than a round trip on the transport, with the window of the link queued on each way.                                                                    |
 | `retries`                     | A few, as the layers the design follows ([ADR-0005](../../decisions/0005-the-protocol-of-datalink.md)); a frame lives `ackTimeout` x (`retries` + 1) at most. |
 | `keepaliveAfter`              | Several heartbeats before `neighbourLostAfter`.                                                                                                               |
 | `neighbourLostAfter`          | Longer than the life of a frame, so its duplicates are forgotten only once it cannot come again.                                                              |

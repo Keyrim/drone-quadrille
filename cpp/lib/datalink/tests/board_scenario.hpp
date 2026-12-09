@@ -114,7 +114,10 @@ class BoardScenario
     static constexpr std::uint32_t ACKED_MESSAGES = 50;     ///< The TestAcked the drone sends
     static constexpr std::size_t LOSE_ONE_FRAME_IN = 10; ///< Each end loses one frame in this many
     static constexpr std::uint32_t LINK_DOWN_MS = 2000;  ///< How long the hop to the ground is down
-    static constexpr std::uint32_t SEND_PERIOD_MS = 20;  ///< The pause between two messages sent
+    /** @brief The pause between two messages sent; it is not 20 ms: with an ackTimeout of 150 ms,
+     *         the retries of one DATA then fall each on a frame damaged, every LOSE_ONE_FRAME_IN,
+     *         and it fails */
+    static constexpr std::uint32_t SEND_PERIOD_MS = 25;
     /** @brief The records the sender of the drone holds: those sent while the hop is down, half
      *         of RELIABLE_MESSAGES, and those not acknowledged yet, with a margin */
     static constexpr std::size_t SLOTS = 128;

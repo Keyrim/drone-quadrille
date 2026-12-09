@@ -233,7 +233,7 @@ namespace
         EXPECT_EQ(droneService.nodes, (std::vector<std::string>{"appeared b1 backend"}));
 
         m_drone.link().setDown(true);
-        advance(LOST_AFTER + TICK_PERIOD);
+        advance(TIMING.neighbourLostAfter + LOST_AFTER + TICK_PERIOD);
         EXPECT_EQ(droneService.nodes,
                   (std::vector<std::string>{"appeared b1 backend", "lost b1 backend"}));
 
@@ -402,7 +402,7 @@ namespace
 
         // Lost, but still in the table.
         m_drone.link().setDown(true);
-        advance(LOST_AFTER + TICK_PERIOD);
+        advance(TIMING.neighbourLostAfter + LOST_AFTER + TICK_PERIOD);
         backends.clear();
         port.forEachNodeOf(NodeType::BACKEND, &backends, &writeNodeDown);
         EXPECT_TRUE(port.isKnown(GROUND_ID));
@@ -425,7 +425,7 @@ namespace
 
         // Lost, but still in the table.
         m_drone.link().setDown(true);
-        advance(LOST_AFTER + TICK_PERIOD);
+        advance(TIMING.neighbourLostAfter + LOST_AFTER + TICK_PERIOD);
         askAtNextTurn(droneService, seen);
         m_drone.driver.wakeUp();
         settle();
