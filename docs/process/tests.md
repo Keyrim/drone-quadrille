@@ -28,6 +28,12 @@ A unit test is a GoogleTest program per library
 The libraries of `sim` are tested against gz-transport in the same
 process, the test playing Gazebo: no Gazebo server runs.
 
+The unit tests of the scripts of `scripts/` are written with the
+`unittest` of Python, in [scripts/tests/](../../scripts/tests/), and run
+from the root of the repository with
+`python3 -m unittest discover -s scripts/tests`. They need the tools of
+the image: anywhere else, they are skipped.
+
 A board check is a program of the board preset, built next to the
 library it checks, and read with a debugger: it records its results in a
 variable that the `check.gdb` prints, with the values expected
