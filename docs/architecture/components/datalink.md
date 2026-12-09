@@ -140,6 +140,19 @@ stacks measured hold the deepest chain of the task of `datalink`, a log of
 its own encoded into a record.
 [Build](../../process/build.md#commands) says how each check runs.
 
+The UART link between the two boards is measured by the speed test of
+[link_speed_test.hpp](../../../cpp/lib/datalink/tests/link_speed_test.hpp),
+which also runs on the laptop as a unit test, over a pair of `MemoryLink`
+framed as on a UART: a node at each end of the link, a flight controller
+on the board and a `gateway` on the Wi-Fi module, each in the test program
+of its board. A node sends its records of the reliable delivery to the
+other as fast as its sender takes them, takes those of the other, and logs
+what it measured: the throughput, the records lost or taken twice, and the
+counters.
+[speed_test_settings.hpp](../../../cpp/lib/datalink/tests/speed_test_settings.hpp)
+sets the way and the baud rate of a run, for both boards;
+[tests](../../process/tests.md#manual-tests) says how it runs.
+
 ## Inside
 
 ### The layers

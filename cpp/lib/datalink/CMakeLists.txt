@@ -114,6 +114,20 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
             quadrille-diag-stm32f405
             stm32f405-device
     )
+
+    # The speed test of the UART link on the board, run by the test program of the board,
+    # stm32f405-board-check. It generates the test messages itself and takes the speed test from
+    # tests/.
+    add_library(datalink-stm32f405-check STATIC tests/stm32f405/uart_speed_check.cpp)
+    quadrille_nanopb(datalink-stm32f405-check PROTOS tests/proto/test_messages.proto)
+    target_include_directories(datalink-stm32f405-check
+        PUBLIC tests/stm32f405
+        PRIVATE tests
+    )
+    target_link_libraries(datalink-stm32f405-check
+        PUBLIC quadrille-datalink-stm32f405
+        PRIVATE stm32f405-device quadrille-warnings
+    )
 endif()
 
 if(QUADRILLE_NODE STREQUAL "esp32c3")
@@ -126,9 +140,14 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
         PRIVATE quadrille-warnings
     )
 
-    # The check of datalink on the module, run by the board check of the module. It generates the
-    # test messages itself and takes the scenario and the test doubles from tests/.
-    add_library(datalink-esp32c3-check STATIC tests/esp32c3/datalink_check.cpp)
+    # The checks of datalink on the module, run by the board check of the module: the scenario in
+    # memory, then the speed test of the UART link, under one time and one diag. It generates the
+    # test messages itself and takes the scenario, the speed test and the test doubles from tests/.
+    add_library(datalink-esp32c3-check STATIC
+        tests/esp32c3/check_managers.cpp
+        tests/esp32c3/datalink_check.cpp
+        tests/esp32c3/uart_speed_check.cpp
+    )
     quadrille_nanopb(datalink-esp32c3-check PROTOS tests/proto/test_messages.proto)
     target_include_directories(datalink-esp32c3-check
         PUBLIC tests/esp32c3
@@ -136,6 +155,6 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
     )
     target_link_libraries(datalink-esp32c3-check
         PUBLIC quadrille-datalink-esp32c3
-        PRIVATE quadrille-time-esp32c3 quadrille-diag-esp32c3 quadrille-warnings
+        PRIVATE quadrille-time-esp32c3 quadrille-diag-esp32c3 idf::esp_hw_support quadrille-warnings
     )
 endif()

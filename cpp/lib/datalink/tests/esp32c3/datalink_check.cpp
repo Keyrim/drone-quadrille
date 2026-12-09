@@ -1,17 +1,14 @@
 // The check of datalink on the Wi-Fi module: three managers, drone - gateway - ground, over links
-// in memory, each in its own EspDatalinkDriver, under a time and a diag of the module. The
-// scenario and the values expected are those of the check of the flight controller board
-// (board_scenario.hpp).
+// in memory, each in its own EspDatalinkDriver, under the time and the diag of the checks
+// (check_managers.hpp). The scenario and the values expected are those of the check of the flight
+// controller board (board_scenario.hpp).
 
 #include "datalink_check.hpp"
 
 #include "board_scenario.hpp"
+#include "check_managers.hpp"
 
 #include "datalink/esp32c3/esp_datalink_driver.hpp"
-#include "diag/esp32c3/usb_serial_jtag_log_sink.hpp"
-#include "diag/services/diag_manager.hpp"
-#include "time/esp32c3/esp_timer_clock_driver.hpp"
-#include "time/services/time_manager.hpp"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -42,15 +39,10 @@ namespace
     constexpr std::size_t STACK_MARGIN_DIVISOR = 4;
 
     // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): static, as on the board
-    time::EspTimerClockDriver systemDriver;
-    time::EspTimerClockDriver logicalDriver;
-    time::TimeManager timeManager{systemDriver, logicalDriver};
-    diag::UsbSerialJtagLogSink logSink;
-    diag::DiagManager diagManager{timeManager, logSink};
     EspDatalinkDriver droneDriver;
     EspDatalinkDriver gatewayDriver;
     EspDatalinkDriver groundDriver;
-    BoardScenario scenario{timeManager, diagManager, droneDriver, gatewayDriver, groundDriver};
+    BoardScenario scenario{checkTime(), checkDiag(), droneDriver, gatewayDriver, groundDriver};
     volatile BoardScenarioResults results{};
     StaticSemaphore_t scenarioEndBuffer{};
     SemaphoreHandle_t scenarioEnd{nullptr}; ///< Given by the task of the scenario once it is over
@@ -108,7 +100,7 @@ namespace
 
 bool runBoardCheck()
 {
-    if (!timeManager.init() || !diagManager.init())
+    if (startCheckManagers() != CheckManagersResult::OK)
     {
         std::printf("datalink: init FAILED\n");
         return false;
