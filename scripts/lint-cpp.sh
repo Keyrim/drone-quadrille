@@ -21,7 +21,13 @@ fi
 status=0
 step() { printf '\n=== %s\n' "$*"; }
 
-mapfile -t files < <(git ls-files -- 'cpp/*.cpp' 'cpp/*.hpp' 'cpp/*.h' 'cpp/*.c')
+# A failure of git stops the script: an empty list would let clang-format pass on nothing.
+list=$(git ls-files -- 'cpp/*.cpp' 'cpp/*.hpp' 'cpp/*.h' 'cpp/*.c')
+if [[ -z $list ]]; then
+    echo "lint-cpp.sh: git lists no C++ file in cpp/" >&2
+    exit 1
+fi
+mapfile -t files <<< "$list"
 
 step "clang-format"
 if $fix; then
