@@ -341,9 +341,10 @@ Each sender holds a **stream** per destination at once:
 - The records go as `ACKED` messages: each hop already retries, so
   `RELIABLE_RETRY` only covers what a hop dropped, as the `gateway` while
   the Wi-Fi is down.
-- A destination forgotten from the table frees its stream, but in
-  `OneOfTypeSender`: its records are dropped and counted. Else a
-  destination gone for good would hold its stream for ever.
+- A destination forgotten from the table frees its stream, its records
+  dropped and counted (`droppedForgotten`), except in `OneOfTypeSender`,
+  whose stream keeps them. Else a destination gone for good would hold its
+  stream for ever.
 - A stream opened, for a new destination or for one forgotten then known
   again, starts its numbers above every number its sender has used in
   the run. The two ends forget each other apart: a destination that still
