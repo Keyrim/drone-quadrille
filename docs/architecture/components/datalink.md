@@ -14,7 +14,8 @@ links, changes, after the owner's approval.
   - [The layers](#the-layers)
   - [The link layer](#the-link-layer)
   - [The node layer](#the-node-layer)
-  - [The ground delivery](#the-ground-delivery)
+  - [The services](#the-services)
+  - [The reliable delivery](#the-reliable-delivery)
   - [The counters](#the-counters)
   - [The thread and the lock](#the-thread-and-the-lock)
   - [The memory](#the-memory)
@@ -35,18 +36,22 @@ nodes of the system. A component uses it through `DatalinkManager`
 
 - `send()`, to one node or to every node of a type;
 - the watch of a message type, and the watch of the nodes of a type;
-- on a drone, a `GroundSender` of a message type, which keeps each
-  message until the `backend` has it
-  ([ground_sender.hpp](../../../cpp/lib/datalink/include/datalink/services/ground_sender.hpp));
-- on the `backend`, the watch of the records of a message type sent that
-  way.
+- the [reliable delivery](#the-reliable-delivery): a sender of a message
+  type, which keeps each message until its destination has it, the
+  destination given at each send
+  ([reliable_sender.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_sender.hpp))
+  or chosen from a node type
+  ([one_of_type_sender.hpp](../../../cpp/lib/datalink/include/datalink/services/one_of_type_sender.hpp),
+  [each_of_type_sender.hpp](../../../cpp/lib/datalink/include/datalink/services/each_of_type_sender.hpp));
+  and the receiver of a message type, made by `receiveReliable()`
+  ([reliable_receiver.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_receiver.hpp)).
 
 Each is a member of its owner, made at start-up once the manager is
 started, and linked in a list of the manager, as the countdowns of
 [time](time.md): nothing is allocated.
 
-Why each hop is reliable on its own, with a ground delivery on top for
-what must reach the `backend`:
+Why each hop is reliable on its own, with a reliable delivery on top for
+what must reach its destination:
 [ADR-0005](../../decisions/0005-the-protocol-of-datalink.md). The
 messages are Protocol Buffers made by nanopb
 ([ADR-0001](../../decisions/0001-protobuf-nanopb.md)).
@@ -56,10 +61,10 @@ its own, with its id ([The envelope and the ids](#the-envelope-and-the-ids)).
 Its delivery, `ACKED` or `NO_ACK`, is set by a `MessageDelivery` next to
 it
 ([message_delivery.hpp](../../../cpp/lib/datalink/include/datalink/services/message_delivery.hpp)):
-a type with none is `ACKED`, and a type sent through the ground delivery
-needs none. `datalink` knows none of the messages it carries: `send()`
-and the watches are templates, which encode and decode the message in the
-code of its component.
+a type with none is `ACKED`, and a type sent through the reliable delivery
+needs none. `datalink` knows none of the messages it carries: `send()`,
+the watches, the senders and `receiveReliable()` are templates, which
+encode and decode the message in the code of its component.
 
 ## Nodes
 
@@ -111,20 +116,22 @@ owner's choice: the drivers of the two boards share nothing, with each
 other nor with the drivers of `time`. On a board, the task of `datalink`
 has the priority below the tasks of the clocks, so that its work never
 delays a clock, and a stack sized so that a quarter of it stays free. The
-check of each board measures it. On the flight controller board, the
-tightest task of `datalink`, the `gateway`, keeps 403 of its 1024 words
-free, and the drone uses about 2.3 KB of its 4 KB. On the Wi-Fi module,
-the `gateway` keeps 1108 of its 3584 bytes free, against the 896 of a
-quarter.
+check of each board measures it:
+
+| Board                   | Stack of the task of `datalink` | Left free, at the least                 | A quarter |
+| ----------------------- | ------------------------------- | --------------------------------------- | --------- |
+| Flight controller board | 1024 words                      | `gateway` 419, drone 447, ground 489    | 256       |
+| Wi-Fi module            | 3584 bytes                      | drone 1328, `gateway` 1340, ground 1352 | 896       |
 
 Each driver of a board is checked on its board, by the scenario of
 [board_scenario.hpp](../../../cpp/lib/datalink/tests/board_scenario.hpp),
 which also runs on the laptop as a unit test: three nodes, a drone, a
 `gateway` and a ground, over two pairs of `MemoryLink` framed as on a
 UART, one frame in ten damaged on every end. The drone sends acknowledged
-messages, then records of the ground delivery, half of them while the hop
-to the ground is down for 2 s; every one arrives once. Each line of log of
-the three nodes goes to the ground too, through a `GroundSender` of the
+messages, then records of the reliable delivery, through a
+`OneOfTypeSender` to the ground, half of them while the hop to the ground
+is down for 2 s; every one arrives once. Each line of log of the three
+nodes goes to the ground too, through a second `OneOfTypeSender` of the
 drone, as the sink of [diag](diag.md#the-log-of-the-ground) does: the
 stacks measured hold the deepest chain of the task of `datalink`, a log of
 its own encoded into a record.
@@ -139,17 +146,20 @@ no timer, starts no thread, and tells the next one by a call. None is
 reentrant: a link gives its blocks to a queue, which the thread of
 `datalink` empties between the calls of the layers.
 
-| Layer           | Code                                                                                                                                                                                                     | Does                                                                                                                       |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Link            | [abs_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_link.hpp)                                                                                                                         | One transport. Gives whole, intact blocks, each from a neighbour, and sends a block to a neighbour.                        |
-| Framing         | [stream_frame.hpp](../../../cpp/lib/datalink/include/datalink/utilities/stream_frame.hpp), [framing_decoder.hpp](../../../cpp/lib/datalink/include/datalink/services/framing_decoder.hpp)                | On a byte stream only, inside its link: delimits a block and checks it.                                                    |
-| Link layer      | [link_layer.hpp](../../../cpp/lib/datalink/include/datalink/services/link_layer.hpp)                                                                                                                     | Per neighbour of one link: handshake, heartbeat, version, acknowledgement and retry of a frame, duplicates.                |
-| Node layer      | [node_layer.hpp](../../../cpp/lib/datalink/include/datalink/services/node_layer.hpp), [node_table.hpp](../../../cpp/lib/datalink/include/datalink/services/node_table.hpp)                               | The table of the nodes, the announcements, the routes, the relay, a message to its listener.                               |
-| Ground delivery | [ground_stream.hpp](../../../cpp/lib/datalink/include/datalink/services/ground_stream.hpp), [ground_receive_streams.hpp](../../../cpp/lib/datalink/include/datalink/services/ground_receive_streams.hpp) | Numbers, keeps and sends again what goes to the `backend`, until it acknowledges it; delivers each record once, any order. |
+| Layer             | Code                                                                                                                                                                                                                         | Does                                                                                                                           |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Link              | [abs_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_link.hpp)                                                                                                                                             | One transport. Gives whole, intact blocks, each from a neighbour, and sends a block to a neighbour.                            |
+| Framing           | [stream_frame.hpp](../../../cpp/lib/datalink/include/datalink/utilities/stream_frame.hpp), [framing_decoder.hpp](../../../cpp/lib/datalink/include/datalink/services/framing_decoder.hpp)                                    | On a byte stream only, inside its link: delimits a block and checks it.                                                        |
+| Link layer        | [link_layer.hpp](../../../cpp/lib/datalink/include/datalink/services/link_layer.hpp)                                                                                                                                         | Per neighbour of one link: handshake, heartbeat, version, acknowledgement and retry of a frame, duplicates.                    |
+| Node layer        | [node_layer.hpp](../../../cpp/lib/datalink/include/datalink/services/node_layer.hpp), [node_table.hpp](../../../cpp/lib/datalink/include/datalink/services/node_table.hpp)                                                   | The table of the nodes, the announcements, the routes, the relay, a message to its listener.                                   |
+| Services          | [abs_datalink_service.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_datalink_service.hpp), [abs_datalink_service_port.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_datalink_service_port.hpp) | What components hold to communicate, run in the thread of `datalink`: the reliable delivery, and the helpers to come.          |
+| Reliable delivery | [reliable_stream.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_stream.hpp), [reliable_receive_streams.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_receive_streams.hpp)             | A service. Numbers, keeps and sends again what goes to a node, until it acknowledges it; delivers each record once, any order. |
 
 `DatalinkManager` holds the layers of its node, one link layer per link,
-the thread that runs them, and the watches and the senders of the
-components.
+the thread that runs them, the watches of the components, and the list
+of the [services](#the-services) the components link in it. It names no
+node type, and none of the services: what a node does depends on what
+its program and its components send, not on its role.
 
 ### The link layer
 
@@ -232,7 +242,7 @@ nodes tells it appeared. A block the link layer refuses, its neighbour not
 up or its window full, is dropped and counted (`linkRefused`), and `send()`
 has already answered `OK`, as it only queues the message. So an `ACKED`
 message whose first hop has its window full is lost at its own node: the
-ground delivery fills that window while it drains a backlog, which is
+reliable delivery fills that window while it drains a backlog, which is
 normal traffic for it. A message from a node not heard, or lost, is
 dropped and counted, though its hop acknowledged it: the receiver must
 have heard the sender before its messages count. Over UDP, the `backend`
@@ -249,135 +259,263 @@ counts it: an `ACKED` message through the `gateway` is reliable on each
 hop, not from end to end. The relay assumes a tree: it keeps no count of
 hops and drops no message seen before.
 
-### The ground delivery
+### The services
 
-What a drone sends to the `backend` and must reach it after a loss of the
-link, the log lines, then the telemetry, goes through the **ground
-delivery**, a layer above the node layer
-([QG-3](../../specs/context.md#quality-goals)). Each hop retries on its
-own, but the `gateway` acknowledges what it cannot send on while the
-Wi-Fi is down: the ground delivery keeps each message on the drone until
-the `backend` has it. It serves one destination, the `backend`, of which
-the system has one.
+A **service** is what runs above the node layer, in the thread of
+`datalink`, to help components communicate: the
+[reliable delivery](#the-reliable-delivery) is the first one. A
+component holds it as a member, not as a base: a component already
+inherits `AbsManager`, and a class inherits one stateful class at most
+([CPP-16](../../../rules/coding-rules/cpp.md#cpp-16-an-interface-holds-no-state)).
 
-The sender, `GroundSender` over a `GroundStream`, one per message type and
-node:
+The manager knows a service only by its interface, `AbsDatalinkService`,
+and serves it through a port it implements, `AbsDatalinkServicePort`
+([The layers](#the-layers)). So the manager does not change when a
+helper is added, and holds no code of the helpers it runs:
 
-- It numbers the **records** of its type from 1, and keeps each in a slot
-  its owner gives until the `backend` acknowledges it. A record carries
-  the start number of its sender, its number, the oldest number the sender
-  still holds, the id of its type and its message.
-- A send fails when no slot is free, counted, and the caller decides.
-- It sends while a `backend` is heard, in the thread of `datalink`, into
-  the room of the window of the first hop towards it, which it asks before
-  each record: a backlog drains at the pace of the first hop, and a full
-  window is normal traffic for it, not a fault. While no `backend` is
-  heard, it sends nothing and keeps everything.
-- A record is due when it was never sent, when it was sent `GROUND_RETRY`
-  ago and is not acknowledged, and every record held when a `backend`
-  appears. The due records go oldest first, the retries with the others,
-  so that the window of the `backend` moves on. None goes `GROUND_WINDOW`
-  or more past the oldest held: the `backend` would drop it.
+- It offers each message of an id reserved to `datalink`, other than the
+  announcement, to the services in the order they were linked, until one
+  takes it; one that no service takes is counted (`notTaken`) and dropped.
+  A message goes to each service in turn rather than through a table of
+  ids per service: the services are few, and each reads only what it
+  serves.
+- It tells them of each node that appears, is lost or is forgotten,
+  after the node watches, and gives each a turn of its thread.
+- Through the port, a service sends to the node layer, asks the room of
+  the window of the first hop towards a node, and the nodes heard, and
+  calls out of `datalink` ([The thread and the lock](#the-thread-and-the-lock)).
+
+A service claims a kind and the id of the message type it serves. A
+second service of the same claim, a second sender of a type for
+instance, is refused and logged, as a second watch of a type, and is
+never called: its sends answer `NOT_LINKED`. A service is linked once it
+is whole: the final class links it as the last statement of its
+constructor, and unlinks it first in its destructor, so the thread never
+calls an object half made or half destroyed.
+
+### The reliable delivery
+
+What must reach a node after a loss of a link, the log lines of a drone
+to the `backend` ([QG-3](../../specs/context.md#quality-goals)), then the
+telemetry, and what the `backend` sends to one drone, goes through the
+**reliable delivery**, a service. Each hop retries on its own, but the
+`gateway` acknowledges what it cannot send on while the Wi-Fi is down:
+the reliable delivery keeps each message at its source until its
+destination has it. A record goes to one node, and is freed when that
+node acknowledges it. It is the same code on every node.
+
+A node has one sender per message type it sends this way, held by a
+component, of the class that fits how it names the destination:
+
+| Sender                | Sends each message to                                                                                                                          |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ReliableSender<T>`   | The node given at each send, by its identity.                                                                                                  |
+| `OneOfTypeSender<T>`  | One node of a type, the first heard, followed when it changes: what goes to the `backend`, whatever its identity, which changes at each start. |
+| `EachOfTypeSender<T>` | Every node of a type, each with its own copy: "every drone".                                                                                   |
+
+Each sender holds a **stream** per destination at once:
+
+- A stream numbers the **records** of its destination one after the
+  other, and keeps each in a slot its owner gives until the destination
+  acknowledges it. A record carries the start number of its sender, its
+  number, the oldest number the stream still holds, the id of its type
+  and its message.
+- A send only copies the record into its stream; the thread sends it. It
+  fails when the stream has no slot free, or when no stream is free for a
+  new destination, and the caller decides. It fails too for a node not in
+  the table of the nodes: a stream opened for it could never be freed, as
+  its forgetting is never told. A node lost, but in the table, is a
+  valid destination: its stream keeps the record until it is heard again.
+- A stream sends while its destination is heard, in the thread of
+  `datalink`, into the room of the window of the first hop along the
+  route of its destination, which it asks before each record: a backlog
+  drains at the pace of the first hop, and a full window is normal
+  traffic for it, not a fault. While its destination is not heard, it
+  sends nothing and keeps everything.
+- A record is due when it was never sent, when it was sent
+  `RELIABLE_RETRY` ago and is not acknowledged, and every record held when
+  its destination appears, again or restarted. The due records go oldest
+  first, the retries with the others, so that the window of the
+  destination moves on. None goes `RELIABLE_WINDOW` or more past the
+  oldest held: the destination would drop it.
 - The records go as `ACKED` messages: each hop already retries, so
-  `GROUND_RETRY` only covers what a hop dropped, as the `gateway` while
+  `RELIABLE_RETRY` only covers what a hop dropped, as the `gateway` while
   the Wi-Fi is down.
+- A destination forgotten from the table frees its stream, but in
+  `OneOfTypeSender`: its records are dropped and counted. Else a
+  destination gone for good would hold its stream for ever.
+- A stream opened, for a new destination or for one forgotten then known
+  again, starts its numbers above every number its sender has used in
+  the run. The two ends forget each other apart: a destination that still
+  holds its stream of this sender would take new records numbered again
+  from 1 for duplicates.
+- Each stream keeps its own copy of its records, and a destination that
+  does not acknowledge fills its own stream only. A copy shared by the
+  streams would save memory on average only: a board reserves its memory
+  for the worst case, each destination stuck on its own records, and the
+  one node that sends to many, the `backend`, runs on the laptop.
 
-The receiver, `GroundReceiveStreams`, on the `backend`:
+`OneOfTypeSender` has one stream. Its target is the first node of the type
+heard, and stays while it is heard. When it is lost and another node of
+the type is heard, the stream is re-targeted to that node; a node of the
+type that appears while the stream has no target, or a target lost,
+becomes the target. A re-target makes every record held due at once to
+the new target, whose receiver starts its stream right below the oldest
+record held. With no node of the type heard, the records are kept, up to
+the slots, and go when one is. Its target forgotten from the table, as
+on a drone whose table is full when a new `backend` appears, drops
+nothing: the stream keeps every record for the next node of the type. So
+a `backend` that restarts with a new identity gets every record not
+acknowledged: the old one is lost after `LOST_AFTER`, and the new one
+becomes the target. A new node of the type waits at most `LOST_AFTER`
+before it is the target: the target changes only once it is lost.
 
-- It keeps a stream per start of a sender and message type: the number
-  below which it has taken everything, and a bitmap of the `GROUND_WINDOW`
-  records above it. A record further ahead is dropped and counted, and
-  comes again.
+`EachOfTypeSender` opens a stream for each node of its type in the table,
+lost ones included, when it is made and when a node appears. A send
+keeps a copy in the stream of each node of the type in the table at that
+time: a node lost gets it when it is heard again, as a drone behind a
+cut of the Wi-Fi of a few seconds. A node that appears later does not get
+the records sent before. A node of the type that finds no stream free is
+refused and counted, and gets nothing until it appears again with a
+stream free.
+
+The receiver, `ReliableReceiver`, one per message type and node, made by
+`receiveReliable()` with the method of its owner that takes each record:
+
+- It keeps a stream per sender node: the number below which it has taken
+  everything, and a bitmap of the `RELIABLE_WINDOW` records above it. A
+  record further ahead, or of a new sender while every stream is taken,
+  is dropped and counted, and comes again.
 - It delivers each record when it comes, in any order: the hops do not
   keep the order, and a record after a gap waits for nothing, so a retry
   on a hop never stalls the stream.
-- It acknowledges the number and the bitmap, once per `GROUND_ACK_PERIOD`
-  at most when something new was taken, and again for a duplicate. The
-  sender frees every record either covers.
-- A record is taken once the method of its watch answers that it took
-  it. One the method refuses, or of a type no watch takes yet, is not
+- It acknowledges the number and the bitmap to the node that sent the
+  record, once per `RELIABLE_ACK_PERIOD` at most when something new was
+  taken, and again for a duplicate. The sender frees every record either
+  covers.
+- A record is taken once the method answers that it took it. One the
+  method refuses, or of a type no receiver takes on its node, is not
   acknowledged, and comes again. One whose message does not decode is
   counted and taken all the same: sent again, it would never decode.
 - A new stream starts right below the oldest number its sender holds, and
-  a stream moves up to it, never back: the sender frees only what a
-  `backend` took, so every record held is delivered and none is taken for
-  a duplicate. A record of another start of its sender replaces the
-  stream of its type.
+  a stream moves up to it, never back: the sender frees only what its
+  destination took, so every record held is delivered and none is taken
+  for a duplicate. A record of another start of its sender replaces the
+  stream.
 - A stream is forgotten when its sender is forgotten from the table, not
   when it is lost: heard again with the same start, it goes on, and none
   of its records whose acknowledgement was lost is delivered twice.
 
-So a sender that restarts starts over at the `backend`, by its new start
-number, and a `backend` that restarts, or a new one, gets every record not
-acknowledged. The ground delivery covers only what goes to the `backend`:
-a component that needs a node to answer, a command to a drone for
-instance, adds its own answer and timeout.
+So a sender that restarts starts over at its destination, by its new
+start number. A destination that restarts with the same identity is lost,
+then appears again ([The node layer](#the-node-layer)), and every record
+held goes to it at once; those that reach it before it has heard their
+sender again are dropped there, and come again after `RELIABLE_RETRY`.
+Every record arrives once. The reliable delivery delivers once, in any
+order, to a node that acknowledges: a component that needs a node to
+answer, a command to a drone for instance, adds its own answer and
+timeout.
 
 ### The counters
 
-`counters()` gives, from any thread, what each layer dropped or refused
-since the manager was made
+`counters()` of the manager gives, from any thread, what each layer
+dropped or refused since the manager was made
 ([datalink_counters.hpp](../../../cpp/lib/datalink/include/datalink/models/datalink_counters.hpp)):
-per link, the transport, the queue of the thread and the link layer; then
-the node layer and the ground delivery. Each counter says in its header
-what it counts. Two count wider than their name:
+per link, the transport, the queue of the thread and the link layer;
+then the node layer, and the messages of an id reserved to `datalink`
+that no service took. What a sender or a receiver of the reliable
+delivery refused or dropped is in its own `counters()`
+([reliable_counters.hpp](../../../cpp/lib/datalink/include/datalink/models/reliable_counters.hpp)):
+the manager does not know it. Each counter says in its header what it
+counts. Three count wider than their name:
 
 - `failedAfterRetries` counts every `DATA` dropped with no `ACK`: after
   its retries, and when its neighbour goes down, restarts or sends a
   `NACK`. `refusedNack` counts those a `NACK` failed, which are in both:
   the counters are not added up.
-- `refusedFull` counts the sends a full buffer refused, not the messages
+- `refusedFull` counts the sends a full stream refused, not the messages
   lost: the sink of [diag](diag.md#the-log-of-the-ground) tries its report
-  of the lines lost, then the line, so one line lost can count twice.
+  of the lines lost, then the line, so one line lost can count twice; and
+  a send of `EachOfTypeSender` counts once per stream that refused it.
+- `refusedNoStream` of `EachOfTypeSender` counts each time a node of its
+  type appears with no stream free, not the nodes refused.
 
 Nothing is logged per frame or per message: anything on the laptop can
 send to the port of the `backend`, and a log per frame would flood the
 log and, from a drone, the ground. `datalink` logs a node appeared, lost
 or restarted, a neighbour of another version, the table full, a second
-watch or sender of a type, and what fails at start-up. TBD: whether the
-counts are logged at a period, or sent to the ground with the telemetry;
-decided with the telemetry.
+watch of a type or service of a claim, and what fails at start-up. TBD:
+whether the counts are logged at a period, or sent to the ground with the
+telemetry; decided with the telemetry.
 
 ### The thread and the lock
 
 `DatalinkManager` does all its work in the thread of its driver.
-`send()`, `GroundSender::send()` and a block from a link only queue what
-they bring and wake the thread: they return at once, whatever the links.
-A `Timer` of the system clock wakes it every `TICK_PERIOD` too. Each turn
-gives the blocks received to their link layer, the messages sent to the
-node layer, the records due to the `backend`, then runs every layer: the
-header of the manager says the order. The thread wakes at each tick, not
-at the next time the layers return: a deadline waits at most one tick.
+`send()`, a send of a reliable sender and a block from a link only queue
+what they bring and wake the thread: they return at once, whatever the
+links. A `Timer` of the system clock wakes it every `TICK_PERIOD` too.
+Each turn gives the blocks received to their link layer, the messages
+sent to the node layer, a turn to each service, where the reliable
+delivery sends its records due and its acknowledgements, then runs every
+layer: the header of the manager says the order. The thread wakes at each
+tick, not at the next time the layers return: a deadline waits at most
+one tick.
 
 The lock of the driver guards what the thread shares with the other
-threads. The thread holds it while it runs the layers, and releases it
-around each call out of `datalink`: a block given to a link, a log, a
-watch. So a watch may use the manager, and a log of `datalink` in its own
-thread goes through the sink of `diag` that sends to the ground, back into
-a `GroundSender` of the same manager, with no deadlock.
+threads. The thread holds it while it runs the layers and the services,
+and releases it around each call out of `datalink`: a block given to a
+link, a log, a watch, a call of a service out of `datalink`. So a watch
+may use the manager, and a log of `datalink` in its own thread goes
+through the sink of `diag` that sends to the ground, back into a sender
+of the same manager, with no deadlock.
 
-The thread calls the watches and the senders with no lock held, so it
-cannot wait for one that is being destroyed: `stop()` comes before their
-owners are destroyed, and is never called from the thread, so never from
-a watch. The layers start in the first turn of the thread, once `init()`
-has started the driver, the links and the tick.
+A service runs with the lock held, and the lock is not recursive, on any
+node. So a service calls a component, the method of a receiver for
+instance, and writes a log, only through `callUnlocked()` of its port,
+which releases the lock around the call: a log written with the lock held
+would wait for ever in the sink that sends it to the ground, which takes
+the lock. Its questions on the table of the nodes go through the calls of
+the port made for a caller that holds the lock. The lock is released too
+while a service gives a block to a link: across either, the other threads
+may have changed what they write under the lock, and the service reads it
+again. A send of a reliable sender, from the thread of its component,
+takes the lock through `runLocked()` of the port, keeps the record,
+releases the lock and wakes the thread. The port says where each of its
+calls may be made
+([abs_datalink_service_port.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_datalink_service_port.hpp)).
+
+A watch or a service may be in a call of the thread with the lock
+released, so the thread cannot wait for one that is being destroyed:
+`stop()` comes before their owners are destroyed, and is never called
+from the thread, so never from a watch. The layers start in the first
+turn of the thread, once `init()` has started the driver, the links and
+the tick.
 
 ### The memory
 
 The program gives the manager its memory, a `DatalinkBuffers` of the
 capacities it chooses
 ([datalink_buffers.hpp](../../../cpp/lib/datalink/include/datalink/models/datalink_buffers.hpp)),
-and each `GroundSender` its slots; nothing is allocated
-([CPP-7](../../../rules/coding-rules/cpp.md#cpp-7-no-dynamic-allocation-on-a-board-once-started)).
+and the owner of each sender and receiver of the reliable delivery gives
+it its own, held by value; nothing is allocated
+([CPP-7](../../../rules/coding-rules/cpp.md#cpp-7-no-dynamic-allocation-on-a-board-once-started)):
+
+- a sender, a `ReliableSenderBuffers` of streams, one per destination at
+  once, each of the same number of slots
+  ([reliable_sender_buffers.hpp](../../../cpp/lib/datalink/include/datalink/models/reliable_sender_buffers.hpp)):
+  one stream for `OneOfTypeSender`, as many as the nodes it sends to at
+  once for the others;
+- a receiver, a `ReliableReceiverBuffers` of streams, one per node that
+  may send to it, freed only when that node is forgotten from the table
+  ([reliable_receiver_buffers.hpp](../../../cpp/lib/datalink/include/datalink/models/reliable_receiver_buffers.hpp)):
+  on the `backend`, the nodes of its table.
+
 The program of each node holds its own capacities. The table of the
 `backend` holds 100 nodes at least, 50 `flight-controller` and 50
 `gateway` ([QG-4](../../specs/context.md#quality-goals)); the table of a
-drone, its `backend`, its `gateway`, and room to spare. The `backend`
-holds a stream per sender and message type of the ground delivery, freed
-only when its sender is forgotten from the table: its `GROUND_RECEIVERS`
-are the nodes of its table times the message types sent that way. A node
-that relays, and the `backend`, receive the window of each neighbour at
-once: their queue of the blocks received is larger than the default.
+drone, its `backend`, its `gateway`, and room to spare. A node that
+relays, and the `backend`, receive the window of each neighbour at once:
+their queue of the blocks received is larger than the default.
 
 On the flight controller board, a node of one link, with its window full
 and its queues, takes about 14 KB, and a record held 216 bytes.
@@ -401,13 +539,13 @@ accelerated or paused simulation does not touch them.
 | `helloPeriod`                 | A link up again is seen at once.                                                                                                                              |
 | `ANNOUNCE_PERIOD`             | A drone seen on the ground less than 2 s after its power-up ([QG-3](../../specs/context.md#quality-goals)), with room for the Wi-Fi to join.                  |
 | `LOST_AFTER`                  | Several periods of announcement: one announcement lost does not lose a node.                                                                                  |
-| `GROUND_RETRY`                | Longer than a frame lives on every hop: it only covers what a hop dropped.                                                                                    |
-| `GROUND_ACK_PERIOD`           | Few acknowledgements, even with many records.                                                                                                                 |
-| `GROUND_WINDOW`               | Above what the hops hold in flight, so a record is dropped only past a real loss; within the 64 bits of the bitmap of an acknowledgement.                     |
+| `RELIABLE_RETRY`              | Longer than a frame lives on every hop: it only covers what a hop dropped.                                                                                    |
+| `RELIABLE_ACK_PERIOD`         | Few acknowledgements, even with many records.                                                                                                                 |
+| `RELIABLE_WINDOW`             | Above what the hops hold in flight, so a record is dropped only past a real loss; within the 64 bits of the bitmap of an acknowledgement.                     |
 | `TICK_PERIOD`                 | A deadline of a layer waits at most one tick, small beside the times of the links.                                                                            |
 | `MAX_IN_FLIGHT_PER_NEIGHBOUR` | Below the 64 ids a receiver tells apart.                                                                                                                      |
 | `PAYLOAD_SIZE`                | A message, in an envelope, in a block, in the buffers of every node.                                                                                          |
-| `GROUND_PAYLOAD_SIZE`         | A message, in a record, in the payload of an envelope.                                                                                                        |
+| `RELIABLE_PAYLOAD_SIZE`       | A message, in a record, in the payload of an envelope.                                                                                                        |
 
 ## Links
 
@@ -471,49 +609,54 @@ its sizes in
 [datalink.options](../../../cpp/lib/datalink/proto/datalink.options)),
 encoded by nanopb. An envelope that does not decode is dropped and
 counted. The messages of `datalink` itself, the announcement, the record
-of the ground delivery and its acknowledgement, are in the same `.proto`.
+of the reliable delivery and its acknowledgement, are in the same
+`.proto`.
 
 Every id of a message type is in the registry of the ids,
 [message-ids.txt](../../../cpp/config/message-ids.txt), with the component
 that owns it, and set in the `.options` of its message by the `msgid`
 option of nanopb; [build](../../process/build.md#message-ids) says how
 the registry is checked. The ids 1 to 15 are reserved to `datalink`, and
-`send()` and the watches take only the ids above.
+`send()`, the watches, the senders and the receivers of the reliable
+delivery take only the ids above.
 
 ## Rules not followed
 
 - [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
-  `send()` and `GroundSender::send()` log none of their failures, as a log
-  would come back into them through the sink of `diag` that sends to the
-  ground. They return them, and their caller logs them when it can. What
+  `send()` and the sends of the reliable senders log none of their
+  failures, as a log would come back into them through the sink of `diag`
+  that sends to the ground. They return them, and their caller logs them
+  when it can. What
   the layers drop is counted, not logged
   ([The counters](#the-counters)).
 - [ADR-0002](../../decisions/0002-freertos-on-the-flight-controller.md):
   `datalink` is called from any thread, as a low layer, yet has a thread
   of its own per node, as `time` has. Its periodic work, the greetings,
-  the retries, the announcements, the losses and the ground delivery, has
+  the retries, the announcements, the losses and the reliable delivery, has
   no caller to run in, and `send()` returns without waiting for a link.
 
 ## Risks
 
-- Two `backend` on the same network would share the records, each
-  acknowledging part of them. The system has one ground
-  ([context](../../specs/context.md#actors)).
-- An `ACKED` message that is not sent through the ground delivery is
-  reliable on each hop only. A relay whose next hop is down, or whose
-  window towards it is full, drops it: an `ACKED` message relayed while
-  the next hop is down is lost. The scenario of the checks of the boards
-  therefore sends its acknowledged messages before the hop goes down, and
-  before the records fill the window of the relay.
-  The ground delivery sends its records again, at the cost of a
-  `GROUND_RETRY` each: in the unit tests, the drain after a hop down 3 s
+- With two `backend` on the same network, a `OneOfTypeSender` of a drone
+  sends to the first heard, and moves to the other only once it is lost:
+  the records of the drone are split between the two. The system has one
+  ground ([context](../../specs/context.md#actors)).
+- An `ACKED` message sent by `send()` is reliable on each hop only: a
+  component that needs more sends through the reliable delivery, towards
+  any node. A relay whose next hop is down, or whose window towards it is
+  full, drops it: an `ACKED` message relayed while the next hop is down is
+  lost. The scenario of the checks of the boards therefore sends its
+  acknowledged messages before the hop goes down, and before the records
+  fill the window of the relay.
+  The reliable delivery sends its records again, at the cost of a
+  `RELIABLE_RETRY` each: in the unit tests, the drain after a hop down 3 s
   takes 1.35 s, or 11 s when the `gateway` runs its turn after the
   `backend`, its window full of blocks it then drops. TBD: whether the
   relay holds a block until its next hop has room, or takes the
   acknowledgements before the frames in a turn; blocked by the owner's
   choice, and by the timing of the real `gateway`.
 - An `ACKED` message sent while the window of its first hop is full, as
-  while the ground delivery drains a backlog, is dropped at its own node,
+  while the reliable delivery drains a backlog, is dropped at its own node,
   counted in `linkRefused` and `refusedWindowFull`, though `send()`
   answered `OK`. TBD: whether `send()` holds such a message, or refuses it,
   as a back-pressure at the origin; blocked by the owner's choice, with the
@@ -526,25 +669,31 @@ the registry is checked. The ids 1 to 15 are reserved to `datalink`, and
   gets: a `HELLO_ACK` lost makes it send `HELLO` again, which fails the
   frames in flight on the other side.
 - The first messages of a node to a node that has not heard it yet are
-  dropped; a record relayed just as a link comes back may reach the
-  `backend` before it hears the drone again, and comes again after
-  `GROUND_RETRY`.
-- The records reach the `backend` out of order: the log file holds them
-  in the order they arrived, and the display time of each line sorts them.
-- A record taken by a `backend` that stops before its acknowledgement
-  goes is delivered again to the next one. A late record of an old start
-  of a sender replaces the stream of the new start, whose records still
-  held are then delivered again. TBD: whether a stream ignores a start
-  older than its own; blocked by the owner's choice.
+  dropped; a record relayed just as a link comes back, or sent to a node
+  that just restarted, may reach it before it hears the sender again, and
+  comes again after `RELIABLE_RETRY`.
+- The records reach their destination out of order: the log file of the
+  ground holds them in the order they arrived, and the display time of
+  each line sorts them.
+- A record taken by a destination that stops before its acknowledgement
+  goes is delivered again to the next one, the `backend` that follows it.
+  A late record of an old start of a sender replaces the stream of the
+  new start, whose records still held are then delivered again. TBD:
+  whether a stream ignores a start older than its own; blocked by the
+  owner's choice.
+- A node of its type that finds no stream of an `EachOfTypeSender` free
+  gets nothing until it appears again, even once a stream is freed: the
+  sender opens a stream only when a node appears. TBD: whether a stream
+  freed goes to a node refused; blocked by the owner's choice.
 - An id of the registry used by two `.proto` is caught by its check only
   if the check runs. The check reads a `msgid` alone on its line of a
   `.options`: one written with other options on the same line is not
   seen.
 - A random identity could collide with another; at 64 bits and 100 nodes,
   the odds are negligible.
-- A watch or a sender is called in the thread of `datalink`, with no lock
-  held: destroyed while the manager runs, it is used once gone. On a
-  board, the owners live as long as the program.
+- A watch or a service is called in the thread of `datalink`: destroyed
+  while the manager runs, it is used once gone. On a board, the owners
+  live as long as the program.
 - On the flight controller board, an assertion of `datalink` that fails,
   or an index out of range, stops the board in an endless loop, its
   interrupts on, with no watchdog
@@ -560,11 +709,10 @@ the registry is checked. The ids 1 to 15 are reserved to `datalink`, and
   `time`, rather than on the active object that
   [technology](../technology.md#choices) leaves TBD. They move to it once
   it is made, which is the owner's choice.
-- Some drops are not counted: a message of an id no watch takes, or
-  reserved to `datalink` and unused; a record that reaches a node that is
-  not a `backend`; an acknowledgement of the ground delivery from a node
-  that is not one; a message refused by a second sender of a type. They
-  get a counter when the counts are read on the ground.
+- Some drops are not counted: a message of an id no watch takes, or of
+  the id 0; a message refused by a second sender of a type; a message too
+  large for the reliable delivery. They get a counter when the counts are
+  read on the ground.
 - The ignored node of a full table is counted at each of its
   announcements, about four a second, relayed ones included, though its
   log is written once. TBD: whether the count, too, is once per node;

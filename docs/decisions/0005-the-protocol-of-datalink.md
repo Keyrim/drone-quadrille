@@ -5,7 +5,7 @@ adds a node or a link, or changes how a message is delivered.
 Changed: never once accepted; a new ADR supersedes it.
 
 Status: proposed
-Date: 2026-12-08
+Date: 2026-12-09
 
 ## Table of contents <!-- omit from toc -->
 
@@ -27,7 +27,7 @@ on the laptop ([containers](../architecture/containers.md)). Its first
 messages are the logs, which all reach the ground
 ([concepts](../architecture/concepts.md#logs)), and none of which may be
 lost with no trace while the ground cannot be reached. The telemetry comes
-next.
+next, then what the ground sends to one drone, its commands.
 
 After a loss of the data link of a few seconds, the recording of the
 flight has no gap, and a drone is seen on the ground less than 2 s after
@@ -66,13 +66,15 @@ dropped is counted.
   Pro: simple, proven by both references. Con: alone, it misses QG-3:
   about a second of lines, acknowledged by the `gateway`, is dropped at
   each loss of the Wi-Fi.
-- **On each hop, and a ground delivery on top for what must reach the
-  `backend`**: the drone keeps what it sends to the ground until the
-  `backend` acknowledges it. Pro: the pattern of both references, the link
-  makes each hop reliable and an acknowledgement on top covers what needs
-  more; written once, used by `diag`, then by the telemetry. Con: two
-  layers of acknowledgement on the way to the ground; what goes elsewhere
-  is reliable on each hop only.
+- **On each hop, and a reliable delivery on top towards one node, any
+  node**: the source keeps what must arrive until its destination
+  acknowledges it, the same code on every node. Pro: the pattern of both
+  references, the link makes each hop reliable and an acknowledgement on
+  top covers what needs more; written once, used by `diag` towards the
+  ground, then by the telemetry, and by the ground towards one drone. Con:
+  two layers of acknowledgement on a reliable path; a source keeps a
+  stream, with its own copy of each record, per destination it sends to at
+  once.
 - **The `gateway` keeps what it relays** while its next hop is down. Pro:
   the drone keeps nothing more. Con: done by neither reference; lost when
   the `gateway` restarts; the memory of the Wi-Fi module holds the backlog
@@ -87,7 +89,8 @@ dropped is counted.
   through each of its pieces.
 - **Take the message layer of the reference with several links as it
   is.** Pro: proven, with the relay. Con: written in C, with rules of its
-  own, a routing protocol not needed here, and no ground delivery.
+  own, a routing protocol not needed here, and nothing above the hops for
+  what must arrive.
 - **Write it again from the main branch, the design of both references
   reused**, carrying over what does not change: the drivers, the links,
   the table of the nodes, the watches. Pro: one design, written to the
@@ -108,14 +111,15 @@ dropped is counted.
 ## Decision
 
 Each hop is reliable on its own, in the link layer of `datalink`, and a
-ground delivery on top keeps what must reach the `backend`. `datalink`
-is written again from the main branch, the design of both references
-reused. Its terms are defined in
+reliable delivery on top keeps what must reach a node, any node, until
+that node acknowledges it. `datalink` is written again from the main
+branch, the design of both references reused. Its terms are defined in
 [datalink](../architecture/components/datalink.md).
 
 The layers, from the transport up: the link, the framing on a byte
-stream, the link layer, the node layer, the ground delivery. Each is
-passive, given the time, and one thread per node runs them.
+stream, the link layer, the node layer, then the services, of which the
+reliable delivery. Each is passive, given the time, and one thread per
+node runs them.
 
 The links:
 
@@ -153,32 +157,49 @@ Addressing:
   type rather than chosen at each send, acknowledged by default. What
   fails on a hop is counted, not given back to the sender.
 
-The ground delivery:
+The reliable delivery:
 
-- It serves one destination, the `backend`, of which the system has one.
-- The drone numbers the records of each message type, keeps each in a
-  buffer of fixed size until the `backend` acknowledges it, and sends
-  only while the `backend` is heard, into the room of the window of its
-  first hop: a backlog drains instead of being dropped by a full window. A
-  full buffer fails the send, and the caller decides.
-- The `backend` delivers each record when it comes, in any order, and
+- It runs above the node layer, as a service of `datalink`, which knows
+  it only through a generic interface for the services. `datalink` names
+  no node type: the role of a node shows only in what its components send,
+  and to which node, and the next helpers of communication plug in the
+  same way.
+- A record goes to one node, by its identity, and is freed when that node
+  acknowledges it. The component chooses the node at each send, or a
+  sender bound to a node type chooses it: the first node of the type
+  heard, followed when it is lost, as the `backend`; or every node of the
+  type, each with its own copy, as every drone.
+- The source numbers the records of each message type and destination,
+  keeps each in a buffer of fixed size until its destination acknowledges
+  it, and sends only while the destination is heard, into the room of the
+  window of its first hop: a backlog drains instead of being dropped by a
+  full window. A full buffer fails the send, and the caller decides. A
+  destination that does not acknowledge fills its own buffer only.
+- The destination delivers each record when it comes, in any order, and
   acknowledges a number and a bitmap of what it has above: in order, every
   retry on a hop would stall the stream, as the hops do not keep the
   order.
 
 ## Consequences
 
-- A component that must reach the ground after a loss of the link sends
-  through the ground delivery, and the telemetry reuses what the logs
-  prove.
-- A drone that cannot reach the ground sends nothing in a loop: it keeps
-  its records, up to its buffer, until the `backend` is heard again.
-- A `gateway` that restarts loses nothing that goes to the ground; a
-  `backend` that restarts gets every record not acknowledged.
-- A message from the ground to a drone, or any acknowledged message
-  through the `gateway`, is reliable on each hop only: a component that
-  needs an answer asks for it, and sends again.
-- The system has one `backend`: two would share the records, each
-  acknowledging part of them.
+- A component that must reach a node after a loss of a link sends
+  through the reliable delivery: the telemetry reuses what the logs
+  prove, and a message from the ground to a drone can be reliable from
+  end to end, through a reliable sender to that drone.
+- A source that cannot reach its destination sends nothing in a loop: it
+  keeps its records, up to its buffer, until the destination is heard
+  again.
+- A `gateway` that restarts loses nothing that goes through the reliable
+  delivery; a destination that restarts gets every record not
+  acknowledged, and so does a new `backend`, through the sender that
+  follows the first node of its type.
+- An acknowledged message sent outside the reliable delivery is reliable
+  on each hop only. A component that needs an answer asks for it, and
+  sends again.
+- A source keeps a buffer per destination it sends to at once: the node
+  that sends to many, the `backend`, runs on the laptop.
+- The system has one `backend`: with two, a drone would send its records
+  to the first heard, and to the other only once the first is lost,
+  splitting them between the two.
 - How `datalink` realises the protocol:
   [datalink](../architecture/components/datalink.md).

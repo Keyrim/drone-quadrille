@@ -74,19 +74,24 @@ between the targets.
 - On a node that sends its logs to the ground: `GroundLogSink`. It sends
   each line, as a `LogLine` with the system time of the line
   ([log_line.proto](../../../cpp/lib/diag/proto/log_line.proto)), through
-  the [ground delivery](datalink.md#the-ground-delivery) of `datalink`,
-  over slots its program gives: each line is held while no `backend` is
-  heard, and until the `backend` acknowledges it. A line that finds the
-  slots full is counted, and the count is sent before the next line kept,
-  as a warning of `diag`. It is made and added once `datalink` is started.
+  the [reliable delivery](datalink.md#the-reliable-delivery) of
+  `datalink`, by a `OneOfTypeSender` on the first `backend` heard, over
+  slots its program gives: each line is held while no `backend` is heard,
+  and until the `backend` acknowledges it. The `backend` is named here, by
+  the component that wants its lines on the ground, not in `datalink`. A
+  line that finds the slots full is counted, and the count is sent before
+  the next line kept, as a warning of `diag`. It is made and added once
+  `datalink` is started.
 - On the laptop: a `FileLogSink` opened on the file, and a `GroundLogWriter`,
   which writes the lines of the laptop to the file, and the lines of the
   other nodes to the file and to the console.
-- On the `backend`: a `LogReceiver`, which watches the records of
-  `LogLine`, and gives each line to the `GroundLogWriter` in the thread of
-  `datalink`, one `write()` per line, before the line is acknowledged: a
-  line acknowledged is in the file. The lines reach the file in the order
-  they come, not the order they were written: the display time sorts them.
+- On the `backend`: a `LogReceiver`, which receives the records of
+  `LogLine` through a `ReliableReceiver` of `datalink`, over a stream per
+  node of the table of the `backend` its program gives, and gives each
+  line to the `GroundLogWriter` in the thread of `datalink`, one `write()`
+  per line, before the line is acknowledged: a line acknowledged is in the
+  file. The lines reach the file in the order they come, not the order
+  they were written: the display time sorts them.
 
 A line of the file starts with a prefix that the node never wrote: its
 display time in Unix seconds with six decimals, its type, its identity in
@@ -138,7 +143,7 @@ only, not the ground: the sinks are added once it runs.
   caller once it is full.
 - The log file of the ground grows with no limit: each start of the
   `backend` makes a new one.
-- On a board, each line held for the ground takes a slot of the ground
+- On a board, each line held for the ground takes a slot of the reliable
   delivery, 216 bytes, and `GroundLogSink` encodes a line on the stack of
   its caller, about 170 bytes then a payload of 192, below the line of the
   log.
