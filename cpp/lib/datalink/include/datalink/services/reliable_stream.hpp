@@ -27,10 +27,10 @@ namespace quadrille::datalink
  * as there are places, even if records after it are acknowledged.
  *
  * A record is due when it was never sent, when it was sent RELIABLE_RETRY ago or more, and every
- * record held when the backend appears. The due records are offered oldest first, only while the
- * backend is heard, until the caller has no more room.
+ * record held when the target appears. The due records are offered oldest first, only while the
+ * target is heard, until the caller has no more room.
  *
- * Only the records numbered below the oldest held plus RELIABLE_WINDOW are offered: the backend
+ * Only the records numbered below the oldest held plus RELIABLE_WINDOW are offered: the target
  * has taken every record before the oldest held, and drops a record RELIABLE_WINDOW or more past
  * the last it took in order (ReliableReceiveStreams, TOO_FAR). The records past it wait, as with no
  * room, until an acknowledgement frees the oldest.
@@ -44,23 +44,17 @@ class ReliableStream
     /** @brief Why push() did not take a record */
     enum class PushResult : std::uint8_t
     {
-        OK,       ///< The record is kept until the backend acknowledges it
-        FULL,     ///< No place: the record is dropped, and counted in refusedFull
-        TOO_LARGE ///< The payload is longer than RELIABLE_PAYLOAD_SIZE: dropped
+        /** @brief The record is kept until the target acknowledges it */
+        OK,
+        /** @brief No place: the record is dropped, and counted in refusedFull; a push on a closed
+         *         stream answers FULL too, and is not counted */
+        FULL,
+        /** @brief The payload is longer than RELIABLE_PAYLOAD_SIZE: dropped */
+        TOO_LARGE
     };
 
     /** @brief Makes a stream with no places, closed: bind() and open() make it work */
     ReliableStream() = default;
-
-    /**
-     * @brief Makes a sender with no record, bound, open with no target and numbered from 1
-     * @param messageId The id of the message it sends
-     * @param ownStart The start number of this run of the node, different at each start
-     * @param slots The places of the records, emptied here; their number bounds the records held
-     */
-    ReliableStream(std::uint32_t messageId,
-                   std::uint32_t ownStart,
-                   std::span<ReliableRecordSlot> slots);
 
     /**
      * @brief Gives the stream its message, its run and its places; closes it
@@ -118,7 +112,7 @@ class ReliableStream
     /**
      * @brief Offers the due records, oldest first, until one is refused or the window is reached
      * @note A record numbered the oldest held plus RELIABLE_WINDOW or more is not offered: it would
-     *       be dropped as too far by the backend. It waits, and nothing is counted.
+     *       be dropped as too far by the target. It waits, and nothing is counted.
      * @tparam TTrySend A callable taking a `const ReliableRecordView &` and returning true when it
      *         sent the record, false when there is no room for it
      * @param now The time
@@ -161,7 +155,7 @@ class ReliableStream
     }
 
     /**
-     * @brief Frees the records an acknowledgement of the backend covers
+     * @brief Frees the records an acknowledgement of the target covers
      * @param senderStart The start number the acknowledgement is for; another than the own start
      *        frees nothing
      * @param upTo Every record up to this number is freed
@@ -169,7 +163,7 @@ class ReliableStream
      */
     void onAck(std::uint32_t senderStart, std::uint32_t upTo, std::uint64_t above);
 
-    /** @brief Makes every record held due at once: the backend appeared, or appeared again */
+    /** @brief Makes every record held due at once: the target appeared, or appeared again */
     void onTargetAppeared();
 
     /**

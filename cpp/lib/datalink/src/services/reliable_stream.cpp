@@ -13,14 +13,6 @@
 namespace quadrille::datalink
 {
 
-ReliableStream::ReliableStream(std::uint32_t messageId,
-                               std::uint32_t ownStart,
-                               std::span<ReliableRecordSlot> slots)
-{
-    bind(messageId, ownStart, slots);
-    open(std::nullopt, 1);
-}
-
 void ReliableStream::bind(std::uint32_t messageId,
                           std::uint32_t ownStart,
                           std::span<ReliableRecordSlot> slots)

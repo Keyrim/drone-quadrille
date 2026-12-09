@@ -344,7 +344,9 @@ Each sender holds a **stream** per destination at once:
 - A destination forgotten from the table frees its stream, its records
   dropped and counted (`droppedForgotten`), except in `OneOfTypeSender`,
   whose stream keeps them. Else a destination gone for good would hold its
-  stream for ever.
+  stream for ever. A node that comes back under a new identity is a new
+  destination: the records for the old one are dropped and counted in
+  `droppedForgotten` once it is forgotten.
 - A stream opened, for a new destination or for one forgotten then known
   again, starts its numbers above every number its sender has used in
   the run. The two ends forget each other apart: a destination that still
@@ -682,6 +684,9 @@ delivery take only the ids above.
   new start, whose records still held are then delivered again. TBD:
   whether a stream ignores a start older than its own; blocked by the
   owner's choice.
+- A receiver that forgets a sender (the sender lost, the table full, a new
+  node takes its place) can deliver again the records it took but whose
+  acknowledgement was lost, once that sender is heard again.
 - A node of its type that finds no stream of an `EachOfTypeSender` free
   gets nothing until it appears again, even once a stream is freed: the
   sender opens a stream only when a node appears. TBD: whether a stream

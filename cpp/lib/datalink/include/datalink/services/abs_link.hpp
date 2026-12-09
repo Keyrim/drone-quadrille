@@ -68,7 +68,7 @@ class AbsLink
     [[nodiscard]] virtual SendResult send(Neighbour to, std::span<const std::uint8_t> block) = 0;
 
     /**
-     * @brief Get the neighbour reached before any is heard, as the backend for a simulated drone
+     * @brief Get the neighbour reached before any is heard, as the peer of a simulated node
      * @return The neighbour, or none when the link only answers the neighbours it hears
      */
     [[nodiscard]] virtual std::optional<Neighbour> fixedNeighbour() const = 0;

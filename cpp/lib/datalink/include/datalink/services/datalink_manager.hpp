@@ -81,7 +81,7 @@ class AbsDatalinkDriver;
  *       runs the layers and the services, and releases it around each call out of datalink: a
  *       block given to a link, a log, a watch, AbsDatalinkServicePort::callUnlocked(). So a watch
  * may use the manager, and a log may come back into a reliable sender through a sink that sends to
- * the ground.
+ * another node.
  */
 class DatalinkManager : public act::foundation::AbsManager,
                         public AbsDatalinkDriverListener,
@@ -163,7 +163,7 @@ class DatalinkManager : public act::foundation::AbsManager,
      *       LinkLayerCounters::refusedWindowFull, and dropped. What must arrive goes
      *       through a reliable sender (ReliableSender, OneOfTypeSender, EachOfTypeSender).
      * @note Logs nothing, the failure being returned: a log would come back into it through a
-     *       sink that sends to the ground.
+     *       sink that sends to another node.
      * @tparam TMessage The structure nanopb makes of the message, with a msgid of a component
      * @param destination Where the message goes
      * @param message The message

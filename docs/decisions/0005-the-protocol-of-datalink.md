@@ -190,8 +190,8 @@ The reliable delivery:
   keeps its records, up to its buffer, until the destination is heard
   again.
 - A `gateway` that restarts loses nothing that goes through the reliable
-  delivery; a destination that restarts gets every record not
-  acknowledged, and so does a new `backend`, through the sender that
+  delivery; a destination that restarts with the same identity gets every record
+  not acknowledged, and so does a new `backend`, through the sender that
   follows the first node of its type.
 - An acknowledged message sent outside the reliable delivery is reliable
   on each hop only. A component that needs an answer asks for it, and
