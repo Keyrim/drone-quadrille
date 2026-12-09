@@ -17,8 +17,9 @@ namespace quadrille::datalink
 namespace
 {
 
-    /** @brief The priority of the task: below the tasks of the clocks, the highest */
-    constexpr UBaseType_t TASK_PRIORITY = configMAX_PRIORITIES - 2U;
+    /** @brief The priority of the task: below the receive tasks of the links, which must never be
+     *         late behind its work, and below the tasks of the clocks */
+    constexpr UBaseType_t TASK_PRIORITY = configMAX_PRIORITIES - 3U;
 
 } // namespace
 

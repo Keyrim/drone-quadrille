@@ -92,10 +92,13 @@ if(QUADRILLE_NODE STREQUAL "linux")
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
-    add_library(quadrille-datalink-stm32f405 STATIC src/stm32f405/freertos_datalink_driver.cpp)
+    add_library(quadrille-datalink-stm32f405 STATIC
+        src/stm32f405/freertos_datalink_driver.cpp
+        src/stm32f405/usart1_link.cpp
+    )
     target_link_libraries(quadrille-datalink-stm32f405
         PUBLIC quadrille-datalink freertos_kernel
-        PRIVATE quadrille-warnings
+        PRIVATE stm32f405-device quadrille-warnings
     )
 
     # The check of datalink on the board, read with a debugger: tests/stm32f405/check.gdb says how.

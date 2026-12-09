@@ -19,7 +19,8 @@ class AbsDatalinkDriverListener;
  * @brief The driver of datalink on the flight controller board: a FreeRTOS task woken up by a
  *        task notification, and a mutex
  * @note Made at start-up, before the scheduler of FreeRTOS starts, and never destroyed. Its task
- *       has the priority below the tasks of the clocks: the work of datalink never delays them.
+ *       has the priority below the receive tasks of the links and the tasks of the clocks: the
+ *       work of datalink never delays them.
  */
 class FreeRtosDatalinkDriver : public AbsDatalinkDriver
 {
