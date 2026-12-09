@@ -49,7 +49,9 @@ blocked by the design of the simulation, not done yet.
   board: `SteadyClockDriver` for the clocks.
 - A double written in the `tests/` of the library, when the test drives
   what the driver would: `ManualClockDriver`, whose time moves only when
-  the test says so.
+  the test says so; `ManualDatalinkDriver`, whose thread is the test;
+  `MemoryLink`, the links of `datalink` in memory, which lose or damage
+  the frames the test says.
 - The test itself in the place of Gazebo, for `sim`.
 
 No mocking framework: every double is written by hand.
@@ -73,7 +75,7 @@ How each [quality goal](../specs/context.md#quality-goals) is verified.
 | QG-1. Safety        | The stop delay, measured on the bench with a logic analyser, from the gesture on the radio link to the motor cut on the DShot lines. Each failsafe trigger, provoked on the bench.                             |
 | QG-2. Testability   | The timeouts under accelerated and paused time: the unit tests of `time` and of `sim`. TBD: each phase played in simulation; blocked by the design of the simulation.                                          |
 | QG-3. Observability | The delay from power-up to the drone seen on the ground, read in the logs of the ground. TBD: the recording after a loss of the data link, and an error raised then cleared; blocked by `recorder` and `diag`. |
-| QG-4. Multi-drone   | Not verified: nothing yet exchanges with several drones. TBD; blocked by the design of the simulation and of `datalink`.                                                                                       |
+| QG-4. Multi-drone   | Not verified: nothing yet exchanges with several drones. TBD; blocked by a launcher of several simulated drones.                                                                                               |
 
 ## Manual tests
 

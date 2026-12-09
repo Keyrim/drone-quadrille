@@ -10,6 +10,7 @@ after the owner's approval.
 - [Build image](#build-image)
 - [Presets](#presets)
 - [Configuration](#configuration)
+- [Message ids](#message-ids)
 - [Targets](#targets)
 - [Commands](#commands)
 - [Third-party dependencies](#third-party-dependencies)
@@ -64,6 +65,24 @@ preset, are CMake variables in two files of `cpp/config/`:
 A value is set in these files, not with `-D` on the command line, which
 `default.cmake` would override.
 
+## Message ids
+
+Every id of a message that goes through
+[datalink](../architecture/components/datalink.md#the-envelope-and-the-ids)
+is in one file, the registry,
+[message-ids.txt](../../cpp/config/message-ids.txt): one line per id, with
+its message, the component that owns it, and whether it is used, retired
+or reserved; its header says the format and which ids go to whom. An id
+retired stays in the registry
+([R-5](../../rules/global.md#r-5-identifiers-are-never-deleted)). The id of
+a message is set by the `msgid` option of nanopb, in the `.options` next to
+its `.proto`.
+
+`scripts/lint-message-ids.sh`, one of the lint scripts, checks the
+registry against the `.options` of `cpp/`; its header says what fails it.
+It runs before a push ([setup](setup.md#before-a-push)) and in the CI, as
+the other lint scripts.
+
 ## Targets
 
 Each [container](../architecture/containers.md#the-containers), in each of
@@ -102,16 +121,19 @@ ctest --preset linux
 A library with code for the flight controller board may also have a check
 of that code on the board, `<library>-board-check`, built by the
 `stm32f405` preset and run with the J-Link and a debugger: the
-`check.gdb` next to its sources says how.
+`check.gdb` next to its sources says how. They are `time-board-check` and
+`datalink-board-check`.
 
 The Wi-Fi module has one check program for every library,
-`esp32c3-board-check`. ESP-IDF makes the image of one program per build,
-the `gateway`: this target configures `cpp/` a second time, in a folder of
-`build/esp32c3/board-check/`, where ESP-IDF makes the check program
-instead ([CMakeLists.txt](../../cpp/CMakeLists.txt)). It is left out of
-the build of every target, and out of the CI: it doubles the time of the
-`esp32c3` build. The check of each library is a library of the `esp32c3`
-preset, built with every target: the CI still compiles it.
+`esp32c3-board-check`: the check of `time`, then the check of `datalink`.
+It prints its results on the USB serial port of the module, read as its
+[logs](setup.md#logs) are. ESP-IDF makes the image of one program per
+build, the `gateway`: this target configures `cpp/` a second time, in a
+folder of `build/esp32c3/board-check/`, where ESP-IDF makes the check
+program instead ([CMakeLists.txt](../../cpp/CMakeLists.txt)). It is left
+out of the build of every target, and out of the CI: it doubles the time
+of the `esp32c3` build. The check of each library is a library of the
+`esp32c3` preset, built with every target: the CI still compiles it.
 
 ## Third-party dependencies
 
@@ -119,7 +141,15 @@ A third-party library is a git submodule under `libs/`, pinned to a
 commit, the C++ libraries the code links against included;
 [.gitmodules](../../.gitmodules) lists them. What is too large or too tied
 to the system to be a submodule is in the build image, pinned by the image:
-the toolchains, ESP-IDF and gz-transport.
+the toolchains, ESP-IDF, gz-transport, and `protoc` with the Python `protobuf`
+module for nanopb.
+
+nanopb, the Protocol Buffers of the messages between the drone and the
+ground, is one of those submodules. Its generator runs in the build with
+`/usr/bin/python3`, the Python of the image, which has `protobuf`,
+installed with `protoc` by its
+[Dockerfile](../../.devcontainer/image/Dockerfile): the Python of ESP-IDF,
+first on the path in the `esp32c3` preset, has not.
 
 ## Artefacts
 

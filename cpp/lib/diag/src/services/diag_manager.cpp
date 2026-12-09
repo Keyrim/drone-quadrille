@@ -4,6 +4,7 @@
 #include "diag/services/logger.hpp"
 
 #include <atomic>
+#include <cstddef>
 #include <string_view>
 
 namespace quadrille::diag
@@ -56,6 +57,27 @@ bool DiagManager::init()
     }
     m_started.store(true, std::memory_order_release);
     return true;
+}
+
+DiagManager::AddSinkResult DiagManager::addSink(AbsLogSink &sink)
+{
+    if (!m_started.load(std::memory_order_acquire))
+    {
+        return AddSinkResult::NOT_STARTED;
+    }
+    // Only one thread adds: the count is written here alone.
+    const std::size_t count = m_addedCount.load(std::memory_order_relaxed);
+    if (count == ADDED_SINKS)
+    {
+        return AddSinkResult::NO_PLACE;
+    }
+    if (sink.start() != AbsLogSink::StartResult::OK)
+    {
+        return AddSinkResult::NOT_STARTED;
+    }
+    m_added[count] = &sink;
+    m_addedCount.store(count + 1, std::memory_order_release);
+    return AddSinkResult::OK;
 }
 
 Logger DiagManager::createLogger(const char *name)

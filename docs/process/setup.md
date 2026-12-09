@@ -92,11 +92,28 @@ environment of ESP-IDF, which its tasks load.
 Each program writes its logs to the link of its node to the PC
 ([diag](../architecture/components/diag.md)), where they are read with:
 
-| Node                    | Read with                                                                                                                                    |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Laptop                  | The console of the program.                                                                                                                  |
-| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line.                                 |
-| Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too. |
+| Node                    | Read with                                                                                                                                                                                                   |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Laptop                  | The console; in simulation, the logs of every program reach `backend-<Unix seconds>.log`, in the folder given as the first argument of the `backend`, relative to its working directory, `logs` by default. |
+| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line.                                                                                                |
+| Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too.                                                                |
+
+To run the simulation, in the devcontainer, start Gazebo, whose clock the
+simulated drone waits for, then the `backend`, then the drone, each in a
+terminal of its own, from `cpp/build/linux/app/`:
+
+```sh
+gz sim -s -r shapes.sdf
+backend/backend [<folder of the logs>]
+flight-controller/sim/flight-controller-sim
+```
+
+SIGINT or SIGTERM stops a program cleanly. The drone reaches the
+`backend` on the port `QUADRILLE_DATALINK_PORT` of
+[default.cmake](../../cpp/config/default.cmake). The simulated drone logs
+`heartbeat <n>` every second, so that its lines keep reaching the file
+while the `backend` is away. TBD: whether this line stays; blocked by the
+owner's choice.
 
 ## Before a push
 

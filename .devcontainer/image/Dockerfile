@@ -46,13 +46,15 @@ RUN printf '%s\n' \
     > /etc/dpkg/dpkg.cfg.d/arm-none-eabi-multilib
 
 # Compilers and build tools: host GCC, arm-none-eabi, CMake, Ninja, ccache, and what ESP-IDF
-# needs from the system. zstd: actions/cache compresses with it when it is on the PATH.
+# needs from the system. protobuf-compiler and python3-protobuf: the generator of nanopb runs
+# with the system python3 and needs the protobuf module and protoc. zstd: actions/cache compresses with it when it is on the PATH.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ccache cmake ninja-build pkg-config \
         gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib \
         gdb-multiarch \
         bison flex gperf libffi-dev libssl-dev libusb-1.0-0 dfu-util \
         python3 python3-pip python3-venv \
+        protobuf-compiler python3-protobuf \
         ca-certificates curl gnupg git unzip xz-utils zstd sudo locales \
     && locale-gen C.UTF-8 \
     && rm -rf /var/lib/apt/lists/*

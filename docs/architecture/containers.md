@@ -116,9 +116,9 @@ The contracts between two containers are decided by the components of
 their ends. The contracts with the outside elements are in
 [context](../specs/context.md#outside-elements).
 
-| Link                            | Contract                                                                                       |
-| ------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `flight-controller` - `gateway` | Decided by its components.                                                                     |
-| `gateway` - `backend`           | Decided by its components; the same messages as `flight-controller` - `backend` in simulation. |
-| `flight-controller` - `backend` | Decided by its components. Simulation only.                                                    |
-| `backend` - `web page`          | Decided by its components.                                                                     |
+| Link                            | Contract                                                                                                                                 |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `flight-controller` - `gateway` | Decided by its components: [datalink](components/datalink.md#links).                                                                     |
+| `gateway` - `backend`           | Decided by its components: [datalink](components/datalink.md#links); the same messages as `flight-controller` - `backend` in simulation. |
+| `flight-controller` - `backend` | Decided by its components: [datalink](components/datalink.md#links). Simulation only.                                                    |
+| `backend` - `web page`          | Decided by its components.                                                                                                               |

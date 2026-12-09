@@ -3,6 +3,7 @@
 #include "time/types/clocks.hpp"
 
 #include <atomic>
+#include <optional>
 
 namespace quadrille::time
 {
@@ -39,6 +40,15 @@ void TimeManager::setDisplayOffset(Duration offset)
     }
     m_displayOffset = offset;
     m_displayOffsetState.store(OffsetState::KNOWN, std::memory_order_release);
+}
+
+std::optional<Duration> TimeManager::displayOffset() const
+{
+    if (m_displayOffsetState.load(std::memory_order_acquire) != OffsetState::KNOWN)
+    {
+        return std::nullopt;
+    }
+    return m_displayOffset;
 }
 
 } // namespace quadrille::time

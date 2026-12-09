@@ -1,0 +1,33 @@
+# The registry of the ids of the messages that go through datalink (docs/process/build.md).
+#
+# One line per id: <id> <package.Message> <owner> <used|retired|reserved>
+# - used: the message is sent; its `msgid` is in a .options file under cpp/, with this id;
+# - retired: the message is gone, and its id is never given again;
+# - reserved: the id is kept for the owner, with `-` for the message while it has none.
+# An id and a message appear once. scripts/lint-message-ids.sh checks this file and the
+# .options files.
+#
+# 1 to 15 are reserved to datalink, 16 and above go to the components, from 100 the test
+# messages of datalink.
+
+1 datalink.Announcement datalink used
+2 datalink.ReliableRecord datalink used
+3 datalink.ReliableAck datalink used
+4 - datalink reserved
+5 - datalink reserved
+6 - datalink reserved
+7 - datalink reserved
+8 - datalink reserved
+9 - datalink reserved
+10 - datalink reserved
+11 - datalink reserved
+12 - datalink reserved
+13 - datalink reserved
+14 - datalink reserved
+15 - datalink reserved
+16 diag.LogLine diag used
+100 datalink_test.TestNoAck datalink used
+101 datalink_test.TestAcked datalink used
+102 datalink_test.TestLarge datalink used
+103 datalink_test.TestGround datalink used
+104 datalink_test.TestLog datalink used

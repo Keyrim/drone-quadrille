@@ -77,6 +77,24 @@ parameter.
 
 ## Identity
 
-TBD: what identifies a drone among several
-([QG-4](../specs/context.md#quality-goals)), and where it comes from;
-decided when the first piece of software needs it.
+Each program that exchanges with the others, a `flight-controller`, a
+`gateway` or the `backend`, has an **identity**: a `uint64_t`, unique
+among the programs of the system, which
+[datalink](components/datalink.md#nodes) carries in each message. A drone
+is told apart from the others by the identity of its `flight-controller`
+([QG-4](../specs/context.md#quality-goals)).
+
+The identity comes from the hardware where there is hardware, so that a
+drone keeps it from one power-up to the next with nothing stored, and is
+drawn at random at each start elsewhere
+([ADR-0005](../decisions/0005-the-protocol-of-datalink.md)):
+
+| Program                     | Identity                                              |
+| --------------------------- | ----------------------------------------------------- |
+| `flight-controller` `board` | The 96-bit unique ID of the STM32, hashed to 64 bits. |
+| `gateway`                   | The factory MAC address of the ESP32-C3, 48 bits.     |
+| `flight-controller` `sim`   | Drawn at random at start: each launch is a new drone. |
+| `backend`                   | Drawn at random at start: there is one.               |
+
+The program gives its identity to `datalink`, which does not know where
+it comes from.

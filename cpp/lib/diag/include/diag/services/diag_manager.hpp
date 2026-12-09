@@ -4,7 +4,10 @@
 
 #include <act_foundation/services/abs_manager.hpp>
 
+#include <array>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 namespace quadrille::time
@@ -24,6 +27,18 @@ class AbsLogSink;
 class DiagManager : public act::foundation::AbsManager
 {
   public:
+    /** @brief Why addSink() failed */
+    enum class AddSinkResult : std::uint8_t
+    {
+        OK,          ///< The sink is added: it gets each line written from now on
+        NO_PLACE,    ///< ADDED_SINKS sinks are added already
+        NOT_STARTED, ///< The manager is not started, or the sink did not start
+    };
+
+    /** @brief How many sinks addSink() adds, beside the one given to the constructor */
+    static constexpr std::size_t ADDED_SINKS = 2;
+
+  public:
     /**
      * @brief Constructor
      * @param time The time, read by each log; must outlive the manager
@@ -40,6 +55,16 @@ class DiagManager : public act::foundation::AbsManager
      * @return true if the sink started, false otherwise
      */
     bool init() override;
+
+    /**
+     * @brief Start a sink, then write each later line to it too, beside the first sink
+     * @note At start-up, from one thread at a time, once init() succeeded; the other threads may
+     *       log meanwhile: a line is written to the sink or not, never half of it. A sink added
+     *       is never removed, and must outlive the manager.
+     * @param sink The sink to add
+     * @return OK if it is added, else why not
+     */
+    [[nodiscard]] AddSinkResult addSink(AbsLogSink &sink);
 
     /**
      * @brief Make a logger under the root: the logger of a component
@@ -68,6 +93,10 @@ class DiagManager : public act::foundation::AbsManager
     const time::TimeManager &m_time;
     AbsLogSink &m_sink;
     std::atomic<bool> m_started{false};
+    /** @brief The sinks added; the first m_addedCount are in place */
+    std::array<AbsLogSink *, ADDED_SINKS> m_added{};
+    /** @brief How many sinks of m_added are in place; published after the sink is stored */
+    std::atomic<std::size_t> m_addedCount{0};
     /** @brief The head of the list of every logger; before m_root, which links itself in */
     Logger *m_firstLogger{nullptr};
     Logger m_root;
