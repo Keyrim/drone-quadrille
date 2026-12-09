@@ -569,6 +569,47 @@ namespace
         EXPECT_EQ(nodes.a.link(0).layer().counters().refusedWindowFull, 1U);
     }
 
+    TEST(NodeLayer, HasRoomTowardsANodeHeard)
+    {
+        TwoNodes nodes;
+        nodes.rig.advance(ANNOUNCE_PERIOD);
+
+        EXPECT_TRUE(nodes.a.layer().hasRoomTowards(B_ID));
+    }
+
+    TEST(NodeLayer, HasNoRoomTowardsANodeUnknownOrLost)
+    {
+        TwoNodes nodes;
+        nodes.b.link(0).memory.dropNext(EVERY_BLOCK, LinkKind::DATA_NO_ACK); // B heard at T0 only
+        ASSERT_TRUE(nodes.a.layer().hasRoomTowards(B_ID));
+        EXPECT_FALSE(nodes.a.layer().hasRoomTowards(STRANGER_ID));
+
+        nodes.rig.advance(LOST_AFTER);
+
+        ASSERT_TRUE(nodes.a.layer().nodes().find(B_ID)->lost);
+        EXPECT_FALSE(nodes.a.layer().hasRoomTowards(B_ID));
+    }
+
+    TEST(NodeLayer, HasNoRoomTowardsANodeWhoseWindowIsFull)
+    {
+        TwoNodes nodes;
+        nodes.rig.advance(ANNOUNCE_PERIOD);
+        nodes.b.link(0).memory.dropNext(EVERY_BLOCK, LinkKind::ACK);
+
+        for (std::size_t sent = 0; sent < MAX_IN_FLIGHT_PER_NEIGHBOUR; ++sent)
+        {
+            ASSERT_TRUE(nodes.a.layer().hasRoomTowards(B_ID));
+            EXPECT_EQ(nodes.a.layer().send(Destination::ToNode(B_ID),
+                                           TEST_ACKED_ID,
+                                           Delivery::ACKED,
+                                           PAYLOAD,
+                                           nodes.rig.now()),
+                      SendResult::OK);
+        }
+
+        EXPECT_FALSE(nodes.a.layer().hasRoomTowards(B_ID));
+    }
+
     TEST(NodeLayer, ProcessReturnsTheNextAnnouncementOrTheNextLoss)
     {
         TwoNodes nodes;
