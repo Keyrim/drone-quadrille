@@ -37,6 +37,9 @@ for preset in linux stm32f405; do
     step "clang-tidy, preset $preset"
     build="cpp/build/$preset"
     cmake --preset "$preset" -S cpp > /dev/null
+    # The headers nanopb makes from the .proto files: the sources include them, and a fresh
+    # build folder, as in the CI, has none.
+    cmake --build "$build" --target quadrille-nanopb > /dev/null
 
     # clang does not know where the cross compiler keeps its headers: it is told, in the order
     # the compiler searches them.
