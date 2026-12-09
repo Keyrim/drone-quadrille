@@ -22,11 +22,14 @@ case $preset in
         script=$(mktemp)
         printf '%s\n' r g exit > "$script"
         server=
-        trap 'kill "$server" 2> /dev/null; rm -f "$script"' EXIT
+        trap 'kill "$server" 2> /dev/null || true; rm -f "$script"' EXIT
 
         # The reset comes first: the J-Link stops reading RTT after one made while it reads.
         JLinkExe -device STM32F405RG -if SWD -speed 4000 -autoconnect 1 -NoGui 1 -ExitOnError 1 \
-            -CommanderScript "$script" > /dev/null
+            -CommanderScript "$script" > /dev/null || {
+            echo "ERROR: the reset of the board failed" >&2
+            exit 1
+        }
 
         JLinkGDBServerCLExe -device STM32F405RG -if SWD -speed 4000 -port 2331 -nogui -silent \
             -nohalt -RTTTelnetPort "$rtt_port" > /dev/null &
