@@ -72,6 +72,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
             tests/test_link_layer.cpp
+            tests/test_link_speed_test.cpp
             tests/test_node_id_text.cpp
             tests/test_node_layer.cpp
             tests/test_node_table.cpp

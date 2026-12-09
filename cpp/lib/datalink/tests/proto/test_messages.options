@@ -5,3 +5,5 @@ datalink_test.TestLarge.data max_size:300
 datalink_test.TestGround msgid:103
 datalink_test.TestLog msgid:104
 datalink_test.TestLog.text max_size:161
+datalink_test.TestSpeed msgid:105
+datalink_test.TestSpeed.filler max_size:183
