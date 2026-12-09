@@ -7,6 +7,7 @@
 #include "datalink/models/envelope.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_identity.hpp"
+#include "datalink/models/reliable_receive_state.hpp"
 #include "datalink/models/reliable_record_view.hpp"
 #include "datalink/models/service_link.hpp"
 #include "datalink/models/transport_counters.hpp"
@@ -24,11 +25,13 @@
 #include "datalink/services/node_layer.hpp"
 #include "datalink/services/node_watch.hpp"
 #include "datalink/services/reliable_receive_streams.hpp"
+#include "datalink/services/reliable_receiver.hpp"
 #include "datalink/services/service_list.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
+#include "datalink/types/take_result.hpp"
 #include "diag/services/logger.hpp"
 #include "time/services/timer.hpp"
 #include "time/types/clocks.hpp"
@@ -291,6 +294,49 @@ class DatalinkManager : public act::foundation::AbsManager,
                                                : GroundWatch::DeliverResult::NO_ROOM;
             };
         return GroundWatch{*this, Descriptor::msgid(), &owner, deliver};
+    }
+
+    /**
+     * @brief Make the receiver of the reliable delivery of a message type, on any node, bound to
+     *        a method of its owner
+     * @note At start-up, once the manager is started: the receiver is a member of its owner, made
+     *       with it, from the receiver returned. A type already received is logged as an error,
+     *       and the new receiver is never called: ReliableReceiver::isLinked() tells.
+     * @tparam TMessage The structure nanopb makes of the message, with a msgid of a component
+     * @tparam Method `TakeResult (Owner::*)(NodeId source, const TMessage &message)`: called in
+     *                the thread of datalink, with no lock of datalink held, once for each record
+     *                of the type; the record is acknowledged once it answers OK. A payload that
+     *                does not decode is counted in NodeLayerCounters::malformed, not logged, and
+     *                acknowledged.
+     * @param owner The object whose method is called; must outlive the receiver
+     * @param streams The places of the streams received, one per node that may send the type
+     *                (ReliableReceiverBuffers); must outlive the receiver
+     * @return The receiver, linked
+     */
+    template <class TMessage, auto Method>
+    [[nodiscard]] ReliableReceiver receiveReliable(auto &owner,
+                                                   std::span<ReliableReceiveState> streams)
+    {
+        using Descriptor = nanopb::MessageDescriptor<TMessage>;
+        using Owner = std::remove_reference_t<decltype(owner)>;
+        static_assert(Descriptor::has_msgid(), "the message has no msgid option");
+        static_assert(Descriptor::msgid() >= FIRST_COMPONENT_MESSAGE_ID,
+                      "the ids below FIRST_COMPONENT_MESSAGE_ID belong to datalink");
+
+        const ReliableReceiver::Deliver deliver =
+            [](void *target, NodeId source, std::span<const std::uint8_t> payload) {
+                TMessage message{};
+                pb_istream_t stream = pb_istream_from_buffer(payload.data(), payload.size());
+                if (!pb_decode(&stream, Descriptor::fields(), &message))
+                {
+                    return ReliableReceiver::DeliverResult::MALFORMED;
+                }
+                const TakeResult taken = (static_cast<Owner *>(target)->*Method)(source, message);
+                return taken == TakeResult::OK ? ReliableReceiver::DeliverResult::OK
+                                               : ReliableReceiver::DeliverResult::NO_ROOM;
+            };
+        // Made in the place of the caller: never copied nor moved.
+        return ReliableReceiver{*this, Descriptor::msgid(), &owner, deliver, streams};
     }
 
     /**

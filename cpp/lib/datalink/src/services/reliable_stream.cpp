@@ -2,6 +2,7 @@
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/reliable_counters.hpp"
 #include "datalink/models/reliable_record_slot.hpp"
+#include "datalink/types/node_id.hpp"
 
 #include <algorithm>
 #include <cstdint>
