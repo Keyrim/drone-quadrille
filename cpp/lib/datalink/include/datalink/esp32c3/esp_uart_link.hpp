@@ -46,19 +46,24 @@ class EspUartLink final : public AbsLink
     static constexpr std::size_t STACK_DEPTH = 3584;
 
     /** @brief The bytes of the receive ring of the driver, behind the FIFO of 128 bytes: the task
-     *         has 22 ms at 921600 baud to read them */
+     *         empties it at each event, and may be held that long before it is full, 22 ms at
+     *         921600 baud, 10 ms at 2 Mbaud */
     static constexpr std::size_t RECEIVE_RING_SIZE = 2048;
 
-    /** @brief The bytes the driver keeps for each item of its send ring, the header and the
-     *         alignment, at the most */
-    static constexpr std::size_t SEND_ITEM_OVERHEAD = 16;
+    /** @brief The bytes the driver takes in its send ring for one write, at the most, besides the
+     *         frame: the descriptor item of the write, 20 bytes, the header of the item of the
+     *         frame, 8, and the 3 of its alignment */
+    static constexpr std::size_t SEND_WRITE_OVERHEAD = 31;
 
     /** @brief The bytes of the send ring of the driver: the window of the neighbour,
      *         MAX_IN_FLIGHT_PER_NEIGHBOUR frames of the largest size, and two more for the
-     *         acknowledgements, the greetings and the blocks with no acknowledgement sent among
-     *         them, each with the overhead of an item of the ring */
+     *         acknowledgements, the greetings, the blocks with no acknowledgement sent among them
+     *         and the space a wrap of the ring leaves unused, each with the cost of a write; and
+     *         the room send() asks before it writes, twice a frame and its cost, which keeps a
+     *         write from ever waiting for the ring */
     static constexpr std::size_t SEND_RING_SIZE =
-        (MAX_IN_FLIGHT_PER_NEIGHBOUR + 2U) * (framing::STREAM_FRAME_SIZE + SEND_ITEM_OVERHEAD);
+        ((MAX_IN_FLIGHT_PER_NEIGHBOUR + 2U) + 2U) *
+        (framing::STREAM_FRAME_SIZE + SEND_WRITE_OVERHEAD);
 
     /** @brief The events the queue of the driver holds */
     static constexpr std::size_t EVENT_QUEUE_SIZE = 32;
@@ -143,8 +148,8 @@ class EspUartLink final : public AbsLink
     /** @brief Handle an event of the driver: read the bytes, or count the error */
     void handle(const uart_event_t &event);
 
-    /** @brief Read size bytes of the driver, and give the blocks they hold to the listener */
-    void readReceived(std::size_t size);
+    /** @brief Read every byte the driver holds, and give the blocks they hold to the listener */
+    void readReceived();
 
     /** @brief Count a time bytes were lost, under the lock of the counts */
     void addLostBytes();
