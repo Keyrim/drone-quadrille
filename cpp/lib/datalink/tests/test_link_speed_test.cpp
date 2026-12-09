@@ -380,8 +380,8 @@ namespace
             std::make_unique<Node>(time,
                                    alone,
                                    optionsOf(NodeType::FLIGHT_CONTROLLER,
-                                             SpeedTestSends(NodeType::FLIGHT_CONTROLLER),
-                                             SpeedTestSends(NodeType::GATEWAY),
+                                             speedTestSends(NodeType::FLIGHT_CONTROLLER),
+                                             speedTestSends(NodeType::GATEWAY),
                                              ALONE_PEER_WAIT_MS));
         ASSERT_TRUE(node->diag.init());
 

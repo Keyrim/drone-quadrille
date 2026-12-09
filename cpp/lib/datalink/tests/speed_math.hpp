@@ -29,7 +29,9 @@
 namespace quadrille::datalink::speed
 {
 
-/** @brief The records a node that sends sends in a run; its sender numbers them 1 to RECORDS */
+/** @brief The records a node that sends sends in a run. The number of their TestSpeed message,
+ *         and the bit of the bitmap of the receiver, run 0 to RECORDS - 1; the number of their
+ *         reliable record, given by the sender, runs 1 to RECORDS */
 constexpr std::uint32_t RECORDS = 2000;
 
 /** @brief The bits of a byte on the line, in 8N1: a start bit, 8 bits of data, a stop bit */

@@ -47,7 +47,7 @@ struct LinkSpeedTestOptions
 {
     NodeIdentity self;  ///< What this node is: its identity, its type and its start number
     NodeType peer;      ///< The type of the node at the other end of the link
-    bool sends;         ///< This node sends its records (SpeedTestSends() of its type)
+    bool sends;         ///< This node sends its records (speedTestSends() of its type)
     bool peerSends;     ///< The peer sends its records: one that never comes is lost
     std::uint32_t baud; ///< The baud rate of the link, for the theoretical throughput
     /** @brief The longest wait for the peer, in milliseconds; 0 waits for ever */
@@ -155,7 +155,11 @@ class LinkSpeedTest
   public:
     /**
      * @brief Run the test, then log its report; called once
-     * @param sleep Waits in the calling task
+     * @param sleep Blocks the calling task for at least the time asked, and for at least one tick
+     *              of the scheduler for any time not zero, so that the tasks of lower priority run
+     *              (datalink, the receive of the link): a refused send is tried again RETRY_MS
+     *              later, less than a tick on the ESP32-C3. A longer sleep changes no count: the
+     *              times are read on the clock
      * @return What it measured, and whether it passed; all false and zero when datalink did not
      *         start, the reason logged
      */

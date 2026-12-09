@@ -26,7 +26,7 @@ constexpr bool GATEWAY_SENDS = true;
  * @return FLIGHT_CONTROLLER_SENDS for a flight controller, GATEWAY_SENDS for a gateway, false for
  *         any other type
  */
-[[nodiscard]] constexpr bool SpeedTestSends(NodeType type)
+[[nodiscard]] constexpr bool speedTestSends(NodeType type)
 {
     switch (type)
     {
