@@ -103,6 +103,7 @@ endfunction()
 # The libraries of cpp/, built on every node.
 add_subdirectory(lib/time)
 add_subdirectory(lib/diag)
+add_subdirectory(lib/wifi)
 add_subdirectory(lib/datalink)
 
 # The libraries of cpp/ for the laptop only.
