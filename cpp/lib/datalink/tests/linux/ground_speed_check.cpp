@@ -7,6 +7,7 @@
 #include "link_speed_test.hpp"
 #include "speed_test_settings.hpp"
 
+#include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
 #include "datalink/linux/thread_datalink_driver.hpp"
@@ -87,7 +88,9 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
         // The UART of CHAIN is its narrowest hop; WIFI has none.
         .baud = SPEED_TEST_PATH == SpeedTestPath::CHAIN ? SPEED_TEST_BAUD : 0,
         .peerWaitMs = PEER_WAIT_MS,
-        .window = SPEED_TEST_UDP_WINDOW,
+        // The relay of CHAIN is sized for the default window on both its links.
+        .window = SPEED_TEST_PATH == SpeedTestPath::WIFI ? SPEED_TEST_UDP_WINDOW
+                                                         : MAX_IN_FLIGHT_PER_NEIGHBOUR,
         .datagramSize = SPEED_TEST_DATAGRAM_SIZE,
     };
     // On the heap: the memory of a node is large for a stack.

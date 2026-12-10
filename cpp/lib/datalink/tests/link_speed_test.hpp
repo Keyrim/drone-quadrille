@@ -116,7 +116,7 @@ struct LinkSpeedTestResult
  *
  * @tparam LARGEST_WINDOW The largest window the test holds, options.window at the most: it sizes
  *         the buffers of the link layer. The default holds SPEED_TEST_UDP_WINDOW and the window of
- *         the UART links, for the RAM of the boards; the unit test takes MAX_WINDOW.
+ *         the UART links, for the RAM of the boards; up to MAX_WINDOW for a test of any window.
  *
  * @note No GoogleTest and no allocation: the programs of the boards run it, as the unit test does
  *       on the laptop. run() is called once, and returns with the manager still running: the peer
