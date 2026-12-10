@@ -347,6 +347,111 @@ namespace
         EXPECT_EQ(pair.listenerB.events()[0].neighbour, A);
     }
 
+    TEST(LinkLayer, ANodeUpAtASecondAddressIsNotTakenAgainAtItsFirst)
+    {
+        // A up at its address, then lost by silence: its place stays, down, with its start.
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, hello(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        const SysTime lost = T0 + TIMING.neighbourLostAfter;
+        static_cast<void>(pair.b().process(lost));
+        ASSERT_FALSE(pair.b().isUp(A));
+        // A greets from a second address: the place down holds its start, so it comes up there.
+        pair.linkB.inject(SECOND_ADDRESS, hello(PROTOCOL_VERSION, A_START));
+        pair.pump(lost + STEP);
+        ASSERT_TRUE(pair.b().isUp(SECOND_ADDRESS));
+        const std::size_t helloAcks = pair.linkB.countSent(LinkKind::HELLO_ACK);
+
+        // Its frames come from its first address again: answered by a NACK, it greets from there.
+        const std::array<std::uint8_t, 3> data{byteOf(LinkKind::DATA), 0, 0xAB};
+        pair.linkB.inject(A, data);
+        pair.linkB.inject(A, hello(PROTOCOL_VERSION, A_START));
+        pair.pump(lost + 2 * STEP);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO_ACK), helloAcks);
+        EXPECT_EQ(pair.b().counters().secondAddress, 1U);
+        EXPECT_EQ(countUp(pair.b()), 1U);
+        EXPECT_TRUE(pair.b().isUp(SECOND_ADDRESS));
+        EXPECT_FALSE(pair.b().isUp(A));
+    }
+
+    TEST(LinkLayer, AGreetingAtAPlaceOfItsOwnFreesAnotherPlaceOnlyGreetedWithItsStart)
+    {
+        // A up at its address, then lost by silence: its place stays, down, with its start.
+        LinkLayerPair pair;
+        pair.makeB(B_START, 2);
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, hello(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        const SysTime lost = T0 + TIMING.neighbourLostAfter;
+        static_cast<void>(pair.b().process(lost));
+        ASSERT_FALSE(pair.b().isUp(A));
+        // Its beacon heard at a second address: greeted there, in the second place.
+        pair.linkB.inject(SECOND_ADDRESS, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(lost + STEP);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U);
+
+        // A answers from its first address, which has its place: the place greeted is freed.
+        pair.linkB.inject(A, helloAck(PROTOCOL_VERSION, A_START));
+        pair.pump(lost + 2 * STEP);
+        ASSERT_TRUE(pair.b().isUp(A));
+        EXPECT_EQ(countUp(pair.b()), 1U);
+        EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN, Kind::UP}));
+
+        // The place freed takes the next node: the table of 2 has room.
+        constexpr Neighbour THIRD_ADDRESS = 0x0D;
+        pair.linkB.inject(THIRD_ADDRESS, beacon(PROTOCOL_VERSION, SECOND_START));
+        pair.pump(lost + 3 * STEP);
+        EXPECT_EQ(pair.b().counters().neighboursFull, 0U);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 2U);
+    }
+
+    TEST(LinkLayer, ABeaconWithTheSameStartFromAPlaceGreetedSendsNoHello)
+    {
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
+
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0 + STEP);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // its answer is awaited
+    }
+
+    TEST(LinkLayer, ABeaconWithAnotherStartFromAPlaceGreetedGreetsAgain)
+    {
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
+
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, NEW_START));
+        pair.pump(T0 + STEP);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 2U);
+        EXPECT_TRUE(pair.listenerB.events().empty()); // never up: nothing to tell
+    }
+
+    TEST(LinkLayer, ABeaconWithTheStartOfAPlaceGreetedElsewhereIsASecondAddress)
+    {
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
+
+        pair.linkB.inject(SECOND_ADDRESS, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0 + STEP);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U);
+        EXPECT_EQ(pair.b().counters().secondAddress, 1U);
+        EXPECT_EQ(pair.b().counters().neighboursFull, 0U);
+    }
+
     TEST(LinkLayer, APlaceGreetedThatNeverAnswersIsFreed)
     {
         LinkLayerPair pair;
