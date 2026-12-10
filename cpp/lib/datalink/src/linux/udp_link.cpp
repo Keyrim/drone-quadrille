@@ -5,6 +5,7 @@
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/types/neighbour.hpp"
+#include "datalink/utilities/datagram_frame.hpp"
 #include "diag/services/diag_manager.hpp"
 
 #include <ifaddrs.h>
@@ -22,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <system_error>
@@ -38,9 +40,12 @@ namespace
     /** @brief The longest the thread waits for a datagram, so that stop() returns */
     constexpr int POLL_TIMEOUT_MS = 100;
 
-    /** @brief The shortest time between two logs of an oversize datagram, so that a flood of them
-     *         does not flood the logs */
-    constexpr std::chrono::seconds OVERSIZE_LOG_PERIOD{1};
+    /** @brief The shortest time between two logs of a datagram dropped for one reason, so that a
+     *         flood of them does not flood the logs */
+    constexpr std::chrono::seconds DROP_LOG_PERIOD{1};
+
+    /** @brief The bytes of a datagram of one block before the block: the format byte, its length */
+    constexpr std::size_t ONE_BLOCK_HEAD = ONE_BLOCK_DATAGRAM_SIZE - BLOCK_SIZE;
 
     /** @brief The pause after a receive failed for another reason than no datagram, so that a
      *         socket that fails at once does not make the thread spin */
@@ -52,6 +57,40 @@ namespace
 
     constexpr unsigned PORT_BITS = 16;
     constexpr std::uint64_t PORT_MASK = 0xFFFF;
+
+    /**
+     * @brief Write a datagram of one block: the format byte, the length of the block, the block
+     * @param block The block, 1 to BLOCK_SIZE bytes
+     * @param datagram Where it is written
+     * @return The datagram, in datagram
+     */
+    std::span<const std::uint8_t> datagramOfOne(
+        std::span<const std::uint8_t> block,
+        std::array<std::uint8_t, ONE_BLOCK_DATAGRAM_SIZE> &datagram)
+    {
+        datagram[0] = framing::DATAGRAM_FORMAT;
+        datagram[1] = static_cast<std::uint8_t>(block.size());
+        std::ranges::copy(block, std::span(datagram).subspan(ONE_BLOCK_HEAD).begin());
+        return std::span<const std::uint8_t>(datagram).first(ONE_BLOCK_HEAD + block.size());
+    }
+
+    /**
+     * @brief Tell whether a datagram dropped is logged: once per DROP_LOG_PERIOD at most, whatever
+     *        arrives between
+     * @param last When a datagram dropped for the same reason was last logged; set to now when
+     *        this one is
+     * @return true when it is logged
+     */
+    bool logsTheDrop(std::optional<std::chrono::steady_clock::time_point> &last)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (last.has_value() && now - *last < DROP_LOG_PERIOD)
+        {
+            return false;
+        }
+        last = now;
+        return true;
+    }
 
     /** @brief The text of an error number of the OS, from a function that is safe from any thread
      */
@@ -136,9 +175,10 @@ namespace
 
 } // namespace
 
-UdpLink::UdpLink(diag::DiagManager &diag, std::uint16_t discoveryPort)
+UdpLink::UdpLink(diag::DiagManager &diag, std::uint16_t discoveryPort, std::size_t datagramSize)
     : m_logger(diag.createLogger("udp")),
-      m_discoveryPort(discoveryPort)
+      m_discoveryPort(discoveryPort),
+      m_held(datagramSize)
 {
 }
 
@@ -200,8 +240,10 @@ UdpLink::StartResult UdpLink::start(AbsLinkListener &listener)
     m_discoveryRefusing.store(false);
     m_broadcastFailing.store(false);
     m_droppedOversize.store(0);
+    m_droppedMalformed.store(0);
     m_receiveFailing = false;
     m_lastOversizeLog.reset();
+    m_lastMalformedLog.reset();
     m_lastAddressesRead.reset();
     // std::thread throws when the OS cannot make a thread (CPP-5): turned into a failure.
     try
@@ -244,6 +286,9 @@ void UdpLink::stop()
         m_discoverySocket = -1;
         m_dataSocket = -1;
         m_dataPort = 0;
+        // Never sent: refused, as the next flush() tells. A start again sends nothing of it.
+        m_refused += m_held.blocks();
+        m_held.clear();
     }
     ::close(discovery);
     ::close(data);
@@ -251,6 +296,12 @@ void UdpLink::stop()
 
 AbsLink::SendResult UdpLink::send(Neighbour to, std::span<const std::uint8_t> block)
 {
+    if (block.empty())
+    {
+        // Its length, 0, would make its whole datagram dropped where it arrives.
+        m_logger.error() << "an empty block is refused";
+        return SendResult::FAILED;
+    }
     if (block.size() > BLOCK_SIZE)
     {
         m_logger.error() << "a block of " << block.size() << " bytes is longer than a block";
@@ -268,39 +319,43 @@ AbsLink::SendResult UdpLink::send(Neighbour to, std::span<const std::uint8_t> bl
         return SendResult::FAILED;
     }
     m_discoveryRefusing.store(false);
-    sockaddr_in address = socketAddress(static_cast<std::uint32_t>(to >> PORT_BITS), port);
-    int reason = 0;
+    bool started = false;
+    Sent held;
     {
         const std::scoped_lock guard{m_mutex};
-        if (m_dataSocket < 0)
+        started = m_dataSocket >= 0;
+        if (started)
         {
-            reason = ENOTCONN;
-        }
-        else if (::sendto(m_dataSocket,
-                          block.data(),
-                          block.size(),
-                          MSG_DONTWAIT,
-                          generic(address),
-                          sizeof(address)) < 0)
-        {
-            reason = errno;
+            // The datagram held goes first when the block does not fit in it: no room left, or
+            // another neighbour.
+            if (!m_held.fits(to, block.size()))
+            {
+                held = sendHeld();
+            }
+            m_held.append(to, block);
         }
     }
     // Logged with the mutex released: a log may come back into send().
-    if (reason == 0)
+    if (!started)
     {
-        m_sendFailing.store(false);
-        return SendResult::OK;
+        if (!m_sendFailing.exchange(true))
+        {
+            m_logger.warning() << "a block was not sent: " << reasonText(ENOTCONN);
+        }
+        return SendResult::FAILED;
     }
-    if (!m_sendFailing.exchange(true))
-    {
-        m_logger.warning() << "a block was not sent: " << reasonText(reason);
-    }
-    return SendResult::FAILED;
+    report(held);
+    return SendResult::OK;
 }
 
 AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> block)
 {
+    if (block.empty())
+    {
+        // Its length, 0, would make its datagram dropped where it arrives.
+        m_logger.error() << "an empty broadcast is refused";
+        return SendResult::FAILED;
+    }
     if (block.size() > BLOCK_SIZE)
     {
         m_logger.error() << "a broadcast of " << block.size() << " bytes is longer than a block";
@@ -315,20 +370,17 @@ AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> block)
         started = m_dataSocket >= 0;
         if (started)
         {
+            // Alone and at once: the datagram held stays for its neighbour.
+            const std::span<const std::uint8_t> datagram = datagramOfOne(block, m_alone);
             // The interfaces are read only while the link runs, as they change.
             std::vector<std::uint32_t> broadcasts = readInterfaces();
             broadcasts.push_back(LOOPBACK_BROADCAST);
             for (const std::uint32_t to : broadcasts)
             {
-                sockaddr_in address = socketAddress(to, m_discoveryPort);
-                if (::sendto(m_dataSocket,
-                             block.data(),
-                             block.size(),
-                             MSG_DONTWAIT,
-                             generic(address),
-                             sizeof(address)) < 0)
+                const int reason = sendTo(to, m_discoveryPort, datagram);
+                if (reason != 0)
                 {
-                    failures.push_back({.address = to, .reason = errno});
+                    failures.push_back({.address = to, .reason = reason});
                 }
                 else
                 {
@@ -378,17 +430,82 @@ std::vector<UdpLink::BroadcastFailure> UdpLink::newBroadcastFailures(
 
 std::size_t UdpLink::flush()
 {
+    Sent held;
+    std::size_t refused = 0;
+    {
+        const std::scoped_lock guard{m_mutex};
+        // A datagram is held only while started: stop() drops it.
+        if (!m_held.empty())
+        {
+            held = sendHeld();
+        }
+        refused = std::exchange(m_refused, 0);
+    }
+    // Logged with the mutex released: a log may come back into the link.
+    report(held);
+    return refused;
+}
+
+int UdpLink::sendTo(std::uint32_t ipv4,
+                    std::uint16_t port,
+                    std::span<const std::uint8_t> datagram) const
+{
+    sockaddr_in address = socketAddress(ipv4, port);
+    if (::sendto(m_dataSocket,
+                 datagram.data(),
+                 datagram.size(),
+                 MSG_DONTWAIT,
+                 generic(address),
+                 sizeof(address)) < 0)
+    {
+        return errno;
+    }
     return 0;
+}
+
+UdpLink::Sent UdpLink::sendHeld()
+{
+    const Neighbour to = m_held.destination();
+    const Sent sent{.blocks = m_held.blocks(),
+                    .reason = sendTo(static_cast<std::uint32_t>(to >> PORT_BITS),
+                                     static_cast<std::uint16_t>(to & PORT_MASK),
+                                     m_held.bytes())};
+    if (sent.reason != 0)
+    {
+        // Each was answered OK by send(): the next flush() tells they are lost.
+        m_refused += sent.blocks;
+    }
+    m_held.clear();
+    return sent;
+}
+
+void UdpLink::report(const Sent &sent)
+{
+    if (sent.blocks == 0)
+    {
+        return;
+    }
+    if (sent.reason == 0)
+    {
+        m_sendFailing.store(false);
+        return;
+    }
+    if (!m_sendFailing.exchange(true))
+    {
+        m_logger.warning() << "a datagram was not sent: " << reasonText(sent.reason);
+    }
 }
 
 TransportCounters UdpLink::counters() const
 {
-    return {.droppedOversize = m_droppedOversize.load()};
+    return {.droppedOversize = m_droppedOversize.load(),
+            .droppedMalformed = m_droppedMalformed.load()};
 }
 
 void UdpLink::run(int discoverySocket, int dataSocket, AbsLinkListener &listener)
 {
-    std::array<std::uint8_t, BLOCK_SIZE> buffer{};
+    // A datagram of the largest size, whatever the size its sender packs to.
+    std::array<std::uint8_t, UDP_DATAGRAM_SIZE> buffer{};
     std::array<pollfd, 2> sockets{{
         {.fd = discoverySocket, .events = POLLIN, .revents = 0},
         {.fd = dataSocket, .events = POLLIN, .revents = 0},
@@ -452,17 +569,28 @@ void UdpLink::receive(int socket, std::span<std::uint8_t> buffer, AbsLinkListene
     if (size > buffer.size())
     {
         m_droppedOversize.fetch_add(1);
-        const auto now = std::chrono::steady_clock::now();
-        if (!m_lastOversizeLog.has_value() || now - *m_lastOversizeLog >= OVERSIZE_LOG_PERIOD)
+        if (logsTheDrop(m_lastOversizeLog))
         {
-            m_lastOversizeLog = now;
-            m_logger.warning() << "a datagram of " << size
-                               << " bytes is dropped: longer than a block";
+            m_logger.warning() << "a datagram of " << size << " bytes is dropped: longer than "
+                               << buffer.size() << " bytes";
         }
         return;
     }
-    listener.onFrame(NeighbourOf(nameOf(ntohl(from.sin_addr.s_addr)), ntohs(from.sin_port)),
-                     buffer.first(size));
+    const Neighbour sender = NeighbourOf(nameOf(ntohl(from.sin_addr.s_addr)), ntohs(from.sin_port));
+    // The whole datagram is checked before its first block is given: a damaged one gives none.
+    const bool cut = framing::cutDatagram(buffer.first(size),
+                                          [&listener, sender](std::span<const std::uint8_t> block) {
+                                              listener.onFrame(sender, block);
+                                          });
+    if (!cut)
+    {
+        m_droppedMalformed.fetch_add(1);
+        if (logsTheDrop(m_lastMalformedLog))
+        {
+            m_logger.warning() << "a datagram of " << size
+                               << " bytes is dropped: its blocks do not cut";
+        }
+    }
 }
 
 std::uint32_t UdpLink::nameOf(std::uint32_t ipv4)

@@ -5,6 +5,7 @@
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/types/neighbour.hpp"
+#include "datalink/utilities/datagram_frame.hpp"
 #include "diag/services/diag_manager.hpp"
 
 #include <freertos/FreeRTOS.h>
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <utility>
 
 namespace quadrille::datalink
 {
@@ -40,9 +42,12 @@ namespace
      *         that a socket that fails at once does not make the task spin */
     constexpr TickType_t FAILURE_PAUSE = pdMS_TO_TICKS(10);
 
-    /** @brief The shortest time between two logs of an oversize datagram, so that a flood of them
-     *         does not flood the logs */
-    constexpr TickType_t OVERSIZE_LOG_PERIOD = pdMS_TO_TICKS(1000);
+    /** @brief The shortest time between two logs of a datagram dropped for one reason, so that a
+     *         flood of them does not flood the logs */
+    constexpr TickType_t DROP_LOG_PERIOD = pdMS_TO_TICKS(1000);
+
+    /** @brief The bytes of a datagram of one block before the block: the format byte, its length */
+    constexpr std::size_t ONE_BLOCK_HEAD = ONE_BLOCK_DATAGRAM_SIZE - BLOCK_SIZE;
 
     /** @brief The address a broadcast goes to: the one interface of the module */
     constexpr std::uint32_t BROADCAST_ADDRESS = 0xFFFFFFFF;
@@ -97,6 +102,41 @@ namespace
         return std::bit_cast<std::uint16_t>(octets);
     }
 
+    /**
+     * @brief Write a datagram of one block: the format byte, the length of the block, the block
+     * @param block The block, 1 to BLOCK_SIZE bytes
+     * @param datagram Where it is written
+     * @return The datagram, in datagram
+     */
+    std::span<const std::uint8_t> datagramOfOne(
+        std::span<const std::uint8_t> block,
+        std::array<std::uint8_t, ONE_BLOCK_DATAGRAM_SIZE> &datagram)
+    {
+        datagram[0] = framing::DATAGRAM_FORMAT;
+        datagram[1] = static_cast<std::uint8_t>(block.size());
+        std::ranges::copy(block, std::span(datagram).subspan(ONE_BLOCK_HEAD).begin());
+        return std::span<const std::uint8_t>(datagram).first(ONE_BLOCK_HEAD + block.size());
+    }
+
+    /**
+     * @brief Tell whether a datagram dropped is logged: once per DROP_LOG_PERIOD at most, whatever
+     *        arrives between
+     * @param logged Whether a datagram dropped for the same reason was logged; set when this one is
+     * @param last When it was last logged; set to now when this one is
+     * @return true when it is logged
+     */
+    bool logsTheDrop(bool &logged, TickType_t &last)
+    {
+        const TickType_t now = xTaskGetTickCount();
+        if (logged && now - last < DROP_LOG_PERIOD)
+        {
+            return false;
+        }
+        logged = true;
+        last = now;
+        return true;
+    }
+
     /** @brief A socket address of IPv4, an address and a port in host order */
     sockaddr_in socketAddress(std::uint32_t ipv4, std::uint16_t port)
     {
@@ -148,10 +188,13 @@ namespace
 
 } // namespace
 
-EspUdpLink::EspUdpLink(diag::DiagManager &diag, std::uint16_t discoveryPort)
+EspUdpLink::EspUdpLink(diag::DiagManager &diag,
+                       std::uint16_t discoveryPort,
+                       std::size_t datagramSize)
     : m_logger(diag.createLogger("udp")),
       m_discoveryPort(discoveryPort),
       m_socketsMutex(xSemaphoreCreateMutexStatic(&m_socketsMutexBuffer)),
+      m_held(datagramSize),
       m_end(xSemaphoreCreateBinaryStatic(&m_endBuffer))
 {
 }
@@ -217,7 +260,9 @@ EspUdpLink::StartResult EspUdpLink::start(AbsLinkListener &listener)
     m_listener = &listener;
     m_receiveFailing = false;
     m_oversizeLogged = false;
+    m_malformedLogged = false;
     m_droppedOversize.store(0);
+    m_droppedMalformed.store(0);
     m_sendFailing.store(false);
     m_discoveryRefusing.store(false);
     m_broadcastFailing.store(false);
@@ -240,6 +285,9 @@ void EspUdpLink::stop()
     xSemaphoreTake(m_socketsMutex, portMAX_DELAY);
     const bool started = m_started;
     m_started = false;
+    // Never sent: refused, as the next flush() tells. A start again sends nothing of it.
+    m_refused += m_held.blocks();
+    m_held.clear();
     xSemaphoreGive(m_socketsMutex);
     if (!started)
     {
@@ -263,6 +311,12 @@ void EspUdpLink::stop()
 
 AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t> block)
 {
+    if (block.empty())
+    {
+        // Its length, 0, would make its whole datagram dropped where it arrives.
+        m_logger.error() << "an empty block is refused";
+        return SendResult::FAILED;
+    }
     if (block.size() > BLOCK_SIZE)
     {
         m_logger.error() << "a block of " << block.size() << " bytes is longer than a block";
@@ -280,28 +334,56 @@ AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t>
         return SendResult::FAILED;
     }
     m_discoveryRefusing.store(false);
-    const int reason = sendTo(static_cast<std::uint32_t>(to >> PORT_BITS), port, block);
-    if (reason == 0)
+    Sent held;
+    xSemaphoreTake(m_socketsMutex, portMAX_DELAY);
+    const bool started = m_started;
+    if (started)
     {
-        m_sendFailing.store(false);
-        return SendResult::OK;
+        // The datagram held goes first when the block does not fit in it: no room left, or
+        // another neighbour.
+        if (!m_held.fits(to, block.size()))
+        {
+            held = sendHeld();
+        }
+        m_held.append(to, block);
     }
-    if (!m_sendFailing.exchange(true))
+    // Released before logging: a log may come back into the link.
+    xSemaphoreGive(m_socketsMutex);
+    if (!started)
     {
-        m_logger.warning() << "a block was not sent: " << std::strerror(reason);
+        if (!m_sendFailing.exchange(true))
+        {
+            m_logger.warning() << "a block was not sent: " << std::strerror(ENOTCONN);
+        }
+        return SendResult::FAILED;
     }
-    return SendResult::FAILED;
+    report(held);
+    return SendResult::OK;
 }
 
 AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> block)
 {
+    if (block.empty())
+    {
+        // Its length, 0, would make its datagram dropped where it arrives.
+        m_logger.error() << "an empty broadcast is refused";
+        return SendResult::FAILED;
+    }
     if (block.size() > BLOCK_SIZE)
     {
         m_logger.error() << "a broadcast of " << block.size() << " bytes is longer than a block";
         return SendResult::FAILED;
     }
-    // One address: a broadcast is taken or refused as a whole.
-    const int reason = sendTo(BROADCAST_ADDRESS, m_discoveryPort, block);
+    int reason = ENOTCONN;
+    xSemaphoreTake(m_socketsMutex, portMAX_DELAY);
+    if (m_started)
+    {
+        // Alone and at once: the datagram held stays for its neighbour. One address: a broadcast
+        // is taken or refused as a whole.
+        reason = sendTo(BROADCAST_ADDRESS, m_discoveryPort, datagramOfOne(block, m_alone));
+    }
+    // Released before logging: a log may come back into the link.
+    xSemaphoreGive(m_socketsMutex);
     if (reason == 0)
     {
         m_broadcastFailing.store(false);
@@ -314,37 +396,76 @@ AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> block)
     return SendResult::FAILED;
 }
 
-int EspUdpLink::sendTo(std::uint32_t ipv4, std::uint16_t port, std::span<const std::uint8_t> block)
-{
-    sockaddr_in address = socketAddress(ipv4, port);
-    int reason = 0;
-    xSemaphoreTake(m_socketsMutex, portMAX_DELAY);
-    if (!m_started)
-    {
-        reason = ENOTCONN;
-    }
-    else if (::sendto(m_dataSocket,
-                      block.data(),
-                      block.size(),
-                      MSG_DONTWAIT,
-                      generic(address),
-                      sizeof(address)) < 0)
-    {
-        reason = errno;
-    }
-    // Released before the caller logs: a log may come back into the link.
-    xSemaphoreGive(m_socketsMutex);
-    return reason;
-}
-
 std::size_t EspUdpLink::flush()
 {
+    Sent held;
+    xSemaphoreTake(m_socketsMutex, portMAX_DELAY);
+    // A datagram is held only while started: stop() drops it.
+    if (!m_held.empty())
+    {
+        held = sendHeld();
+    }
+    const std::size_t refused = std::exchange(m_refused, 0);
+    // Released before logging: a log may come back into the link.
+    xSemaphoreGive(m_socketsMutex);
+    report(held);
+    return refused;
+}
+
+int EspUdpLink::sendTo(std::uint32_t ipv4,
+                       std::uint16_t port,
+                       std::span<const std::uint8_t> datagram) const
+{
+    sockaddr_in address = socketAddress(ipv4, port);
+    if (::sendto(m_dataSocket,
+                 datagram.data(),
+                 datagram.size(),
+                 MSG_DONTWAIT,
+                 generic(address),
+                 sizeof(address)) < 0)
+    {
+        return errno;
+    }
     return 0;
+}
+
+EspUdpLink::Sent EspUdpLink::sendHeld()
+{
+    const Neighbour to = m_held.destination();
+    const Sent sent{.blocks = m_held.blocks(),
+                    .reason = sendTo(static_cast<std::uint32_t>(to >> PORT_BITS),
+                                     static_cast<std::uint16_t>(to & PORT_MASK),
+                                     m_held.bytes())};
+    if (sent.reason != 0)
+    {
+        // Each was answered OK by send(): the next flush() tells they are lost.
+        m_refused += sent.blocks;
+    }
+    m_held.clear();
+    return sent;
+}
+
+void EspUdpLink::report(const Sent &sent)
+{
+    if (sent.blocks == 0)
+    {
+        return;
+    }
+    if (sent.reason == 0)
+    {
+        m_sendFailing.store(false);
+        return;
+    }
+    if (!m_sendFailing.exchange(true))
+    {
+        m_logger.warning() << "a datagram was not sent: " << std::strerror(sent.reason);
+    }
 }
 
 TransportCounters EspUdpLink::counters() const
 {
-    return {.droppedOversize = m_droppedOversize.load()};
+    return {.droppedOversize = m_droppedOversize.load(),
+            .droppedMalformed = m_droppedMalformed.load()};
 }
 
 std::uint32_t EspUdpLink::minimumFreeStackBytes() const
@@ -416,7 +537,7 @@ void EspUdpLink::receive(int socket)
 {
     sockaddr_in from{};
     socklen_t fromLength = sizeof(from);
-    // lwIP returns the bytes copied: one more than a block tells a datagram longer than one.
+    // lwIP returns the bytes copied: one more than the largest tells a datagram longer.
     const ssize_t received = ::recvfrom(socket,
                                         m_receiveBuffer.data(),
                                         m_receiveBuffer.size(),
@@ -440,23 +561,35 @@ void EspUdpLink::receive(int socket)
     }
     m_receiveFailing = false;
     const auto size = static_cast<std::size_t>(received);
-    if (size > BLOCK_SIZE)
+    if (size > UDP_DATAGRAM_SIZE)
     {
         m_droppedOversize.fetch_add(1);
-        const TickType_t now = xTaskGetTickCount();
-        if (!m_oversizeLogged || now - m_lastOversizeLog >= OVERSIZE_LOG_PERIOD)
+        if (logsTheDrop(m_oversizeLogged, m_lastOversizeLog))
         {
-            m_oversizeLogged = true;
-            m_lastOversizeLog = now;
-            m_logger.warning() << "a datagram of more than " << BLOCK_SIZE
-                               << " bytes is dropped: longer than a block";
+            m_logger.warning() << "a datagram is dropped: longer than " << UDP_DATAGRAM_SIZE
+                               << " bytes";
         }
         return;
     }
-    if (m_listener != nullptr)
+    const Neighbour sender =
+        NeighbourOf(hostAddress(from.sin_addr.s_addr), hostPort(from.sin_port));
+    // The whole datagram is checked before its first block is given: a damaged one gives none.
+    const bool cut =
+        framing::cutDatagram(std::span<const std::uint8_t>(m_receiveBuffer).first(size),
+                             [this, sender](std::span<const std::uint8_t> block) {
+                                 if (m_listener != nullptr)
+                                 {
+                                     m_listener->onFrame(sender, block);
+                                 }
+                             });
+    if (!cut)
     {
-        m_listener->onFrame(NeighbourOf(hostAddress(from.sin_addr.s_addr), hostPort(from.sin_port)),
-                            std::span<const std::uint8_t>(m_receiveBuffer).first(size));
+        m_droppedMalformed.fetch_add(1);
+        if (logsTheDrop(m_malformedLogged, m_lastMalformedLog))
+        {
+            m_logger.warning() << "a datagram of " << size
+                               << " bytes is dropped: its blocks do not cut";
+        }
     }
 }
 
