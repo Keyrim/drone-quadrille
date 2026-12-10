@@ -173,8 +173,10 @@ void WifiManager::store(const WifiStatus &status)
     // A latch of two copies, for one writer (the contract of init()): the sequence is odd while
     // copy 0 is changed, so the readers use copy 1, and even while copy 1 is changed, so they use
     // copy 0. A reader that preempts the writer finds a stable copy and never waits for it.
+    // The first bump releases: the writer of the previous status may be another task (init()), and
+    // a reader that sees this bump must see that status in copy 1.
     const std::uint32_t sequence = m_sequence.load(std::memory_order_relaxed);
-    m_sequence.store(sequence + 1, std::memory_order_relaxed);
+    m_sequence.store(sequence + 1, std::memory_order_release);
     std::atomic_thread_fence(std::memory_order_release);
     Write(m_copies[0], status);
     std::atomic_thread_fence(std::memory_order_release);

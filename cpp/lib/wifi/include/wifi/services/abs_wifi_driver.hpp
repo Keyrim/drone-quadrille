@@ -13,6 +13,9 @@ class AbsWifiDriverListener;
  * @brief The Wi-Fi of a node: its chip, behind WifiManager
  * @note One implementation per node, each in its own target: the program links the one it needs
  *       (rules/coding-rules/cpp.md, CPP-10).
+ * @note A driver calls its listener from one task only, the same for every call, and never once
+ *       its start() returned FAILED: WifiManager writes its status from these calls, with no lock,
+ *       and has one writer only.
  */
 class AbsWifiDriver
 {
@@ -31,7 +34,8 @@ class AbsWifiDriver
   public:
     /**
      * @brief Start the Wi-Fi of the chip, as a station; called once, before the first join()
-     * @param listener Told what happens to the connection; must outlive the driver
+     * @param listener Told what happens to the connection, from one task of the driver; never
+     *        called when the start fails; must outlive the driver
      * @return OK if the Wi-Fi runs, else why not
      */
     [[nodiscard]] virtual StartResult start(AbsWifiDriverListener &listener) = 0;
@@ -39,8 +43,8 @@ class AbsWifiDriver
     /**
      * @brief Join a network
      * @note Never waits: the outcome is told to the listener, as an address (onConnected()) or a
-     *       disconnection (onDisconnected()). Callable from any task or thread, never from an
-     *       interrupt.
+     *       disconnection (onDisconnected()), from the task of the driver, a join refused at once
+     *       included. Callable from any task or thread, never from an interrupt.
      * @param config The network
      */
     virtual void join(const WifiConfig &config) = 0;
