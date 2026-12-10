@@ -7,3 +7,9 @@ target_link_libraries(discovery-check PRIVATE
     quadrille-time-linux quadrille-diag-linux quadrille-datalink-linux)
 target_compile_definitions(discovery-check
     PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})
+
+# The ground end of the speed test of the whole link, on the path of speed_test_settings.hpp.
+quadrille_linux_executable(ground-speed-check ground_speed_check_main.cpp)
+target_link_libraries(ground-speed-check PRIVATE datalink-linux-check)
+target_compile_definitions(ground-speed-check
+    PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})

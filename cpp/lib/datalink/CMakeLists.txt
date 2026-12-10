@@ -90,6 +90,19 @@ if(QUADRILLE_NODE STREQUAL "linux")
         LIBS datalink-test-support quadrille-datalink-linux quadrille-time-linux
             quadrille-diag-linux
     )
+
+    # The speed test of the ground, run by the test program of the laptop, ground-speed-check. It
+    # generates the test messages itself and takes the speed test from tests/.
+    add_library(datalink-linux-check STATIC tests/linux/ground_speed_check.cpp)
+    quadrille_nanopb(datalink-linux-check PROTOS tests/proto/test_messages.proto)
+    target_include_directories(datalink-linux-check
+        PUBLIC tests/linux
+        PRIVATE tests
+    )
+    target_link_libraries(datalink-linux-check
+        PUBLIC quadrille-datalink-linux
+        PRIVATE quadrille-time-linux quadrille-diag-linux quadrille-warnings
+    )
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")

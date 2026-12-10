@@ -141,23 +141,49 @@ stacks measured hold the deepest chain of the task of `datalink`, a log of
 its own encoded into a record.
 [Build](../../process/build.md#commands) says how each check runs.
 
-The UART link between the two boards is measured by the speed test of
+The whole link is measured by the speed test of
 [link_speed_test.hpp](../../../cpp/lib/datalink/tests/link_speed_test.hpp),
-which also runs on the laptop as a unit test, over a pair of `MemoryLink`
-framed as on a UART: a node at each end of the link, a flight controller
-on the board and a `gateway` on the Wi-Fi module, each in the test program
-of its board. A node sends its records of the reliable delivery to the
-other as fast as its sender takes them, takes those of the other, and logs
-what it measured: the throughput, the records lost or taken twice, and the
-counters. The throughput is read against the theoretical one of the line.
-One way, it is expected close to it. Both ways at once, each `ACK` waits
-behind the frames of the other way in the send ring, so the window of the
-link bounds each way: the share of each is expected well below the one-way
-share, and that is the design, not a fault. A refused send is tried again
-after the sleep the node gives: 1 ms asked, 10 ms on the module, whose tick
-is 100 Hz.
+on one of three paths at a time, a node at each end, each in the test
+program of its node:
+
+| Path    | The two ends                           | The Wi-Fi module                                | Theoretical |
+| ------- | -------------------------------------- | ----------------------------------------------- | ----------- |
+| `UART`  | Flight controller board, Wi-Fi module. | An end, over `EspUartLink`.                     | The UART.   |
+| `WIFI`  | Wi-Fi module, ground.                  | An end, over `EspUdpLink`.                      | None.       |
+| `CHAIN` | Flight controller board, ground.       | The relay, over `EspUartLink` and `EspUdpLink`. | The UART.   |
+
+The ground is `ground-speed-check`, a `backend` over `UdpLink` on the
+laptop ([build](../../process/build.md#targets)). An end sends its records
+of the reliable delivery to the other as fast as its sender takes them,
+takes those of the other, and logs what it measured: the path, the
+throughput, the records lost or taken twice, and the counters. A run
+passes when every record arrives once, none lost and none taken twice; the
+throughput is reported, not graded. It is read against the theoretical
+one of the UART on the path, its narrowest hop; the Wi-Fi has no rate to
+compare to, so `WIFI` has none. One way, it is expected close to it. Both
+ways at once, each `ACK` waits behind the frames of the other way in the
+send ring, so the window of the link bounds each way: the share of each
+is expected well below the one-way share, and that is the design, not a
+fault. A refused send is tried again after the sleep the node gives: 1 ms
+asked, 10 ms on the module, whose tick is 100 Hz.
+
+On `CHAIN`, the Wi-Fi module is the relay of
+[link_relay_node.hpp](../../../cpp/lib/datalink/tests/link_relay_node.hpp):
+a node of two links that sends and takes nothing of its own. It waits for
+the two ends, runs until it relayed nothing new for as long as an end
+waits for a record, then logs its counters, `relayed` among them. It
+grades nothing: the ends do. As every relay, it drops a message its next
+hop cannot take ([Risks](#risks)): the records of the way from the ground,
+which the Wi-Fi brings faster than the UART takes them, come again by the
+reliable delivery, so that way is expected well below the other.
+
+Each path also runs on the laptop as a unit test, over `MemoryLink`:
+`UART` over a pair framed as on a UART, one frame in ten damaged on each
+end; `WIFI` over a pair as over UDP, timed by `UDP_TIMING`; `CHAIN`
+through a relay between the two.
 [speed_test_settings.hpp](../../../cpp/lib/datalink/tests/speed_test_settings.hpp)
-sets the way and the baud rate of a run, for both boards;
+sets the path, the way and the baud rate of a run, read by every program
+of the path so that the ends never differ;
 [tests](../../process/tests.md#manual-tests) says how it runs.
 
 ## Inside
@@ -476,7 +502,8 @@ timeout.
 ### The counters
 
 `counters()` of the manager gives, from any thread, what each layer
-dropped or refused since the manager was made
+dropped or refused since the manager was made, and what its node layer
+relayed for the other nodes
 ([datalink_counters.hpp](../../../cpp/lib/datalink/include/datalink/models/datalink_counters.hpp)):
 per link, the transport, the queue of the thread and the link layer;
 then the node layer, and the messages of an id reserved to `datalink`
@@ -484,7 +511,7 @@ that no service took. What a sender or a receiver of the reliable
 delivery refused or dropped is in its own `counters()`
 ([reliable_counters.hpp](../../../cpp/lib/datalink/include/datalink/models/reliable_counters.hpp)):
 the manager does not know it. Each counter says in its header what it
-counts. Three count wider than their name:
+counts. Four count wider than their name:
 
 - `failedAfterRetries` counts every `DATA` dropped with no `ACK`: after
   its retries, and when its neighbour goes down, restarts or sends a
@@ -496,6 +523,10 @@ counts. Three count wider than their name:
   a send of `EachOfTypeSender` counts once per stream that refused it.
 - `refusedNoStream` of `EachOfTypeSender` counts each time a node of its
   type appears with no stream free, not the nodes refused.
+- `relayed` counts each message of another node given to the route of a
+  node other than this one, once per route, those its link refused
+  included, which `linkRefused` counts too. The announcements forwarded
+  are not counted: it stays still while the nodes send nothing.
 
 Nothing is logged per frame or per message: anything on the network can
 send to the port of the discovery, and a log per frame would flood the
@@ -737,10 +768,12 @@ delivery take only the ids above.
   The reliable delivery sends its records again, at the cost of a
   `RELIABLE_RETRY` each: in the unit tests, the drain after a hop down 3 s
   takes 1.35 s, or 11 s when the `gateway` runs its turn after the
-  `backend`, its window full of blocks it then drops. TBD: whether the
-  relay holds a block until its next hop has room, or takes the
-  acknowledgements before the frames in a turn; blocked by the owner's
-  choice, and by the timing of the real `gateway`.
+  `backend`, its window full of blocks it then drops. The way from the
+  ground of the speed test on `CHAIN` meets it at each window of records:
+  in its unit test, it takes about four times as long as the other way.
+  TBD: whether the relay holds a block until its next hop has room, or
+  takes the acknowledgements before the frames in a turn; blocked by the
+  owner's choice, and by the timing of the real `gateway`.
 - An `ACKED` message sent while the window of its first hop is full, as
   while the reliable delivery drains a backlog, is dropped at its own node,
   counted in `linkRefused` and `refusedWindowFull`, though `send()`
