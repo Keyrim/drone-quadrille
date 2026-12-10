@@ -60,6 +60,24 @@ namespace
         return std::error_code{reason, std::generic_category()}.message();
     }
 
+    constexpr unsigned BITS_PER_OCTET = 8;
+    constexpr std::uint32_t OCTET_MASK = 0xFF;
+
+    /** @brief An IPv4 address in host order, as text: 192.168.1.31 */
+    std::string ipv4Text(std::uint32_t ipv4)
+    {
+        std::string text;
+        for (unsigned shift = 3 * BITS_PER_OCTET;; shift -= BITS_PER_OCTET)
+        {
+            text += std::to_string((ipv4 >> shift) & OCTET_MASK);
+            if (shift == 0)
+            {
+                return text;
+            }
+            text += '.';
+        }
+    }
+
     /** @brief The address of a socket address, as the functions of sockets take it */
     sockaddr *generic(sockaddr_in &address)
     {
@@ -178,6 +196,7 @@ UdpLink::StartResult UdpLink::start(AbsLinkListener &listener)
     }
     m_stopping.store(false);
     m_sendFailing.store(false);
+    m_discoveryRefusing.store(false);
     m_broadcastFailing.store(false);
     m_droppedOversize.store(0);
     m_receiveFailing = false;
@@ -236,8 +255,19 @@ AbsLink::SendResult UdpLink::send(Neighbour to, std::span<const std::uint8_t> bl
         m_logger.error() << "a block of " << block.size() << " bytes is longer than a block";
         return SendResult::FAILED;
     }
-    sockaddr_in address = socketAddress(static_cast<std::uint32_t>(to >> PORT_BITS),
-                                        static_cast<std::uint16_t>(to & PORT_MASK));
+    const auto port = static_cast<std::uint16_t>(to & PORT_MASK);
+    if (port == m_discoveryPort)
+    {
+        // In unicast, one socket of the machine only would get it, not each link of the machine.
+        if (!m_discoveryRefusing.exchange(true))
+        {
+            m_logger.warning() << "a block to the port of the discovery, " << port
+                               << ", is refused";
+        }
+        return SendResult::FAILED;
+    }
+    m_discoveryRefusing.store(false);
+    sockaddr_in address = socketAddress(static_cast<std::uint32_t>(to >> PORT_BITS), port);
     int reason = 0;
     {
         const std::scoped_lock guard{m_mutex};
@@ -275,19 +305,17 @@ AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> block)
         m_logger.error() << "a broadcast of " << block.size() << " bytes is longer than a block";
         return SendResult::FAILED;
     }
-    std::vector<std::uint32_t> broadcasts = readInterfaces();
-    broadcasts.push_back(LOOPBACK_BROADCAST);
-
+    bool started = false;
     bool sent = false;
-    int reason = 0;
+    std::vector<BroadcastFailure> failures;
     {
         const std::scoped_lock guard{m_mutex};
-        if (m_dataSocket < 0)
+        started = m_dataSocket >= 0;
+        if (started)
         {
-            reason = ENOTCONN;
-        }
-        else
-        {
+            // The interfaces are read only while the link runs, as they change.
+            std::vector<std::uint32_t> broadcasts = readInterfaces();
+            broadcasts.push_back(LOOPBACK_BROADCAST);
             for (const std::uint32_t to : broadcasts)
             {
                 sockaddr_in address = socketAddress(to, m_discoveryPort);
@@ -298,7 +326,7 @@ AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> block)
                              generic(address),
                              sizeof(address)) < 0)
                 {
-                    reason = errno;
+                    failures.push_back({.address = to, .reason = errno});
                 }
                 else
                 {
@@ -308,16 +336,35 @@ AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> block)
         }
     }
     // Logged with the mutex released: a log may come back into the link.
-    if (sent)
+    if (!started)
     {
-        m_broadcastFailing.store(false);
-        return SendResult::OK;
+        if (!m_broadcastFailing.exchange(true))
+        {
+            m_logger.warning() << "a broadcast was not sent: " << reasonText(ENOTCONN);
+        }
+        return SendResult::FAILED;
     }
-    if (!m_broadcastFailing.exchange(true))
+    m_broadcastFailing.store(false);
+    logBroadcastFailures(failures);
+    return sent ? SendResult::OK : SendResult::FAILED;
+}
+
+void UdpLink::logBroadcastFailures(const std::vector<BroadcastFailure> &failures)
+{
+    for (const BroadcastFailure &failure : failures)
     {
-        m_logger.warning() << "a broadcast was not sent: " << reasonText(reason);
+        if (std::ranges::find(m_failingBroadcasts, failure.address) == m_failingBroadcasts.end())
+        {
+            m_logger.warning() << "a broadcast to " << ipv4Text(failure.address)
+                               << " was not sent: " << reasonText(failure.reason);
+        }
     }
-    return SendResult::FAILED;
+    // An address that took this one, or is no longer read, starts its next run of failures.
+    m_failingBroadcasts.clear();
+    for (const BroadcastFailure &failure : failures)
+    {
+        m_failingBroadcasts.push_back(failure.address);
+    }
 }
 
 TransportCounters UdpLink::counters() const

@@ -92,19 +92,26 @@ class UdpLink : public AbsLink
     /**
      * @brief Send a block in a datagram from the socket of the data, without waiting
      * @note May be called after stop() returned: it then returns FAILED.
-     * @return OK when the system took the datagram; FAILED when the link is not started, the
-     *         block is longer than BLOCK_SIZE, or the system refused it, logged once per run of
-     *         failures
+     * @param to The neighbour, as onFrame() gave it: the address and the port of the data of a
+     *        link
+     * @param block The bytes to send, at most BLOCK_SIZE
+     * @return OK when the system took the datagram; FAILED when the block is longer than
+     *         BLOCK_SIZE, logged each time; when the neighbour has the port of the discovery,
+     *         which no block is sent to, logged once per run of such refusals; when the link is
+     *         not started, or the system refused it, logged once per run of failures
      */
     [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
 
     /**
      * @brief Send a block, from the socket of the data, to the port of the discovery at the
      *        broadcast address of each IPv4 interface up that has one, and at 127.255.255.255
-     * @note Reads the interfaces of the laptop at each call, and keeps their addresses; never
-     *       waits.
-     * @return OK when one interface took it; FAILED when none did, or the link is not started,
-     *         or the block is longer than BLOCK_SIZE, logged once per run of failures
+     * @note Reads the interfaces of the laptop at each call while started, and keeps their
+     *       addresses; never waits.
+     * @param block The bytes to send, at most BLOCK_SIZE
+     * @return OK when one address took it; FAILED when none did, the link is not started, or
+     *         the block is longer than BLOCK_SIZE. An address that refuses it is logged once per
+     *         run of failures of that address, whether the others took it or not; a link not
+     *         started, once per run of failures; a block too long, each time
      */
     [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
 
@@ -117,8 +124,28 @@ class UdpLink : public AbsLink
     [[nodiscard]] TransportCounters counters() const override;
 
   private:
-    /** @brief The loop of the thread: waits on both sockets, and receives what comes */
+    /** @brief An address that refused a broadcast, and why */
+    struct BroadcastFailure
+    {
+        std::uint32_t address{0}; ///< The broadcast address, in host order
+        int reason{0};            ///< The error number of the system
+    };
+
+    /**
+     * @brief The loop of the thread: waits on both sockets, and receives what comes
+     * @param discoverySocket The socket of the discovery, open until the thread ends
+     * @param dataSocket The socket of the data, open until the thread ends
+     * @param listener Given each block received
+     */
     void run(int discoverySocket, int dataSocket, AbsLinkListener &listener);
+
+    /**
+     * @brief Log each address that refused a broadcast and did not refuse the one before, then
+     *        keep the addresses that refused it
+     * @note From broadcast() only, with the mutex released.
+     * @param failures The addresses that refused this broadcast, each with why
+     */
+    void logBroadcastFailures(const std::vector<BroadcastFailure> &failures);
 
     /**
      * @brief Receive one datagram of a socket, and give its block to the listener, from its
@@ -146,7 +173,11 @@ class UdpLink : public AbsLink
      */
     std::vector<std::uint32_t> readInterfaces();
 
-    /** @brief Tell whether an address is one of those kept of the laptop */
+    /**
+     * @brief Tell whether an address is one of those kept of the laptop
+     * @param ipv4 The address, in host order
+     * @return true if the laptop had it when its interfaces were last read
+     */
     [[nodiscard]] bool isOfTheLaptop(std::uint32_t ipv4);
 
   private:
@@ -162,13 +193,21 @@ class UdpLink : public AbsLink
     int m_dataSocket{-1};        ///< The socket of the data, or -1 when not started
     std::uint16_t m_dataPort{0}; ///< The port of the socket of the data
 
-    std::mutex m_addressesMutex;            ///< Guards m_addresses
+    /// Guards m_addresses; taken with m_mutex held by broadcast(), never the other way round
+    std::mutex m_addressesMutex;
     std::vector<std::uint32_t> m_addresses; ///< The IPv4 addresses of the laptop, in host order
 
-    std::atomic<bool> m_stopping{false};         ///< Tells the thread that receives to end
-    std::atomic<bool> m_sendFailing{false};      ///< The last send failed: the run is logged
-    std::atomic<bool> m_broadcastFailing{false}; ///< The last broadcast failed: the run is logged
+    std::atomic<bool> m_stopping{false};    ///< Tells the thread that receives to end
+    std::atomic<bool> m_sendFailing{false}; ///< The last send failed: the run is logged
+    /// The last send was to the port of the discovery: the run is logged
+    std::atomic<bool> m_discoveryRefusing{false};
+    /// The last broadcast found the link not started: the run is logged
+    std::atomic<bool> m_broadcastFailing{false};
     std::atomic<std::uint32_t> m_droppedOversize{0}; ///< The datagrams longer than a block
+
+    /// The broadcast addresses that refused the last broadcast, in host order: their run is
+    /// logged. Used by broadcast() only, which one thread calls at a time.
+    std::vector<std::uint32_t> m_failingBroadcasts;
 
     /** @name Used by the thread that receives only, set by start() before it is made */
     ///@{

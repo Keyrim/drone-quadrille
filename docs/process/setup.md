@@ -117,12 +117,14 @@ backend/backend [<folder of the logs>]
 flight-controller/sim/flight-controller-sim
 ```
 
-SIGINT or SIGTERM stops a program cleanly. The drone reaches the
-`backend` on the port `QUADRILLE_DATALINK_PORT` of
-[default.cmake](../../cpp/config/default.cmake). The simulated drone logs
-`heartbeat <n>` every second, so that its lines keep reaching the file
-while the `backend` is away. TBD: whether this line stays; blocked by the
-owner's choice.
+SIGINT or SIGTERM stops a program cleanly. The drone and the `backend`
+find each other by the beacons each broadcasts to the port of the
+discovery, `QUADRILLE_DATALINK_PORT` of
+[default.cmake](../../cpp/config/default.cmake)
+([datalink](../architecture/components/datalink.md#the-transports)). The
+simulated drone logs `heartbeat <n>` every second, so that its lines keep
+reaching the file while the `backend` is away. TBD: whether this line
+stays; blocked by the owner's choice.
 
 ## Before a push
 
