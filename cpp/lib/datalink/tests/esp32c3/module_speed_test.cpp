@@ -13,6 +13,7 @@
 
 #include <esp_system.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <optional>
 
@@ -23,7 +24,9 @@ bool runModuleSpeedTest(AbsLink &link,
                         std::uint32_t (*receiveStackLeftBytes)(),
                         SpeedTestPath path,
                         const LinkTiming &timing,
-                        std::uint32_t baud)
+                        std::uint32_t baud,
+                        std::size_t window,
+                        std::size_t datagramSize)
 {
     if (startCheckManagers() != CheckManagersResult::OK)
     {
@@ -53,6 +56,8 @@ bool runModuleSpeedTest(AbsLink &link,
                                        .timing = timing,
                                        .baud = baud,
                                        .peerWaitMs = LINK_CHECK_PEER_WAIT_MS,
+                                       .window = window,
+                                       .datagramSize = datagramSize,
                                    }};
     /** @brief Written by the task of the test before it ends */
     static LinkSpeedTestResult result{};

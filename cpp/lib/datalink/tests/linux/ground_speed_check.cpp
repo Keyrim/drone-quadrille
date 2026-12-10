@@ -74,7 +74,7 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
     }
 
     ThreadDatalinkDriver driver;
-    UdpLink link{diag, discoveryPort};
+    UdpLink link{diag, discoveryPort, SPEED_TEST_DATAGRAM_SIZE};
     const LinkSpeedTestOptions options{
         .self = {.id = drawRandomNumber(),
                  .type = NodeType::BACKEND,
@@ -87,6 +87,8 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
         // The UART of CHAIN is its narrowest hop; WIFI has none.
         .baud = SPEED_TEST_PATH == SpeedTestPath::CHAIN ? SPEED_TEST_BAUD : 0,
         .peerWaitMs = PEER_WAIT_MS,
+        .window = SPEED_TEST_UDP_WINDOW,
+        .datagramSize = SPEED_TEST_DATAGRAM_SIZE,
     };
     // On the heap: the memory of a node is large for a stack.
     const auto test = std::make_unique<LinkSpeedTest>(time, diag, driver, link, options);

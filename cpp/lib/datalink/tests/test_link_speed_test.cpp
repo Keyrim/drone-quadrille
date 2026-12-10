@@ -160,6 +160,7 @@ namespace
     };
 
     /** @brief One node of the speed test: its logs, its thread and its test */
+    template <class TTest = LinkSpeedTest>
     struct Node
     {
         Node(time::TimeManager &time, AbsLink &link, const LinkSpeedTestOptions &options)
@@ -171,7 +172,7 @@ namespace
         LinesSink sink;              ///< The lines of the node, its report among them
         diag::DiagManager diag;      ///< The logs of the node
         ThreadDatalinkDriver driver; ///< The thread of its datalink
-        LinkSpeedTest test;          ///< The test, made last: stopped first
+        TTest test;                  ///< The test, made last: stopped first
     };
 
     /** @brief The relay of the module, on the threads of the laptop: its logs, its thread and its
@@ -303,6 +304,25 @@ namespace
         });
     }
 
+    /**
+     * @brief Get the number that ends a line of a node
+     * @param lines The lines of the node
+     * @param name The text of the line before the number
+     * @return The number of the first line that holds the name, 0 when there is none
+     */
+    std::uint64_t valueOfLine(const std::vector<std::string> &lines, std::string_view name)
+    {
+        for (const std::string &line : lines)
+        {
+            const std::size_t at = line.find(name);
+            if (at != std::string::npos)
+            {
+                return std::stoull(line.substr(at + name.size()));
+            }
+        }
+        return 0;
+    }
+
     /** @brief Expect a node that sends and receives to pass: every record sent, and every record
      *         of its peer taken once */
     void expectSentAndReceivedOnce(const NodeRun &node)
@@ -360,11 +380,11 @@ namespace
         // On the heap: the memory of three nodes is large for the stack of a test.
         const auto relay = std::make_unique<Relay>(time, relayUartEnd, relayUdpEnd);
         const auto flightController =
-            std::make_unique<Node>(time,
-                                   flightControllerEnd,
-                                   chainOptionsOf(NodeType::FLIGHT_CONTROLLER));
+            std::make_unique<Node<>>(time,
+                                     flightControllerEnd,
+                                     chainOptionsOf(NodeType::FLIGHT_CONTROLLER));
         const auto ground =
-            std::make_unique<Node>(time, groundEnd, chainOptionsOf(NodeType::BACKEND));
+            std::make_unique<Node<>>(time, groundEnd, chainOptionsOf(NodeType::BACKEND));
         ASSERT_TRUE(relay->diag.init());
         ASSERT_TRUE(flightController->diag.init());
         ASSERT_TRUE(ground->diag.init());
@@ -445,13 +465,16 @@ namespace
          * @param flightControllerOptions The options of the flight controller
          * @param gatewayOptions The options of the gateway
          */
+        template <class TTest = LinkSpeedTest>
         void runPair(const LinkSpeedTestOptions &flightControllerOptions,
                      const LinkSpeedTestOptions &gatewayOptions)
         {
             // On the heap: the memory of two nodes is large for the stack of a test.
-            const auto gateway = std::make_unique<Node>(m_time, m_gatewayLink, gatewayOptions);
-            const auto flightController =
-                std::make_unique<Node>(m_time, m_flightControllerEnd, flightControllerOptions);
+            const auto gateway =
+                std::make_unique<Node<TTest>>(m_time, m_gatewayLink, gatewayOptions);
+            const auto flightController = std::make_unique<Node<TTest>>(m_time,
+                                                                        m_flightControllerEnd,
+                                                                        flightControllerOptions);
             ASSERT_TRUE(gateway->diag.init());
             ASSERT_TRUE(flightController->diag.init());
 
@@ -566,6 +589,27 @@ namespace
         EXPECT_LT(m_gateway.endMs, LinkSpeedTest::RUN_BOUND_MS / 4);
     }
 
+    TEST_F(LinkSpeedTestPair, OneWayWithTheLargestWindow)
+    {
+        // The test of the unit instantiated at the largest window, as the programs do not: they
+        // keep the default, for the RAM of the boards.
+        using LargestWindowTest = BasicLinkSpeedTest<MAX_WINDOW>;
+        LinkSpeedTestOptions flightController =
+            optionsOf(NodeType::FLIGHT_CONTROLLER, true, false, PAIR_PEER_WAIT_MS);
+        LinkSpeedTestOptions gateway = optionsOf(NodeType::GATEWAY, true, false, PAIR_PEER_WAIT_MS);
+        flightController.window = MAX_WINDOW;
+        gateway.window = MAX_WINDOW;
+        runPair<LargestWindowTest>(flightController, gateway);
+
+        EXPECT_TRUE(m_flightController.result.passed);
+        EXPECT_EQ(m_flightController.result.taken, LargestWindowTest::RECORDS);
+        EXPECT_TRUE(m_gateway.result.passed);
+        EXPECT_EQ(m_gateway.result.received, LargestWindowTest::RECORDS);
+        EXPECT_TRUE(hasLine(m_flightController.lines, "settings: window 63"));
+        EXPECT_TRUE(hasLine(m_flightController.lines, "settings: datagram size none"));
+        EXPECT_GT(valueOfLine(m_flightController.lines, "link layer: roundTrips "), 0U);
+    }
+
     TEST_F(LinkSpeedTestPair, OverUdpTiming)
     {
         setAsOverUdp();
@@ -603,12 +647,12 @@ namespace
         // An end joined to nothing: the beacons of the node go nowhere.
         MemoryLink alone{FLIGHT_CONTROLLER_ADDRESS};
         const auto node =
-            std::make_unique<Node>(time,
-                                   alone,
-                                   optionsOf(NodeType::FLIGHT_CONTROLLER,
-                                             speedTestSends(NodeType::FLIGHT_CONTROLLER),
-                                             speedTestSends(NodeType::GATEWAY),
-                                             ALONE_PEER_WAIT_MS));
+            std::make_unique<Node<>>(time,
+                                     alone,
+                                     optionsOf(NodeType::FLIGHT_CONTROLLER,
+                                               speedTestSends(NodeType::FLIGHT_CONTROLLER),
+                                               speedTestSends(NodeType::GATEWAY),
+                                               ALONE_PEER_WAIT_MS));
         ASSERT_TRUE(node->diag.init());
 
         const Clock::time_point start = Clock::now();

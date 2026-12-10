@@ -4,6 +4,7 @@
 
 #include "datalink/models/link_timing.hpp"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace quadrille::datalink
@@ -27,6 +28,10 @@ class AbsLink;
  * @param timing The times of the link layer of the link: UART_TIMING or UDP_TIMING
  * @param baud The baud rate of the UART on the path, for the theoretical throughput; 0 when none
  *             is
+ * @param window The most DATA in flight to the peer, 1 to the larger of SPEED_TEST_UDP_WINDOW and
+ *               MAX_IN_FLIGHT_PER_NEIGHBOUR: the window the link is given
+ * @param datagramSize The most bytes of a datagram of the link, written in the report; 0 when the
+ *                     link is not made of datagrams
  * @return true if the peer appeared within LINK_CHECK_PEER_WAIT_MS and nothing was lost nor taken
  *         twice; false too when the module is not an end of the path
  * @note Blocks until the test ends, about 3 min at the most; called once, from app_main(). The
@@ -38,6 +43,8 @@ class AbsLink;
                                       std::uint32_t (*receiveStackLeftBytes)(),
                                       SpeedTestPath path,
                                       const LinkTiming &timing,
-                                      std::uint32_t baud);
+                                      std::uint32_t baud,
+                                      std::size_t window,
+                                      std::size_t datagramSize);
 
 } // namespace quadrille::datalink

@@ -37,7 +37,7 @@ bool runRelay()
     // acknowledgements of their last records once the relay is over. Made at the call, so that a
     // program that runs another check of a link does not hold them.
     static EspUartLink uartLink{SPEED_TEST_BAUD};
-    static EspUdpLink udpLink{checkDiag(), QUADRILLE_DATALINK_PORT};
+    static EspUdpLink udpLink{checkDiag(), QUADRILLE_DATALINK_PORT, SPEED_TEST_DATAGRAM_SIZE};
     static EspDatalinkDriver driver;
     static LinkRelayNode relay{checkTime(),
                                checkDiag(),

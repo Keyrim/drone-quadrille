@@ -8,6 +8,7 @@
 #include "link_speed_test.hpp"
 #include "speed_test_settings.hpp"
 
+#include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/models/node_identity.hpp"
 #include "datalink/stm32f405/freertos_datalink_driver.hpp"
@@ -187,6 +188,8 @@ bool runUartSpeedTest(time::TimeManager &time, diag::DiagManager &diag)
         // The UART of the board is on the path, its narrowest hop.
         .baud = SPEED_TEST_BAUD,
         .peerWaitMs = 0, // for ever: the peer may start long after the board
+        .window = MAX_IN_FLIGHT_PER_NEIGHBOUR,
+        .datagramSize = 0, // a UART
     };
     const LinkSpeedTestResult result =
         speedTest.emplace(time, diag, driver, link, options).run(&sleepMs);

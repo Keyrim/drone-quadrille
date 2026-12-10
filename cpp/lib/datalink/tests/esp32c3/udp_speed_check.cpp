@@ -18,14 +18,16 @@ bool runUdpSpeedTest()
 {
     // Static, never destroyed: the link keeps running once the test is over. Made at the call, so
     // that a program that runs another check of a link does not hold it.
-    static EspUdpLink link{checkDiag(), QUADRILLE_DATALINK_PORT};
+    static EspUdpLink link{checkDiag(), QUADRILLE_DATALINK_PORT, SPEED_TEST_DATAGRAM_SIZE};
     // No UART on the path: no theoretical throughput.
     return runModuleSpeedTest(
         link,
         []() -> std::uint32_t { return link.minimumFreeStackBytes(); },
         SpeedTestPath::WIFI,
         UDP_TIMING,
-        0);
+        0,
+        SPEED_TEST_UDP_WINDOW,
+        SPEED_TEST_DATAGRAM_SIZE);
 }
 
 } // namespace quadrille::datalink
