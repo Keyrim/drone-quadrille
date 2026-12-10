@@ -67,7 +67,10 @@ class FreeRtosDatalinkDriver : public AbsDatalinkDriver
     [[nodiscard]] std::uint32_t minimumFreeStackWords() const;
 
   private:
-    /** @brief The entry of the task, given the driver */
+    /**
+     * @brief The entry of the task, given the driver
+     * @param driver The driver, as the task creation gives it
+     */
     static void TaskEntry(void *driver);
 
     /** @brief The loop of the task: waits for a notification, then calls the listener */

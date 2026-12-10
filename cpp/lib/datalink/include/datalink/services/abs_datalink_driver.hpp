@@ -50,7 +50,12 @@ class AbsDatalinkDriver
      */
     virtual void wakeUp() = 0;
 
-    /** @brief Take the lock that guards the state of datalink; never from an interrupt */
+    /**
+     * @brief Take the lock that guards the state of datalink; never from an interrupt
+     * @note Allowed before start(), as unlock() and wakeUp() are: the manager starts its links
+     *       before the driver. A wake-up before start() is not lost: the first turn after
+     *       start() serves it.
+     */
     virtual void lock() = 0;
 
     /** @brief Release the lock taken by lock() */
