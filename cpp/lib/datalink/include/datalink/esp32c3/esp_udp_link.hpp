@@ -32,7 +32,7 @@ class AbsLinkListener;
  * @note Two sockets, on the address of the module. The socket of the discovery is bound to the
  *       port of the discovery (SO_REUSEADDR), and only receives. The socket of the data is bound
  *       to a port lwIP picks; it sends every block and every broadcast, and receives the blocks
- *       sent to this link. Both have SO_BROADCAST, as on the laptop: this build of lwIP checks
+ *       sent to this link. Both have SO_BROADCAST (the laptop sets it on its data socket only): this build of lwIP checks
  *       it on neither side (IP_SOF_BROADCAST and IP_SOF_BROADCAST_RECV are 0); a build that
  *       sets them needs it. A block is never sent to the port of the discovery, which one socket
  *       of a machine only would get.

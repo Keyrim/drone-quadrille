@@ -195,8 +195,9 @@ void EspWifiDriver::handle(esp_event_base_t base, std::int32_t id, const void *d
             accessPoint = {};
         }
         // lwIP keeps the address in network order, its first octet first in memory: read octet by
-        // octet. Not esp_netif_htonl(), which swaps nothing in ISO C++, where <machine/endian.h>
-        // defines no BYTE_ORDER.
+        // octet. Not esp_netif_htonl(): it swaps nothing only when esp_netif_ip_addr.h comes before
+        // any header of lwIP (lwIP's own htonl() does swap), as here through esp_netif.h; under ISO
+        // C++, <machine/endian.h> then defines no BYTE_ORDER.
         const esp_ip4_addr_t &address = event.ip_info.ip;
         m_listener->onConnected(esp_netif_ip4_makeu32(esp_ip4_addr1(&address),
                                                       esp_ip4_addr2(&address),

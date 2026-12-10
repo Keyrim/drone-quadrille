@@ -643,8 +643,9 @@ void LinkLayer::sendBlock(Neighbour to,
     std::array<std::uint8_t, BLOCK_SIZE> block{};
     assert(header.size() + body.size() <= block.size());
     std::ranges::copy(body, std::ranges::copy(header, block.begin()).out);
-    // A block the transport refuses is as one it loses: the acknowledgement covers it, and a
-    // transport counts what it drops itself.
+    // A block the transport refuses is as one it loses: the acknowledgement covers it. A transport
+    // counts what it drops on reception, and the oversize blocks it drops; the UDP links only log
+    // a refused send, once per run, and the UART links do not count it.
     static_cast<void>(m_link.send(to, std::span(block).first(header.size() + body.size())));
     NeighbourEntry *entry = find(to);
     if (entry != nullptr)
