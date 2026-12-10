@@ -95,6 +95,8 @@ laptop. The Wi-Fi module broadcasts UDP beacons on the local network, and a cont
 Docker's bridge network never hears them: the programs of the laptop, which run in the
 container, must.
 
+- The container shares the loopback of the host, so it reaches the services that listen on
+  the host only, and its own listening sockets face the LAN.
 - The firewall of the laptop, if one runs, must let in UDP on the port of the discovery
   (`QUADRILLE_DATALINK_PORT`, 14700) and on the ports of the data.
 - The test of the whole link needs a native Linux host. WSL2 is untested: behind its NAT the
