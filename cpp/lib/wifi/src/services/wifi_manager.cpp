@@ -60,8 +60,8 @@ bool WifiManager::init()
     setStatus({.state = WifiState::JOINING});
     if (m_driver.start(*this) != AbsWifiDriver::StartResult::OK)
     {
+        // The driver logged why (CPP-18).
         setStatus({});
-        m_logger.error() << "the Wi-Fi of the chip did not start";
         return false;
     }
     m_logger.info() << "joining " << m_config.ssid;
