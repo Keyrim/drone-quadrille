@@ -18,6 +18,8 @@ set -a
 set +a
 
 # The container takes the host's name, so a prompt or a log tells which machine it runs on.
+# docker-compose.yml puts it on the network of the host; Docker accepts a hostname there (checked
+# with Docker 29), and it is the host's own name, so nothing changes for the network.
 #
 # Gazebo's GUI is Qt, run through X11 (xcb) on both hosts: its 3D view is not reliable on
 # Wayland, and both hosts serve X11 (WSLg, Xorg or Xwayland).
