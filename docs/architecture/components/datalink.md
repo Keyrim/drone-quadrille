@@ -175,8 +175,9 @@ grades nothing: the ends do. As every relay, it drops a message its next
 hop cannot take ([Risks](#risks)): the records of the way into the
 narrower hop come again by the reliable delivery after `RELIABLE_RETRY`,
 so that way is the slower one. On the bench, the UDP hop (a window of 16,
-a round trip of about 60 ms, about 60 KB/s one way) was narrower than the
-UART at 921600, so the way from the board was the slow one.
+about 60 KB/s one way, its round trip in the paragraph "The bench, later"
+below) was narrower than the UART at 921600, so the way from the board was
+the slow one.
 
 Each path also runs on the laptop as a unit test, over `MemoryLink`:
 `UART` over a pair framed as on a UART, one frame in ten damaged on each
@@ -196,15 +197,18 @@ so a report tells which run it is.
 Two settings are the levers of the throughput of the UDP links:
 
 - `SPEED_TEST_UDP_WINDOW`, the most `DATA` in flight to a neighbour on a UDP
-  link, 16 by default, up to `MAX_WINDOW`. The UART links keep 16.
+  link, 16 by default, up to `MAX_WINDOW`. It applies to the `WIFI` path
+  only, both ends taking it. The UART links keep 16, and so does `CHAIN` on
+  both its hops.
 - `SPEED_TEST_DATAGRAM_SIZE`, the most bytes of a datagram of a UDP link,
   `UDP_DATAGRAM_SIZE` by default. `ONE_BLOCK_DATAGRAM_SIZE` sends one block
   per datagram: the baseline of the bench.
 
 The relay of `CHAIN` keeps a window of 16 on both its links, whatever
-`SPEED_TEST_UDP_WINDOW`, for the RAM of the module; its UDP link takes the
-datagram size. So `CHAIN` does not tell the levers apart: the runs that do
-are those of `WIFI`.
+`SPEED_TEST_UDP_WINDOW`, for the RAM of the module, and the ground takes 16
+on `CHAIN` too, so that both hops of the chain have the same window; its
+UDP link takes the datagram size. So `CHAIN` does not tell the levers
+apart: the runs that do are those of `WIFI`.
 
 **The bench, later.** On the bench, `WIFI` carried about 60 KB/s one way,
 near 2 % of what the radio can do. Two causes fit the figures, and the
@@ -224,6 +228,15 @@ runs, a rebuild and a flash for each. Read each against its round trip:
   bytes against one block, should then raise the throughput.
 - The mean round trip tells the queue: far above the shortest, the frames
   wait in the module, lwIP or the radio.
+- A round trip past `ackTimeout` (100 ms on UDP) is never measured: only a
+  `DATA` acknowledged at its first send is, and past `ackTimeout` every
+  `DATA` is sent again before its `ACK` comes. Under the packets, the round
+  trip grows with the window, about 50 ms at 16, 100 ms at 32, 200 ms at
+  63, so a large window shows as: a `roundTrips` count well below the
+  records acknowledged, `link layer: duplicates` on the receiver, possibly
+  `failedAfterRetries`, a longest round trip near 100 ms, and a throughput
+  that falls with the window instead of staying flat. Those are the sends
+  again, which take the bandwidth the new ones would use.
 
 Packing alone does not raise the cap of the window, which counts frames,
 not bytes: it helps under the packets, and with a bigger window. The next
@@ -342,8 +355,9 @@ Its header says how it behaves. What it does not say is why:
   its `ACK` may answer any of its sends. `roundTrips` of
   `LinkLayerCounters` holds how many were measured, their total, the
   shortest and the longest. The times are those of the turns of the
-  thread: 1 ms on the laptop; on the boards, the tick, or the block
-  received that wakes the thread.
+  thread: on the laptop, the thread wakes on a notify and the clock counts
+  microseconds; on the boards, the tick, or the block received that wakes
+  the thread.
 - The receiver acknowledges each `DATA` at once, duplicate or not, and
   gives it up only when it is new. Order is not kept: a `DATA` sent again
   arrives after those sent behind it.
@@ -683,12 +697,18 @@ relays, and the `backend`, receive the window of each neighbour at once:
 their queue of the blocks received is larger than the default.
 
 The storage of a link layer is sized for the window of its link: a slot
-costs about 300 bytes per neighbour, about 19 KB at a window of 63. The
-program of each node sizes it for the windows of its links. The nodes of
-the speed test size it, and their queue of the blocks received, from
-`SPEED_TEST_UDP_WINDOW`: the queue, two windows of blocks, about 33 KB more
-at 63 on the module. The relay keeps a window of 16 on both its links for
-that RAM.
+costs about 300 bytes per neighbour, about 19 KB in all at a window of 63.
+The program of each node sizes it for the windows of its links. The nodes
+of the speed test size it, and their queue of the blocks received, from
+the largest window they hold: the queue, two windows of blocks, is about
+33 KB in all at 63. Against the default window of 16, a window of 63 costs
+about 40 KB more for both, on the module. The speed test class takes that
+largest window as a template parameter, which defaults to the larger of
+`SPEED_TEST_UDP_WINDOW` and 16, so the boards pay for 16 by default. The
+relay keeps a window of 16 on both its links for that RAM. The flight
+controller board runs no UDP link: its speed test holds a window of 16
+whatever `SPEED_TEST_UDP_WINDOW`, and pays nothing for it. These figures
+are estimated from the sizes of the storage, not measured on a board.
 
 On the flight controller board, a node of one link, with its window full
 and its queues, takes about 14 KB, and a record held 216 bytes.
@@ -883,10 +903,17 @@ delivery take only the ids above.
   and the memory of a window of 63 on the module are unknown, and so is
   what the module, lwIP and the radio do with a datagram of 1400 bytes.
   The relay keeps a window of 16 on both its links for the RAM of the
-  module, so `CHAIN` does not tell the levers. The next cap is the window
+  module, and the ground takes 16 on `CHAIN`, so `CHAIN` does not tell the
+  levers. The next cap is the window
   of the reliable delivery, 64 records.
   TBD: the bench runs of `WIFI` at 16, 32 and 63, one block and 1400
   bytes; blocked by the boards.
+- A round trip past `ackTimeout` is never measured, and the sends again of
+  a large window are not counted: a window of 32 or 63 under the packets
+  shows only through `roundTrips`, `duplicates` and the throughput.
+  TBD: a counter of the `DATA` sent again, and `ackTimeout` as a setting of
+  the speed test, so that a run past 100 ms can be told from a run with a
+  longer timeout.
 - A node of the old format of UDP and a node of the new one ignore each
   other, counted in `droppedMalformed`: every node of a network is built
   again.
