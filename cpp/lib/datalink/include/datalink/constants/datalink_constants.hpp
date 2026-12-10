@@ -50,8 +50,14 @@ static_assert(nanopb::MessageDescriptor<datalink_ReliableAck>::msgid() == RELIAB
 /** @brief The most links a node has */
 constexpr std::size_t MAX_LINKS = 2;
 
-/** @brief The most blocks in flight to one neighbour on a link */
+/** @brief The default window of a link: the most blocks in flight to one neighbour on it */
 constexpr std::size_t MAX_IN_FLIGHT_PER_NEIGHBOUR = 16;
+
+/**
+ * @brief The largest window of a link: the most DATA in flight to one neighbour it can be given
+ * @note Less than the 64 ids the bitmap of a receiver holds below its highest id.
+ */
+constexpr std::size_t MAX_WINDOW = 63;
 
 /** @brief The period of the announcements of a node, on the system clock */
 constexpr time::Duration ANNOUNCE_PERIOD = std::chrono::milliseconds(250);

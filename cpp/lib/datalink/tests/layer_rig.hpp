@@ -462,6 +462,7 @@ class LayerRig
                 static_cast<std::uint8_t>(index),
                 link.memory,
                 m_timing,
+                MAX_IN_FLIGHT_PER_NEIGHBOUR,
                 node.identity.start,
                 LinkLayerStorage{.neighbours = link.neighbours, .inFlight = link.inFlight});
             node.layers.push_back(&*link.made);
