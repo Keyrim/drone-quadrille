@@ -11,8 +11,8 @@ class AbsWifiListener
   public:
     /**
      * @brief The status of the connection changed
-     * @note Called in the context that learned the change, the driver's or the time manager's:
-     *       it must be short and never wait.
+     * @note Called in the task of WifiManager::init() for the first JOINING, then in the task of
+     *       the driver: it must be short and never wait.
      * @param status The new status
      */
     virtual void onWifiChanged(const WifiStatus &status) = 0;

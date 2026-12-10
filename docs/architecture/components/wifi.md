@@ -51,15 +51,18 @@ the reason of the chip, from its own task.
   `RECONNECT_DELAY`, which asks the driver to join again; for ever, with
   no limit. The driver never waits: its join returns, and tells its
   outcome later.
-- **The status**: `status()` is read from any task. The four values are
-  written and read as a sequence lock over atomic words, so a reader sees
-  one moment, never the new state with the old address, and nothing is
-  allocated nor locked.
+- **The status**: `status()` is read from any task, of any priority. The
+  four values are kept as a latch of two copies of atomic words, with one
+  writer at a time: `init()`, which writes `JOINING` before it starts the
+  driver, then the callbacks of the driver, all from one task. A reader
+  uses the copy the writer is not changing, so it sees one moment, never
+  the new state with the old address, and never waits for the writer;
+  nothing is allocated nor locked.
 - **The listeners**: a component adds an `AbsWifiListener` before `init()`,
   up to `MAX_LISTENERS`, kept in a fixed array. Each is called on each
   change of the status, in the context that learned it, so it must be
-  short. The first `JOINING` of `init()` is not told: a listener reads
-  `status()` once it is added.
+  short. The first `JOINING` is told from `init()`, before the driver
+  starts; the others from the task of the driver.
 - **The logs**, as `wifi`: joining the SSID; connected, with the address,
   the channel and the signal; the network lost, or the join failed, and
   the reason, as a number: the driver of a node may log its name. The same
@@ -75,13 +78,10 @@ the reason of the chip, from its own task.
 
 ## Risks
 
-- The sequence lock makes a reader wait while a writer is between its two
-  steps, a few instructions. A writer preempted there by a reader of a
-  higher priority on a single core would keep it waiting: the writers are
-  the task of the driver and the clock of the system, and a status read
-  from a higher priority than both should be avoided.
-- A listener that blocks holds the task of the driver, or the clock of the
-  system.
+- The status has one writer: a second task that called the callbacks of
+  the driver, once `init()` returned, would break the latch. On the Wi-Fi
+  module, the driver calls them from the event loop of ESP-IDF only.
+- A listener that blocks holds the task of the driver.
 - A disconnection that arrives while the countdown runs restarts it: a
   driver that disconnects more often than `RECONNECT_DELAY` is never
   asked to join again.

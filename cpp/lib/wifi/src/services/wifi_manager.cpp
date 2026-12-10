@@ -30,6 +30,14 @@ namespace
 
 } // namespace
 
+void WifiManager::Write(Copy &copy, const WifiStatus &status)
+{
+    copy.state.store(static_cast<std::uint8_t>(status.state), std::memory_order_relaxed);
+    copy.ipv4.store(status.ipv4, std::memory_order_relaxed);
+    copy.rssi.store(status.rssi, std::memory_order_relaxed);
+    copy.channel.store(status.channel, std::memory_order_relaxed);
+}
+
 WifiManager::WifiManager(time::TimeManager &time,
                          diag::DiagManager &diag,
                          AbsWifiDriver &driver,
@@ -48,13 +56,15 @@ bool WifiManager::init()
         m_logger.error() << "no SSID given: the Wi-Fi stays off";
         return true;
     }
+    // Before the driver starts: after this, its task is the only writer.
+    setStatus({.state = WifiState::JOINING});
     if (m_driver.start(*this) != AbsWifiDriver::StartResult::OK)
     {
+        setStatus({});
         m_logger.error() << "the Wi-Fi of the chip did not start";
         return false;
     }
     m_logger.info() << "joining " << m_config.ssid;
-    store({.state = WifiState::JOINING});
     m_driver.join(m_config);
     return true;
 }
@@ -66,14 +76,16 @@ WifiStatus WifiManager::status() const
     std::uint32_t after = 0;
     do
     {
+        // The copy the writer is not changing: the parity of the sequence says which.
         before = m_sequence.load(std::memory_order_acquire);
-        status.state = static_cast<WifiState>(m_state.load(std::memory_order_relaxed));
-        status.ipv4 = m_ipv4.load(std::memory_order_relaxed);
-        status.rssi = m_rssi.load(std::memory_order_relaxed);
-        status.channel = m_channel.load(std::memory_order_relaxed);
+        const Copy &copy = m_copies[before & 1U];
+        status.state = static_cast<WifiState>(copy.state.load(std::memory_order_relaxed));
+        status.ipv4 = copy.ipv4.load(std::memory_order_relaxed);
+        status.rssi = copy.rssi.load(std::memory_order_relaxed);
+        status.channel = copy.channel.load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
         after = m_sequence.load(std::memory_order_relaxed);
-    } while (before != after || (before & 1U) != 0);
+    } while (before != after);
     return status;
 }
 
@@ -96,6 +108,7 @@ void WifiManager::onConnected(std::uint32_t ipv4, std::int8_t rssi, std::uint8_t
     }
     m_rejoin.stop();
     m_lastReason.reset();
+    m_wasConnected = true;
     m_logger.info() << "connected: " << octet(ipv4, 3) << '.' << octet(ipv4, 2) << '.'
                     << octet(ipv4, 1) << '.' << octet(ipv4, 0) << ", channel "
                     << static_cast<unsigned>(channel) << ", signal " << static_cast<int>(rssi)
@@ -114,7 +127,7 @@ void WifiManager::onDisconnected(std::uint16_t reason)
     if (m_lastReason != reason)
     {
         m_lastReason = reason;
-        if (state == WifiState::CONNECTED)
+        if (m_wasConnected)
         {
             m_logger.warning() << "the network is lost, reason " << reason;
         }
@@ -123,6 +136,7 @@ void WifiManager::onDisconnected(std::uint16_t reason)
             m_logger.warning() << "the join failed, reason " << reason;
         }
     }
+    m_wasConnected = false;
     m_rejoin.start(RECONNECT_DELAY);
     if (state == WifiState::CONNECTED)
     {
@@ -156,21 +170,18 @@ void WifiManager::setStatus(const WifiStatus &status)
 
 void WifiManager::store(const WifiStatus &status)
 {
-    // The writers are the driver and the time manager, rarely at once: the one that finds the
-    // sequence odd waits for the other, a few instructions.
-    std::uint32_t sequence = m_sequence.load(std::memory_order_relaxed);
-    while ((sequence & 1U) != 0 || !m_sequence.compare_exchange_weak(sequence,
-                                                                     sequence + 1,
-                                                                     std::memory_order_acquire,
-                                                                     std::memory_order_relaxed))
-    {
-        sequence = m_sequence.load(std::memory_order_relaxed);
-    }
-    m_state.store(static_cast<std::uint8_t>(status.state), std::memory_order_relaxed);
-    m_ipv4.store(status.ipv4, std::memory_order_relaxed);
-    m_rssi.store(status.rssi, std::memory_order_relaxed);
-    m_channel.store(status.channel, std::memory_order_relaxed);
-    m_sequence.store(sequence + 2, std::memory_order_release);
+    // A latch of two copies, for one writer (the contract of init()): the sequence is odd while
+    // copy 0 is changed, so the readers use copy 1, and even while copy 1 is changed, so they use
+    // copy 0. A reader that preempts the writer finds a stable copy and never waits for it.
+    const std::uint32_t sequence = m_sequence.load(std::memory_order_relaxed);
+    m_sequence.store(sequence + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    Write(m_copies[0], status);
+    std::atomic_thread_fence(std::memory_order_release);
+    m_sequence.store(sequence + 2, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    Write(m_copies[1], status);
+    std::atomic_thread_fence(std::memory_order_release);
 }
 
 } // namespace quadrille::wifi
