@@ -32,10 +32,10 @@ class AbsLinkListener;
  * @note Two sockets, on the address of the module. The socket of the discovery is bound to the
  *       port of the discovery (SO_REUSEADDR), and only receives. The socket of the data is bound
  *       to a port lwIP picks; it sends every block and every broadcast, and receives the blocks
- *       sent to this link. Both have SO_BROADCAST (the laptop sets it on its data socket only): this build of lwIP checks
- *       it on neither side (IP_SOF_BROADCAST and IP_SOF_BROADCAST_RECV are 0); a build that
- *       sets them needs it. A block is never sent to the port of the discovery, which one socket
- *       of a machine only would get.
+ *       sent to this link. Both have SO_BROADCAST (the laptop sets it on its data socket only):
+ *       this build of lwIP checks it on neither side (IP_SOF_BROADCAST and IP_SOF_BROADCAST_RECV
+ *       are 0); a build that sets them needs it. A block is never sent to the port of the
+ *       discovery, which one socket of a machine only would get.
  * @note Knows nothing of the Wi-Fi: until the module has an address, a send fails, and the link
  *       layer counts it as lost. The stack of lwIP is started before start(), by
  *       esp_netif_init(), which the driver of the Wi-Fi calls.
