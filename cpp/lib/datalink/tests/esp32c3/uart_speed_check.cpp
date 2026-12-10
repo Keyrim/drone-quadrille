@@ -8,6 +8,7 @@
 #include "link_speed_test.hpp"
 #include "speed_test_settings.hpp"
 
+#include "datalink/constants/link_timings.hpp"
 #include "datalink/esp32c3/esp_datalink_driver.hpp"
 #include "datalink/esp32c3/esp_uart_link.hpp"
 #include "datalink/types/node_id.hpp"
@@ -106,6 +107,8 @@ bool runUartSpeedTest()
         .peer = NodeType::FLIGHT_CONTROLLER,
         .sends = speedTestSends(NodeType::GATEWAY),
         .peerSends = speedTestSends(NodeType::FLIGHT_CONTROLLER),
+        .path = SpeedTestPath::UART,
+        .timing = UART_TIMING,
         .baud = SPEED_TEST_BAUD,
         .peerWaitMs = PEER_WAIT_MS,
     };

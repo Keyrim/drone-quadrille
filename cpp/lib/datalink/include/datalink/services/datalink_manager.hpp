@@ -337,7 +337,7 @@ class DatalinkManager : public act::foundation::AbsManager,
     [[nodiscard]] const NodeIdentity &self() const;
 
     /**
-     * @brief Get what datalink dropped or refused, layer by layer
+     * @brief Get what datalink dropped, refused or relayed, layer by layer
      * @note From any thread; the counts of each layer are read under the lock.
      * @return The counts since the manager was made
      */

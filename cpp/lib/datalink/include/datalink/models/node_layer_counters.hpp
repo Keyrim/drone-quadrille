@@ -5,7 +5,7 @@
 namespace quadrille::datalink
 {
 
-/** @brief What a node layer dropped, since it was made */
+/** @brief What a node layer relayed for the other nodes, and what it dropped, since it was made */
 struct NodeLayerCounters
 {
     std::uint32_t noRoute{};       ///< Messages to a node unknown, lost, or reached on their link
@@ -18,6 +18,10 @@ struct NodeLayerCounters
      *         large), or the link of their route is missing */
     std::uint32_t linkRefused{};
     std::uint32_t tableFull{}; ///< Announcements of a new node ignored: no place in the table
+    /** @brief Messages of another node given to the route of a node other than this one, once per
+     *         route; those its link refused are counted in linkRefused too. The announcements
+     *         forwarded are not counted */
+    std::uint32_t relayed{};
 };
 
 } // namespace quadrille::datalink
