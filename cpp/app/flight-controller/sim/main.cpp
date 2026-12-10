@@ -37,6 +37,8 @@ constexpr std::size_t NODES = 16;
  *         hears and greets as it does the backend */
 constexpr std::size_t NEIGHBOURS = 16;
 constexpr std::size_t IN_FLIGHT = 32; ///< The DATA in flight to the backend: two windows
+/** @brief The blocks queued: each beacon of a node of the laptop comes once per interface */
+constexpr std::size_t RECEIVED = 64;
 /** @brief The lines kept while the backend is not heard, or has not acknowledged them */
 constexpr std::size_t KEPT_LINES = 256;
 /** @brief Between two lines that tell the program runs, so that the backend has lines to
@@ -95,7 +97,7 @@ int main()
     quadrille::datalink::UdpLink link{diag, QUADRILLE_DATALINK_PORT};
     const std::array<quadrille::datalink::LinkConfig, 1> links{
         {{.link = &link, .timing = quadrille::datalink::UDP_TIMING}}};
-    quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
+    quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     const std::uint64_t id = quadrille::datalink::drawRandomNumber();
     quadrille::datalink::DatalinkManager datalink{
         time,

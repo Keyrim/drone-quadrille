@@ -313,6 +313,32 @@ namespace
         }));
     }
 
+    TEST_F(UdpLinkTest, ABlockToThePortOfTheDiscoveryIsRefused)
+    {
+        constexpr std::string_view REFUSED = "to the port of the discovery";
+        // The listeners outlive the links: a block sent here may come after the test.
+        RecordingListener aListener;
+        RecordingListener bListener;
+        UdpLink a{m_diag, m_discoveryPort};
+        UdpLink b{m_diag, m_discoveryPort};
+        ASSERT_EQ(a.start(aListener), StartResult::OK);
+        ASSERT_EQ(b.start(bListener), StartResult::OK);
+        const Neighbour discovery = UdpLink::NeighbourOf(LOOPBACK, m_discoveryPort);
+
+        // In unicast, one socket of the laptop only would get it: none is sent there.
+        EXPECT_EQ(a.send(discovery, bytesOf(2)), SendResult::FAILED);
+        EXPECT_EQ(a.send(discovery, bytesOf(2)), SendResult::FAILED);
+
+        std::this_thread::sleep_for(QUIET);
+        EXPECT_TRUE(aListener.blocks().empty());
+        EXPECT_TRUE(bListener.blocks().empty());
+        // Logged once per run of refusals.
+        EXPECT_EQ(countLines(m_sink, REFUSED), 1U);
+        // A block to the port of the data of a neighbour still goes.
+        EXPECT_EQ(a.send(UdpLink::NeighbourOf(LOOPBACK, b.dataPort()), bytesOf(2)), SendResult::OK);
+        ASSERT_TRUE(bListener.waitFor(1));
+    }
+
     TEST_F(UdpLinkTest, DeliversABlockOfTheLargestSize)
     {
         UdpLink a{m_diag, m_discoveryPort};
