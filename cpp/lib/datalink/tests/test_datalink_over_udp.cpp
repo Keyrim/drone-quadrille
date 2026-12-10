@@ -1,8 +1,8 @@
+#include "free_udp_port.hpp"
 #include "test_messages.hpp" // IWYU pragma: keep
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
-#include "datalink/linux/random_number.hpp"
 #include "datalink/linux/thread_datalink_driver.hpp"
 #include "datalink/linux/udp_link.hpp"
 #include "datalink/models/datalink_buffers.hpp"
@@ -12,7 +12,6 @@
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/services/message_watch.hpp"
 #include "datalink/services/node_watch.hpp"
-#include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/services/abs_log_sink.hpp"
@@ -22,16 +21,18 @@
 #include "time/services/time_manager.hpp"
 
 #include <gtest/gtest.h>
-#include <netinet/in.h>
 
 #include <array>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <list>
+#include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string_view>
-#include <vector>
 
 namespace quadrille::datalink
 {
@@ -40,12 +41,17 @@ namespace
 
     using std::chrono_literals::operator""s;
     using SendResult = DatalinkManager::SendResult;
+    using Deadline = std::chrono::steady_clock::time_point;
 
-    constexpr NodeId DRONE_ID = 0xD1;
     constexpr NodeId GROUND_ID = 0xB1;
-    constexpr std::size_t NODES = 4;
-    constexpr std::size_t KEPT = 4;
-    constexpr std::uint32_t VALUE = 7;
+    constexpr NodeId FIRST_DRONE_ID = 0xD1;
+    constexpr std::uint32_t GROUND_START = 0x100;
+    constexpr std::uint32_t FIRST_DRONE_START = 0x200;
+    constexpr std::size_t DRONES = 4;
+    constexpr std::size_t NODES = 8;
+    constexpr std::size_t NEIGHBOURS = 8;
+    /** @brief The blocks queued: each beacon of a node of the laptop comes once per interface */
+    constexpr std::size_t RECEIVED = 64;
 
     /** @brief Throws the lines away: the lines of the threads of the nodes are not read */
     class NullLogSink : public diag::AbsLogSink
@@ -61,50 +67,66 @@ namespace
         }
     };
 
-    /** @brief One node on real threads: its logs, its thread, its link over UDP and its manager */
-    class UdpNode
+    /** @brief The time from now by which a test expects something */
+    Deadline within(std::chrono::steady_clock::duration duration)
+    {
+        return std::chrono::steady_clock::now() + duration;
+    }
+
+    /** @brief The watch of the nodes of a type: those up, and how many times each appeared */
+    class Seen
     {
       public:
-        UdpNode(time::TimeManager &time, NodeIdentity self, std::optional<Neighbour> broadcastTo)
-            : m_diag(time, m_sink),
-              m_link(m_diag, 0, broadcastTo),
-              m_manager(time, m_diag, m_driver, m_links, self, m_buffers.storage())
+        Seen(DatalinkManager &manager, NodeType type)
+            : m_watch(manager.watchNodes<&Seen::onAppeared, &Seen::onLost>(*this, type))
         {
         }
 
-        /** @brief Start the logs then datalink; @return true if both started */
-        [[nodiscard]] bool start()
+        /** @brief Wait until count nodes are up; @return false at the deadline */
+        bool waitUp(std::size_t count, Deadline deadline)
         {
-            return m_diag.init() && m_manager.init();
+            std::unique_lock guard{m_mutex};
+            return m_changed.wait_until(guard, deadline, [&] { return m_up.size() >= count; });
         }
 
-        DatalinkManager &manager()
+        /** @brief Wait until a node has appeared a number of times; @return false at the
+         *         deadline */
+        bool waitAppeared(NodeId node, std::size_t times, Deadline deadline)
         {
-            return m_manager;
+            std::unique_lock guard{m_mutex};
+            return m_changed.wait_until(guard, deadline, [&] { return m_appeared[node] >= times; });
         }
 
-        /** @brief Stop datalink; the watches and senders of the node may then be destroyed */
-        void stop()
+        std::set<NodeId> up()
         {
-            m_manager.stop();
-        }
-
-        [[nodiscard]] std::uint16_t port() const
-        {
-            return m_link.localPort();
+            const std::scoped_lock guard{m_mutex};
+            return m_up;
         }
 
       private:
-        NullLogSink m_sink;
-        diag::DiagManager m_diag;
-        ThreadDatalinkDriver m_driver;
-        UdpLink m_link;
-        std::array<LinkConfig, 1> m_links{{{.link = &m_link, .timing = UDP_TIMING}}};
-        DatalinkBuffers<1, NODES, KEPT, KEPT * MAX_IN_FLIGHT_PER_NEIGHBOUR> m_buffers;
-        DatalinkManager m_manager;
+        void onAppeared(NodeId node)
+        {
+            const std::scoped_lock guard{m_mutex};
+            m_up.insert(node);
+            ++m_appeared[node];
+            m_changed.notify_all();
+        }
+
+        void onLost(NodeId node)
+        {
+            const std::scoped_lock guard{m_mutex};
+            m_up.erase(node);
+            m_changed.notify_all();
+        }
+
+        std::mutex m_mutex;
+        std::condition_variable m_changed;
+        std::set<NodeId> m_up;
+        std::map<NodeId, std::size_t> m_appeared;
+        NodeWatch m_watch;
     };
 
-    /** @brief Keeps the values of the acknowledged messages its watch is given, in its thread */
+    /** @brief Keeps the source and the value of each acknowledged message its watch is given */
     class Receiver
     {
       public:
@@ -113,127 +135,225 @@ namespace
         {
         }
 
-        /** @brief Wait for count values; @return false after 2 s */
-        bool waitFor(std::size_t count)
+        /** @brief Wait for a message from count nodes; @return false after 2 s */
+        bool waitFrom(std::size_t count)
         {
             std::unique_lock guard{m_mutex};
             return m_changed.wait_for(guard, 2s, [&] { return m_values.size() >= count; });
         }
 
-        std::vector<std::uint32_t> values()
+        std::map<NodeId, std::uint32_t> values()
         {
             const std::scoped_lock guard{m_mutex};
             return m_values;
         }
 
       private:
-        void onMessage(NodeId /*source*/, const datalink_test_TestAcked &message)
+        void onMessage(NodeId source, const datalink_test_TestAcked &message)
         {
             const std::scoped_lock guard{m_mutex};
-            m_values.push_back(message.value);
+            m_values[source] = message.value;
             m_changed.notify_all();
         }
 
         std::mutex m_mutex;
         std::condition_variable m_changed;
-        std::vector<std::uint32_t> m_values;
+        std::map<NodeId, std::uint32_t> m_values;
         MessageWatch m_watch;
     };
 
-    /** @brief Tells, from its thread, when a node of a type has been heard: a message sent before
-     *         is lost */
-    class Heard
+    /**
+     * @brief One node on real threads, started: its logs, its thread, its link over UDP, its
+     *        manager, and what the test reads of it, the nodes of each type it sees and the
+     *        messages it receives
+     * @note Its manager is stopped before the watches go.
+     */
+    class UdpNode
     {
       public:
-        Heard(DatalinkManager &manager, NodeType type)
-            : m_watch(manager.watchNodes<&Heard::onAppeared, &Heard::onLost>(*this, type))
+        UdpNode(time::TimeManager &time, std::uint16_t discoveryPort, NodeIdentity self)
+            : m_diag(time, m_sink),
+              m_link(m_diag, discoveryPort),
+              m_manager(time, m_diag, m_driver, m_links, self, m_buffers.storage()),
+              m_started(m_diag.init() && m_manager.init()),
+              m_drones(m_manager, NodeType::FLIGHT_CONTROLLER),
+              m_backends(m_manager, NodeType::BACKEND),
+              m_receiver(m_manager)
         {
         }
 
-        /** @brief Wait for a node; @return false after 2 s */
-        bool wait()
+        ~UdpNode()
         {
-            std::unique_lock guard{m_mutex};
-            return m_changed.wait_for(guard, 2s, [&] { return m_heard; });
+            m_manager.stop();
+        }
+
+        UdpNode(const UdpNode &) = delete;
+        UdpNode(UdpNode &&) = delete;
+        UdpNode &operator=(const UdpNode &) = delete;
+        UdpNode &operator=(UdpNode &&) = delete;
+
+        /** @return true if the logs and datalink started */
+        [[nodiscard]] bool started() const
+        {
+            return m_started;
+        }
+
+        DatalinkManager &manager()
+        {
+            return m_manager;
+        }
+
+        Seen &drones()
+        {
+            return m_drones;
+        }
+
+        Seen &backends()
+        {
+            return m_backends;
+        }
+
+        Receiver &receiver()
+        {
+            return m_receiver;
         }
 
       private:
-        void onAppeared(NodeId /*node*/)
-        {
-            const std::scoped_lock guard{m_mutex};
-            m_heard = true;
-            m_changed.notify_all();
-        }
-
-        void onLost(NodeId /*node*/)
-        {
-        }
-
-        std::mutex m_mutex;
-        std::condition_variable m_changed;
-        bool m_heard{false};
-        NodeWatch m_watch;
+        NullLogSink m_sink;
+        diag::DiagManager m_diag;
+        ThreadDatalinkDriver m_driver;
+        UdpLink m_link;
+        std::array<LinkConfig, 1> m_links{{{.link = &m_link, .timing = UDP_TIMING}}};
+        DatalinkBuffers<1, NODES, NEIGHBOURS, NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR, RECEIVED>
+            m_buffers;
+        DatalinkManager m_manager;
+        bool m_started;
+        Seen m_drones;
+        Seen m_backends;
+        Receiver m_receiver;
     };
 
-    /** @brief Stops the managers it is given when the test ends, before the watches they serve
-     *         are destroyed */
-    class StopOnExit
+    /** @brief The time of the nodes: both clocks real time */
+    class RealTime
     {
       public:
-        StopOnExit(UdpNode &first, UdpNode &second)
-            : m_first(first),
-              m_second(second)
+        RealTime()
         {
+            EXPECT_TRUE(m_time.init());
         }
 
-        ~StopOnExit()
+        time::TimeManager &time()
         {
-            m_first.stop();
-            m_second.stop();
+            return m_time;
         }
-
-        StopOnExit(const StopOnExit &) = delete;
-        StopOnExit(StopOnExit &&) = delete;
-        StopOnExit &operator=(const StopOnExit &) = delete;
-        StopOnExit &operator=(StopOnExit &&) = delete;
 
       private:
-        UdpNode &m_first;
-        UdpNode &m_second;
+        time::SteadyClockDriver m_system;
+        time::SteadyClockDriver m_logical;
+        time::TimeManager m_time{m_system, m_logical};
     };
 
-    TEST(DatalinkOverUdp, TwoManagersExchangeAnAcknowledgedMessage)
+    /** @brief What a drone is to the others */
+    NodeIdentity droneOf(std::size_t index, std::uint32_t start)
     {
-        time::SteadyClockDriver system;
-        time::SteadyClockDriver logical;
-        time::TimeManager time{system, logical};
-        ASSERT_TRUE(time.init());
-        // The ground is started first: the drone reaches the port the OS picked for it.
-        UdpNode ground{time,
-                       {.id = GROUND_ID,
-                        .type = NodeType::BACKEND,
-                        .start = static_cast<std::uint32_t>(drawRandomNumber())},
-                       std::nullopt};
-        ASSERT_TRUE(ground.start());
-        Receiver receiver{ground.manager()};
-        UdpNode drone{time,
-                      {.id = DRONE_ID,
-                       .type = NodeType::FLIGHT_CONTROLLER,
-                       .start = static_cast<std::uint32_t>(drawRandomNumber())},
-                      UdpLink::NeighbourOf(INADDR_LOOPBACK, ground.port())};
-        ASSERT_TRUE(drone.start());
-        Heard backendHeard{drone.manager(), NodeType::BACKEND};
-        // Declared after the watches, so it runs first: nothing calls them once it goes.
-        const StopOnExit stopper{drone, ground};
-        ASSERT_TRUE(backendHeard.wait());
+        return {.id = FIRST_DRONE_ID + index, .type = NodeType::FLIGHT_CONTROLLER, .start = start};
+    }
+
+    /** @brief Send an acknowledged message of a value to every backend */
+    SendResult sendToTheBackend(UdpNode &node, std::uint32_t value)
+    {
         datalink_test_TestAcked message = datalink_test_TestAcked_init_zero;
-        message.value = VALUE;
+        message.value = value;
+        return node.manager().send(Destination::EveryNodeOf(NodeType::BACKEND), message);
+    }
 
-        EXPECT_EQ(drone.manager().send(Destination::EveryNodeOf(NodeType::BACKEND), message),
-                  SendResult::OK);
+    TEST(DatalinkOverUdp, TwoNodesDiscoverEachOther)
+    {
+        RealTime clocks;
+        const std::uint16_t port = freeUdpPort();
+        ASSERT_NE(port, 0);
 
-        ASSERT_TRUE(receiver.waitFor(1));
-        EXPECT_EQ(receiver.values(), std::vector<std::uint32_t>{VALUE});
+        // No address is given to either: each finds the other by its beacon.
+        UdpNode ground{clocks.time(),
+                       port,
+                       {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START}};
+        UdpNode drone{clocks.time(), port, droneOf(0, FIRST_DRONE_START)};
+        ASSERT_TRUE(ground.started());
+        ASSERT_TRUE(drone.started());
+
+        const Deadline deadline = within(1s);
+        EXPECT_TRUE(ground.drones().waitUp(1, deadline));
+        EXPECT_TRUE(drone.backends().waitUp(1, deadline));
+        EXPECT_EQ(ground.drones().up(), std::set<NodeId>{FIRST_DRONE_ID});
+        EXPECT_EQ(drone.backends().up(), std::set<NodeId>{GROUND_ID});
+    }
+
+    TEST(DatalinkOverUdp, ARestartedNodeIsFoundAgainOnItsNewPort)
+    {
+        constexpr std::uint32_t VALUE = 7;
+        RealTime clocks;
+        const std::uint16_t port = freeUdpPort();
+        ASSERT_NE(port, 0);
+        UdpNode ground{clocks.time(),
+                       port,
+                       {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START}};
+        ASSERT_TRUE(ground.started());
+        std::optional<UdpNode> drone;
+        drone.emplace(clocks.time(), port, droneOf(0, FIRST_DRONE_START));
+        ASSERT_TRUE(drone->started());
+        ASSERT_TRUE(ground.drones().waitAppeared(FIRST_DRONE_ID, 1, within(1s)));
+
+        // Stopped and made again: a new start, and a new socket of the data, on a port the system
+        // picks again.
+        drone.reset();
+        drone.emplace(clocks.time(), port, droneOf(0, FIRST_DRONE_START + 1));
+        ASSERT_TRUE(drone->started());
+
+        EXPECT_TRUE(ground.drones().waitAppeared(FIRST_DRONE_ID,
+                                                 2,
+                                                 within(UDP_TIMING.beaconPeriod + LOST_AFTER)));
+        ASSERT_TRUE(drone->backends().waitUp(1, within(1s)));
+        EXPECT_EQ(sendToTheBackend(*drone, VALUE), SendResult::OK);
+        ASSERT_TRUE(ground.receiver().waitFrom(1));
+        EXPECT_EQ(ground.receiver().values().at(FIRST_DRONE_ID), VALUE);
+    }
+
+    TEST(DatalinkOverUdp, FiveNodesAllSeeEachOther)
+    {
+        RealTime clocks;
+        const std::uint16_t port = freeUdpPort();
+        ASSERT_NE(port, 0);
+        UdpNode ground{clocks.time(),
+                       port,
+                       {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START}};
+        ASSERT_TRUE(ground.started());
+        // A list: a node is neither copied nor moved.
+        std::list<UdpNode> drones;
+        for (std::size_t i = 0; i < DRONES; ++i)
+        {
+            ASSERT_TRUE(drones.emplace_back(clocks.time(), port, droneOf(i, FIRST_DRONE_START + i))
+                            .started());
+        }
+
+        const Deadline deadline = within(2s);
+        EXPECT_TRUE(ground.drones().waitUp(DRONES, deadline));
+        std::uint32_t value = 0;
+        for (UdpNode &drone : drones)
+        {
+            EXPECT_TRUE(drone.backends().waitUp(1, deadline));
+            EXPECT_TRUE(drone.drones().waitUp(DRONES - 1, deadline));
+            EXPECT_EQ(drone.backends().up(), std::set<NodeId>{GROUND_ID});
+            EXPECT_FALSE(drone.drones().up().contains(FIRST_DRONE_ID + value));
+            EXPECT_EQ(sendToTheBackend(drone, value), SendResult::OK);
+            ++value;
+        }
+
+        ASSERT_TRUE(ground.receiver().waitFrom(DRONES));
+        const auto values = ground.receiver().values();
+        for (std::size_t i = 0; i < DRONES; ++i)
+        {
+            EXPECT_EQ(values.at(FIRST_DRONE_ID + i), i);
+        }
     }
 
 } // namespace

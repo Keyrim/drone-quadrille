@@ -18,7 +18,6 @@
 #include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
 
-#include <netinet/in.h>
 // The POSIX signals, which <csignal> does not declare.
 #include <signal.h> // NOLINT(modernize-deprecated-headers,hicpp-deprecated-headers)
 
@@ -32,8 +31,11 @@
 namespace
 {
 
-constexpr std::size_t NODES = 8;      ///< The backend, the nodes of the drone, and room
-constexpr std::size_t NEIGHBOURS = 4; ///< The backend, and room
+/** @brief The nodes heard at once: the backend, and the other simulated drones */
+constexpr std::size_t NODES = 16;
+/** @brief The places of its link: the backend, and up to 15 other simulated drones, which it
+ *         hears and greets as it does the backend */
+constexpr std::size_t NEIGHBOURS = 16;
 constexpr std::size_t IN_FLIGHT = 32; ///< The DATA in flight to the backend: two windows
 /** @brief The lines kept while the backend is not heard, or has not acknowledged them */
 constexpr std::size_t KEPT_LINES = 256;
@@ -87,12 +89,10 @@ int main()
         return EXIT_FAILURE;
     }
 
-    // The data link: one link, to the backend, whose port is known.
+    // The data link: one link, on the port of the discovery, where the backend and the other
+    // drones are found by their beacons: no address is known in advance.
     quadrille::datalink::ThreadDatalinkDriver driver;
-    quadrille::datalink::UdpLink link{
-        diag,
-        0,
-        quadrille::datalink::UdpLink::NeighbourOf(INADDR_LOOPBACK, QUADRILLE_DATALINK_PORT)};
+    quadrille::datalink::UdpLink link{diag, QUADRILLE_DATALINK_PORT};
     const std::array<quadrille::datalink::LinkConfig, 1> links{
         {{.link = &link, .timing = quadrille::datalink::UDP_TIMING}}};
     quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;

@@ -98,7 +98,11 @@ chooses a container or a variant.
 | `backend`                 | `linux`     |
 
 The test programs of the boards are targets of their preset too, beside
-the containers: the board checks of [Commands](#commands).
+the containers: the board checks of [Commands](#commands). The laptop has
+one too, `discovery-check`, of the `linux` preset, built with every target:
+a node of [datalink](../architecture/components/datalink.md#the-transports)
+over UDP that tells the nodes it finds, run by hand as
+[tests](tests.md#manual-tests) says.
 
 ## Commands
 
