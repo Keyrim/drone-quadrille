@@ -26,6 +26,11 @@ set +a
 # socket. Natively, the socket's directory is mounted, not the socket: a restart of the server
 # replaces the socket file. That directory is 0700: the host user must be uid 1000, as `dev`.
 #
+# Mutter names the X cookie anew at each login, while an existing container keeps the mount
+# it was created with: the cookie is copied to a fixed path, rewritten in place (same inode).
+xauth=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quadrille.xauth
+[ -n "${XAUTHORITY:-}" ] && (umask 077; cat "$XAUTHORITY" > "$xauth") && chmod 600 "$xauth"
+#
 # WSL is told by its kernel, not by /mnt/wslg: Docker creates that directory, empty, on a native
 # host as soon as a container bind-mounts it.
 {
@@ -53,7 +58,7 @@ set +a
         echo "    volumes:"
         echo "      - /tmp/.X11-unix:/tmp/.X11-unix"
         echo "      - ${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pulse:/run/pulse"
-        [ -n "${XAUTHORITY:-}" ] && echo "      - ${XAUTHORITY}:/tmp/.Xauthority:ro"
+        [ -n "${XAUTHORITY:-}" ] && echo "      - ${xauth}:/tmp/.Xauthority:ro"
         if [ -e /dev/dri ]; then
             echo "    devices:"
             echo "      - /dev/dri"
