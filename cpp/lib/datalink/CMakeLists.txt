@@ -154,21 +154,32 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
         PRIVATE quadrille-warnings
     )
 
-    # The checks of datalink on the module, run by the board check of the module: the scenario in
-    # memory, then the speed test of the UART link, under one time and one diag. It generates the
-    # test messages itself and takes the scenario, the speed test and the test doubles from tests/.
+    # The checks of datalink on the module, run by the board check of the module, under one time
+    # and one diag: the scenario in memory, and, by the path of the speed test, the speed test over
+    # the UART, the speed test over UDP, or the relay. It generates the test messages itself and
+    # takes the scenario, the speed test, the relay and the test doubles from tests/; tests/ is
+    # public too, for the path in speed_test_settings.hpp, which the board check reads. The UDP
+    # link binds the port of the discovery, as the programs of the laptop do.
     add_library(datalink-esp32c3-check STATIC
         tests/esp32c3/check_managers.cpp
         tests/esp32c3/datalink_check.cpp
+        tests/esp32c3/link_check_task.cpp
+        tests/esp32c3/module_speed_test.cpp
+        tests/esp32c3/relay_check.cpp
         tests/esp32c3/uart_speed_check.cpp
+        tests/esp32c3/udp_speed_check.cpp
     )
     quadrille_nanopb(datalink-esp32c3-check PROTOS tests/proto/test_messages.proto)
-    target_include_directories(datalink-esp32c3-check
-        PUBLIC tests/esp32c3
-        PRIVATE tests
-    )
+    target_include_directories(datalink-esp32c3-check PUBLIC tests/esp32c3 tests)
+    target_compile_definitions(datalink-esp32c3-check
+        PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})
     target_link_libraries(datalink-esp32c3-check
         PUBLIC quadrille-datalink-esp32c3
-        PRIVATE quadrille-time-esp32c3 quadrille-diag-esp32c3 idf::esp_hw_support quadrille-warnings
+        PRIVATE
+            quadrille-time-esp32c3
+            quadrille-diag-esp32c3
+            idf::esp_hw_support
+            idf::esp_system
+            quadrille-warnings
     )
 endif()

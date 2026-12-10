@@ -35,8 +35,9 @@ namespace quadrille::datalink
 struct LinkRelayResult
 {
     bool endsMet; ///< A node of each type of the ends of CHAIN appeared within peerWaitMs
-    /** @brief The messages it relayed, as its node layer counts them
-     *         (NodeLayerCounters::relayed) */
+    /** @brief The messages of the ends it gave to the route of another node, as its node layer
+     *         counts them (NodeLayerCounters::relayed): those the link of the route refused
+     *         included, counted in linkRefused too */
     std::uint32_t relayed;
 };
 
@@ -49,11 +50,12 @@ struct LinkRelayResult
  * 1. starts a manager over the two links, and waits for a node of each type of the ends of CHAIN
  *    (ENDS), logging a line every LinkSpeedTest::WAIT_LINE_MS; past peerWaitMs, unless it is 0,
  *    it reports the ends not met;
- * 2. once both appeared, it runs until its node layer relayed nothing new for
+ * 2. once both appeared, it runs until its node layer gave nothing new to a route for
  *    LinkSpeedTest::IDLE_END_MS, or LinkSpeedTest::RUN_BOUND_MS after they appeared;
  * 3. it logs its report through the logger `relay`, one fact per line, in integers: the messages
- *    relayed and for how long, the counters of the manager for each link and for its node layer
- *    (speed_report.hpp); then a last line, `relay: done` or `relay: ends not met`.
+ *    given to a route, those the link refused included, and for how long, the counters of the
+ *    manager for each link and for its node layer (speed_report.hpp), linkRefused among them;
+ *    then a last line, `relay: done` or `relay: ends not met`.
  *
  * It grades nothing: the ends do (LinkSpeedTest).
  *
@@ -283,14 +285,15 @@ class LinkRelayNode
 
     /**
      * @brief Log the report, one fact per line, in integers
-     * @param relayMs From the ends met to the last message relayed, in milliseconds
+     * @param relayMs From the ends met to the last message given to a route, in milliseconds
      */
     void report(std::uint32_t relayMs) const
     {
         const auto counterLine = [this](const auto &...parts) { line(parts...); };
         const DatalinkCounters counters = m_manager.counters();
-        line("relay: messages relayed ", counters.node.relayed);
-        line("relay: ms from the ends met to the last message relayed ", relayMs);
+        line("relay: messages given to a route, those the link refused included ",
+             counters.node.relayed);
+        line("relay: ms from the ends met to the last message given to a route ", relayMs);
         for (std::size_t link = 0; link < LINK_PREFIXES.size(); ++link)
         {
             speed::reportLinkCounters(counters, link, LINK_PREFIXES.at(link), counterLine);

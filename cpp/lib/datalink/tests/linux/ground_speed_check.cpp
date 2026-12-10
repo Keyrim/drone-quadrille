@@ -20,6 +20,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -49,6 +50,8 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
     time::TimeManager time{systemClockDriver, logicalClockDriver};
     if (!time.init())
     {
+        // No logs yet: they read the time.
+        std::cerr << "ground-speed-check: the time did not start  FAILED\n";
         return false;
     }
     time.setDisplayOffset(systemClockDriver.displayOffsetFromOs());
@@ -57,6 +60,7 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
     diag::DiagManager diag{time, console};
     if (!diag.init())
     {
+        std::cerr << "ground-speed-check: the logs did not start  FAILED\n";
         return false;
     }
     const diag::Logger &logger = diag.rootLogger();
@@ -65,7 +69,7 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
     if (!peer.has_value())
     {
         logger.info() << "ground-speed-check: the ground is not on the path "
-                      << speedTestPathName(SPEED_TEST_PATH) << ", nothing to test: PASSED";
+                      << speedTestPathName(SPEED_TEST_PATH) << ", nothing to test: skipped";
         return true;
     }
 

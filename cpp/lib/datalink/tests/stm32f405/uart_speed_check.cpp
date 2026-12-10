@@ -1,6 +1,7 @@
-// The speed test of the UART link on the flight controller board: LinkSpeedTest over Usart1Link,
-// with its FreeRtosDatalinkDriver, against the gateway of the Wi-Fi module, its identity and its
-// start number drawn from the RNG of the STM32.
+// The speed test on the flight controller board: LinkSpeedTest over Usart1Link, with its
+// FreeRtosDatalinkDriver, against the other end of the path of speed_test_settings.hpp, the gateway
+// of the Wi-Fi module on UART, the ground behind it on CHAIN, its identity and its start number
+// drawn from the RNG of the STM32.
 
 #include "uart_speed_check.hpp"
 
@@ -161,6 +162,15 @@ namespace
 bool runUartSpeedTest(time::TimeManager &time, diag::DiagManager &diag)
 {
     const diag::Logger &logger = diag.rootLogger();
+    const std::optional<NodeType> peer =
+        speedTestPeer(NodeType::FLIGHT_CONTROLLER, SPEED_TEST_PATH);
+    if (!peer.has_value())
+    {
+        logger.info() << "speed test: the flight controller board is not on the path "
+                      << speedTestPathName(SPEED_TEST_PATH) << ", nothing to test: skipped";
+        sleepMs(LINE_PAUSE_MS);
+        return true;
+    }
     NodeIdentity self{.id = 0, .type = NodeType::FLIGHT_CONTROLLER, .start = 0};
     if (drawIdentity(self) != DrawResult::OK)
     {
@@ -169,13 +179,14 @@ bool runUartSpeedTest(time::TimeManager &time, diag::DiagManager &diag)
     }
     const LinkSpeedTestOptions options{
         .self = self,
-        .peer = NodeType::GATEWAY,
+        .peer = *peer,
         .sends = speedTestSends(NodeType::FLIGHT_CONTROLLER),
-        .peerSends = speedTestSends(NodeType::GATEWAY),
-        .path = SpeedTestPath::UART,
+        .peerSends = speedTestSends(*peer),
+        .path = SPEED_TEST_PATH,
         .timing = UART_TIMING,
+        // The UART of the board is on the path, its narrowest hop.
         .baud = SPEED_TEST_BAUD,
-        .peerWaitMs = 0, // for ever: the module may start long after the board
+        .peerWaitMs = 0, // for ever: the peer may start long after the board
     };
     const LinkSpeedTestResult result =
         speedTest.emplace(time, diag, driver, link, options).run(&sleepMs);

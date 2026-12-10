@@ -1,6 +1,8 @@
 // The test program of the flight controller board: runs its checks in a task, one after the
-// other, and logs each result through RTT, read by `scripts/logs.sh stm32f405`. The speed test of
-// the UART link waits for ever for the Wi-Fi module, wired and running its board check.
+// other, and logs each result through RTT, read by `scripts/logs.sh stm32f405`. The speed test,
+// over the UART link, runs on the path of speed_test_settings.hpp, and waits for ever for the other
+// end: on UART, the Wi-Fi module, wired and running its board check; on CHAIN, the ground, behind
+// the module that relays. On WIFI, the board is not on the path, and passes.
 
 #include "uart_speed_check.hpp"
 
