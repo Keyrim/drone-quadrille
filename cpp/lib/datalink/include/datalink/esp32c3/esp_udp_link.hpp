@@ -72,7 +72,7 @@ class EspUdpLink final : public AbsLink
      * @param discoveryPort The port of the discovery, that every node of the network binds and
      *        broadcasts to
      * @param datagramSize The most bytes of a datagram the link sends, from
-     *        ONE_BLOCK_DATAGRAM_SIZE, which holds one block of BLOCK_SIZE, to UDP_DATAGRAM_SIZE
+     *        ONE_BLOCK_DATAGRAM_SIZE, one block per datagram, to UDP_DATAGRAM_SIZE
      */
     EspUdpLink(diag::DiagManager &diag,
                std::uint16_t discoveryPort,

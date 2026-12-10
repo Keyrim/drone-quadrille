@@ -71,6 +71,25 @@ namespace
         EXPECT_EQ(packer.bytes().size(), ONE_BLOCK_DATAGRAM_SIZE);
     }
 
+    TEST(DatagramFrame, TwoSmallBlocksDoNotShareAOneBlockDatagram)
+    {
+        DatagramPacker packer(ONE_BLOCK_DATAGRAM_SIZE);
+        ASSERT_TRUE(packer.fits(NEIGHBOUR_A, 1));
+        packer.append(NEIGHBOUR_A, Bytes{1});
+
+        // One block per datagram, whatever its size, though the bytes would have room.
+        EXPECT_FALSE(packer.fits(NEIGHBOUR_A, 1));
+    }
+
+    TEST(DatagramFrame, TwoSmallBlocksShareADatagramOfOneByteMore)
+    {
+        DatagramPacker packer(ONE_BLOCK_DATAGRAM_SIZE + 1);
+        packer.append(NEIGHBOUR_A, Bytes{1});
+
+        // Any other size packs by bytes.
+        EXPECT_TRUE(packer.fits(NEIGHBOUR_A, 1));
+    }
+
     TEST(DatagramFrame, AnotherNeighbourDoesNotFit)
     {
         DatagramPacker packer(UDP_DATAGRAM_SIZE);

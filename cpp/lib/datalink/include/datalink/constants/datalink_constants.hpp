@@ -33,7 +33,7 @@ constexpr std::size_t BLOCK_SIZE = 2 + datalink_Envelope_size;
 constexpr std::size_t UDP_DATAGRAM_SIZE = 1400;
 
 /** @brief The smallest datagram that holds a block of BLOCK_SIZE: the format byte, the length and
- *         the block */
+ *         the block. A UDP link of this size sends one block per datagram, whatever its size */
 constexpr std::size_t ONE_BLOCK_DATAGRAM_SIZE = BLOCK_SIZE + 2;
 
 // The length of a block in a datagram is one byte.

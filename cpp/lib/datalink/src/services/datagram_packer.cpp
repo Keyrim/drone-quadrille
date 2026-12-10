@@ -25,6 +25,11 @@ bool DatagramPacker::fits(Neighbour to, std::size_t blockSize) const
     {
         return 1 + 1 + blockSize <= m_limit;
     }
+    // One block per datagram at this size, a small one too, though the bytes would have room.
+    if (m_limit == ONE_BLOCK_DATAGRAM_SIZE)
+    {
+        return false;
+    }
     return to == m_destination && m_used + 1 + blockSize <= m_limit;
 }
 

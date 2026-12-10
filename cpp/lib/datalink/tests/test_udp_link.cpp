@@ -726,6 +726,26 @@ namespace
         EXPECT_FALSE(peer.receive(QUIET).has_value());
     }
 
+    TEST_F(UdpLinkTest, ALinkOfOneBlockSendsEachSmallBlockInItsOwnDatagram)
+    {
+        UdpLink link{m_diag, m_discoveryPort, ONE_BLOCK_DATAGRAM_SIZE};
+        RecordingListener listener;
+        ASSERT_EQ(link.start(listener), StartResult::OK);
+        RawPeer peer;
+        ASSERT_NE(peer.port(), 0);
+        const std::vector<std::uint8_t> first{1, 2};
+        const std::vector<std::uint8_t> second{3};
+
+        // One block per datagram, as before the packing: an ACK as any other block.
+        EXPECT_EQ(link.send(peer.neighbour(), first), SendResult::OK);
+        EXPECT_EQ(link.send(peer.neighbour(), second), SendResult::OK);
+        EXPECT_EQ(peer.receive(2s), datagramOf({first}));
+        EXPECT_EQ(link.flush(), 0U);
+
+        EXPECT_EQ(peer.receive(2s), datagramOf({second}));
+        EXPECT_FALSE(peer.receive(QUIET).has_value());
+    }
+
     TEST_F(UdpLinkTest, BlocksToTwoNeighboursInTurnReachEachItsOwn)
     {
         UdpLink link{m_diag, m_discoveryPort};
