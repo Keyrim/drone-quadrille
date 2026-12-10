@@ -884,6 +884,23 @@ namespace
         EXPECT_EQ(link.counters().droppedMalformed, 4U);
     }
 
+    TEST_F(UdpLinkTest, LogsADatagramOfAnotherFormatByItsFormatByte)
+    {
+        constexpr std::string_view ANOTHER_FORMAT = "its format byte is 8, not 177";
+        constexpr std::string_view NOT_CUT = "its blocks do not cut";
+        UdpLink link{m_diag, m_discoveryPort};
+        RecordingListener listener;
+        ASSERT_EQ(link.start(listener), StartResult::OK);
+
+        ASSERT_TRUE(sendRaw(link.dataPort(), {0x08, 2, 0, 0, 0, 1}));
+        ASSERT_TRUE(sendRaw(link.dataPort(), datagramOf({{7}})));
+        ASSERT_TRUE(listener.waitFor(1));
+
+        EXPECT_EQ(countLines(m_sink, ANOTHER_FORMAT), 1U);
+        EXPECT_EQ(countLines(m_sink, NOT_CUT), 0U);
+        EXPECT_EQ(link.counters().droppedMalformed, 1U);
+    }
+
     TEST_F(UdpLinkTest, StopDropsTheHeldDatagramAndCountsItsBlocks)
     {
         UdpLink link{m_diag, m_discoveryPort};
