@@ -34,6 +34,7 @@
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <cassert>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -56,6 +57,12 @@ struct LinkSpeedTestOptions
     std::uint32_t baud;
     /** @brief The longest wait for the peer, in milliseconds; 0 waits for ever */
     std::uint32_t peerWaitMs;
+    /** @brief The most DATA in flight to the peer, 1 to the largest window the test holds (the
+     *         template parameter of BasicLinkSpeedTest); the peer takes the same */
+    std::size_t window{MAX_IN_FLIGHT_PER_NEIGHBOUR};
+    /** @brief The most bytes of a datagram of the link, written in the report; 0 when the link is
+     *         not made of datagrams */
+    std::size_t datagramSize{0};
 };
 
 /** @brief What a LinkSpeedTest measured, and whether it passed */
@@ -107,13 +114,21 @@ struct LinkSpeedTestResult
  * (speed::recordFrameBytes()): the start number of the peer, which sizes the frames of its
  * records, is not known here.
  *
+ * @tparam LARGEST_WINDOW The largest window the test holds, options.window at the most: it sizes
+ *         the buffers of the link layer. The default holds SPEED_TEST_UDP_WINDOW and the window of
+ *         the UART links, for the RAM of the boards; the unit test takes MAX_WINDOW.
+ *
  * @note No GoogleTest and no allocation: the programs of the boards run it, as the unit test does
  *       on the laptop. run() is called once, and returns with the manager still running: the peer
  *       may wait for the acknowledgement of its last records. stop(), or the destructor, stops it;
  *       on a board, a static of the program, never destroyed.
  */
-class LinkSpeedTest
+template <std::size_t LARGEST_WINDOW = std::max(SPEED_TEST_UDP_WINDOW, MAX_IN_FLIGHT_PER_NEIGHBOUR)>
+class BasicLinkSpeedTest
 {
+    static_assert(LARGEST_WINDOW >= 1 && LARGEST_WINDOW <= MAX_WINDOW,
+                  "a window is 1 to MAX_WINDOW");
+
   public:
     /** @brief The records a node that sends sends */
     static constexpr std::uint32_t RECORDS = speed::RECORDS;
@@ -135,31 +150,32 @@ class LinkSpeedTest
      * @param driver The driver of datalink of the node; must outlive the test
      * @param link The link towards the peer, a UART at options.baud or a link with none; must
      *             outlive the test
-     * @param options How the test runs
+     * @param options How the test runs; its window is 1 to LARGEST_WINDOW
      */
-    LinkSpeedTest(time::TimeManager &time,
-                  diag::DiagManager &diag,
-                  AbsDatalinkDriver &driver,
-                  AbsLink &link,
-                  LinkSpeedTestOptions options)
+    BasicLinkSpeedTest(time::TimeManager &time,
+                       diag::DiagManager &diag,
+                       AbsDatalinkDriver &driver,
+                       AbsLink &link,
+                       LinkSpeedTestOptions options)
         : m_time(time),
           m_options(options),
           m_logger(diag.createLogger("speed-test")),
-          m_links{{{.link = &link, .timing = options.timing}}},
+          m_links{{{.link = &link, .timing = options.timing, .window = options.window}}},
           m_manager(time, diag, driver, m_links, options.self, m_buffers.storage())
     {
+        assert(options.window >= 1 && options.window <= LARGEST_WINDOW);
     }
 
     /** @brief Stop the manager, then the watches and the sender go */
-    ~LinkSpeedTest()
+    ~BasicLinkSpeedTest()
     {
         stop();
     }
 
-    LinkSpeedTest(const LinkSpeedTest &) = delete;
-    LinkSpeedTest(LinkSpeedTest &&) = delete;
-    LinkSpeedTest &operator=(const LinkSpeedTest &) = delete;
-    LinkSpeedTest &operator=(LinkSpeedTest &&) = delete;
+    BasicLinkSpeedTest(const BasicLinkSpeedTest &) = delete;
+    BasicLinkSpeedTest(BasicLinkSpeedTest &&) = delete;
+    BasicLinkSpeedTest &operator=(const BasicLinkSpeedTest &) = delete;
+    BasicLinkSpeedTest &operator=(BasicLinkSpeedTest &&) = delete;
 
   public:
     /**
@@ -227,13 +243,13 @@ class LinkSpeedTest
     struct Watches
     {
         /** @brief Make them, for the methods of the test */
-        explicit Watches(LinkSpeedTest &test)
-            : peer(test.m_manager
-                       .watchNodes<&LinkSpeedTest::onPeerAppeared, &LinkSpeedTest::onPeerLost>(
-                           test, test.m_options.peer)),
-              receiver(
-                  test.m_manager.receiveReliable<datalink_test_TestSpeed, &LinkSpeedTest::onRecord>(
-                      test, test.m_streams.streams())),
+        explicit Watches(BasicLinkSpeedTest &test)
+            : peer(test.m_manager.watchNodes<&BasicLinkSpeedTest::onPeerAppeared,
+                                             &BasicLinkSpeedTest::onPeerLost>(test,
+                                                                              test.m_options.peer)),
+              receiver(test.m_manager
+                           .receiveReliable<datalink_test_TestSpeed, &BasicLinkSpeedTest::onRecord>(
+                               test, test.m_streams.streams())),
               sender(test.m_manager, test.m_options.peer, test.m_slots.storage())
         {
         }
@@ -248,10 +264,10 @@ class LinkSpeedTest
     static constexpr std::size_t NODES = 2;
     static constexpr std::size_t NEIGHBOURS = 1; ///< The link has one other end
     /** @brief The DATA in flight on the link layer: the window of its one neighbour */
-    static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR;
+    static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * LARGEST_WINDOW;
     /** @brief The blocks queued for the thread: a window of DATA of the peer, and the ACK of a
      *         window of its own */
-    static constexpr std::size_t RECEIVED = 2 * MAX_IN_FLIGHT_PER_NEIGHBOUR;
+    static constexpr std::size_t RECEIVED = 2 * LARGEST_WINDOW;
     static constexpr std::size_t SENDERS = 1;    ///< The streams received: those of the peer
     static constexpr std::uint32_t RETRY_MS = 1; ///< The wait before a refused send again
     static constexpr std::uint32_t POLL_MS = 10; ///< The period of the waits for a condition
@@ -382,6 +398,15 @@ class LinkSpeedTest
         line("settings: sends ", m_options.sends);
         line("settings: peer sends ", m_options.peerSends);
         line("settings: records ", RECORDS);
+        line("settings: window ", m_options.window);
+        if (m_options.datagramSize == 0)
+        {
+            line("settings: datagram size none, the link is not made of datagrams");
+        }
+        else
+        {
+            line("settings: datagram size ", m_options.datagramSize);
+        }
 
         const std::uint32_t sentRate =
             speed::bytesPerSecond(std::uint64_t{result.taken} * RELIABLE_PAYLOAD_SIZE,
@@ -406,7 +431,7 @@ class LinkSpeedTest
         line("received: bytes per second ", receivedRate);
         reportTheoretical(result, receivedRate);
 
-        const auto counterLine = [this](const auto &...parts) { line(parts...); };
+        const auto counterLine = [this](const auto &...parts) { this->line(parts...); };
         const DatalinkCounters counters = m_manager.counters();
         speed::reportLinkCounters(counters, 0, "", counterLine);
         speed::reportNodeCounters(counters, counterLine);
@@ -451,7 +476,7 @@ class LinkSpeedTest
         {
             line("theoretical: both ways at once, each ACK waits behind the frames of the other "
                  "way: the window of the link, ",
-                 MAX_IN_FLIGHT_PER_NEIGHBOUR,
+                 m_options.window,
                  " frames, bounds each way below the theoretical");
         }
     }
@@ -553,5 +578,9 @@ class LinkSpeedTest
     /** @brief Last: gone first, once the manager is stopped */
     std::optional<Watches> m_watches;
 };
+
+/** @brief The speed test as the programs build it: the window of its buffers holds the window of
+ *         the UDP links of the speed test and that of the UART links */
+using LinkSpeedTest = BasicLinkSpeedTest<>;
 
 } // namespace quadrille::datalink

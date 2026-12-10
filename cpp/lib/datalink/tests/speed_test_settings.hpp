@@ -1,9 +1,11 @@
 #pragma once
 
+#include "datalink/constants/datalink_constants.hpp"
 #include "datalink/types/node_type.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -11,6 +13,11 @@
 // The options of a run of LinkSpeedTest, read by the programs of the boards and of the ground so
 // that the ends never differ. To run it on another path, another way, or at another baud rate,
 // change them here, then build and flash every program of the path again.
+//
+// The window and the datagram size below are those of the UDP links of the speed test. The UART
+// links keep MAX_IN_FLIGHT_PER_NEIGHBOUR. The relay of the Wi-Fi module keeps that window on both
+// its links, whatever SPEED_TEST_UDP_WINDOW, for the RAM of the module; its UDP link takes
+// SPEED_TEST_DATAGRAM_SIZE.
 
 namespace quadrille::datalink
 {
@@ -25,6 +32,21 @@ enum class SpeedTestPath : std::uint8_t
 
 /** @brief The path of a run */
 constexpr SpeedTestPath SPEED_TEST_PATH = SpeedTestPath::UART;
+
+/** @brief The most DATA in flight to the other end on a UDP link of the speed test, 1 to
+ *         MAX_WINDOW: both ends of the link take the same */
+constexpr std::size_t SPEED_TEST_UDP_WINDOW = MAX_IN_FLIGHT_PER_NEIGHBOUR;
+
+static_assert(SPEED_TEST_UDP_WINDOW >= 1 && SPEED_TEST_UDP_WINDOW <= MAX_WINDOW,
+              "the window of a link is 1 to MAX_WINDOW");
+
+/** @brief The most bytes of a datagram of a UDP link of the speed test: ONE_BLOCK_DATAGRAM_SIZE
+ *         sends one block per datagram, UDP_DATAGRAM_SIZE packs several */
+constexpr std::size_t SPEED_TEST_DATAGRAM_SIZE = UDP_DATAGRAM_SIZE;
+
+static_assert(SPEED_TEST_DATAGRAM_SIZE >= ONE_BLOCK_DATAGRAM_SIZE &&
+                  SPEED_TEST_DATAGRAM_SIZE <= UDP_DATAGRAM_SIZE,
+              "a datagram holds one block at least, and no more than UDP_DATAGRAM_SIZE");
 
 /** @brief The baud rate of the UART between the boards, on the paths UART and CHAIN: each
  *         program gives it to its link */

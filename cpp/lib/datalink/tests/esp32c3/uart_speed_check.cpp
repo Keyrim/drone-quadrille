@@ -5,6 +5,7 @@
 #include "module_speed_test.hpp"
 #include "speed_test_settings.hpp"
 
+#include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/esp32c3/esp_uart_link.hpp"
 
@@ -23,7 +24,9 @@ bool runUartSpeedTest()
         []() -> std::uint32_t { return link.minimumFreeStackBytes(); },
         SpeedTestPath::UART,
         UART_TIMING,
-        SPEED_TEST_BAUD);
+        SPEED_TEST_BAUD,
+        MAX_IN_FLIGHT_PER_NEIGHBOUR,
+        0);
 }
 
 } // namespace quadrille::datalink
