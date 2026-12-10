@@ -25,7 +25,8 @@ class AbsWifiDriverListener
     /**
      * @brief The node is not associated: a join failed, or the network was lost
      * @note Called from the task of the driver.
-     * @param reason The reason the chip gives, kept as a number
+     * @param reason The reason the chip gives, or the driver for a join refused before the chip
+     *        tried it, kept as a number
      */
     virtual void onDisconnected(std::uint16_t reason) = 0;
 

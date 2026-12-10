@@ -7,3 +7,13 @@ CONFIG_COMPILER_CXX_RTTI=n
 
 # The flash of the ESP32-C3 Super Mini: 4 MB, as the chip reports it.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# No NVS: the Wi-Fi keeps the settings of a join in RAM, and the radio is calibrated in full at
+# each start rather than from the calibration it would keep, so nothing initialises the NVS
+# (docs/architecture/components/wifi.md).
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n
+
+# The datagrams a UDP socket of lwIP holds until its task reads them, 6 by default: a full window
+# of a neighbour of datalink, 16 frames, with room for the beacons and the frames of the others.
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
