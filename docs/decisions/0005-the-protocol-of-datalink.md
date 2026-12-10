@@ -170,9 +170,14 @@ The links:
   refreshes nothing, as a broadcast does not test the path of a frame.
   The version is checked there, not in the announcements: a relayed
   announcement cannot tell whether its node is a neighbour.
-- A frame from a neighbour not up is answered by a `NACK`, and a `NACK`
-  puts the neighbour down and greets it: a node that restarted quicker
-  than its next beacon is greeted at the first frame sent to it.
+- A frame from a neighbour down, or not known, is answered by a `NACK`,
+  and a `NACK` puts the neighbour down and greets it: a node that
+  restarted quicker than its next beacon is greeted at the first frame
+  sent to it. A neighbour greeted gets no `NACK`: a `NACK` still in
+  transit when it comes up would put it down again, and under load both
+  ways the two sides would go down in turn. It is greeted again by its
+  beacon, past the timeout of an acknowledgement, as a `HELLO` may be
+  lost.
 - A frame is acknowledged and sent again on its hop, a few times, then
   dropped and counted. Order is not kept.
 

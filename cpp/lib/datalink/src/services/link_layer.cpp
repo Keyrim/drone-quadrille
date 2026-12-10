@@ -270,9 +270,10 @@ void LinkLayer::onBeacon(Neighbour from, std::span<const std::uint8_t> block, Sy
         }
         goDown(*entry); // a restart: its frames in flight fail, and it is greeted again
     }
-    else if (entry != nullptr && entry->state == NeighbourState::GREETED && entry->start == start)
+    else if (entry != nullptr && entry->state == NeighbourState::GREETED && entry->start == start &&
+             now - entry->lastSent < m_timing.ackTimeout)
     {
-        return; // its answer is awaited
+        return; // its answer is awaited; after ackTimeout, the HELLO or the answer may be lost
     }
     if (entry == nullptr)
     {
@@ -393,8 +394,10 @@ void LinkLayer::onFrame(Neighbour from,
     NeighbourEntry *entry = find(from);
     if (entry == nullptr || entry->state != NeighbourState::UP)
     {
-        // An incompatible neighbour exchanges nothing but HELLO: it is not answered.
-        if (entry == nullptr || entry->state != NeighbourState::INCOMPATIBLE)
+        // Only a neighbour down, or not known, is answered. An incompatible neighbour exchanges
+        // nothing but HELLO. A neighbour greeted gets the HELLO already sent: a NACK, still in
+        // transit when it comes up, would put it down again.
+        if (entry == nullptr || entry->state == NeighbourState::DOWN)
         {
             const std::array<std::uint8_t, ID_HEADER_SIZE> nack{byteOf(LinkKind::NACK),
                                                                 NOT_CONNECTED};
