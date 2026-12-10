@@ -531,14 +531,18 @@ namespace
          * @param time The time of the node; must outlive it
          * @param driverResult What the start of the driver returns
          * @param secondLinkResult What the start of the second link returns
+         * @param window The window of the links
          */
         EagerNode(time::TimeManager &time,
                   AbsDatalinkDriver::StartResult driverResult,
-                  AbsLink::StartResult secondLinkResult)
+                  AbsLink::StartResult secondLinkResult,
+                  std::size_t window = MAX_IN_FLIGHT_PER_NEIGHBOUR)
             : diag(time, sink),
               driver(events, driverResult),
               first(events, 0, AbsLink::StartResult::OK),
               second(events, 1, secondLinkResult),
+              configs{{{.link = &first, .timing = DatalinkFixture::TIMING, .window = window},
+                       {.link = &second, .timing = DatalinkFixture::TIMING, .window = window}}},
               manager(time,
                       diag,
                       driver,
@@ -557,8 +561,7 @@ namespace
         StartRecordingLink first;   ///< Link 0
         StartRecordingLink second;  ///< Link 1
         /** @brief Both links, for the manager */
-        std::array<LinkConfig, 2> configs{{{.link = &first, .timing = DatalinkFixture::TIMING},
-                                           {.link = &second, .timing = DatalinkFixture::TIMING}}};
+        std::array<LinkConfig, 2> configs;
         /** @brief The memory of datalink */
         DatalinkBuffers<2,
                         DatalinkFixture::NODES,
@@ -1427,6 +1430,40 @@ namespace
 
         EXPECT_EQ(node.events, (StartEvents{"start 0", "start 1", "stop 0"}));
         EXPECT_EQ(countLines(node.sink.lines, "link 1 did not start"), 1U);
+    }
+
+    /** @brief What init() did of a node whose links have a window */
+    struct WindowOutcome
+    {
+        bool initialised = false; ///< init() returned true
+        std::size_t refusals = 0; ///< The error lines that name the windows
+        bool linkStarted = false; ///< A link was started
+    };
+
+    /** @brief Makes a node of links of a window, and runs its init() */
+    WindowOutcome initWithWindow(time::TimeManager &time, std::size_t window)
+    {
+        EagerNode node{time, AbsDatalinkDriver::StartResult::OK, AbsLink::StartResult::OK, window};
+        EXPECT_TRUE(node.diag.init());
+        WindowOutcome outcome;
+        outcome.initialised = node.manager.init();
+        outcome.refusals = countLines(node.sink.lines, "a window of 1 to");
+        outcome.linkStarted = !node.events.empty();
+        return outcome;
+    }
+
+    TEST_F(DatalinkFixture, ALinkWithAWindowOutOfRangeIsRefused)
+    {
+        for (const std::size_t window : {std::size_t{0}, MAX_WINDOW + 1})
+        {
+            const WindowOutcome refused = initWithWindow(m_time, window);
+
+            EXPECT_FALSE(refused.initialised) << "window " << window;
+            EXPECT_EQ(refused.refusals, 1U) << "window " << window;
+            EXPECT_FALSE(refused.linkStarted) << "window " << window;
+        }
+
+        EXPECT_TRUE(initWithWindow(m_time, MAX_WINDOW).initialised);
     }
 
     TEST_F(DatalinkFixture, ADriverThatDoesNotStartStopsEveryLink)

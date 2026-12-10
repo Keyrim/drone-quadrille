@@ -52,16 +52,19 @@ struct LinkLayerPair
     /** @brief The neighbours each end knows at most, unless made with fewer */
     static constexpr std::size_t NEIGHBOURS = 4;
     /** @brief The DATA in flight on each end at most */
-    static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR;
+    static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_WINDOW;
     /** @brief The most blocks pump() gives before it reports a loop */
     static constexpr std::size_t PUMP_LIMIT = 10000;
 
     /**
      * @brief Joins the two links and makes both layers, not started
      * @param timing The times of both layers
+     * @param window The window of both layers, 1 to MAX_WINDOW
      */
-    explicit LinkLayerPair(LinkTiming timing = UDP_TIMING)
-        : timing(timing)
+    explicit LinkLayerPair(LinkTiming timing = UDP_TIMING,
+                           std::size_t window = MAX_IN_FLIGHT_PER_NEIGHBOUR)
+        : timing(timing),
+          window(window)
     {
         MemoryLink::Connect(linkA, linkB);
         EXPECT_EQ(linkA.start(inboxA), AbsLink::StartResult::OK);
@@ -81,6 +84,7 @@ struct LinkLayerPair
         madeA.emplace(A_INDEX,
                       linkA,
                       timing,
+                      window,
                       start,
                       LinkLayerStorage{.neighbours = std::span(neighboursA).first(neighbours),
                                        .inFlight = inFlightA});
@@ -97,6 +101,7 @@ struct LinkLayerPair
         madeB.emplace(B_INDEX,
                       linkB,
                       timing,
+                      window,
                       start,
                       LinkLayerStorage{.neighbours = std::span(neighboursB).first(neighbours),
                                        .inFlight = inFlightB});
@@ -197,6 +202,7 @@ struct LinkLayerPair
     }
 
     LinkTiming timing;                                    ///< The times of both layers
+    std::size_t window;                                   ///< The window of both layers
     MemoryLink linkA{A_ADDRESS};                          ///< The link of A
     MemoryLink linkB{B_ADDRESS};                          ///< The link of B
     BlockInbox inboxA;                                    ///< The blocks for A

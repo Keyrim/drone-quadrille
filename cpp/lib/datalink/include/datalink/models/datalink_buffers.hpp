@@ -21,7 +21,7 @@ namespace quadrille::datalink
  * @tparam NODES The nodes its table holds
  * @tparam NEIGHBOURS The neighbours each link layer knows at once, at least 1
  * @tparam IN_FLIGHT The DATA in flight on each link layer, all its neighbours together; up to
- *                   MAX_IN_FLIGHT_PER_NEIGHBOUR per neighbour are used
+ *                   the window of its link per neighbour are used
  * @tparam RECEIVED The blocks from the links that wait for the thread of datalink,
  *                  RECEIVED_FRAMES by default; a node that relays receives the window of each
  *                  of its links at once

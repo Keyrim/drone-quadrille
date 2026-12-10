@@ -58,6 +58,7 @@ namespace
      *        ids in flight to a neighbour span fewer than this, so a retry is always told apart
      */
     constexpr unsigned IDS_BELOW = 64;
+    static_assert(MAX_WINDOW < IDS_BELOW, "the largest window must stay inside the bitmap of ids");
 
     /** @brief Whether a DATA received is given up */
     enum class Arrival : std::uint8_t
@@ -164,15 +165,18 @@ namespace
 LinkLayer::LinkLayer(std::uint8_t index,
                      AbsLink &link,
                      LinkTiming timing,
+                     std::size_t window,
                      std::uint32_t ownStart,
                      LinkLayerStorage storage)
     : m_index(index),
       m_link(link),
       m_timing(timing),
+      m_window(window),
       m_ownStart(ownStart),
       m_storage(storage)
 {
     assert(timing.isConsistent());
+    assert(window >= 1 && window <= MAX_WINDOW);
     assert(!storage.neighbours.empty());
     std::ranges::fill(m_storage.neighbours, NeighbourEntry{});
     std::ranges::fill(m_storage.inFlight, InFlightFrame{});
@@ -724,7 +728,7 @@ bool LinkLayer::windowHasRoom(const NeighbourEntry &entry) const
             span = std::max(span, unsigned{static_cast<std::uint8_t>(entry.nextId - frame.id)});
         }
     }
-    return inFlight < MAX_IN_FLIGHT_PER_NEIGHBOUR && span < IDS_BELOW &&
+    return inFlight < m_window && span < IDS_BELOW &&
            std::ranges::any_of(
                m_storage.inFlight,
                [](const InFlightFrame &frame) { return !frame.used; });

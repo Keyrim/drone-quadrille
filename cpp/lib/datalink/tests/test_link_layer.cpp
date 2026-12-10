@@ -19,6 +19,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -812,6 +813,7 @@ namespace
         LinkLayer layer{0,
                         link,
                         TIMING,
+                        MAX_IN_FLIGHT_PER_NEIGHBOUR,
                         SECOND_START,
                         LinkLayerStorage{.neighbours = neighbours, .inFlight = inFlight}};
     };
@@ -1253,6 +1255,63 @@ namespace
         runUntil(pair, sent, sent + FRAME_LIFE);
         EXPECT_TRUE(pair.a().hasRoom(B)); // the frames failed: their places are free again
         EXPECT_EQ(pair.a().counters().failedAfterRetries, MAX_IN_FLIGHT_PER_NEIGHBOUR);
+    }
+
+    TEST(LinkLayer, TheWindowOfTheLinkCapsTheDataInFlight)
+    {
+        constexpr std::size_t WINDOW = 40;
+        LinkLayerPair pair(UDP_TIMING, WINDOW);
+        pair.start(T0);
+        pair.linkB.setDown(true); // B mute: no ACK comes back
+        const SysTime sent = T0 + STEP;
+
+        EXPECT_EQ(sendNumbered(pair.a(), B, 0, WINDOW, sent), WINDOW);
+        pair.pump(sent);
+
+        EXPECT_FALSE(pair.a().hasRoom(B));
+        EXPECT_EQ(pair.a().send(B, Delivery::ACKED, numbered(WINDOW), sent),
+                  LinkLayer::SendResult::WINDOW_FULL);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), WINDOW);
+    }
+
+    TEST(LinkLayer, AWindowOfMaxWindowDeliversEveryEnvelopeOnceAcrossTheWrapOfTheIds)
+    {
+        constexpr std::size_t COUNT = 300;
+        constexpr std::uint32_t ONE_IN = 7;
+        constexpr std::uint32_t SEED = 11;
+        LinkLayerPair pair(UDP_TIMING, MAX_WINDOW);
+        pair.start(T0);
+        const std::array<LinkKind, 1> lost{LinkKind::DATA};
+        pair.linkA.loseAtRandom(lost, ONE_IN, SEED);
+
+        SysTime now = T0;
+        std::size_t next = 0;
+        while (next < COUNT)
+        {
+            now += STEP;
+            pair.process(now);
+            // Keep the window full.
+            while (next < COUNT && pair.a().hasRoom(B))
+            {
+                EXPECT_EQ(sendNumbered(pair.a(), B, next, 1, now), 1U);
+                ++next;
+            }
+            pair.pump(now);
+        }
+        runUntil(pair, now, now + FRAME_LIFE + FRAME_LIFE);
+
+        std::vector<std::size_t> delivered;
+        for (const LinkLayerEvent &event : pair.listenerB.events())
+        {
+            if (event.kind == Kind::ENVELOPE)
+            {
+                delivered.push_back(numberOf(event.envelope));
+            }
+        }
+        std::vector<std::size_t> sorted = delivered;
+        std::ranges::sort(sorted);
+        EXPECT_EQ(std::ranges::adjacent_find(sorted), sorted.end()) << "a number delivered twice";
+        EXPECT_EQ(delivered.size() + pair.a().counters().failedAfterRetries, COUNT);
     }
 
     TEST(LinkLayer, ABlockTheTransportRefusesIsCountedAndCoveredByTheRetry)

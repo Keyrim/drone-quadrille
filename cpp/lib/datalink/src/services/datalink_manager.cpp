@@ -96,8 +96,8 @@ namespace
 
     /**
      * @brief Tell whether the links and their storage can make the link layers
-     * @return True for 1 to MAX_LINKS links, each given, of consistent times, with a place for a
-     *         neighbour at least
+     * @return True for 1 to MAX_LINKS links, each given, of consistent times, of a window of 1 to
+     *         MAX_WINDOW, with a place for a neighbour at least
      */
     bool areValid(std::span<const LinkConfig> links, const DatalinkStorage &storage)
     {
@@ -108,6 +108,7 @@ namespace
         for (std::size_t i = 0; i < links.size(); ++i)
         {
             if (links[i].link == nullptr || !links[i].timing.isConsistent() ||
+                links[i].window < 1 || links[i].window > MAX_WINDOW ||
                 storage.links.at(i).neighbours.empty())
             {
                 return false;
@@ -195,6 +196,7 @@ DatalinkManager::DatalinkManager(time::TimeManager &time,
         m_layerPointers.at(i) = &m_linkLayers.at(i).emplace(index,
                                                             m_ports.at(i),
                                                             links[i].timing,
+                                                            links[i].window,
                                                             self.start,
                                                             storage.links.at(i));
     }
@@ -210,7 +212,8 @@ bool DatalinkManager::init()
     if (m_linkCount == 0)
     {
         m_logger.error() << "the links are not valid: 1 to " << MAX_LINKS
-                         << " links, of consistent times, each with a place for a neighbour";
+                         << " links, of consistent times, of a window of 1 to " << MAX_WINDOW
+                         << ", each with a place for a neighbour";
         return false;
     }
     const auto stopLinks = [this](std::size_t count) {

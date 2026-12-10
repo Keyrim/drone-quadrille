@@ -51,7 +51,7 @@ namespace quadrille::datalink
  * neighbourLostAfter is down.
  *
  * A DATA takes the next 8-bit id of its neighbour and a place in the window, at most
- * MAX_IN_FLIGHT_PER_NEIGHBOUR per neighbour, and only while its id is less than 64 ids past the
+ * the window of its link per neighbour, and only while its id is less than 64 ids past the
  * oldest DATA in flight to that neighbour: the ids in flight then stay inside the bitmap of the
  * receiver, and an id is never used twice while in flight. It is sent again every ackTimeout until
  * its ACK comes, retries times at most, then it fails: dropped and counted. It fails too when its
@@ -95,12 +95,14 @@ class LinkLayer
      * @param index The index of the link in its node, given back to the listener
      * @param link The link it sends with; its blocks are given to onBlock() by the caller
      * @param timing The times of the link layer, consistent (LinkTiming::isConsistent())
+     * @param window The most DATA in flight to one neighbour, 1 to MAX_WINDOW
      * @param ownStart The start number of this run of the node, different at each start
      * @param storage The places it works in, emptied here; at least one neighbour
      */
     LinkLayer(std::uint8_t index,
               AbsLink &link,
               LinkTiming timing,
+              std::size_t window,
               std::uint32_t ownStart,
               LinkLayerStorage storage);
 
@@ -140,9 +142,9 @@ class LinkLayer
     /**
      * @brief Tell whether send() would take a DATA to a neighbour now
      * @param to The neighbour
-     * @return True when it is up, fewer than MAX_IN_FLIGHT_PER_NEIGHBOUR DATA are in flight to
-     *         it, its next id is less than 64 ids past the oldest DATA in flight to it, and a
-     *         place of the storage is free
+     * @return True when it is up, fewer DATA than the window of the link are in flight to it,
+     *         its next id is less than 64 ids past the oldest DATA in flight to it, and a place of
+     * the storage is free
      */
     [[nodiscard]] bool hasRoom(Neighbour to) const;
 
@@ -277,6 +279,7 @@ class LinkLayer
     std::uint8_t m_index;
     AbsLink &m_link;
     LinkTiming m_timing;
+    std::size_t m_window;
     std::uint32_t m_ownStart;
     LinkLayerStorage m_storage;
     AbsLinkLayerListener *m_listener{nullptr};
