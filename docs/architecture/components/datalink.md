@@ -225,9 +225,11 @@ Its header says how it behaves. What it does not say is why:
   ([ADR-0005](../../decisions/0005-the-protocol-of-datalink.md)).
 - A node that hears the beacon of a neighbour not known, or down, keeps a
   place for it with its start number, and **greets** it by a `HELLO`. A
-  place greeted that does not come up within `neighbourLostAfter` is
-  freed, and nothing is told: it never was up. A beacon from a neighbour
-  greeted with the same start greets it no more: its answer is awaited.
+  place greeted that does not come up within `neighbourLostAfter` of its
+  last `HELLO` is freed, and nothing is told: it never was up. A beacon
+  from a neighbour greeted with the same start greets it again only
+  `ackTimeout` or more after its last `HELLO`: until then its answer is
+  awaited; past it, the `HELLO` or its answer may be lost.
 - A beacon **refreshes nothing**: a neighbour up stays up by what it sends
   to this node, its frames and its `KEEPALIVE`, which test the path its
   frames take; a broadcast does not. A beacon with another start from a
@@ -250,13 +252,18 @@ Its header says how it behaves. What it does not say is why:
   version comes from it, and **down** until then. Two nodes that hear each
   other's beacons at once greet each other at once: the second `HELLO`
   finds the neighbour up, with no frame in flight yet, and is harmless.
-- A frame other than a greeting from a neighbour not up is answered by a
-  `NACK`, and a `NACK` puts the neighbour down and greets it at once. So
-  an announcement waits for the handshake, and a node that restarted
-  quicker than its next beacon is greeted at the first frame sent to it.
-  A `NACK` always names the id 0, "not connected": putting the neighbour
-  down fails every frame in flight to it, so naming one would change
-  nothing, and the ids of a `DATA` use 0 too.
+- A frame other than a greeting from a neighbour down, or not known, is
+  answered by a `NACK`, and a `NACK` puts the neighbour down and greets it
+  at once. So an announcement waits for the handshake, and a node that
+  restarted quicker than its next beacon is greeted at the first frame
+  sent to it. A `NACK` always names the id 0, "not connected": putting
+  the neighbour down fails every frame in flight to it, so naming one
+  would change nothing, and the ids of a `DATA` use 0 too.
+- A neighbour greeted gets no `NACK`: the `HELLO` sent to it tells it
+  more, and a `NACK` still in transit when it comes up would put it down
+  again. Under load both ways, each side would then go down and greet in
+  turn, for as long as both send: one stale `NACK` was enough, on the
+  bench.
 - The `NACK` of the other frames of the same window find the neighbour
   down, and greet nothing: each `HELLO` makes the other side fail its
   frames in flight.
@@ -711,11 +718,11 @@ The start number is big-endian.
 | `HELLO`       | The version of the protocol, the start number (4) | `HELLO_ACK`, whatever the version.                                                              |
 | `HELLO_ACK`   | The version of the protocol, the start number (4) | None.                                                                                           |
 | `BEACON`      | The version of the protocol, the start number (4) | None. Broadcast; a neighbour not up, or restarted, is greeted by a `HELLO`.                     |
-| `DATA`        | The id, then the envelope                         | `ACK` with the same id, duplicate or not; `NACK` from a receiver to which the sender is not up. |
-| `DATA_NO_ACK` | The envelope                                      | None; `NACK` from a receiver to which the sender is not up.                                     |
+| `DATA`        | The id, then the envelope                         | `ACK` with the same id, duplicate or not; `NACK` from a receiver to which the sender is down.   |
+| `DATA_NO_ACK` | The envelope                                      | None; `NACK` from a receiver to which the sender is down.                                       |
 | `ACK`         | The id acknowledged                               | None.                                                                                           |
 | `NACK`        | 0: the receiver is not connected                  | None. Puts a neighbour up down, failing every `DATA` in flight to it, and greets it.            |
-| `KEEPALIVE`   | None                                              | None; `NACK` from a receiver to which the sender is not up.                                     |
+| `KEEPALIVE`   | None                                              | None; `NACK` from a receiver to which the sender is down.                                       |
 
 The version is the byte after the kind of a greeting and of a beacon in
 every version of the protocol, so that a node of another version is told
@@ -798,24 +805,20 @@ delivery take only the ids above.
 - The relay assumes a tree, only the `gateway` relaying: a cycle of relays
   would carry a message round and round. TBD: a count of hops, or the
   messages seen dropped; blocked by the owner's choice.
-- Under load in both ways, one stale `NACK` keeps a link going down and
-  up. A `NACK` greets its neighbour whatever frame it names; a side that
-  is greeted answers with a `NACK` each frame of the other still in
-  transit; those `NACK` reach the other side once it is up again, so it
-  goes down and greets in turn, for as long as both sides send. It existed
-  on the UART before the beacons; the beacons made it reach every link,
-  and UDP triggers it often (a loss, a reordering, a full queue of
-  reception). On the bench, `WIFI` both ways took 41 s (run 08) against
-  6.4 s one way, and one `CHAIN` run at 2 Mbaud failed; a side that sends
-  no `NACK` while it is greeted stopped it (run 23). TBD: whether a side
-  greeted sends no `NACK`, a change of the protocol; blocked by the
-  owner's choice.
+- The bench saw the links go down and up under load both ways, from one
+  stale `NACK`: `WIFI` both ways took 41 s (run 08) against 6.4 s one
+  way, and one `CHAIN` run at 2 Mbaud failed. A side greeted that sends no
+  `NACK` stopped it on the bench (run 23); the `HELLO` sent again on a
+  beacon came after, and only the unit tests check it. TBD: the speed
+  tests of `WIFI` and `CHAIN` both ways run again; blocked by the boards.
 - A neighbour that restarts quicker than `neighbourLostAfter` is seen by
   its beacon, by its `HELLO`, or by the `NACK` its first frame gets: a
   `HELLO_ACK` lost makes it send `HELLO` again, which fails the frames in
   flight on the other side. A `HELLO` lost leaves its place greeted until
-  `neighbourLostAfter`, unless a frame of the other side gets a `NACK`
-  first.
+  the next beacon of the other side `ackTimeout` or more after it. A
+  `HELLO_ACK` only late, past `ackTimeout` under load, gets a `HELLO` sent
+  again too: the other side, already up, fails its frames in flight once
+  more.
 - After a `NACK` greets a place with the old start of its neighbour, a
   beacon with a new start that comes before the `HELLO_ACK` greets it
   again: the neighbour, already up, then fails its first frames in flight.

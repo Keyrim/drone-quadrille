@@ -33,8 +33,9 @@ namespace quadrille::datalink
  * in secondAddress; from a neighbour up with the same start, it changes nothing and refreshes
  * nothing; from a neighbour up with another start, it is a restart, told down, then greeted; from a
  * neighbour not known, or down, it takes a place, its start kept, and is greeted. Greeted is sent a
- * HELLO; greeted again only by a beacon of another start. A place greeted that does not come up
- * within neighbourLostAfter of its HELLO is freed, with nothing told.
+ * HELLO; greeted again by a beacon of another start, or by one of the same start ackTimeout or more
+ * after its last HELLO, as the HELLO or its answer may be lost. A place greeted that does not come
+ * up within neighbourLostAfter of its last HELLO is freed, with nothing told.
  *
  * A neighbour is down until a HELLO or a HELLO_ACK of the same version comes from it; every HELLO
  * is answered by a HELLO_ACK. A greeting from a neighbour not up, whose start number another place
@@ -42,10 +43,12 @@ namespace quadrille::datalink
  * greeted holds moves that place to its address, or frees it when the greeting has a place of its
  * own. A HELLO with another start number from a neighbour up is a restart, told down then up. A
  * greeting of another version leaves the neighbour incompatible.
- * Any other block from a neighbour not up is answered by a NACK; a NACK puts a neighbour up down,
- * and greets it at once. A NACK from a neighbour not up changes nothing: one HELLO for the NACK of
- * a whole window. A KEEPALIVE goes to a neighbour up that nothing was sent to for keepaliveAfter;
- * a neighbour up silent for neighbourLostAfter is down.
+ * Any other block from a neighbour down, or not known, is answered by a NACK; from a neighbour
+ * greeted or incompatible, it is dropped: a NACK sent while greeted would reach the other side once
+ * up, and put it down again. A NACK puts a neighbour up down, and greets it at once. A NACK from a
+ * neighbour not up changes nothing: one HELLO for the NACK of a whole window. A KEEPALIVE goes to
+ * a neighbour up that nothing was sent to for keepaliveAfter; a neighbour up silent for
+ * neighbourLostAfter is down.
  *
  * A DATA takes the next 8-bit id of its neighbour and a place in the window, at most
  * MAX_IN_FLIGHT_PER_NEIGHBOUR per neighbour, and only while its id is less than 64 ids past the

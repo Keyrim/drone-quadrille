@@ -407,7 +407,7 @@ namespace
         EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 2U);
     }
 
-    TEST(LinkLayer, ABeaconWithTheSameStartFromAPlaceGreetedSendsNoHello)
+    TEST(LinkLayer, ABeaconWithTheSameStartFromAPlaceGreetedSendsNoHelloWithinAckTimeout)
     {
         LinkLayerPair pair;
         pair.b().start(pair.listenerB, T0);
@@ -416,9 +416,26 @@ namespace
         ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
 
         pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
-        pair.pump(T0 + STEP);
+        pair.pump(T0 + TIMING.ackTimeout - STEP);
 
         EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // its answer is awaited
+    }
+
+    TEST(LinkLayer, ABeaconWithTheSameStartFromAPlaceGreetedGreetsAgainAfterAckTimeout)
+    {
+        // Its HELLO, or the answer, may be lost: a side greeted sends no NACK, so the beacon of the
+        // other side is what greets it again.
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
+
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0 + TIMING.ackTimeout);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 2U);
+        EXPECT_TRUE(pair.listenerB.events().empty()); // never up: nothing to tell
     }
 
     TEST(LinkLayer, ABeaconWithAnotherStartFromAPlaceGreetedGreetsAgain)
@@ -608,6 +625,44 @@ namespace
 
         pair.pump(now);
         EXPECT_TRUE(pair.b().isUp(A));
+        EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN, Kind::UP}));
+    }
+
+    TEST(LinkLayer, ASideGreetedAnswersNoFrameByANack)
+    {
+        // Its NACK would reach the other side once up again, and put it down: under load both
+        // ways, the two sides would go down in turn for as long as they send.
+        LinkLayerPair pair;
+        pair.start(T0);
+        const std::array<std::uint8_t, 1> envelope{1};
+        const SysTime now = T0 + LATER;
+        pair.linkB.dropNext(1, LinkKind::HELLO);
+        ASSERT_EQ(nackB(pair, 1, now), 1U); // a stale NACK of A: B greets A, its HELLO lost
+        ASSERT_FALSE(pair.b().isUp(A));
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, envelope, now), LinkLayer::SendResult::OK);
+        pair.pump(now);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::NACK), 0U);
+        EXPECT_EQ(pair.listenerB.count(Kind::ENVELOPE), 0U);
+        EXPECT_TRUE(pair.a().isUp(B));
+    }
+
+    TEST(LinkLayer, AHelloLostIsSentAgainAtTheNextBeaconAfterAckTimeout)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const SysTime now = T0 + LATER;
+        const std::size_t hellos = pair.linkB.countSent(LinkKind::HELLO);
+        pair.linkB.dropNext(1, LinkKind::HELLO);
+        ASSERT_EQ(nackB(pair, 1, now), 1U); // B greets A, its HELLO lost
+        ASSERT_LT(LATER + TIMING.ackTimeout, TIMING.beaconPeriod);
+
+        runUntil(pair, now, T0 + TIMING.beaconPeriod); // the next beacon of A
+
+        EXPECT_TRUE(pair.b().isUp(A));
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), hellos + 2);
+        EXPECT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::UP})); // never down
         EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN, Kind::UP}));
     }
 
@@ -1352,6 +1407,50 @@ namespace
         }
         runUntil(pair, now, now + LONG_RUN);
 
+        EXPECT_TRUE(pair.a().isUp(B));
+        EXPECT_TRUE(pair.b().isUp(A));
+    }
+
+    /** @brief Sends envelopes from a layer to a neighbour while send() would take them */
+    void fillWindow(LinkLayer &layer, Neighbour to, SysTime now)
+    {
+        const std::array<std::uint8_t, 1> envelope{1};
+        while (layer.hasRoom(to) &&
+               layer.send(to, Delivery::ACKED, envelope, now) == LinkLayer::SendResult::OK)
+        {
+        }
+    }
+
+    TEST(LinkLayer, OneStaleNackUnderLoadBothWaysPutsTheLinkDownOnce)
+    {
+        // Both sides keep their window full, and a NACK of B left in transit reaches A while up.
+        // A goes down once and greets B; B, greeted by nothing, never goes down.
+        constexpr std::size_t STEPS = 4000;
+        constexpr std::size_t BLOCKS_PER_MS = 50;
+        LinkLayerPair pair;
+        pair.start(T0);
+        SysTime now = T0 + LATER;
+        fillWindow(pair.a(), B, now);
+        fillWindow(pair.b(), A, now);
+        const std::array<std::uint8_t, 2> nack{byteOf(LinkKind::NACK), 0};
+        pair.linkA.inject(B, nack);
+
+        for (std::size_t step = 0; step < STEPS; ++step)
+        {
+            static_cast<void>(pair.deliverOneToA(now));
+            static_cast<void>(pair.deliverOneToB(now));
+            fillWindow(pair.a(), B, now);
+            fillWindow(pair.b(), A, now);
+            if (step % BLOCKS_PER_MS == BLOCKS_PER_MS - 1)
+            {
+                now += milliseconds(1);
+                static_cast<void>(pair.a().process(now));
+                static_cast<void>(pair.b().process(now));
+            }
+        }
+
+        EXPECT_EQ(pair.listenerA.count(Kind::DOWN), 1U);
+        EXPECT_EQ(pair.listenerB.count(Kind::DOWN), 0U);
         EXPECT_TRUE(pair.a().isUp(B));
         EXPECT_TRUE(pair.b().isUp(A));
     }
