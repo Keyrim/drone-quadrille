@@ -98,6 +98,9 @@ class Usart1Link final : public AbsLink
     /** @brief Send a block to neighbour 0, the one neighbour of the line, as send() does */
     [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
 
+    /** @brief Does nothing: send() puts each frame in the ring at once; always returns 0 */
+    [[nodiscard]] std::size_t flush() override;
+
     /**
      * @brief Get what the link dropped or lost before it gave a block
      * @note lostBytes counts the overruns of USART1, lineErrors the bytes received with a framing

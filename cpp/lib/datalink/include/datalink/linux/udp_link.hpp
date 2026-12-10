@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -114,6 +115,9 @@ class UdpLink : public AbsLink
      *         started, once per run of failures; a block too long, each time
      */
     [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
+
+    /** @brief Does nothing yet: send() hands each block to the system at once; always returns 0 */
+    [[nodiscard]] std::size_t flush() override;
 
     /**
      * @brief Get what the link dropped before it gave a block

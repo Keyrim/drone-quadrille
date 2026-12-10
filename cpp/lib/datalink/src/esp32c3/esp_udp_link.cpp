@@ -337,6 +337,11 @@ int EspUdpLink::sendTo(std::uint32_t ipv4, std::uint16_t port, std::span<const s
     return reason;
 }
 
+std::size_t EspUdpLink::flush()
+{
+    return 0;
+}
+
 TransportCounters EspUdpLink::counters() const
 {
     return {.droppedOversize = m_droppedOversize.load()};

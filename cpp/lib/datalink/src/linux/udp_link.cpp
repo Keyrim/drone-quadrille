@@ -376,6 +376,11 @@ std::vector<UdpLink::BroadcastFailure> UdpLink::newBroadcastFailures(
     return newFailures;
 }
 
+std::size_t UdpLink::flush()
+{
+    return 0;
+}
+
 TransportCounters UdpLink::counters() const
 {
     return {.droppedOversize = m_droppedOversize.load()};

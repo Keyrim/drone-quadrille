@@ -3,6 +3,7 @@
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/types/neighbour.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -74,6 +75,13 @@ class AbsLink
      * @return OK when the block is handed to the transport, else why not
      */
     [[nodiscard]] virtual SendResult broadcast(std::span<const std::uint8_t> block) = 0;
+
+    /**
+     * @brief Send what the link holds; called by the thread that sends, at the end of each of its
+     *        turns
+     * @return The blocks the transport refused since the last flush that send() had answered OK
+     */
+    [[nodiscard]] virtual std::size_t flush() = 0;
 
     /**
      * @brief Get what the transport dropped before it gave a block

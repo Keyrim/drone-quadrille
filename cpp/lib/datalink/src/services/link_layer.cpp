@@ -564,6 +564,11 @@ SysTime LinkLayer::process(SysTime now)
     return std::min(next, m_nextBeacon);
 }
 
+void LinkLayer::flush()
+{
+    m_counters.transportRefused += m_link.flush();
+}
+
 LinkLayerCounters LinkLayer::counters() const
 {
     return m_counters;

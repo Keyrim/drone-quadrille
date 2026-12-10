@@ -153,6 +153,13 @@ AbsLink::SendResult DatalinkManager::LinkPort::broadcast(std::span<const std::ui
     return m_link->broadcast(block);
 }
 
+std::size_t DatalinkManager::LinkPort::flush()
+{
+    // As send(): called by a link layer, in the thread, the lock held.
+    const DriverUnlock unlocked{m_manager->m_driver};
+    return m_link->flush();
+}
+
 TransportCounters DatalinkManager::LinkPort::counters() const
 {
     return m_link->counters();
@@ -318,6 +325,11 @@ void DatalinkManager::onWakeUp()
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         static_cast<void>(m_layerPointers.at(i)->process(now));
+    }
+    // After every send of the turn: a link that holds blocks sends them now.
+    for (std::size_t i = 0; i < m_linkCount; ++i)
+    {
+        m_layerPointers.at(i)->flush();
     }
     if (blocksLeft || messagesLeft)
     {

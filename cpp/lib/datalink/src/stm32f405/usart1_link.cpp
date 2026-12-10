@@ -365,6 +365,11 @@ AbsLink::SendResult Usart1Link::broadcast(std::span<const std::uint8_t> block)
     return send(NEIGHBOUR, block);
 }
 
+std::size_t Usart1Link::flush()
+{
+    return 0;
+}
+
 TransportCounters Usart1Link::counters() const
 {
     taskENTER_CRITICAL();

@@ -147,6 +147,12 @@ class MemoryLink : public AbsLink
         return SendResult::OK;
     }
 
+    /** @brief Does nothing: each block is given at once; always returns 0 */
+    [[nodiscard]] std::size_t flush() override
+    {
+        return 0;
+    }
+
     /**
      * @brief Get what the decoder of this end dropped of the framed blocks it received
      * @return All zeros when no framed block came: a block in memory is never dropped

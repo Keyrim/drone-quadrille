@@ -394,6 +394,9 @@ class DatalinkManager : public act::foundation::AbsManager,
          *         meanwhile */
         [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
 
+        /** @brief Flushes the link, the lock of the manager released meanwhile */
+        [[nodiscard]] std::size_t flush() override;
+
         /** @brief The counts of the link */
         [[nodiscard]] TransportCounters counters() const override;
 
