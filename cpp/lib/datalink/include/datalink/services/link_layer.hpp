@@ -144,7 +144,7 @@ class LinkLayer
      * @param to The neighbour
      * @return True when it is up, fewer DATA than the window of the link are in flight to it,
      *         its next id is less than 64 ids past the oldest DATA in flight to it, and a place of
-     * the storage is free
+     *         the storage is free
      */
     [[nodiscard]] bool hasRoom(Neighbour to) const;
 

@@ -62,7 +62,7 @@ class AbsLink
      * @brief Send a block to a neighbour; never waits for it
      * @note Called by one thread at a time, never from an interrupt.
      * @param to The neighbour, as onFrame() gave it
-     * @param block The bytes to send, at most BLOCK_SIZE
+     * @param block The bytes to send, 1 to BLOCK_SIZE
      * @return OK when the block is handed to the transport, else why not
      */
     [[nodiscard]] virtual SendResult send(Neighbour to, std::span<const std::uint8_t> block) = 0;
@@ -71,7 +71,7 @@ class AbsLink
      * @brief Send a block to every neighbour the transport reaches without knowing it; never
      *        waits for them
      * @note Called as send() is, never at once with it.
-     * @param block The bytes to send, at most BLOCK_SIZE
+     * @param block The bytes to send, 1 to BLOCK_SIZE
      * @return OK when the block is handed to the transport, else why not
      */
     [[nodiscard]] virtual SendResult broadcast(std::span<const std::uint8_t> block) = 0;
