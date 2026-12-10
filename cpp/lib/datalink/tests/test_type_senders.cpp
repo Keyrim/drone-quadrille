@@ -354,7 +354,7 @@ namespace
         GroundNode newGround{
             m_time,
             {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = SECOND_START},
-            {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+            {{{.address = GROUND_ADDRESS}}}};
         MemoryLink::Connect(m_drone.link(), newGround.link());
         ReliableReceiverBuffers<NODES> newBuffers;
         const GroundReceived newReceived{newGround.manager, newBuffers.streams()};
@@ -376,8 +376,8 @@ namespace
         // A second backend on the link of the drone, one to several: the drone hears both.
         GroundNode otherGround{
             m_time,
-            {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = FIRST_START},
-            {{{.address = OTHER_GROUND_ADDRESS, .fixedNeighbour = DRONE_ADDRESS}}}};
+            {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
+            {{{.address = OTHER_GROUND_ADDRESS}}}};
         MemoryLink::Join(m_drone.link(), otherGround.link());
         ASSERT_TRUE(otherGround.start());
         settleAlso(otherGround.driver);
@@ -426,7 +426,7 @@ namespace
         GroundNode newGround{
             m_time,
             {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = SECOND_START},
-            {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+            {{{.address = GROUND_ADDRESS}}}};
         MemoryLink::Connect(m_drone.link(), newGround.link());
         ReliableReceiverBuffers<NODES> newBuffers;
         const GroundReceived newReceived{newGround.manager, newBuffers.streams()};
@@ -444,8 +444,8 @@ namespace
         // A drone of a table of one place, joined to the ground.
         TestNode<1, 1> smallDrone{
             m_time,
-            {.id = SMALL_DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = FIRST_START},
-            {{{.address = DRONE_ADDRESS, .fixedNeighbour = GROUND_ADDRESS}}}};
+            {.id = SMALL_DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = EXTRA_START},
+            {{{.address = DRONE_ADDRESS}}}};
         ASSERT_TRUE(smallDrone.start());
         MemoryLink::Connect(smallDrone.link(), m_ground.link());
         settleAlso(smallDrone.driver);
@@ -469,7 +469,7 @@ namespace
         GroundNode newGround{
             m_time,
             {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = SECOND_START},
-            {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+            {{{.address = GROUND_ADDRESS}}}};
         MemoryLink::Connect(smallDrone.link(), newGround.link());
         ReliableReceiverBuffers<NODES> newBuffers;
         const GroundReceived newReceived{newGround.manager, newBuffers.streams()};

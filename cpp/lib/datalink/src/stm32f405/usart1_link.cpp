@@ -24,7 +24,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 
 namespace quadrille::datalink
@@ -361,9 +360,9 @@ AbsLink::SendResult Usart1Link::send(Neighbour /*to*/, std::span<const std::uint
     return pushed ? SendResult::OK : SendResult::FAILED;
 }
 
-std::optional<Neighbour> Usart1Link::fixedNeighbour() const
+AbsLink::SendResult Usart1Link::broadcast(std::span<const std::uint8_t> block)
 {
-    return NEIGHBOUR;
+    return send(NEIGHBOUR, block);
 }
 
 TransportCounters Usart1Link::counters() const

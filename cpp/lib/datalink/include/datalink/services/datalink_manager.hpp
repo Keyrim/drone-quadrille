@@ -135,7 +135,7 @@ class DatalinkManager : public act::foundation::AbsManager,
   public:
     /**
      * @brief Start the thread, the links and the tick; the first turn of the thread starts the
-     *        layers, which greet the fixed neighbours and announce the node
+     *        layers, which broadcast their first beacon
      * @return true if all started, false otherwise, the reason logged: the links or their
      *         storage given to the constructor are not valid, or a link or the thread did not
      *         start
@@ -388,8 +388,9 @@ class DatalinkManager : public act::foundation::AbsManager,
         /** @brief Gives the block to the link, the lock of the manager released meanwhile */
         [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
 
-        /** @brief The fixed neighbour of the link */
-        [[nodiscard]] std::optional<Neighbour> fixedNeighbour() const override;
+        /** @brief Gives the block to the link to broadcast, the lock of the manager released
+         *         meanwhile */
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
 
         /** @brief The counts of the link */
         [[nodiscard]] TransportCounters counters() const override;

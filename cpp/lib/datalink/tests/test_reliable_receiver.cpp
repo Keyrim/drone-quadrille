@@ -48,6 +48,8 @@ namespace
     constexpr NodeId STRANGER_ID = 0xE1;
     constexpr NodeId SMALL_GROUND_ID = 0xB3;
     constexpr Neighbour STRANGER_ADDRESS = 7;
+    /** @brief The start number of a node a test makes by hand: held by no node of the fixture */
+    constexpr std::uint32_t STRANGER_START = 0xE00;
     constexpr std::size_t START_BYTES = 4;
     constexpr unsigned BYTE_BITS = 8;
     constexpr std::uint8_t NOT_A_MESSAGE = 0xFF;
@@ -71,15 +73,17 @@ namespace
             }));
     }
 
-    /** @brief A HELLO of the version of datalink, as a neighbour that starts sends it */
-    std::vector<std::uint8_t> hello()
+    /**
+     * @brief A HELLO of the version of datalink, as a neighbour that starts sends it
+     * @param start Its start number: one node, one start, held by no node of the fixture
+     */
+    std::vector<std::uint8_t> hello(std::uint32_t start)
     {
         std::vector<std::uint8_t> block{static_cast<std::uint8_t>(LinkKind::HELLO),
                                         PROTOCOL_VERSION};
         for (std::size_t i = START_BYTES; i > 0; --i)
         {
-            block.push_back(
-                static_cast<std::uint8_t>(DatalinkFixture::FIRST_START >> ((i - 1) * BYTE_BITS)));
+            block.push_back(static_cast<std::uint8_t>(start >> ((i - 1) * BYTE_BITS)));
         }
         return block;
     }
@@ -356,8 +360,8 @@ namespace
         // gateway on one shared link.
         TestNode<1, 2, RELAY_RECEIVED> smallGround{
             m_time,
-            {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = FIRST_START},
-            {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+            {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
+            {{{.address = GROUND_ADDRESS}}}};
         ASSERT_TRUE(smallGround.start());
         ReliableReceiverBuffers<1> buffers;
         const GroundReceived received{smallGround.manager, buffers.streams()};
@@ -387,7 +391,7 @@ namespace
         // The drone is lost, then forgotten for a new node: its stream is free.
         m_drone.link().setDown(true);
         advance(LOST_AFTER + TICK_PERIOD);
-        smallGround.link().inject(STRANGER_ADDRESS, hello());
+        smallGround.link().inject(STRANGER_ADDRESS, hello(STRANGER_START));
         smallGround.link().inject(STRANGER_ADDRESS, announcementOf(STRANGER_ID));
         settle();
         EXPECT_FALSE(smallGround.manager.typeOf(DRONE_ID).has_value());

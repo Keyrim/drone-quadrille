@@ -28,7 +28,8 @@ namespace
 {
     using SysTime = time::TimePoint<time::SystemClock>;
 
-    /** @brief The size of a HELLO and of a HELLO_ACK: kind, version, start on 4 bytes */
+    /** @brief The size of a HELLO, of a HELLO_ACK and of a BEACON: kind, version, start on 4
+     *         bytes */
     constexpr std::size_t GREETING_SIZE = 6;
     /** @brief The offset of the version in a greeting: 1, in every version of the protocol */
     constexpr std::size_t VERSION_OFFSET = 1;
@@ -123,15 +124,38 @@ namespace
         return Arrival::NEW;
     }
 
-    /** @brief Reads a start number, big-endian */
-    std::uint32_t readStart(std::span<const std::uint8_t, START_SIZE> bytes)
+    /** @brief Reads the start number of a greeting or a beacon of this version, big-endian */
+    std::uint32_t readStart(std::span<const std::uint8_t> block)
     {
         std::uint32_t start = 0;
-        for (const std::uint8_t byte : bytes)
+        for (const std::uint8_t byte : block.subspan<START_OFFSET, START_SIZE>())
         {
             start = (start << BYTE_SHIFT) | byte;
         }
         return start;
+    }
+
+    /**
+     * @brief Tell whether a greeting or a beacon holds what its version needs: its version, and at
+     *        this version its start number and nothing more; another version may differ after it
+     */
+    bool isGreetingSized(std::span<const std::uint8_t> block)
+    {
+        return block.size() > VERSION_OFFSET &&
+               (block[VERSION_OFFSET] != PROTOCOL_VERSION || block.size() == GREETING_SIZE);
+    }
+
+    /** @brief A greeting or a beacon of this version: [kind][version][start, big-endian] */
+    std::array<std::uint8_t, GREETING_SIZE> greetingOf(LinkKind kind, std::uint32_t start)
+    {
+        return {
+            byteOf(kind),
+            PROTOCOL_VERSION,
+            static_cast<std::uint8_t>(start >> (3 * BYTE_SHIFT)),
+            static_cast<std::uint8_t>(start >> (2 * BYTE_SHIFT)),
+            static_cast<std::uint8_t>(start >> BYTE_SHIFT),
+            static_cast<std::uint8_t>(start),
+        };
     }
 } // namespace
 
@@ -144,8 +168,7 @@ LinkLayer::LinkLayer(std::uint8_t index,
       m_link(link),
       m_timing(timing),
       m_ownStart(ownStart),
-      m_storage(storage),
-      m_fixedNeighbour(link.fixedNeighbour())
+      m_storage(storage)
 {
     assert(timing.isConsistent());
     assert(!storage.neighbours.empty());
@@ -156,10 +179,7 @@ LinkLayer::LinkLayer(std::uint8_t index,
 void LinkLayer::start(AbsLinkLayerListener &listener, SysTime now)
 {
     m_listener = &listener;
-    if (m_fixedNeighbour.has_value())
-    {
-        sendHello(*m_fixedNeighbour, now);
-    }
+    sendBeacon(now);
 }
 
 void LinkLayer::onBlock(Neighbour from, std::span<const std::uint8_t> block, SysTime now)
@@ -178,7 +198,20 @@ void LinkLayer::onBlock(Neighbour from, std::span<const std::uint8_t> block, Sys
     {
         case LinkKind::HELLO:
         case LinkKind::HELLO_ACK:
-            onGreeting(from, kind, block, now);
+        case LinkKind::BEACON:
+            if (!isGreetingSized(block))
+            {
+                ++m_counters.malformed;
+                return;
+            }
+            if (kind == LinkKind::BEACON)
+            {
+                onBeacon(from, block, now);
+            }
+            else
+            {
+                onGreeting(from, kind, block, now);
+            }
             return;
         case LinkKind::NACK:
             if (block.size() != ID_HEADER_SIZE)
@@ -198,24 +231,83 @@ void LinkLayer::onBlock(Neighbour from, std::span<const std::uint8_t> block, Sys
     ++m_counters.malformed; // a kind this version does not know
 }
 
+void LinkLayer::onBeacon(Neighbour from, std::span<const std::uint8_t> block, SysTime now)
+{
+    // A beacon refreshes nothing: a neighbour up stays up by what it sends to this node, which
+    // tests the path its frames take, as a broadcast does not.
+    const std::uint8_t version = block[VERSION_OFFSET];
+    NeighbourEntry *entry = find(from);
+    if (version != PROTOCOL_VERSION)
+    {
+        if (entry == nullptr)
+        {
+            entry = place(from, now);
+            if (entry == nullptr)
+            {
+                ++m_counters.neighboursFull;
+                return;
+            }
+        }
+        makeIncompatible(*entry, version);
+        return;
+    }
+    const std::uint32_t start = readStart(block);
+    if (start == m_ownStart)
+    {
+        return; // its own, come back by the loopback of the transport
+    }
+    if (holding(start, from) != nullptr)
+    {
+        ++m_counters.secondAddress; // one node, one place on a link
+        return;
+    }
+    if (entry != nullptr && entry->state == NeighbourState::UP)
+    {
+        if (entry->start == start)
+        {
+            return;
+        }
+        goDown(*entry); // a restart: its frames in flight fail, and it is greeted again
+    }
+    else if (entry != nullptr && entry->state == NeighbourState::GREETED && entry->start == start)
+    {
+        return; // its answer is awaited
+    }
+    if (entry == nullptr)
+    {
+        entry = place(from, now);
+        if (entry == nullptr)
+        {
+            ++m_counters.neighboursFull;
+            return;
+        }
+    }
+    greet(*entry, start, now);
+}
+
 void LinkLayer::onGreeting(Neighbour from,
                            LinkKind kind,
                            std::span<const std::uint8_t> block,
                            SysTime now)
 {
-    if (block.size() <= VERSION_OFFSET)
-    {
-        ++m_counters.malformed;
-        return;
-    }
     const std::uint8_t version = block[VERSION_OFFSET];
-    if (version == PROTOCOL_VERSION && block.size() != GREETING_SIZE)
-    {
-        ++m_counters.malformed;
-        return;
-    }
-
     NeighbourEntry *entry = find(from);
+    if (entry == nullptr && version == PROTOCOL_VERSION)
+    {
+        // A node heard by a second address: it keeps its one place. Greeted only, the place moves
+        // to where the node answers from, where it is reached; up, the greeting is ignored.
+        NeighbourEntry *const same = holding(readStart(block), from);
+        if (same != nullptr && same->state == NeighbourState::UP)
+        {
+            ++m_counters.secondAddress;
+            return;
+        }
+        if (same != nullptr)
+        {
+            same->address = from;
+            entry = same;
+        }
+    }
     if (entry == nullptr)
     {
         entry = place(from, now);
@@ -240,26 +332,17 @@ void LinkLayer::onGreeting(Neighbour from,
 
     if (version != PROTOCOL_VERSION)
     {
-        if (entry->state == NeighbourState::UP)
-        {
-            goDown(*entry, now);
-        }
-        if (entry->state != NeighbourState::INCOMPATIBLE)
-        {
-            entry->state = NeighbourState::INCOMPATIBLE;
-            ++m_counters.incompatible;
-            m_listener->onIncompatible(m_index, from, version);
-        }
+        makeIncompatible(*entry, version);
         return;
     }
 
-    const std::uint32_t start = readStart(block.subspan<START_OFFSET, START_SIZE>());
+    const std::uint32_t start = readStart(block);
     const bool wasUp = entry->state == NeighbourState::UP;
     const bool restarted = wasUp && entry->start != start;
     entry->start = start;
     if (restarted)
     {
-        goDown(*entry, now);
+        goDown(*entry);
     }
     if (entry->state != NeighbourState::UP)
     {
@@ -277,16 +360,13 @@ void LinkLayer::onNack(Neighbour from, SysTime now)
     NeighbourEntry *entry = find(from);
     if (entry == nullptr || entry->state != NeighbourState::UP)
     {
-        // Already down: the NACK of another frame of the same burst. The HELLO keep their
-        // period, as each one makes the neighbour fail its own frames in flight.
+        // Not up: greeted already by the NACK of another frame of the same window, or not known.
+        // One HELLO for them all, as each HELLO makes the neighbour fail its own frames in flight.
         return;
     }
     m_counters.refusedNack += static_cast<std::uint32_t>(inFlightTo(from));
-    goDown(*entry, now);
-    if (m_fixedNeighbour == from)
-    {
-        sendHello(from, now);
-    }
+    goDown(*entry);
+    greet(*entry, entry->start, now); // it no longer knows this node: it restarted, or lost it
 }
 
 void LinkLayer::onFrame(Neighbour from,
@@ -424,13 +504,23 @@ SysTime LinkLayer::process(SysTime now)
     SysTime next = now + IDLE_WAIT;
     for (NeighbourEntry &entry : m_storage.neighbours)
     {
+        if (entry.used && entry.state == NeighbourState::GREETED)
+        {
+            if (now - entry.lastSent >= m_timing.neighbourLostAfter)
+            {
+                entry = NeighbourEntry{}; // freed with its start number; never up, nothing to tell
+                continue;
+            }
+            next = std::min(next, entry.lastSent + m_timing.neighbourLostAfter);
+            continue;
+        }
         if (!entry.used || entry.state != NeighbourState::UP)
         {
             continue;
         }
         if (now - entry.lastHeard >= m_timing.neighbourLostAfter)
         {
-            goDown(entry, now);
+            goDown(entry);
             continue;
         }
         retry(entry.address, now, next);
@@ -443,15 +533,11 @@ SysTime LinkLayer::process(SysTime now)
                          entry.lastHeard + m_timing.neighbourLostAfter,
                          entry.lastSent + m_timing.keepaliveAfter});
     }
-    if (m_fixedNeighbour.has_value() && !isUp(*m_fixedNeighbour))
+    if (now >= m_nextBeacon)
     {
-        if (now >= m_nextHello)
-        {
-            sendHello(*m_fixedNeighbour, now);
-        }
-        next = std::min(next, m_nextHello);
+        sendBeacon(now);
     }
-    return next;
+    return std::min(next, m_nextBeacon);
 }
 
 LinkLayerCounters LinkLayer::counters() const
@@ -464,16 +550,33 @@ std::uint8_t LinkLayer::index() const
     return m_index;
 }
 
-void LinkLayer::goDown(NeighbourEntry &entry, SysTime now)
+void LinkLayer::goDown(NeighbourEntry &entry)
 {
     failInFlight(entry.address);
     forgetIds(entry);
     entry.state = NeighbourState::DOWN;
-    if (m_fixedNeighbour == entry.address)
-    {
-        m_nextHello = now; // the HELLO start again at once
-    }
     m_listener->onNeighbourDown(m_index, entry.address);
+}
+
+void LinkLayer::makeIncompatible(NeighbourEntry &entry, std::uint8_t version)
+{
+    if (entry.state == NeighbourState::UP)
+    {
+        goDown(entry);
+    }
+    if (entry.state != NeighbourState::INCOMPATIBLE)
+    {
+        entry.state = NeighbourState::INCOMPATIBLE;
+        ++m_counters.incompatible;
+        m_listener->onIncompatible(m_index, entry.address, version);
+    }
+}
+
+void LinkLayer::greet(NeighbourEntry &entry, std::uint32_t start, SysTime now)
+{
+    entry.start = start;
+    entry.state = NeighbourState::GREETED;
+    sendGreeting(entry.address, LinkKind::HELLO, now); // its lastSent: when the place is freed
 }
 
 void LinkLayer::failInFlight(Neighbour to)
@@ -514,23 +617,16 @@ void LinkLayer::retry(Neighbour to, SysTime now, SysTime &next)
     }
 }
 
-void LinkLayer::sendHello(Neighbour to, SysTime now)
+void LinkLayer::sendBeacon(SysTime now)
 {
-    sendGreeting(to, LinkKind::HELLO, now);
-    m_nextHello = now + m_timing.helloPeriod;
+    // A block the transport refuses is as one it loses: the next beacon goes a period later.
+    static_cast<void>(m_link.broadcast(greetingOf(LinkKind::BEACON, m_ownStart)));
+    m_nextBeacon = now + m_timing.beaconPeriod;
 }
 
 void LinkLayer::sendGreeting(Neighbour to, LinkKind kind, SysTime now)
 {
-    const std::array<std::uint8_t, GREETING_SIZE> greeting{
-        byteOf(kind),
-        PROTOCOL_VERSION,
-        static_cast<std::uint8_t>(m_ownStart >> (3 * BYTE_SHIFT)),
-        static_cast<std::uint8_t>(m_ownStart >> (2 * BYTE_SHIFT)),
-        static_cast<std::uint8_t>(m_ownStart >> BYTE_SHIFT),
-        static_cast<std::uint8_t>(m_ownStart),
-    };
-    sendBlock(to, greeting, {}, now);
+    sendBlock(to, greetingOf(kind, m_ownStart), {}, now);
 }
 
 void LinkLayer::sendBlock(Neighbour to,
@@ -549,6 +645,16 @@ void LinkLayer::sendBlock(Neighbour to,
     {
         entry->lastSent = now;
     }
+}
+
+NeighbourEntry *LinkLayer::holding(std::uint32_t start, Neighbour other)
+{
+    const auto found =
+        std::ranges::find_if(m_storage.neighbours, [start, other](const NeighbourEntry &entry) {
+            return entry.used && entry.address != other && entry.start == start &&
+                   (entry.state == NeighbourState::UP || entry.state == NeighbourState::GREETED);
+        });
+    return found == m_storage.neighbours.end() ? nullptr : &*found;
 }
 
 NeighbourEntry *LinkLayer::find(Neighbour address)
@@ -614,8 +720,9 @@ NeighbourEntry *LinkLayer::place(Neighbour address, SysTime now)
             chosen = &entry;
             break;
         }
-        // An incompatible neighbour is not up either: its place is taken as a down one.
-        if (entry.state != NeighbourState::UP &&
+        // An incompatible neighbour is not up either: its place is taken as a down one. A place
+        // greeted is kept until it is freed: two nodes heard at once would take it in turn.
+        if (entry.state != NeighbourState::UP && entry.state != NeighbourState::GREETED &&
             (chosen == nullptr || entry.lastHeard < chosen->lastHeard))
         {
             chosen = &entry;

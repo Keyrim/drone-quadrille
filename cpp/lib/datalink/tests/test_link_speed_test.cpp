@@ -28,7 +28,6 @@
 #include <limits>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -95,8 +94,8 @@ namespace
     };
 
     /**
-     * @brief An end of a MemoryLink that tells once it is started: the end that greets is started
-     *        only then, so that its thread never reads the listener of this end while it is set
+     * @brief An end of a MemoryLink that tells once it is started: the other end is started only
+     *        then, so that its first beacon reaches this end
      */
     class StartedLink final : public AbsLink
     {
@@ -123,9 +122,9 @@ namespace
             return m_link.send(to, block);
         }
 
-        [[nodiscard]] std::optional<Neighbour> fixedNeighbour() const override
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
         {
-            return m_link.fixedNeighbour();
+            return m_link.broadcast(block);
         }
 
         [[nodiscard]] TransportCounters counters() const override
@@ -257,7 +256,7 @@ namespace
         }
 
         /**
-         * @brief Run both nodes, the gateway, which answers, started first, with the same ways
+         * @brief Run both nodes, the gateway started first, with the same ways
          * @param flightControllerSends Whether the flight controller sends
          * @param gatewaySends Whether the gateway sends
          */
@@ -274,7 +273,7 @@ namespace
         }
 
         /**
-         * @brief Run both nodes, the gateway, which answers, started first
+         * @brief Run both nodes, the gateway started first
          * @param flightControllerOptions The options of the flight controller
          * @param gatewayOptions The options of the gateway
          */
@@ -295,7 +294,8 @@ namespace
                 m_gateway.endMs = msSince(start);
                 gatewayReturned.store(true);
             });
-            // The flight controller greets the gateway: started once the end of the gateway is.
+            // The flight controller is started once the end of the gateway is: its first beacon
+            // reaches the gateway.
             while (!m_gatewayLink.started() && !gatewayReturned.load())
             {
                 sleepMs(1);
@@ -322,8 +322,8 @@ namespace
         time::SteadyClockDriver m_system;
         time::SteadyClockDriver m_logical;
         time::TimeManager m_time{m_system, m_logical};
-        MemoryLink m_flightControllerEnd{FLIGHT_CONTROLLER_ADDRESS, GATEWAY_ADDRESS};
-        MemoryLink m_gatewayEnd{GATEWAY_ADDRESS, std::nullopt};
+        MemoryLink m_flightControllerEnd{FLIGHT_CONTROLLER_ADDRESS};
+        MemoryLink m_gatewayEnd{GATEWAY_ADDRESS};
         StartedLink m_gatewayLink{m_gatewayEnd};
         NodeRun m_flightController;
         NodeRun m_gateway;
@@ -398,8 +398,8 @@ namespace
         time::SteadyClockDriver logical;
         time::TimeManager time{system, logical};
         ASSERT_TRUE(time.init());
-        // An end joined to nothing: the greetings of the node go nowhere.
-        MemoryLink alone{FLIGHT_CONTROLLER_ADDRESS, GATEWAY_ADDRESS};
+        // An end joined to nothing: the beacons of the node go nowhere.
+        MemoryLink alone{FLIGHT_CONTROLLER_ADDRESS};
         const auto node =
             std::make_unique<Node>(time,
                                    alone,

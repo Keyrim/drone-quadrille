@@ -11,7 +11,7 @@ namespace quadrille::datalink
 {
 
 /** @brief The version of the protocol of the links */
-constexpr std::uint8_t PROTOCOL_VERSION = 1;
+constexpr std::uint8_t PROTOCOL_VERSION = 2;
 
 /** @name The ids of the messages; the ids 4 to 15 are reserved to datalink */
 ///@{

@@ -428,6 +428,7 @@ class LinkSpeedTest
         line("link layer: incompatible ", link.incompatible);
         line("link layer: malformed ", link.malformed);
         line("link layer: neighboursFull ", link.neighboursFull);
+        line("link layer: secondAddress ", link.secondAddress);
         const NodeLayerCounters &node = counters.node;
         line("node layer: noRoute ", node.noRoute);
         line("node layer: unknownSource ", node.unknownSource);

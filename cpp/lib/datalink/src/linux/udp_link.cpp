@@ -62,10 +62,10 @@ namespace
 
 UdpLink::UdpLink(diag::DiagManager &diag,
                  std::uint16_t localPort,
-                 std::optional<Neighbour> fixedNeighbour)
+                 std::optional<Neighbour> broadcastTo)
     : m_logger(diag.createLogger("udp")),
       m_requestedPort(localPort),
-      m_fixedNeighbour(fixedNeighbour)
+      m_broadcastTo(broadcastTo)
 {
 }
 
@@ -204,9 +204,13 @@ AbsLink::SendResult UdpLink::send(Neighbour to, std::span<const std::uint8_t> fr
     return SendResult::FAILED;
 }
 
-std::optional<Neighbour> UdpLink::fixedNeighbour() const
+AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> frame)
 {
-    return m_fixedNeighbour;
+    if (!m_broadcastTo.has_value())
+    {
+        return SendResult::OK;
+    }
+    return send(*m_broadcastTo, frame);
 }
 
 TransportCounters UdpLink::counters() const

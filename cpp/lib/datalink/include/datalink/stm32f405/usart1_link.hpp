@@ -15,7 +15,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 
 namespace quadrille::datalink
@@ -96,8 +95,8 @@ class Usart1Link final : public AbsLink
      */
     [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
 
-    /** @return Neighbour 0, the one neighbour of the line */
-    [[nodiscard]] std::optional<Neighbour> fixedNeighbour() const override;
+    /** @brief Send a block to neighbour 0, the one neighbour of the line, as send() does */
+    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
 
     /**
      * @brief Get what the link dropped or lost before it gave a block

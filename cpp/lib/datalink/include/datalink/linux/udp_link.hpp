@@ -36,12 +36,10 @@ class UdpLink : public AbsLink
      * @brief Constructor; nothing is opened
      * @param diag The logs; must outlive the link
      * @param localPort The port to bind; 0 for a port the OS picks
-     * @param fixedNeighbour The neighbour reached before any is heard; none if only the neighbours
-     *        it hears are answered
+     * @param broadcastTo The neighbour broadcast() sends to; none for a link that broadcasts
+     *        nothing
      */
-    UdpLink(diag::DiagManager &diag,
-            std::uint16_t localPort,
-            std::optional<Neighbour> fixedNeighbour);
+    UdpLink(diag::DiagManager &diag, std::uint16_t localPort, std::optional<Neighbour> broadcastTo);
 
     /**
      * @brief Destructor; stops the link
@@ -85,7 +83,11 @@ class UdpLink : public AbsLink
      */
     [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override;
 
-    [[nodiscard]] std::optional<Neighbour> fixedNeighbour() const override;
+    /**
+     * @brief Send a frame to the neighbour given to the constructor, as send() does
+     * @return OK when no neighbour was given: the frame reaches none, as a broadcast heard by none
+     */
+    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override;
 
     /**
      * @brief Get what the link dropped before it gave a frame
@@ -102,7 +104,7 @@ class UdpLink : public AbsLink
   private:
     diag::Logger m_logger;
     const std::uint16_t m_requestedPort;
-    const std::optional<Neighbour> m_fixedNeighbour;
+    const std::optional<Neighbour> m_broadcastTo;
     mutable std::mutex m_mutex; ///< Guards m_socket and m_port; never held while logging
     int m_socket{-1};           ///< The socket, or -1 when the link is not started
     std::uint16_t m_port{0};    ///< The port bound

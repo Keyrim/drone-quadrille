@@ -46,6 +46,8 @@ namespace
     constexpr NodeId D2_ID = 0xD2;
     constexpr NodeId STRANGER_ID = 0x99;
     constexpr Neighbour STRANGER = 0x99;
+    /** @brief The start number of a node that starts again: held by no node of the rig */
+    constexpr std::uint32_t NEW_START = 0x100;
     constexpr std::uint32_t TEST_NO_ACK_ID = FIRST_TEST_MESSAGE_ID;
     constexpr std::uint32_t TEST_ACKED_ID = FIRST_TEST_MESSAGE_ID + 1;
     constexpr SysTime T0 = LayerRig::T0;
@@ -205,14 +207,14 @@ namespace
         nodes.rig.advance(ANNOUNCE_PERIOD);
         nodes.b.listener.clear();
 
-        nodes.rig.restart(nodes.a, 2);
+        nodes.rig.restart(nodes.a, NEW_START);
         nodes.rig.advance(ANNOUNCE_PERIOD);
 
         EXPECT_EQ(nodes.b.listener.kindsAbout(A_ID),
                   (std::vector<Kind>{Kind::LOST, Kind::APPEARED}));
         const NodeEntry *entry = nodes.b.layer().nodes().find(A_ID);
         ASSERT_NE(entry, nullptr);
-        EXPECT_EQ(entry->start, 2U);
+        EXPECT_EQ(entry->start, NEW_START);
         EXPECT_FALSE(entry->lost);
     }
 
@@ -224,7 +226,7 @@ namespace
         const SysTime restart = nodes.rig.now();
 
         // The link of B stays up: only its announcement tells B that A started again.
-        nodes.rig.restart(nodes.a, 2);
+        nodes.rig.restart(nodes.a, NEW_START);
         nodes.rig.advance(ANNOUNCE_PERIOD);
 
         EXPECT_EQ(nodes.b.listener.kindsAbout(A_ID),
@@ -234,7 +236,7 @@ namespace
         EXPECT_LE(lost[0].time, restart + ANNOUNCE_PERIOD); // not by silence: LOST_AFTER is 1 s
         const NodeEntry *entry = nodes.b.layer().nodes().find(A_ID);
         ASSERT_NE(entry, nullptr);
-        EXPECT_EQ(entry->start, 2U);
+        EXPECT_EQ(entry->start, NEW_START);
         EXPECT_FALSE(entry->lost);
     }
 

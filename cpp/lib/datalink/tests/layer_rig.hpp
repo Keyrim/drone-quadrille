@@ -217,11 +217,10 @@ class LayerRig
         /**
          * @brief Makes the link, listened to by its inbox
          * @param address The address of this end
-         * @param fixedNeighbour The address of the end it greets first, if any
          */
-        Link(Neighbour address, std::optional<Neighbour> fixedNeighbour)
+        explicit Link(Neighbour address)
             : address(address),
-              memory(address, fixedNeighbour)
+              memory(address)
         {
             EXPECT_EQ(memory.start(inbox), AbsLink::StartResult::OK);
         }
@@ -313,7 +312,8 @@ class LayerRig
     LayerRig &operator=(LayerRig &&) = delete;
 
     /**
-     * @brief Adds a node with no link, start number 1
+     * @brief Adds a node with no link; its start number is its rank among the nodes, from 1, so
+     *        that each node meets the others with a start of its own
      * @param id Its identity
      * @param type Its program
      * @param nodes The places of its table, at most NODES
@@ -321,33 +321,36 @@ class LayerRig
      */
     Node &addNode(NodeId id, NodeType type, std::size_t nodes = NODES)
     {
+        const auto start = static_cast<std::uint32_t>(m_nodes.size() + 1);
         return *m_nodes.emplace_back(
-            std::make_unique<Node>(NodeIdentity{.id = id, .type = type, .start = 1}, nodes, m_now));
+            std::make_unique<Node>(NodeIdentity{.id = id, .type = type, .start = start},
+                                   nodes,
+                                   m_now));
     }
 
     /**
-     * @brief Joins two nodes by a new link on each: `from` greets `to`, as a drone the ground
-     * @param from The node with the fixed neighbour
-     * @param to The node that answers
+     * @brief Joins two nodes by a new link on each, as a drone and the ground
+     * @param from The first node
+     * @param to The second node
      */
     void connect(Node &from, Node &to)
     {
-        Link &answering = addLink(to, std::nullopt);
-        Link &greeting = addLink(from, answering.address);
-        MemoryLink::Connect(greeting.memory, answering.memory);
+        Link &second = addLink(to);
+        Link &first = addLink(from);
+        MemoryLink::Connect(first.memory, second.memory);
     }
 
     /**
      * @brief Joins a node by a new link to a link of another, shared with the nodes on it
-     * @param from The node joined, which greets the other
+     * @param from The node joined
      * @param to The node whose link is shared
      * @param link The index of the link shared
      */
     void join(Node &from, Node &to, std::size_t link)
     {
         Link &shared = to.link(link);
-        Link &greeting = addLink(from, shared.address);
-        MemoryLink::Join(shared.memory, greeting.memory);
+        Link &joined = addLink(from);
+        MemoryLink::Join(shared.memory, joined.memory);
     }
 
     /** @brief Makes the layers of every node, starts them, then pumps: the handshakes are done */
@@ -435,7 +438,7 @@ class LayerRig
 
   private:
     /** @brief Adds a link to a node, with an address of its own */
-    Link &addLink(Node &node, std::optional<Neighbour> fixedNeighbour)
+    Link &addLink(Node &node)
     {
         constexpr Neighbour LINKS_PER_NODE = 16;
         const auto nodeIndex =
@@ -445,7 +448,7 @@ class LayerRig
                                                         }) -
                                    m_nodes.begin());
         const Neighbour address = ((nodeIndex + 1) * LINKS_PER_NODE) + node.links.size();
-        return *node.links.emplace_back(std::make_unique<Link>(address, fixedNeighbour));
+        return *node.links.emplace_back(std::make_unique<Link>(address));
     }
 
     /** @brief Makes the link layers and the node layer of a node, not started */
