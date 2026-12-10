@@ -52,9 +52,10 @@ namespace
     constexpr unsigned BITS_PER_OCTET = 8;
 
     // The order of the bytes is converted octet by octet, from the bytes in memory, which are in
-    // the order of the network. The htonl() and ntohs() of lwIP and ESP-IDF cannot be trusted
-    // here: under ISO C++, BYTE_ORDER is not defined, so they take the chip for big-endian and
-    // swap nothing.
+    // the order of the network: the result does not depend on the headers included before. The
+    // htonl() and ntohs() of lwIP do swap, as its arch.h defines LITTLE_ENDIAN and BIG_ENDIAN
+    // itself. esp_netif_htonl() swaps nothing when esp_netif_ip_addr.h comes before any header
+    // of lwIP: under ISO C++, BYTE_ORDER and BIG_ENDIAN are then both undefined, so equal.
 
     /** @brief An IPv4 address of lwIP, its bytes in the order of the network, in host order */
     std::uint32_t hostAddress(std::uint32_t network)

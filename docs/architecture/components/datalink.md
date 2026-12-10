@@ -663,6 +663,8 @@ How it checks them is its own, and what it drops it counts:
     agree. It names a neighbour; it does not change how it is found. The
     addresses of the laptop are read at each broadcast, and again, at most
     once a second, when a datagram comes from an address not among them.
+  - On the Wi-Fi module, a broadcast goes to `255.255.255.255`: the module
+    has one interface, the Wi-Fi.
 
 ### The blocks of the link layer
 
