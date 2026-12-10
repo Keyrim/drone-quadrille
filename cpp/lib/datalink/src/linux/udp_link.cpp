@@ -193,6 +193,7 @@ UdpLink::StartResult UdpLink::start(AbsLinkListener &listener)
         m_discoverySocket = discovery;
         m_dataSocket = data;
         m_dataPort = port;
+        m_failingBroadcasts.clear();
     }
     m_stopping.store(false);
     m_sendFailing.store(false);
@@ -308,6 +309,7 @@ AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> block)
     bool started = false;
     bool sent = false;
     std::vector<BroadcastFailure> failures;
+    std::vector<BroadcastFailure> newFailures;
     {
         const std::scoped_lock guard{m_mutex};
         started = m_dataSocket >= 0;
@@ -333,6 +335,7 @@ AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> block)
                     sent = true;
                 }
             }
+            newFailures = newBroadcastFailures(failures);
         }
     }
     // Logged with the mutex released: a log may come back into the link.
@@ -345,18 +348,23 @@ AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> block)
         return SendResult::FAILED;
     }
     m_broadcastFailing.store(false);
-    logBroadcastFailures(failures);
+    for (const BroadcastFailure &failure : newFailures)
+    {
+        m_logger.warning() << "a broadcast to " << ipv4Text(failure.address)
+                           << " was not sent: " << reasonText(failure.reason);
+    }
     return sent ? SendResult::OK : SendResult::FAILED;
 }
 
-void UdpLink::logBroadcastFailures(const std::vector<BroadcastFailure> &failures)
+std::vector<UdpLink::BroadcastFailure> UdpLink::newBroadcastFailures(
+    const std::vector<BroadcastFailure> &failures)
 {
+    std::vector<BroadcastFailure> newFailures;
     for (const BroadcastFailure &failure : failures)
     {
         if (std::ranges::find(m_failingBroadcasts, failure.address) == m_failingBroadcasts.end())
         {
-            m_logger.warning() << "a broadcast to " << ipv4Text(failure.address)
-                               << " was not sent: " << reasonText(failure.reason);
+            newFailures.push_back(failure);
         }
     }
     // An address that took this one, or is no longer read, starts its next run of failures.
@@ -365,6 +373,7 @@ void UdpLink::logBroadcastFailures(const std::vector<BroadcastFailure> &failures
     {
         m_failingBroadcasts.push_back(failure.address);
     }
+    return newFailures;
 }
 
 TransportCounters UdpLink::counters() const
