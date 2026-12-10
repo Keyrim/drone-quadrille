@@ -1,19 +1,18 @@
 #pragma once
 
 #include "speed_math.hpp"
+#include "speed_report.hpp"
+#include "speed_test_settings.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
-#include "datalink/constants/link_timings.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/datalink_counters.hpp"
 #include "datalink/models/link_config.hpp"
-#include "datalink/models/link_layer_counters.hpp"
+#include "datalink/models/link_timing.hpp"
 #include "datalink/models/node_identity.hpp"
-#include "datalink/models/node_layer_counters.hpp"
 #include "datalink/models/reliable_counters.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
-#include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/datalink_manager.hpp"
@@ -43,14 +42,18 @@
 namespace quadrille::datalink
 {
 
-/** @brief How a LinkSpeedTest runs: given by the program of its board */
+/** @brief How a LinkSpeedTest runs: given by the program of its node */
 struct LinkSpeedTestOptions
 {
     NodeIdentity self;  ///< What this node is: its identity, its type and its start number
-    NodeType peer;      ///< The type of the node at the other end of the link
+    NodeType peer;      ///< The type of the node at the other end of the path
     bool sends;         ///< This node sends its records (speedTestSends() of its type)
     bool peerSends;     ///< The peer sends its records: one that never comes is lost
-    std::uint32_t baud; ///< The baud rate of the link, for the theoretical throughput
+    SpeedTestPath path; ///< The path of the run, written in the report
+    LinkTiming timing;  ///< The times of the link layer of the link: UART_TIMING or UDP_TIMING
+    /** @brief The baud rate of the UART on the path, the narrowest hop, for the theoretical
+     *         throughput; 0 when no UART is on the path: no theoretical throughput, no share */
+    std::uint32_t baud;
     /** @brief The longest wait for the peer, in milliseconds; 0 waits for ever */
     std::uint32_t peerWaitMs;
 };
@@ -76,13 +79,15 @@ struct LinkSpeedTestResult
 };
 
 /**
- * @brief The speed test of a link: one node of datalink over the link given, under the time and
- *        the diag given, which sends its records to its peer as fast as the reliable delivery
- *        takes them, takes those of its peer, and logs what it measured
+ * @brief The speed test of a path: one node of datalink at an end of it, over the link given,
+ *        under the time and the diag given, which sends its records to its peer, at the other end,
+ *        near or behind a relay (LinkRelayNode), as fast as the reliable delivery takes them,
+ *        takes those of its peer, and logs what it measured
  *
  * run():
- * 1. starts a manager over the link, timed by UART_TIMING, and waits for a node of the type of the
- *    peer, logging a line every WAIT_LINE_MS; past peerWaitMs, unless it is 0, it reports no peer;
+ * 1. starts a manager over the link, timed by options.timing, and waits for a node of the type of
+ *    the peer, logging a line every WAIT_LINE_MS; past peerWaitMs, unless it is 0, it reports no
+ *    peer;
  * 2. once the peer appeared, a node that sends sends RECORDS TestSpeed, full
  * (speed::fullMessage()), through a OneOfTypeSender to the type of the peer: a send refused, the
  * stream full, is tried again after a sleep of RETRY_MS, and counted;
@@ -92,8 +97,9 @@ struct LinkSpeedTestResult
  *    sends none, and it took RECORDS records, or its peer sends none, or nothing new came for
  *    IDLE_END_MS; RUN_BOUND_MS after the peer appeared, it ends in any case;
  * 5. it logs its report through the logger `speed-test`, one fact per line, in integers: the
- *    settings, what it sent, what it received, the theoretical throughput and how it is made, the
- *    counters of the manager for its link, of the sender and of the receiver; then a last line,
+ *    settings, the path among them, what it sent, what it received, the theoretical throughput of
+ *    the UART on the path and how it is made, or that there is none, the counters of the manager
+ *    for its link (speed_report.hpp), of the sender and of the receiver; then a last line,
  *    `speed test: done` or `speed test: no peer`.
  *
  * A throughput counts RELIABLE_PAYLOAD_SIZE bytes per record, as the theoretical throughput does
@@ -127,7 +133,8 @@ class LinkSpeedTest
      * @param time The time, started before run(); must outlive the test
      * @param diag The logs, started before run(); must outlive the test
      * @param driver The driver of datalink of the node; must outlive the test
-     * @param link The link to the peer, at the baud rate of options.baud; must outlive the test
+     * @param link The link towards the peer, a UART at options.baud or a link with none; must
+     *             outlive the test
      * @param options How the test runs
      */
     LinkSpeedTest(time::TimeManager &time,
@@ -138,7 +145,7 @@ class LinkSpeedTest
         : m_time(time),
           m_options(options),
           m_logger(diag.createLogger("speed-test")),
-          m_links{{{.link = &link, .timing = UART_TIMING}}},
+          m_links{{{.link = &link, .timing = options.timing}}},
           m_manager(time, diag, driver, m_links, options.self, m_buffers.storage())
     {
     }
@@ -363,7 +370,15 @@ class LinkSpeedTest
                 std::uint32_t held,
                 std::uint32_t outOfRange) const
     {
-        line("settings: baud ", m_options.baud);
+        line("settings: path ", speedTestPathName(m_options.path));
+        if (m_options.baud == 0)
+        {
+            line("settings: baud none, no UART on the path");
+        }
+        else
+        {
+            line("settings: baud ", m_options.baud);
+        }
         line("settings: sends ", m_options.sends);
         line("settings: peer sends ", m_options.peerSends);
         line("settings: records ", RECORDS);
@@ -377,11 +392,6 @@ class LinkSpeedTest
         line("sent: ms from the first send to the last acknowledgement ", result.sendMs);
         line("sent: bytes per second ", sentRate);
 
-        // The identity of the peer only sizes a fixed64: any value does before it appeared.
-        const NodeId peer = result.peerMet ? m_peerId : NodeId{0};
-        const std::size_t frameBytes =
-            speed::recordFrameBytes(m_options.self.id, m_options.self.start, peer);
-        const std::uint32_t theoretical = speed::theoretical(m_options.baud, frameBytes);
         const std::uint32_t receivedRate =
             speed::bytesPerSecond(std::uint64_t{result.received} * RELIABLE_PAYLOAD_SIZE,
                                   result.receiveMs);
@@ -394,9 +404,42 @@ class LinkSpeedTest
         }
         line("received: ms from the first record to the last ", result.receiveMs);
         line("received: bytes per second ", receivedRate);
+        reportTheoretical(result, receivedRate);
+
+        const auto counterLine = [this](const auto &...parts) { line(parts...); };
+        const DatalinkCounters counters = m_manager.counters();
+        speed::reportLinkCounters(counters, 0, "", counterLine);
+        speed::reportNodeCounters(counters, counterLine);
+        const ReliableCounters sender = watches.sender.counters();
+        line("sender: refusedFull ", sender.refusedFull);
+        line("sender: droppedForgotten ", sender.droppedForgotten);
+        line("sender: refusedUnknownNode ", sender.refusedUnknownNode);
+        line("sender: refusedNoStream ", sender.refusedNoStream);
+        const ReliableCounters receiver = watches.receiver.counters();
+        line("receiver: droppedTooFar ", receiver.droppedTooFar);
+        line("receiver: receiversFull ", receiver.receiversFull);
+    }
+
+    /**
+     * @brief Log the theoretical throughput of the UART on the path, how it is made, and the share
+     *        of it received; that there is none when no UART is on the path
+     * @param result What the run measured
+     * @param receivedRate The bytes per second received
+     */
+    void reportTheoretical(const LinkSpeedTestResult &result, std::uint32_t receivedRate) const
+    {
+        if (m_options.baud == 0)
+        {
+            line("theoretical: none, no UART on the path: the Wi-Fi has no rate to compare to");
+            return;
+        }
+        // The identity of the peer only sizes a fixed64: any value does before it appeared.
+        const NodeId peer = result.peerMet ? m_peerId : NodeId{0};
+        const std::size_t frameBytes =
+            speed::recordFrameBytes(m_options.self.id, m_options.self.start, peer);
+        const std::uint32_t theoretical = speed::theoretical(m_options.baud, frameBytes);
         line("received: share of the theoretical, in tenths of a percent ",
              speed::shareTenths(receivedRate, theoretical));
-
         line("theoretical: bytes of the frame of a record ", frameBytes);
         line("theoretical: bytes per second, baud / ",
              speed::BITS_PER_BYTE,
@@ -411,40 +454,6 @@ class LinkSpeedTest
                  MAX_IN_FLIGHT_PER_NEIGHBOUR,
                  " frames, bounds each way below the theoretical");
         }
-
-        const DatalinkCounters counters = m_manager.counters();
-        const TransportCounters &transport = counters.transport.at(0);
-        line("transport: droppedCobs ", transport.droppedCobs);
-        line("transport: droppedCrc ", transport.droppedCrc);
-        line("transport: droppedOversize ", transport.droppedOversize);
-        line("transport: lostBytes ", transport.lostBytes);
-        line("transport: lineErrors ", transport.lineErrors);
-        line("manager: receivedQueueFull ", counters.receivedQueueFull.at(0));
-        const LinkLayerCounters &link = counters.link.at(0);
-        line("link layer: failedAfterRetries ", link.failedAfterRetries);
-        line("link layer: refusedWindowFull ", link.refusedWindowFull);
-        line("link layer: refusedNack ", link.refusedNack);
-        line("link layer: duplicates ", link.duplicates);
-        line("link layer: incompatible ", link.incompatible);
-        line("link layer: malformed ", link.malformed);
-        line("link layer: neighboursFull ", link.neighboursFull);
-        line("link layer: secondAddress ", link.secondAddress);
-        const NodeLayerCounters &node = counters.node;
-        line("node layer: noRoute ", node.noRoute);
-        line("node layer: unknownSource ", node.unknownSource);
-        line("node layer: malformed ", node.malformed);
-        line("node layer: noNodeOfType ", node.noNodeOfType);
-        line("node layer: linkRefused ", node.linkRefused);
-        line("node layer: tableFull ", node.tableFull);
-        line("manager: notTaken ", counters.notTaken);
-        const ReliableCounters sender = watches.sender.counters();
-        line("sender: refusedFull ", sender.refusedFull);
-        line("sender: droppedForgotten ", sender.droppedForgotten);
-        line("sender: refusedUnknownNode ", sender.refusedUnknownNode);
-        line("sender: refusedNoStream ", sender.refusedNoStream);
-        const ReliableCounters receiver = watches.receiver.counters();
-        line("receiver: droppedTooFar ", receiver.droppedTooFar);
-        line("receiver: receiversFull ", receiver.receiversFull);
     }
 
     /**

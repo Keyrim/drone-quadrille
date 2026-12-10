@@ -12,7 +12,7 @@ namespace quadrille::datalink
 {
 
 /**
- * @brief What datalink dropped or refused, since it was made, layer by layer
+ * @brief What datalink dropped, refused or relayed, since it was made, layer by layer
  * @note The entries of a link past the links of the node stay at zero.
  */
 struct DatalinkCounters
@@ -22,8 +22,8 @@ struct DatalinkCounters
     std::array<LinkLayerCounters, MAX_LINKS> link{}; ///< Per link: what its link layer dropped
     /** @brief Per link: the blocks dropped because the queue of the thread was full */
     std::array<std::uint32_t, MAX_LINKS> receivedQueueFull{};
-    /** @brief What the node layer dropped; its `malformed` also counts the messages whose
-     *         payload does not decode, for datalink or for their watch */
+    /** @brief What the node layer relayed and dropped; its `malformed` also counts the messages
+     *         whose payload does not decode, for datalink or for their watch */
     NodeLayerCounters node{};
     /** @brief The messages of an id reserved to datalink above the announcement that no
      *         service took: dropped, there is no other taker */

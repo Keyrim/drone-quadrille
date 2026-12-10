@@ -7,6 +7,7 @@
 #include "link_speed_test.hpp"
 #include "speed_test_settings.hpp"
 
+#include "datalink/constants/link_timings.hpp"
 #include "datalink/models/node_identity.hpp"
 #include "datalink/stm32f405/freertos_datalink_driver.hpp"
 #include "datalink/stm32f405/usart1_link.hpp"
@@ -171,6 +172,8 @@ bool runUartSpeedTest(time::TimeManager &time, diag::DiagManager &diag)
         .peer = NodeType::GATEWAY,
         .sends = speedTestSends(NodeType::FLIGHT_CONTROLLER),
         .peerSends = speedTestSends(NodeType::GATEWAY),
+        .path = SpeedTestPath::UART,
+        .timing = UART_TIMING,
         .baud = SPEED_TEST_BAUD,
         .peerWaitMs = 0, // for ever: the module may start long after the board
     };
