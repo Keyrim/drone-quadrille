@@ -6,6 +6,6 @@
 # NONE; NONE compiles no log.
 set(QUADRILLE_LOG_MIN_LEVEL DEBUG)
 
-# The UDP port of the backend on the laptop: the backend binds it, and a simulated
-# flight-controller sends to it.
+# The UDP port of the discovery of datalink: every node over UDP binds it, shared, and broadcasts
+# its beacons to it (docs/architecture/components/datalink.md).
 set(QUADRILLE_DATALINK_PORT 14700)

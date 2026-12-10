@@ -102,7 +102,7 @@ links; the layers, in `quadrille-datalink`, are the same on every node.
 | Piece                    | Target                         | What it is                                                                                                                                                                                 |
 | ------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `ThreadDatalinkDriver`   | `quadrille-datalink-linux`     | A thread of the OS, woken by a condition variable; a `std::mutex`.                                                                                                                         |
-| `UdpLink`                | `quadrille-datalink-linux`     | UDP on the laptop, received in a thread of its own.                                                                                                                                        |
+| `UdpLink`                | `quadrille-datalink-linux`     | UDP on the laptop: a socket of the discovery, on a shared port, one of the data, on a port the system picks; a sender of the laptop named `127.0.0.1`. Received in a thread of its own.    |
 | `FreeRtosDatalinkDriver` | `quadrille-datalink-stm32f405` | A FreeRTOS task, woken by a task notification; a static FreeRTOS mutex.                                                                                                                    |
 | `Usart1Link`             | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, through the DMA both ways; received in a FreeRTOS task of its own.                                                                                  |
 | `EspDatalinkDriver`      | `quadrille-datalink-esp32c3`   | A task of the FreeRTOS of ESP-IDF, woken by a task notification; a static mutex.                                                                                                           |
@@ -299,10 +299,9 @@ message whose first hop has its window full is lost at its own node: the
 reliable delivery fills that window while it drains a backlog, which is
 normal traffic for it. A message from a node not heard, or lost, is
 dropped and counted, though its hop acknowledged it: the receiver must
-have heard the sender before its messages count. Over UDP, the `backend`
-can only reach the addresses it has heard: a simulated
-`flight-controller` sends its beacons to the port of the `backend`, and is
-heard first.
+have heard the sender before its messages count. Over UDP, a node reaches
+only the neighbours it has heard, each by its beacon: no address is known
+in advance.
 
 The **relay**: a node gives a message that is not for it to the route of
 its destination, with the delivery it came with, and an announcement to
@@ -498,8 +497,8 @@ counts. Three count wider than their name:
 - `refusedNoStream` of `EachOfTypeSender` counts each time a node of its
   type appears with no stream free, not the nodes refused.
 
-Nothing is logged per frame or per message: anything on the laptop can
-send to the port of the `backend`, and a log per frame would flood the
+Nothing is logged per frame or per message: anything on the network can
+send to the port of the discovery, and a log per frame would flood the
 log and, from a drone, the ground. `datalink` logs a node appeared, lost
 or restarted, a neighbour of another version, the table full, a second
 watch of a type or service of a claim, and what fails at start-up. TBD:
@@ -611,11 +610,11 @@ The contract of the links between the containers that carry the drone
 data ([containers](../containers.md#links)), decided by their components:
 `datalink` at both ends. Agreed, both ends being in this repository.
 
-| Link                                    | Transport                                                                                                                          | Neighbour                                                                                                              |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                   | The IPv4 address and the port of the sender. The `backend` binds a port that each simulated `flight-controller` knows. |
-| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at the baud rate its programs give; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                                 |
-| `gateway` - `backend`                   | UDP on the Wi-Fi network.                                                                                                          | TBD, with how the `gateway` finds the `backend`; blocked by the programs of the boards.                                |
+| Link                                    | Transport                                                                                                                          | Neighbour                                                                                             |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                   | `127.0.0.1` and the port of the data of the sender, found by its beacon: no port is known in advance. |
+| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at the baud rate its programs give; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                |
+| `gateway` - `backend`                   | UDP on the Wi-Fi network.                                                                                                          | TBD, with how the `gateway` finds the `backend`; blocked by the programs of the boards.               |
 
 ### The transports
 
@@ -638,6 +637,31 @@ How it checks them is its own, and what it drops it counts:
 - **Over UDP**: one datagram is one block, checked by the checksum of UDP:
   no CRC is added. A datagram longer than a block is dropped, counted, and
   logged once per second at most, whatever arrives between.
+  - Each link has two sockets. The socket of the **discovery** is bound to
+    the port of the discovery, `QUADRILLE_DATALINK_PORT` of
+    [default.cmake](../../../cpp/config/default.cmake), on every address,
+    shared by every link of a machine (`SO_REUSEADDR`); it only receives,
+    and each link of the machine gets every broadcast. The socket of the
+    **data** is bound to a port the system picks; it sends every block and
+    every broadcast, and receives the blocks sent to its link. A beacon
+    leaves from the port of the data, so the address it comes from is the
+    neighbour, where the blocks go. No block is sent to the port of the
+    discovery: in unicast, one socket of the machine only would get it.
+  - On the laptop, a broadcast goes to the broadcast address of each IPv4
+    interface up that has one, read from the system at each broadcast, and
+    to `127.255.255.255`, for the links of the laptop itself. Not to
+    `255.255.255.255`, which leaves by the interface of the default route
+    only, a VPN maybe: the network of the drones would not get it.
+  - So a link of the laptop hears another of the laptop once per interface,
+    each copy from the address of that interface. A datagram from an
+    address of the laptop is named as from `127.0.0.1`, with its port: one
+    name makes the copies one neighbour, whose beacons after the first
+    change nothing ([The link layer](#the-link-layer)). Named by their
+    addresses, two links of the laptop would see each other at the address
+    each answers from, which the routes pick for each, and might never
+    agree. It names a neighbour; it does not change how it is found. The
+    addresses of the laptop are read at each broadcast, and again, at most
+    once a second, when a datagram comes from an address not among them.
 
 ### The blocks of the link layer
 
