@@ -9,6 +9,8 @@ services:
     # hash tag for instance.
     image: ${QUADRILLE_IMAGE:-ghcr.io/keyrim/drone-quadrille:dev}
     init: true
+    # The beacons of the Wi-Fi module are UDP broadcasts on the LAN: a bridge network never hears them.
+    network_mode: host
     command: sleep infinity
     # gh and Claude Code keep their config, logins included, in the one volume below.
     environment:

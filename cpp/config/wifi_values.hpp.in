@@ -1,0 +1,22 @@
+#pragma once
+
+// Made by quadrille_wifi_values() (cpp/cmake/wifi_values.cmake) in the build directory of its
+// target, never committed: it holds the password of the Wi-Fi network.
+
+#include <string_view>
+
+namespace quadrille::wifi
+{
+
+// NOLINTBEGIN(modernize-raw-string-literal): escaped, so that any value fits; a raw string literal
+// cannot hold the sequence that closes it.
+
+/** @brief The name of the Wi-Fi network to join; empty leaves the Wi-Fi off */
+inline constexpr std::string_view WIFI_SSID = "@wifi_ssid_c@";
+
+/** @brief The password of the Wi-Fi network; never logged */
+inline constexpr std::string_view WIFI_PASSWORD = "@wifi_password_c@";
+
+// NOLINTEND(modernize-raw-string-literal)
+
+} // namespace quadrille::wifi

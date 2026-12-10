@@ -46,6 +46,13 @@ of one program per build: the `esp32c3` preset has one target. Its program
 is declared in the directory of `cpp/` itself, where ESP-IDF requires it
 ([CMakeLists.txt](../../cpp/CMakeLists.txt) says why).
 
+ESP-IDF builds only the components that
+[node.cmake](../../cpp/node/esp32c3/node.cmake) names, with those they
+require; none is fetched from the registry of components. What the
+project sets in the configuration of ESP-IDF, and why, is in
+[sdkconfig.defaults](../../cpp/node/esp32c3/sdkconfig.defaults); the rest
+keeps the defaults of ESP-IDF.
+
 Every preset builds in Debug, at `-Og`: the binaries keep their debug
 information, and are optimised only as far as debugging stays easy.
 Neither the size nor the speed of the code needs more today. Debt: a
@@ -64,6 +71,17 @@ preset, are CMake variables in two files of `cpp/config/`:
 
 A value is set in these files, not with `-D` on the command line, which
 `default.cmake` would override.
+
+The Wi-Fi network that the Wi-Fi module joins is two of these values,
+`QUADRILLE_WIFI_SSID` and `QUADRILLE_WIFI_PASSWORD`, empty in
+`default.cmake`, which leaves the Wi-Fi off; the CI builds with both
+empty. A machine that joins a network sets them in its `local.cmake`. They
+reach a program that starts a `WifiManager` by a header,
+`wifi/wifi_values.hpp`, that `quadrille_wifi_values()`
+([wifi_values.cmake](../../cpp/cmake/wifi_values.cmake)) makes in the
+build directory of its target, its strings escaped for C: any character of
+a password survives, where a compile definition would break on a quote or
+a semicolon.
 
 ## Message ids
 
@@ -178,4 +196,8 @@ module, ESP-IDF adds the bootloader and the partition table, and
 
 ## Secrets
 
-None.
+The password of the Wi-Fi network
+([Configuration](#configuration)): in `local.cmake`, a variable and not a
+cache entry of CMake, then in the build directory, in the header made from
+it and in what is compiled from it, and in the image of the Wi-Fi module.
+None of them is committed, and the code never logs it.
