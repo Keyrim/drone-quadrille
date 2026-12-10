@@ -52,8 +52,9 @@ namespace
     // the test is over. The link and the driver are made before the scheduler starts.
     Usart1Link link{SPEED_TEST_BAUD};
     FreeRtosDatalinkDriver driver;
-    /** @brief Made by runUartSpeedTest(), once the identity is drawn */
-    std::optional<LinkSpeedTest> speedTest;
+    /** @brief Made by runUartSpeedTest(), once the identity is drawn; a UART never runs a window
+     *         larger than the default, so it holds no more */
+    std::optional<BasicLinkSpeedTest<MAX_IN_FLIGHT_PER_NEIGHBOUR>> speedTest;
     // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
     /** @brief Why drawWord() or drawIdentity() failed */

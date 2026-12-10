@@ -34,7 +34,8 @@ enum class SpeedTestPath : std::uint8_t
 constexpr SpeedTestPath SPEED_TEST_PATH = SpeedTestPath::UART;
 
 /** @brief The most DATA in flight to the other end on a UDP link of the speed test, 1 to
- *         MAX_WINDOW: both ends of the link take the same */
+ *         MAX_WINDOW: both ends of the WIFI path take the same. CHAIN keeps
+ *         MAX_IN_FLIGHT_PER_NEIGHBOUR on both its hops */
 constexpr std::size_t SPEED_TEST_UDP_WINDOW = MAX_IN_FLIGHT_PER_NEIGHBOUR;
 
 static_assert(SPEED_TEST_UDP_WINDOW >= 1 && SPEED_TEST_UDP_WINDOW <= MAX_WINDOW,
