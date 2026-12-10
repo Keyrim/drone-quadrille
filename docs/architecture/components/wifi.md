@@ -23,21 +23,33 @@ values come from.
 ## Variants
 
 One driver per node, behind `AbsWifiDriver`, each in its own target, which
-the program links. Only the driver of the Wi-Fi module is planned, and it
-is not written yet: `quadrille-wifi` is linked by no program of a board
-today. The laptop has none, as it is on the network of its host, and the
-flight controller board has no Wi-Fi.
+the program links. Only the Wi-Fi module has one. The laptop has none, as
+it is on the network of its host, and the flight controller board has no
+Wi-Fi.
 
-| Driver          | Target                   | Wi-Fi of                            |
-| --------------- | ------------------------ | ----------------------------------- |
-| `EspWifiDriver` | `quadrille-wifi-esp32c3` | The Wi-Fi module. TBD: not written. |
+| Driver          | Target                   | Wi-Fi of         |
+| --------------- | ------------------------ | ---------------- |
+| `EspWifiDriver` | `quadrille-wifi-esp32c3` | The Wi-Fi module |
+
+`EspWifiDriver` makes a station with DHCP over ESP-IDF, at start-up, where
+ESP-IDF allocates its buffers, its power save off
+([hardware](../../hardware/hardware.md#wi-fi-module) says why). It calls
+its listener from the task of the default event loop of ESP-IDF only, the
+one writer the latch of the status needs: a join that ESP-IDF refuses at
+once is posted to that loop too, and told as a disconnection, so that the
+manager joins again. The NVS of ESP-IDF is not used, by the Wi-Fi nor by
+the radio ([sdkconfig.defaults](../../../cpp/node/esp32c3/sdkconfig.defaults)):
+nothing of a join is written to the flash and nothing initialises the NVS,
+at the cost of a full calibration of the radio at each start. The module
+gives DHCP the name that ESP-IDF gives it by default.
 
 ## Inside
 
 `WifiManager` is given the time, the diag, its driver and a `WifiConfig`.
 It is the listener of its driver (`AbsWifiDriverListener`): the driver
 tells it when the node got an address, lost it, or was disconnected, with
-the reason of the chip, from its own task.
+the reason of the chip, or of the driver for a join refused at once, from
+its own task.
 
 - **The states**: `OFF`, `JOINING`, `CONNECTED`. An empty SSID logs an
   error and leaves the manager `OFF`, `init()` succeeding. Else `init()`
@@ -76,7 +88,8 @@ the reason of the chip, from its own task.
 
 - [CPP-7](../../../rules/coding-rules/cpp.md#cpp-7-no-dynamic-allocation-on-a-board-once-started):
   the Wi-Fi of ESP-IDF allocates per packet, inside its own code. The
-  manager and its listeners allocate nothing.
+  manager, its listeners and `EspWifiDriver` once started allocate
+  nothing.
 
 ## Risks
 
@@ -86,6 +99,11 @@ the reason of the chip, from its own task.
   failed (`AbsWifiDriver`); on the Wi-Fi module, the event loop of
   ESP-IDF.
 - A listener that blocks holds the task of the driver.
+- On the Wi-Fi module, the listeners run on the stack of the task of the
+  default event loop of ESP-IDF, 2304 bytes by default
+  (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE`). The check of the module
+  prints what is left: 1892 bytes after a join, the logs of the manager
+  included. A listener that needs more raises it.
 - A disconnection that arrives while the countdown runs restarts it: a
   driver that disconnects more often than `RECONNECT_DELAY` is never
   asked to join again.

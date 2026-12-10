@@ -4,11 +4,13 @@
 # ESP-IDF builds the components a program needs, the bootloader and the partition table. It has
 # one configuration, sdkconfig, written in the build directory, for every program of the preset.
 # It supports one program per build: idf_build_executable() records the program it makes the
-# image of in a global property.
+# image of in a global property. It builds the components named here, with those they require,
+# and fetches none from the registry. The Wi-Fi needs esp_wifi, esp_netif, esp_event and lwip.
 include($ENV{IDF_PATH}/tools/cmake/idf.cmake)
 
 idf_build_process(esp32c3
     COMPONENTS freertos esp_timer esp_driver_uart esp_driver_usb_serial_jtag esptool_py
+        esp_wifi esp_netif esp_event lwip
     SDKCONFIG ${CMAKE_BINARY_DIR}/sdkconfig
     SDKCONFIG_DEFAULTS ${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults
     BUILD_DIR ${CMAKE_BINARY_DIR})

@@ -83,6 +83,15 @@ of Espressif.
 Programming and debug: over its USB port, through the USB serial and JTAG
 controller built in the ESP32-C3.
 
+On the Wi-Fi network, the module is a station, addressed by DHCP: it joins
+the network of the bench, set by the build
+([Configuration](../process/build.md#configuration)), and never makes a
+network of its own. Its power save is off: by default a station sleeps
+between the beacons of its access point, which delays a frame to it by up
+to a beacon interval, about 100 ms. The radio stays on instead, and draws
+its current all the time. Its driver is `EspWifiDriver`, of
+[wifi](../architecture/components/wifi.md#variants).
+
 ## GY-86 board
 
 | Part     | Sources                                                                                          | I2C address | State                                 |
