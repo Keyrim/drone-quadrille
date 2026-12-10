@@ -10,6 +10,7 @@ add_library(quadrille-datalink STATIC
     src/models/destination.cpp
     src/services/datalink_manager.cpp
     src/services/byte_ring.cpp
+    src/services/datagram_packer.cpp
     src/services/frame_queue.cpp
     src/services/framing_decoder.cpp
     src/services/link_layer.cpp
@@ -65,6 +66,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_board_scenario.cpp
             tests/test_byte_ring.cpp
             tests/test_crc16.cpp
+            tests/test_datagram_frame.cpp
             tests/test_datalink_manager.cpp
             tests/test_datalink_over_udp.cpp
             tests/test_datalink_services.cpp

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace quadrille::datalink
 {
@@ -26,6 +27,20 @@ constexpr std::uint32_t FIRST_TEST_MESSAGE_ID = 100; ///< The first id of the te
 /** @brief The size of a block, in bytes: the kind and the id of the link layer, and the largest
  *         an envelope encodes to */
 constexpr std::size_t BLOCK_SIZE = 2 + datalink_Envelope_size;
+
+/** @brief The size of the largest datagram of a UDP link, in bytes: below the 1472 bytes of a UDP
+ *         payload in one Wi-Fi frame */
+constexpr std::size_t UDP_DATAGRAM_SIZE = 1400;
+
+/** @brief The smallest datagram that holds a block of BLOCK_SIZE: the format byte, the length and
+ *         the block */
+constexpr std::size_t ONE_BLOCK_DATAGRAM_SIZE = BLOCK_SIZE + 2;
+
+// The length of a block in a datagram is one byte.
+static_assert(BLOCK_SIZE <= std::numeric_limits<std::uint8_t>::max(),
+              "the length of a block in a datagram is one byte");
+static_assert(ONE_BLOCK_DATAGRAM_SIZE <= UDP_DATAGRAM_SIZE,
+              "a datagram of UDP_DATAGRAM_SIZE must hold one block");
 
 /** @brief The size of the payload of an envelope, in bytes; a larger message is refused */
 constexpr std::size_t PAYLOAD_SIZE = 224;
