@@ -1103,6 +1103,32 @@ namespace
         EXPECT_EQ(pair.a().counters().failedAfterRetries, MAX_IN_FLIGHT_PER_NEIGHBOUR);
     }
 
+    TEST(LinkLayer, ABlockTheTransportRefusesIsCountedAndCoveredByTheRetry)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const std::array<std::uint8_t, 1> envelope{1};
+        const SysTime sent = T0 + LATER;
+        const SysTime beaconDue = T0 + TIMING.beaconPeriod;
+        ASSERT_LT(LATER + TIMING.ackTimeout, TIMING.beaconPeriod);
+        pair.linkB.setRefusing(true);
+
+        // A refused send is as a lost one: send() answers OK.
+        EXPECT_EQ(pair.b().send(A, Delivery::ACKED, envelope, sent), LinkLayer::SendResult::OK);
+        EXPECT_EQ(pair.b().send(A, Delivery::NO_ACK, envelope, sent), LinkLayer::SendResult::OK);
+        EXPECT_EQ(pair.b().counters().transportRefused, 2U);
+        static_cast<void>(pair.b().process(beaconDue));
+        EXPECT_EQ(pair.b().counters().transportRefused, 4U); // the retry of the DATA, the beacon
+
+        pair.linkB.setRefusing(false);
+        static_cast<void>(pair.b().process(beaconDue + TIMING.ackTimeout));
+        pair.pump(beaconDue + TIMING.ackTimeout);
+
+        EXPECT_EQ(pair.listenerA.count(Kind::ENVELOPE), 1U); // the DATA; the DATA_NO_ACK is lost
+        EXPECT_EQ(pair.b().counters().transportRefused, 4U);
+        EXPECT_EQ(pair.b().counters().failedAfterRetries, 0U);
+    }
+
     TEST(LinkLayer, OrderIsNotKeptAfterARetry)
     {
         LinkLayerPair pair;

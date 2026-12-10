@@ -285,7 +285,8 @@ Its header says how it behaves. What it does not say is why:
   gives it up only when it is new. Order is not kept: a `DATA` sent again
   arrives after those sent behind it.
 - A block the transport refuses to send is as one it loses: the
-  acknowledgement covers it.
+  acknowledgement covers it. The link layer counts it
+  (`transportRefused`), for every transport.
 
 ### The node layer
 
@@ -854,11 +855,6 @@ delivery take only the ids above.
   interrupts on, with no watchdog
   ([startup.cpp](../../../cpp/node/stm32f405/startup.cpp)). TBD: what the
   board does on such a fault in flight; blocked by the owner's choice.
-- A block that a transport refuses to send is counted nowhere: the UART
-  links keep no count of their sends, and the UDP links count only
-  `droppedOversize` and log a refused send once per run, so the refusals
-  of lwIP (`ENOMEM`) are not seen. They get a counter when the counts are
-  read on the ground.
 - On the flight controller board, the DMA overwrites the receive ring
   when the task is too late, and nothing counts it: only the CRC of the
   frames cut shows it.
