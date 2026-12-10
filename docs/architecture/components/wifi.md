@@ -1,0 +1,87 @@
+# wifi <!-- omit from toc -->
+
+Read by: anyone who needs the Wi-Fi connection of a node, or who ports
+`wifi` to a node.
+Changed: when the realisation of `wifi` changes, after the owner's
+approval.
+
+## Table of contents <!-- omit from toc -->
+
+- [Code](#code)
+- [Variants](#variants)
+- [Inside](#inside)
+- [Rules not followed](#rules-not-followed)
+- [Risks](#risks)
+
+## Code
+
+[`cpp/lib/wifi`](../../../cpp/lib/wifi): the connection of a node to the
+Wi-Fi network: joined, kept, and its state told. The network (SSID and
+password) is given to `WifiManager` by its program, which knows where the
+values come from.
+
+## Variants
+
+One driver per node, behind `AbsWifiDriver`, each in its own target, which
+the program links. Only the driver of the Wi-Fi module is planned, and it
+is not written yet: `quadrille-wifi` is linked by no program of a board
+today. The laptop has none, as it is on the network of its host, and the
+flight controller board has no Wi-Fi.
+
+| Driver          | Target                   | Wi-Fi of                            |
+| --------------- | ------------------------ | ----------------------------------- |
+| `EspWifiDriver` | `quadrille-wifi-esp32c3` | The Wi-Fi module. TBD: not written. |
+
+## Inside
+
+`WifiManager` is given the time, the diag, its driver and a `WifiConfig`.
+It is the listener of its driver (`AbsWifiDriverListener`): the driver
+tells it when the node got an address, lost it, or was disconnected, with
+the reason of the chip, from its own task.
+
+- **The states**: `OFF`, `JOINING`, `CONNECTED`. An empty SSID logs an
+  error and leaves the manager `OFF`, `init()` succeeding; a driver that
+  does not start fails `init()`, also `OFF`. Else `init()` starts the
+  driver, goes `JOINING` and asks it to join. An address makes it
+  `CONNECTED`, with the address in host order, the signal and the channel
+  of that moment. A disconnection from `CONNECTED` goes back to `JOINING`.
+  So does the loss of the address, with no new join: the station is still
+  associated, and the driver gets an address again or disconnects.
+- **The loop**: each disconnection starts a countdown of the system clock,
+  `RECONNECT_DELAY`, which asks the driver to join again; for ever, with
+  no limit. The driver never waits: its join returns, and tells its
+  outcome later.
+- **The status**: `status()` is read from any task. The four values are
+  written and read as a sequence lock over atomic words, so a reader sees
+  one moment, never the new state with the old address, and nothing is
+  allocated nor locked.
+- **The listeners**: a component adds an `AbsWifiListener` before `init()`,
+  up to `MAX_LISTENERS`, kept in a fixed array. Each is called on each
+  change of the status, in the context that learned it, so it must be
+  short. The first `JOINING` of `init()` is not told: a listener reads
+  `status()` once it is added.
+- **The logs**, as `wifi`: joining the SSID; connected, with the address,
+  the channel and the signal; the network lost, or the join failed, and
+  the reason, as a number: the driver of a node may log its name. The same
+  reason failing again is logged once per run of failures; a new reason,
+  or a join that succeeded in between, logs again. A join that keeps
+  failing so fills no log. The password is never logged.
+
+## Rules not followed
+
+- [CPP-7](../../../rules/coding-rules/cpp.md#cpp-7-no-dynamic-allocation-on-a-board-once-started):
+  the Wi-Fi of ESP-IDF allocates per packet, inside its own code. The
+  manager and its listeners allocate nothing.
+
+## Risks
+
+- The sequence lock makes a reader wait while a writer is between its two
+  steps, a few instructions. A writer preempted there by a reader of a
+  higher priority on a single core would keep it waiting: the writers are
+  the task of the driver and the clock of the system, and a status read
+  from a higher priority than both should be avoided.
+- A listener that blocks holds the task of the driver, or the clock of the
+  system.
+- A disconnection that arrives while the countdown runs restarts it: a
+  driver that disconnects more often than `RECONNECT_DELAY` is never
+  asked to join again.

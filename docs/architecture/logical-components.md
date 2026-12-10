@@ -79,12 +79,14 @@ block-beta
     space:7 RADIO(["FPV radio"])
     space:8
     time params diag telemetry datalink sim space pilot_input["pilot-input"]
+    space:3 wifi space:4
     space:8
-    space:4 WIFI(["Wi-Fi network"]) GZ(["Gazebo"]) space:2
+    space:3 WIFI(["Wi-Fi network"]) space GZ(["Gazebo"]) space:2
 
     RADIO --> pilot_input
     pilot_input -- "pilot commands" --> sim
     datalink <--> WIFI
+    wifi <--> WIFI
     sim <--> GZ
 ```
 
@@ -106,6 +108,7 @@ block-beta
 | `estop`               | The emergency stop: the motor cut ordered by the pilot, whatever `flight` does.                                                                               |
 | `telemetry`           | What the drone measures, estimates and decides, sent to the ground live.                                                                                      |
 | `datalink`            | The data link: what the drone and the ground exchange, over the Wi-Fi network.                                                                                |
+| `wifi`                | The connection of a node to the Wi-Fi network: joined, kept, and its state told.                                                                              |
 | `time`                | The two clocks, the timeouts and the periodic calls.                                                                                                          |
 | `params`              | The parameters: their values, their tuning, and their keeping from one power-up to the next.                                                                  |
 | `diag`                | The system errors and the logs.                                                                                                                               |
