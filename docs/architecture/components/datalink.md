@@ -107,20 +107,19 @@ links; the layers, in `quadrille-datalink`, are the same on every node.
 | `Usart1Link`             | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, through the DMA both ways; received in a FreeRTOS task of its own.                                                                                  |
 | `EspDatalinkDriver`      | `quadrille-datalink-esp32c3`   | A task of the FreeRTOS of ESP-IDF, woken by a task notification; a static mutex.                                                                                                           |
 | `EspUartLink`            | `quadrille-datalink-esp32c3`   | UART_NUM_1 of the Wi-Fi module, over the UART driver of ESP-IDF; received in a FreeRTOS task of its own.                                                                                   |
+| `EspUdpLink`             | `quadrille-datalink-esp32c3`   | UDP on the Wi-Fi module, over the sockets of lwIP, as `UdpLink`: the two sockets, both with `SO_BROADCAST`; a broadcast to `255.255.255.255`. Received in a FreeRTOS task of its own.      |
 | `MemoryLink`             | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may frame its blocks as a byte stream does, and flip a bit of one frame in n. For the unit tests and the checks on the boards. |
-
-TBD: the UDP link of the Wi-Fi module; blocked by the programs of the boards
-starting `datalink`.
 
 Each node has its own code, as in [time](time.md#variants), by the
 owner's choice: the drivers of the two boards share nothing, with each
 other nor with the drivers of `time`. On a board, the receive task of a
-UART link has the priority below the tasks of the clocks, and the task of
+link has the priority below the tasks of the clocks, and the task of
 `datalink` the priority below it: the receive task empties a ring that the
-hardware fills, and is never preempted by the work of `datalink`, which
-never delays a clock; it waits at most a turn of `datalink` for its lock,
-under priority inheritance. The task of `datalink` has a stack sized so that a
-quarter of it stays free. The check of each board measures it:
+hardware fills, or the mailbox of a socket that lwIP fills, and is never
+preempted by the work of `datalink`, which never delays a clock; it waits
+at most a turn of `datalink` for its lock, under priority inheritance.
+The task of `datalink` has a stack sized so that a quarter of it stays
+free. The check of each board measures it:
 
 | Board                   | Stack of the task of `datalink` | Left free, at the least                 | A quarter |
 | ----------------------- | ------------------------------- | --------------------------------------- | --------- |
@@ -715,6 +714,13 @@ delivery take only the ids above.
   when it can. What
   the layers drop is counted, not logged
   ([The counters](#the-counters)).
+- [CPP-7](../../../rules/coding-rules/cpp.md#cpp-7-no-dynamic-allocation-on-a-board-once-started):
+  on the Wi-Fi module, `EspUdpLink` goes through the sockets of lwIP,
+  which allocates in its own code, a buffer for each datagram sent or
+  received, and its sockets at each `start()`. The link waits on them with
+  `lwip_select()` rather than the `select()` of ESP-IDF, which allocates at
+  each call; its task, its stack and its buffers are its own, and it
+  allocates nothing itself.
 - [ADR-0002](../../decisions/0002-freertos-on-the-flight-controller.md):
   `datalink` is called from any thread, as a low layer, yet has a thread
   of its own per node, as `time` has. Its periodic work, the beacons,

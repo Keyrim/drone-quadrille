@@ -134,9 +134,10 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
     add_library(quadrille-datalink-esp32c3 STATIC
         src/esp32c3/esp_datalink_driver.cpp
         src/esp32c3/esp_uart_link.cpp
+        src/esp32c3/esp_udp_link.cpp
     )
     target_link_libraries(quadrille-datalink-esp32c3
-        PUBLIC quadrille-datalink idf::freertos idf::esp_driver_uart
+        PUBLIC quadrille-datalink idf::freertos idf::esp_driver_uart idf::lwip
         PRIVATE quadrille-warnings
     )
 
