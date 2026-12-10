@@ -82,7 +82,13 @@ its own task.
   the reason, as a number: the driver of a node may log its name. The same
   reason failing again is logged once per run of failures; a new reason,
   or a join that succeeded in between, logs again. A join that keeps
-  failing so fills no log. The password is never logged.
+  failing so fills no log. The password is never logged. A failed start
+  of the driver is logged by the driver, with the step that failed, and
+  not again by the manager.
+- **The reason**: one number, of two origins. Below 256, it is a reason of
+  the 802.11 disconnection, given by the chip. From 0x101 up, it is an
+  error of ESP-IDF on 16 bits (0x3000 and up for the errors of the Wi-Fi),
+  of a join refused at once, or 0xFFFF for `ESP_FAIL`.
 
 ## Rules not followed
 
