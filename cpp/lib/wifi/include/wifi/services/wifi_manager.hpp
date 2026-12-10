@@ -35,10 +35,12 @@ class AbsWifiListener;
 /**
  * @brief The connection of a node to the Wi-Fi network: joined, kept, and its state told
  *        (docs/architecture/components/wifi.md)
- * @note One writer at a time: init() writes the status before it starts the driver, then only
- *       the callbacks of the driver do, all from one task (on the Wi-Fi module, the event loop of
- *       ESP-IDF). status() is consistent from any task, of any priority, and never waits. The
- *       listeners are called in the task of init() once, then in the task of the driver.
+ * @note One writer at a time: init() writes the status before it starts the driver, and again
+ *       after a driver that failed to start, which then calls nothing; else, once the driver is
+ *       started, only the callbacks of the driver do, all from one task (on the Wi-Fi module, the
+ *       event loop of ESP-IDF). status() is consistent from any task, of any priority, and never
+ *       waits. The listeners are called in the task of init() for the first JOINING, and for the
+ *       OFF of a driver that failed to start; then in the task of the driver.
  */
 class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverListener
 {
@@ -77,7 +79,7 @@ class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverLis
      * @brief Start the driver and join the network
      * @note An empty SSID logs an error and leaves the Wi-Fi off: the state stays OFF, and init()
      *       succeeds. Else the state goes JOINING and the listeners are told, before the driver
-     *       starts. A driver that fails to start leaves the state OFF.
+     *       starts. A driver that fails to start brings the state back to OFF, told too.
      * @return true unless the driver failed to start
      */
     bool init() override;

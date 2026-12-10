@@ -125,7 +125,6 @@ namespace
         EXPECT_EQ(m_second.statuses[1].channel, CHANNEL);
         EXPECT_EQ(linesWith("INFO"), 2U); // joining, then connected
         ASSERT_EQ(linesWith("192.168.1.42"), 1U);
-        EXPECT_EQ(linesWith("INFO"), 2U);
         for (const std::string &line : m_sink.lines)
         {
             if (line.find("192.168.1.42") != std::string::npos)
@@ -276,6 +275,7 @@ namespace
 
     TEST_F(WifiManagerTest, ADriverThatFailsToStartFailsInit)
     {
+        ASSERT_EQ(m_manager.addListener(m_first), WifiManager::AddListenerResult::OK);
         m_driver.startResult = AbsWifiDriver::StartResult::FAILED;
 
         EXPECT_FALSE(m_manager.init());
@@ -283,6 +283,10 @@ namespace
         EXPECT_EQ(m_manager.status().state, WifiState::OFF);
         EXPECT_TRUE(m_driver.joins.empty());
         EXPECT_EQ(linesWith("ERROR"), 1U);
+        // JOINING before the driver starts, then OFF once it failed.
+        ASSERT_EQ(m_first.statuses.size(), 2U);
+        EXPECT_EQ(m_first.statuses[0].state, WifiState::JOINING);
+        EXPECT_EQ(m_first.statuses[1].state, WifiState::OFF);
     }
 
 } // namespace
