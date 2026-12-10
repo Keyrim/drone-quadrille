@@ -32,9 +32,10 @@ class AbsLinkListener;
  * @note Two sockets, on the address of the module. The socket of the discovery is bound to the
  *       port of the discovery (SO_REUSEADDR), and only receives. The socket of the data is bound
  *       to a port lwIP picks; it sends every block and every broadcast, and receives the blocks
- *       sent to this link. lwIP sends and receives a broadcast only on a socket with
- *       SO_BROADCAST: both have it. A block is never sent to the port of the discovery, which
- *       one socket of a machine only would get.
+ *       sent to this link. Both have SO_BROADCAST, as on the laptop: this build of lwIP checks
+ *       it on neither side (IP_SOF_BROADCAST and IP_SOF_BROADCAST_RECV are 0); a build that
+ *       sets them needs it. A block is never sent to the port of the discovery, which one socket
+ *       of a machine only would get.
  * @note Knows nothing of the Wi-Fi: until the module has an address, a send fails, and the link
  *       layer counts it as lost. The stack of lwIP is started before start(), by
  *       esp_netif_init(), which the driver of the Wi-Fi calls.
@@ -93,8 +94,8 @@ class EspUdpLink final : public AbsLink
      * @note Started again after stop(), the link gives the task the new listener, and counts from
      *       zero.
      * @param listener Given each block received, until stop() returns
-     * @return OK, or already started; NO_SOCKET when a socket could not be opened, set or bound,
-     *         logged
+     * @return OK, or already started; NO_CONTEXT when the receive task could not be made, logged;
+     *         NO_SOCKET when a socket could not be opened, set or bound, logged
      */
     [[nodiscard]] StartResult start(AbsLinkListener &listener) override;
 
@@ -146,7 +147,10 @@ class EspUdpLink final : public AbsLink
     [[nodiscard]] std::uint32_t minimumFreeStackBytes() const;
 
   private:
-    /** @brief The entry of the receive task, given the link */
+    /**
+     * @brief The entry of the receive task
+     * @param link The EspUdpLink, as xTaskCreateStatic() gives it
+     */
     static void TaskEntry(void *link);
 
     /** @brief The loop of the receive task: waits for a start, then serves the sockets until the
