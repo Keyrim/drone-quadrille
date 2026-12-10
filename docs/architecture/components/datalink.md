@@ -107,7 +107,7 @@ links; the layers, in `quadrille-datalink`, are the same on every node.
 | `Usart1Link`             | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, through the DMA both ways; received in a FreeRTOS task of its own.                                                                                  |
 | `EspDatalinkDriver`      | `quadrille-datalink-esp32c3`   | A task of the FreeRTOS of ESP-IDF, woken by a task notification; a static mutex.                                                                                                           |
 | `EspUartLink`            | `quadrille-datalink-esp32c3`   | UART_NUM_1 of the Wi-Fi module, over the UART driver of ESP-IDF; received in a FreeRTOS task of its own.                                                                                   |
-| `EspUdpLink`             | `quadrille-datalink-esp32c3`   | UDP on the Wi-Fi module, over the sockets of lwIP, as `UdpLink`: the two sockets, both with `SO_BROADCAST`; a broadcast to `255.255.255.255`. Received in a FreeRTOS task of its own.      |
+| `EspUdpLink`             | `quadrille-datalink-esp32c3`   | UDP on the Wi-Fi module, over the sockets of lwIP, as `UdpLink`: the two sockets, both with `SO_BROADCAST` (the laptop sets it on its data socket only); a broadcast to `255.255.255.255`. Received in a FreeRTOS task of its own.      |
 | `MemoryLink`             | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may frame its blocks as a byte stream does, and flip a bit of one frame in n. For the unit tests and the checks on the boards. |
 
 Each node has its own code, as in [time](time.md#variants), by the
@@ -172,9 +172,11 @@ a node of two links that sends and takes nothing of its own. It waits for
 the two ends, runs until it relayed nothing new for as long as an end
 waits for a record, then logs its counters, `relayed` among them. It
 grades nothing: the ends do. As every relay, it drops a message its next
-hop cannot take ([Risks](#risks)): the records of the way from the ground,
-which the Wi-Fi brings faster than the UART takes them, come again by the
-reliable delivery, so that way is expected well below the other.
+hop cannot take ([Risks](#risks)): the records of the way into the
+narrower hop come again by the reliable delivery after `RELIABLE_RETRY`,
+so that way is the slower one. On the bench, the UDP hop (a window of 16,
+a round trip of about 60 ms, about 60 KB/s one way) was narrower than the
+UART at 921600, so the way from the board was the slow one.
 
 Each path also runs on the laptop as a unit test, over `MemoryLink`:
 `UART` over a pair framed as on a UART, one frame in ten damaged on each
@@ -780,7 +782,9 @@ delivery take only the ids above.
   takes 1.35 s, or 11 s when the `gateway` runs its turn after the
   `backend`, its window full of blocks it then drops. The way from the
   ground of the speed test on `CHAIN` meets it at each window of records:
-  in its unit test, it takes about four times as long as the other way.
+  in its unit test, where the UART is the narrower hop, it takes about
+  four times as long as the other way; on the bench, where the UDP hop was
+  the narrower, it was the way from the board.
   TBD: whether the relay holds a block until its next hop has room, or
   takes the acknowledgements before the frames in a turn; blocked by the
   owner's choice, and by the timing of the real `gateway`.
@@ -793,6 +797,18 @@ delivery take only the ids above.
 - The relay assumes a tree, only the `gateway` relaying: a cycle of relays
   would carry a message round and round. TBD: a count of hops, or the
   messages seen dropped; blocked by the owner's choice.
+- Under load in both ways, one stale `NACK` keeps a link going down and
+  up. A `NACK` greets its neighbour whatever frame it names; a side that
+  is greeted answers with a `NACK` each frame of the other still in
+  transit; those `NACK` reach the other side once it is up again, so it
+  goes down and greets in turn, for as long as both sides send. It existed
+  on the UART before the beacons; the beacons made it reach every link,
+  and UDP triggers it often (a loss, a reordering, a full queue of
+  reception). On the bench, `WIFI` both ways took 41 s (run 08) against
+  6.4 s one way, and one `CHAIN` run at 2 Mbaud failed; a side that sends
+  no `NACK` while it is greeted stopped it (run 23). TBD: whether a side
+  greeted sends no `NACK`, a change of the protocol; blocked by the
+  owner's choice.
 - A neighbour that restarts quicker than `neighbourLostAfter` is seen by
   its beacon, by its `HELLO`, or by the `NACK` its first frame gets: a
   `HELLO_ACK` lost makes it send `HELLO` again, which fails the frames in
@@ -838,6 +854,11 @@ delivery take only the ids above.
   interrupts on, with no watchdog
   ([startup.cpp](../../../cpp/node/stm32f405/startup.cpp)). TBD: what the
   board does on such a fault in flight; blocked by the owner's choice.
+- A block that a transport refuses to send is counted nowhere: the UART
+  links keep no count of their sends, and the UDP links count only
+  `droppedOversize` and log a refused send once per run, so the refusals
+  of lwIP (`ENOMEM`) are not seen. They get a counter when the counts are
+  read on the ground.
 - On the flight controller board, the DMA overwrites the receive ring
   when the task is too late, and nothing counts it: only the CRC of the
   frames cut shows it.
