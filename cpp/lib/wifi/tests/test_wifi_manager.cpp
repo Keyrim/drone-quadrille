@@ -282,7 +282,8 @@ namespace
 
         EXPECT_EQ(m_manager.status().state, WifiState::OFF);
         EXPECT_TRUE(m_driver.joins.empty());
-        EXPECT_EQ(linesWith("ERROR"), 1U);
+        // The driver logs why it failed (CPP-18), the manager does not log it again.
+        EXPECT_EQ(linesWith("ERROR"), 0U);
         // JOINING before the driver starts, then OFF once it failed.
         ASSERT_EQ(m_first.statuses.size(), 2U);
         EXPECT_EQ(m_first.statuses[0].state, WifiState::JOINING);
