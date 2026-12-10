@@ -11,10 +11,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace quadrille::wifi
@@ -92,7 +94,6 @@ namespace
 
     TEST_F(WifiManagerTest, InitStartsTheDriverAndJoins)
     {
-
         EXPECT_TRUE(m_manager.init());
 
         EXPECT_EQ(m_driver.starts, 1U);
@@ -115,13 +116,23 @@ namespace
         EXPECT_EQ(status.ipv4, ADDRESS);
         EXPECT_EQ(status.rssi, RSSI);
         EXPECT_EQ(status.channel, CHANNEL);
-        ASSERT_EQ(m_first.statuses.size(), 1U);
-        ASSERT_EQ(m_second.statuses.size(), 1U);
-        EXPECT_EQ(m_first.statuses[0].state, WifiState::CONNECTED);
-        EXPECT_EQ(m_first.statuses[0].ipv4, ADDRESS);
-        EXPECT_EQ(m_second.statuses[0].channel, CHANNEL);
+        // JOINING from init(), then CONNECTED: each listener told once of each.
+        ASSERT_EQ(m_first.statuses.size(), 2U);
+        ASSERT_EQ(m_second.statuses.size(), 2U);
+        EXPECT_EQ(m_first.statuses[0].state, WifiState::JOINING);
+        EXPECT_EQ(m_first.statuses[1].state, WifiState::CONNECTED);
+        EXPECT_EQ(m_first.statuses[1].ipv4, ADDRESS);
+        EXPECT_EQ(m_second.statuses[1].channel, CHANNEL);
         EXPECT_EQ(linesWith("INFO"), 2U); // joining, then connected
-        EXPECT_EQ(linesWith("192.168.1.42"), 1U);
+        ASSERT_EQ(linesWith("192.168.1.42"), 1U);
+        EXPECT_EQ(linesWith("INFO"), 2U);
+        for (const std::string &line : m_sink.lines)
+        {
+            if (line.find("192.168.1.42") != std::string::npos)
+            {
+                EXPECT_NE(line.find("INFO"), std::string::npos);
+            }
+        }
         EXPECT_EQ(linesWith(PASSWORD), 0U);
         EXPECT_EQ(linesWith("s3cret"), 0U);
     }
@@ -187,10 +198,71 @@ namespace
         m_driver.addressLost();
 
         EXPECT_EQ(m_manager.status().state, WifiState::JOINING);
-        ASSERT_EQ(m_first.statuses.size(), 2U);
-        EXPECT_EQ(m_first.statuses[1].state, WifiState::JOINING);
+        ASSERT_EQ(m_first.statuses.size(), 3U);
+        EXPECT_EQ(m_first.statuses[2].state, WifiState::JOINING);
         m_system.advance(WifiManager::RECONNECT_DELAY * 2);
         EXPECT_EQ(m_driver.joins.size(), 1U);
+    }
+
+    TEST_F(WifiManagerTest, ADisconnectionAfterAnAddressLostIsTheNetworkLost)
+    {
+        ASSERT_TRUE(m_manager.init());
+        m_driver.connected(ADDRESS, RSSI, CHANNEL);
+        m_driver.addressLost();
+        m_sink.lines.clear();
+
+        m_driver.disconnected(NOT_AUTHENTICATED);
+
+        ASSERT_EQ(m_sink.lines.size(), 1U);
+        EXPECT_EQ(linesWith("the join failed"), 0U);
+        EXPECT_EQ(linesWith("the network is lost"), 1U);
+    }
+
+    TEST_F(WifiManagerTest, AReaderNeverSeesAMixOfTwoStatuses)
+    {
+        constexpr std::uint32_t ROUNDS = 200000;
+        constexpr std::uint32_t BASE = 0x0A000000;
+        constexpr std::uint32_t RSSI_RANGE = 100;
+        constexpr std::uint32_t CHANNEL_RANGE = 13;
+        ASSERT_TRUE(m_manager.init());
+        std::atomic<bool> done{false};
+
+        std::thread driver([this, &done] {
+            for (std::uint32_t i = 0; i < ROUNDS; ++i)
+            {
+                m_driver.connected(BASE + i,
+                                   static_cast<std::int8_t>(-1 - static_cast<int>(i % RSSI_RANGE)),
+                                   static_cast<std::uint8_t>(1 + (i % CHANNEL_RANGE)));
+                m_driver.disconnected(NOT_AUTHENTICATED);
+            }
+            done.store(true);
+        });
+
+        std::size_t mixes = 0;
+        std::size_t connectedSeen = 0;
+        while (!done.load())
+        {
+            const WifiStatus status = m_manager.status();
+            if (status.state == WifiState::CONNECTED)
+            {
+                const std::uint32_t i = status.ipv4 - BASE;
+                const bool consistent =
+                    status.rssi ==
+                        static_cast<std::int8_t>(-1 - static_cast<int>(i % RSSI_RANGE)) &&
+                    status.channel == static_cast<std::uint8_t>(1 + (i % CHANNEL_RANGE));
+                mixes += consistent ? 0 : 1;
+                ++connectedSeen;
+            }
+            else
+            {
+                const bool zero = status.ipv4 == 0 && status.rssi == 0 && status.channel == 0;
+                mixes += zero ? 0 : 1;
+            }
+        }
+        driver.join();
+
+        EXPECT_EQ(mixes, 0U);
+        EXPECT_GT(connectedSeen, 0U);
     }
 
     TEST_F(WifiManagerTest, AThirdListenerIsRefused)

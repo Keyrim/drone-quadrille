@@ -1,8 +1,7 @@
 # wifi: the connection of a node to the Wi-Fi network (docs/architecture/components/wifi.md).
 #
 # quadrille-wifi is the same on every node. What differs is the driver of the chip, one target per
-# node, which the program links with it (rules/coding-rules/cpp.md, CPP-10); the Wi-Fi module's
-# comes with the next step.
+# node, which the program links with it (rules/coding-rules/cpp.md, CPP-10).
 
 add_library(quadrille-wifi STATIC src/services/wifi_manager.cpp)
 target_include_directories(quadrille-wifi PUBLIC include)

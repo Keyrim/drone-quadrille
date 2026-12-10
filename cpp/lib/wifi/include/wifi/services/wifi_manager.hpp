@@ -35,8 +35,10 @@ class AbsWifiListener;
 /**
  * @brief The connection of a node to the Wi-Fi network: joined, kept, and its state told
  *        (docs/architecture/components/wifi.md)
- * @note The driver and the time manager call it from their own tasks: status() is consistent
- *       from any task, and the listeners are called in the context that learned the change.
+ * @note One writer at a time: init() writes the status before it starts the driver, then only
+ *       the callbacks of the driver do, all from one task (on the Wi-Fi module, the event loop of
+ *       ESP-IDF). status() is consistent from any task, of any priority, and never waits. The
+ *       listeners are called in the task of init() once, then in the task of the driver.
  */
 class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverListener
 {
@@ -74,7 +76,8 @@ class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverLis
     /**
      * @brief Start the driver and join the network
      * @note An empty SSID logs an error and leaves the Wi-Fi off: the state stays OFF, and init()
-     *       succeeds. The listeners are not told the first JOINING: they read status().
+     *       succeeds. Else the state goes JOINING and the listeners are told, before the driver
+     *       starts. A driver that fails to start leaves the state OFF.
      * @return true unless the driver failed to start
      */
     bool init() override;
@@ -107,7 +110,7 @@ class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverLis
     /** @brief Publish a new status, and tell the listeners */
     void setStatus(const WifiStatus &status);
 
-    /** @brief Write the status in the words that status() reads, as a whole */
+    /** @brief Write the status in the two copies that status() reads, as a whole; one writer */
     void store(const WifiStatus &status);
 
   private:
@@ -120,12 +123,25 @@ class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverLis
     /** @brief The reason of the run of failures being logged; none after a join succeeds */
     std::optional<std::uint16_t> m_lastReason;
 
-    /** @brief The status, as a sequence lock: odd while a writer changes the words */
+    /** @brief Whether the last join succeeded and no disconnection came since: a disconnection
+     *         is then a network lost, not a join failed */
+    bool m_wasConnected{false};
+
+    /** @brief One copy of the status, in atomic words that are written and read as a whole */
+    struct Copy
+    {
+        std::atomic<std::uint8_t> state{static_cast<std::uint8_t>(WifiState::OFF)};
+        std::atomic<std::uint32_t> ipv4{0};
+        std::atomic<std::int8_t> rssi{0};
+        std::atomic<std::uint8_t> channel{0};
+    };
+
+    /** @brief Write a status in a copy */
+    static void Write(Copy &copy, const WifiStatus &status);
+
+    /** @brief The status, as a latch: the readers use the copy of the parity of the sequence */
     std::atomic<std::uint32_t> m_sequence{0};
-    std::atomic<std::uint8_t> m_state{static_cast<std::uint8_t>(WifiState::OFF)};
-    std::atomic<std::uint32_t> m_ipv4{0};
-    std::atomic<std::int8_t> m_rssi{0};
-    std::atomic<std::uint8_t> m_channel{0};
+    std::array<Copy, 2> m_copies;
 };
 
 } // namespace quadrille::wifi
