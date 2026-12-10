@@ -159,8 +159,10 @@ node runs them.
 The links:
 
 - A link gives only whole, intact blocks. On a byte stream, a block is
-  framed by COBS and a CRC16; over UDP, one datagram is one block, and
-  the checksum of UDP is enough.
+  framed by COBS and a CRC16; over UDP, a datagram carries several
+  blocks, after a format byte, each after its length, and the checksum of
+  UDP is enough. A datagram whose blocks do not cut is dropped whole and
+  counted: a node of another format is ignored, not taken for blocks.
 - The link layer finds its neighbours by a beacon: it broadcasts its
   version and its start number at a period, on every link, and greets the
   nodes it hears. No node knows the address of another in advance, on a

@@ -183,9 +183,54 @@ Each path also runs on the laptop as a unit test, over `MemoryLink`:
 end; `WIFI` over a pair as over UDP, timed by `UDP_TIMING`; `CHAIN`
 through a relay between the two.
 [speed_test_settings.hpp](../../../cpp/lib/datalink/tests/speed_test_settings.hpp)
-sets the path, the way and the baud rate of a run, read by every program
-of the path so that the ends never differ;
+sets the path, the way, the baud rate, the window and the datagram size of
+a run, read by every program of the path so that the ends never differ;
 [tests](../../process/tests.md#manual-tests) says how it runs.
+
+The speed test reports, per link of an end, the counters of its link layer
+and the round trips it measured: `roundTrips`, their count, the mean, the
+shortest and the longest, in microseconds. It also logs the window and the
+datagram size of the run, `settings: window` and `settings: datagram size`,
+so a report tells which run it is.
+
+Two settings are the levers of the throughput of the UDP links:
+
+- `SPEED_TEST_UDP_WINDOW`, the most `DATA` in flight to a neighbour on a UDP
+  link, 16 by default, up to `MAX_WINDOW`. The UART links keep 16.
+- `SPEED_TEST_DATAGRAM_SIZE`, the most bytes of a datagram of a UDP link,
+  `UDP_DATAGRAM_SIZE` by default. `ONE_BLOCK_DATAGRAM_SIZE` sends one block
+  per datagram: the baseline of the bench.
+
+The relay of `CHAIN` keeps a window of 16 on both its links, whatever
+`SPEED_TEST_UDP_WINDOW`, for the RAM of the module; its UDP link takes the
+datagram size. So `CHAIN` does not tell the levers apart: the runs that do
+are those of `WIFI`.
+
+**The bench, later.** On the bench, `WIFI` carried about 60 KB/s one way,
+near 2 % of what the radio can do. Two causes fit the figures, and the
+figures alone cannot tell them apart: the round trip, 16 `DATA` in flight
+over a round trip of about 50 ms give about 60 KB/s; or the packets, the
+module, lwIP or the radio cannot take more datagrams per second, the
+frames queue, and the round trip grows to 50 ms. One session tells them
+apart, when the boards are back. `WIFI`, one way, then both ways, at a
+window of 16, 32 and 63, each with one block per datagram
+(`ONE_BLOCK_DATAGRAM_SIZE`) and with 1400 bytes (`UDP_DATAGRAM_SIZE`): twelve
+runs, a rebuild and a flash for each. Read each against its round trip:
+
+- The throughput grows with the window, and the shortest round trip stays
+  where it was: the window caps. A bigger window is the lever.
+- The throughput does not grow with the window, and the round trip grows
+  with it: the frames queue, so the packets per second cap. Packing, 1400
+  bytes against one block, should then raise the throughput.
+- The mean round trip tells the queue: far above the shortest, the frames
+  wait in the module, lwIP or the radio.
+
+Packing alone does not raise the cap of the window, which counts frames,
+not bytes: it helps under the packets, and with a bigger window. The next
+cap, if the bench reaches it, is the window of the reliable delivery,
+`RELIABLE_WINDOW`: 64 records, acknowledged every `RELIABLE_ACK_PERIOD`,
+about 120 to 160 KB/s at the same round trip. Nothing of this was run on
+the boards yet.
 
 ## Inside
 
@@ -283,18 +328,34 @@ Its header says how it behaves. What it does not say is why:
   receiver may have forgotten its id, so it is never delivered twice; the
   timing of each link checks it at compile time
   ([link_timing.hpp](../../../cpp/lib/datalink/include/datalink/models/link_timing.hpp)).
-- The window towards a neighbour holds `MAX_IN_FLIGHT_PER_NEIGHBOUR`
-  frames, and takes a new one only while its id is less than 64 ids past
-  the oldest in flight to that neighbour. The receiver tells a duplicate
-  by a bitmap of the 64 ids below the highest it has: a frame stuck while
-  the others are acknowledged would otherwise let the ids in flight spread
-  past it, and a retry be taken for new.
+- The window towards a neighbour holds `LinkConfig::window` frames, set
+  per link, `MAX_IN_FLIGHT_PER_NEIGHBOUR` by default, 16, and at most
+  `MAX_WINDOW`, 63. It takes a new frame only while its id is less than 64
+  ids past the oldest in flight to that neighbour. The receiver tells a
+  duplicate by a bitmap of the 64 ids below the highest it has: a frame
+  stuck while the others are acknowledged would otherwise let the ids in
+  flight spread past it, and a retry be taken for new. So the window stays
+  below 64, and the manager refuses a window outside 1 to 63 at `init()`.
+  The protocol does not change with the window.
+- The link layer **measures a round trip** on each `ACK` of a `DATA` sent
+  once: the time since its send. A `DATA` sent again is not measured, as
+  its `ACK` may answer any of its sends. `roundTrips` of
+  `LinkLayerCounters` holds how many were measured, their total, the
+  shortest and the longest. The times are those of the turns of the
+  thread: 1 ms on the laptop; on the boards, the tick, or the block
+  received that wakes the thread.
 - The receiver acknowledges each `DATA` at once, duplicate or not, and
   gives it up only when it is new. Order is not kept: a `DATA` sent again
   arrives after those sent behind it.
 - A block the transport refuses to send is as one it loses: the
   acknowledgement covers it. The link layer counts it
-  (`transportRefused`), for every transport.
+  (`transportRefused`), for every transport. A link may hold a block
+  before it sends it ([The transports](#the-transports)): `flush()` of the
+  link layer sends what the link holds, and counts in `transportRefused`
+  the blocks the transport refused since the last flush, those `send()`
+  had answered `OK` included. The manager flushes every link layer at the
+  end of each of its turns, so a block waits at most until the end of its
+  turn.
 
 ### The node layer
 
@@ -538,6 +599,10 @@ counts. Four count wider than their name:
   included, which `linkRefused` counts too. The announcements forwarded
   are not counted: it stays still while the nodes send nothing.
 
+A transport counts `droppedMalformed`, the datagrams whose blocks do not cut,
+and `droppedOversize`, the frames or datagrams too long. `roundTrips` of the
+link layer is not a loss: it holds the round trips it measured.
+
 Nothing is logged per frame or per message: anything on the network can
 send to the port of the discovery, and a log per frame would flood the
 log and, from a drone, the ground. `datalink` logs a node appeared, lost
@@ -617,6 +682,14 @@ drone, its `backend`, its `gateway`, and room to spare. A node that
 relays, and the `backend`, receive the window of each neighbour at once:
 their queue of the blocks received is larger than the default.
 
+The storage of a link layer is sized for the window of its link: a slot
+costs about 300 bytes per neighbour, about 19 KB at a window of 63. The
+program of each node sizes it for the windows of its links. The nodes of
+the speed test size it, and their queue of the blocks received, from
+`SPEED_TEST_UDP_WINDOW`: the queue, two windows of blocks, about 33 KB more
+at 63 on the module. The relay keeps a window of 16 on both its links for
+that RAM.
+
 On the flight controller board, a node of one link, with its window full
 and its queues, takes about 14 KB, and a record held 216 bytes.
 
@@ -643,7 +716,10 @@ accelerated or paused simulation does not touch them.
 | `RELIABLE_ACK_PERIOD`         | Few acknowledgements, even with many records.                                                                                                                 |
 | `RELIABLE_WINDOW`             | Above what the hops hold in flight, so a record is dropped only past a real loss; within the 64 bits of the bitmap of an acknowledgement.                     |
 | `TICK_PERIOD`                 | A deadline of a layer waits at most one tick, small beside the times of the links.                                                                            |
-| `MAX_IN_FLIGHT_PER_NEIGHBOUR` | Below the 64 ids a receiver tells apart.                                                                                                                      |
+| `MAX_IN_FLIGHT_PER_NEIGHBOUR` | The default window of a link. Below the 64 ids a receiver tells apart.                                                                                        |
+| `MAX_WINDOW`                  | The largest window of a link, 63: below the 64 ids a receiver tells apart.                                                                                    |
+| `UDP_DATAGRAM_SIZE`           | Below the 1472 bytes of a UDP payload in one Wi-Fi frame, so a datagram is not cut.                                                                           |
+| `ONE_BLOCK_DATAGRAM_SIZE`     | One block, `BLOCK_SIZE` + 2: a datagram of one block per datagram, as before the packing.                                                                     |
 | `PAYLOAD_SIZE`                | A message, in an envelope, in a block, in the buffers of every node.                                                                                          |
 | `RELIABLE_PAYLOAD_SIZE`       | A message, in a record, in the payload of an envelope.                                                                                                        |
 
@@ -677,9 +753,35 @@ How it checks them is its own, and what it drops it counts:
   A UART also counts the bytes it lost before its decoder, where the link
   can tell it (a FIFO or a ring full, an overrun) and the errors of its line (framing, noise,
   parity); a link that has none counts 0.
-- **Over UDP**: one datagram is one block, checked by the checksum of UDP:
-  no CRC is added. A datagram longer than a block is dropped, counted, and
-  logged once per second at most, whatever arrives between.
+- **Over UDP**: a datagram holds several blocks, checked by the checksum of
+  UDP: no CRC is added.
+  - A datagram is the format byte `0xB1`, then the blocks, each its length
+    on one byte, 1 to `BLOCK_SIZE`, then its bytes. A block stays at most
+    `BLOCK_SIZE`, so a message relayed to a UART still fits. Every datagram
+    has the format byte, a broadcast included, and no old format is kept: a
+    node of the old format and a node of the new one ignore each other,
+    each counting the other's datagrams as malformed. A datagram whose
+    blocks do not cut, the last one cut or a length of 0 or past
+    `BLOCK_SIZE`, is dropped whole, counted once in `droppedMalformed`, and
+    gives no block. A datagram longer than `UDP_DATAGRAM_SIZE` is dropped,
+    counted in `droppedOversize`, and logged once per second at most,
+    whatever arrives between.
+  - A link packs the blocks sent to one neighbour into one datagram it
+    holds. It sends that datagram when the next block does not fit, when
+    the next block is for another neighbour, and at `flush()`, which the
+    manager calls at the end of each turn. A broadcast, the beacon, goes
+    alone in its datagram, at once. A link holds one datagram only: blocks
+    to two neighbours in turn make a datagram each time the neighbour
+    changes.
+  - The size of a datagram is a parameter of each UDP link:
+    `UDP_DATAGRAM_SIZE`, 1400 bytes by default, below the 1472 bytes of a
+    UDP payload in one Wi-Fi frame. A link of exactly
+    `ONE_BLOCK_DATAGRAM_SIZE`, `BLOCK_SIZE` + 2, holds one block per
+    datagram, small ones included: the behaviour before the packing, the
+    baseline of the bench. A receiver takes up to 1400 bytes, whatever its
+    sender packs to.
+  - `stop()` drops the datagram held, and counts its blocks as refused at
+    the next `flush()`.
   - Each link has two sockets. The socket of the **discovery** is bound to
     the port of the discovery, `QUADRILLE_DATALINK_PORT` of
     [default.cmake](../../../cpp/config/default.cmake), on every address,
@@ -775,6 +877,22 @@ delivery take only the ids above.
 
 ## Risks
 
+- The levers of the throughput of `WIFI`, the window of a link and the
+  datagram of several blocks, are checked by unit tests on the laptop
+  only. Nothing of them ran on the boards: the throughput, the round trips
+  and the memory of a window of 63 on the module are unknown, and so is
+  what the module, lwIP and the radio do with a datagram of 1400 bytes.
+  The relay keeps a window of 16 on both its links for the RAM of the
+  module, so `CHAIN` does not tell the levers. The next cap is the window
+  of the reliable delivery, 64 records.
+  TBD: the bench runs of `WIFI` at 16, 32 and 63, one block and 1400
+  bytes; blocked by the boards.
+- A node of the old format of UDP and a node of the new one ignore each
+  other, counted in `droppedMalformed`: every node of a network is built
+  again.
+- A block held in a datagram waits until the end of its turn, and is lost
+  with it if the link stops first: `stop()` drops the datagram and counts
+  its blocks as refused.
 - With two `backend` on the same network, a `OneOfTypeSender` of a drone
   sends to the first heard, and moves to the other only once it is lost:
   the records of the drone are split between the two. The system has one
