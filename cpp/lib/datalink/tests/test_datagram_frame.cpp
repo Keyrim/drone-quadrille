@@ -109,6 +109,7 @@ namespace
     TEST(DatagramFrame, ADatagramOfAnotherFormatIsRefused)
     {
         expectRefused({OLD_FORMAT, 2, 0, 0, 0, 1});
+        expectRefused({OLD_FORMAT, 1, 1});
     }
 
     TEST(DatagramFrame, AZeroLengthIsRefused)
