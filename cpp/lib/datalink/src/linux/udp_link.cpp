@@ -44,9 +44,6 @@ namespace
      *         flood of them does not flood the logs */
     constexpr std::chrono::seconds DROP_LOG_PERIOD{1};
 
-    /** @brief The bytes of a datagram of one block before the block: the format byte, its length */
-    constexpr std::size_t ONE_BLOCK_HEAD = ONE_BLOCK_DATAGRAM_SIZE - BLOCK_SIZE;
-
     /** @brief The pause after a receive failed for another reason than no datagram, so that a
      *         socket that fails at once does not make the thread spin */
     constexpr std::chrono::milliseconds FAILURE_PAUSE{10};
@@ -57,22 +54,6 @@ namespace
 
     constexpr unsigned PORT_BITS = 16;
     constexpr std::uint64_t PORT_MASK = 0xFFFF;
-
-    /**
-     * @brief Write a datagram of one block: the format byte, the length of the block, the block
-     * @param block The block, 1 to BLOCK_SIZE bytes
-     * @param datagram Where it is written
-     * @return The datagram, in datagram
-     */
-    std::span<const std::uint8_t> datagramOfOne(
-        std::span<const std::uint8_t> block,
-        std::array<std::uint8_t, ONE_BLOCK_DATAGRAM_SIZE> &datagram)
-    {
-        datagram[0] = framing::DATAGRAM_FORMAT;
-        datagram[1] = static_cast<std::uint8_t>(block.size());
-        std::ranges::copy(block, std::span(datagram).subspan(ONE_BLOCK_HEAD).begin());
-        return std::span<const std::uint8_t>(datagram).first(ONE_BLOCK_HEAD + block.size());
-    }
 
     /**
      * @brief Tell whether a datagram dropped is logged: once per DROP_LOG_PERIOD at most, whatever
@@ -371,7 +352,7 @@ AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> block)
         if (started)
         {
             // Alone and at once: the datagram held stays for its neighbour.
-            const std::span<const std::uint8_t> datagram = datagramOfOne(block, m_alone);
+            const std::span<const std::uint8_t> datagram = framing::datagramOfOne(block, m_alone);
             // The interfaces are read only while the link runs, as they change.
             std::vector<std::uint32_t> broadcasts = readInterfaces();
             broadcasts.push_back(LOOPBACK_BROADCAST);
@@ -578,17 +559,28 @@ void UdpLink::receive(int socket, std::span<std::uint8_t> buffer, AbsLinkListene
     }
     const Neighbour sender = NeighbourOf(nameOf(ntohl(from.sin_addr.s_addr)), ntohs(from.sin_port));
     // The whole datagram is checked before its first block is given: a damaged one gives none.
-    const bool cut = framing::cutDatagram(buffer.first(size),
-                                          [&listener, sender](std::span<const std::uint8_t> block) {
-                                              listener.onFrame(sender, block);
-                                          });
-    if (!cut)
+    const framing::CutResult cut =
+        framing::cutDatagram(buffer.first(size),
+                             [&listener, sender](std::span<const std::uint8_t> block) {
+                                 listener.onFrame(sender, block);
+                             });
+    if (cut != framing::CutResult::OK)
     {
         m_droppedMalformed.fetch_add(1);
         if (logsTheDrop(m_lastMalformedLog))
         {
-            m_logger.warning() << "a datagram of " << size
-                               << " bytes is dropped: its blocks do not cut";
+            if (cut == framing::CutResult::WRONG_FORMAT)
+            {
+                m_logger.warning()
+                    << "a datagram of " << size << " bytes is dropped: its format byte is "
+                    << static_cast<unsigned>(buffer[0]) << ", not "
+                    << static_cast<unsigned>(framing::DATAGRAM_FORMAT);
+            }
+            else
+            {
+                m_logger.warning()
+                    << "a datagram of " << size << " bytes is dropped: its blocks do not cut";
+            }
         }
     }
 }

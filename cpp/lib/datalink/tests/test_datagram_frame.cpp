@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -25,18 +26,19 @@ namespace
     using Bytes = std::vector<std::uint8_t>;
 
     // Cuts a datagram; returns the verdict and gives the blocks it called with.
-    bool cut(const Bytes &datagram, std::vector<Bytes> &blocks)
+    framing::CutResult cut(const Bytes &datagram, std::vector<Bytes> &blocks)
     {
         return framing::cutDatagram(datagram, [&blocks](std::span<const std::uint8_t> block) {
             blocks.emplace_back(block.begin(), block.end());
         });
     }
 
-    // Asserts a datagram is refused with no call.
-    void expectRefused(const Bytes &datagram)
+    // Asserts a datagram is refused for a reason, with no call.
+    void expectRefused(const Bytes &datagram,
+                       framing::CutResult reason = framing::CutResult::MALFORMED)
     {
         std::vector<Bytes> blocks;
-        EXPECT_FALSE(cut(datagram, blocks));
+        EXPECT_EQ(cut(datagram, blocks), reason);
         EXPECT_TRUE(blocks.empty());
     }
 
@@ -54,7 +56,7 @@ namespace
         EXPECT_EQ(Bytes(bytes.begin(), bytes.end()), (Bytes{FORMAT, 3, 1, 2, 3, 1, 4}));
 
         std::vector<Bytes> blocks;
-        EXPECT_TRUE(cut(Bytes(bytes.begin(), bytes.end()), blocks));
+        EXPECT_EQ(cut(Bytes(bytes.begin(), bytes.end()), blocks), framing::CutResult::OK);
         ASSERT_EQ(blocks.size(), 2U);
         EXPECT_EQ(blocks[0], first);
         EXPECT_EQ(blocks[1], second);
@@ -127,8 +129,8 @@ namespace
 
     TEST(DatagramFrame, ADatagramOfAnotherFormatIsRefused)
     {
-        expectRefused({OLD_FORMAT, 2, 0, 0, 0, 1});
-        expectRefused({OLD_FORMAT, 1, 1});
+        expectRefused({OLD_FORMAT, 2, 0, 0, 0, 1}, framing::CutResult::WRONG_FORMAT);
+        expectRefused({OLD_FORMAT, 1, 1}, framing::CutResult::WRONG_FORMAT);
     }
 
     TEST(DatagramFrame, AZeroLengthIsRefused)
@@ -153,6 +155,46 @@ namespace
     {
         expectRefused({FORMAT});
     }
+
+    TEST(DatagramFrame, ADatagramOfOneBlockIsWrittenAndCut)
+    {
+        std::array<std::uint8_t, ONE_BLOCK_DATAGRAM_SIZE> storage{};
+        const Bytes block{9, 8, 7};
+        const auto datagram = framing::datagramOfOne(block, storage);
+
+        EXPECT_EQ(Bytes(datagram.begin(), datagram.end()), (Bytes{FORMAT, 3, 9, 8, 7}));
+
+        const Bytes largest(BLOCK_SIZE, 0x66);
+        const auto full = framing::datagramOfOne(largest, storage);
+        EXPECT_EQ(full.size(), ONE_BLOCK_DATAGRAM_SIZE);
+        std::vector<Bytes> blocks;
+        EXPECT_EQ(cut(Bytes(full.begin(), full.end()), blocks), framing::CutResult::OK);
+        ASSERT_EQ(blocks.size(), 1U);
+        EXPECT_EQ(blocks[0], largest);
+    }
+
+#ifdef NDEBUG
+    // With the assert of the constructor on, a size out of range stops the test at once: it runs
+    // where the asserts are off.
+    TEST(DatagramFrame, APackerSizeOutOfRangeIsClamped)
+    {
+        // Past UDP_DATAGRAM_SIZE the buffer would overflow: the size is brought back to it.
+        DatagramPacker large(UDP_DATAGRAM_SIZE + 1000);
+        const Bytes block(BLOCK_SIZE, 0x22);
+        std::size_t appended = 0;
+        while (large.fits(NEIGHBOUR_A, BLOCK_SIZE))
+        {
+            large.append(NEIGHBOUR_A, block);
+            ++appended;
+        }
+        EXPECT_LE(large.bytes().size(), UDP_DATAGRAM_SIZE);
+        EXPECT_EQ(appended, FIVE_BLOCKS);
+
+        // Under one block, a block would not fit: the size is brought up to it.
+        DatagramPacker small(1);
+        EXPECT_TRUE(small.fits(NEIGHBOUR_A, BLOCK_SIZE));
+    }
+#endif
 
     TEST(DatagramFrame, AnEmptyDatagramIsRefused)
     {

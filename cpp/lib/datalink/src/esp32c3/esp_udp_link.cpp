@@ -46,9 +46,6 @@ namespace
      *         flood of them does not flood the logs */
     constexpr TickType_t DROP_LOG_PERIOD = pdMS_TO_TICKS(1000);
 
-    /** @brief The bytes of a datagram of one block before the block: the format byte, its length */
-    constexpr std::size_t ONE_BLOCK_HEAD = ONE_BLOCK_DATAGRAM_SIZE - BLOCK_SIZE;
-
     /** @brief The address a broadcast goes to: the one interface of the module */
     constexpr std::uint32_t BROADCAST_ADDRESS = 0xFFFFFFFF;
 
@@ -100,22 +97,6 @@ namespace
             static_cast<std::uint8_t>(host),
         };
         return std::bit_cast<std::uint16_t>(octets);
-    }
-
-    /**
-     * @brief Write a datagram of one block: the format byte, the length of the block, the block
-     * @param block The block, 1 to BLOCK_SIZE bytes
-     * @param datagram Where it is written
-     * @return The datagram, in datagram
-     */
-    std::span<const std::uint8_t> datagramOfOne(
-        std::span<const std::uint8_t> block,
-        std::array<std::uint8_t, ONE_BLOCK_DATAGRAM_SIZE> &datagram)
-    {
-        datagram[0] = framing::DATAGRAM_FORMAT;
-        datagram[1] = static_cast<std::uint8_t>(block.size());
-        std::ranges::copy(block, std::span(datagram).subspan(ONE_BLOCK_HEAD).begin());
-        return std::span<const std::uint8_t>(datagram).first(ONE_BLOCK_HEAD + block.size());
     }
 
     /**
@@ -380,7 +361,7 @@ AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> block)
     {
         // Alone and at once: the datagram held stays for its neighbour. One address: a broadcast
         // is taken or refused as a whole.
-        reason = sendTo(BROADCAST_ADDRESS, m_discoveryPort, datagramOfOne(block, m_alone));
+        reason = sendTo(BROADCAST_ADDRESS, m_discoveryPort, framing::datagramOfOne(block, m_alone));
     }
     // Released before logging: a log may come back into the link.
     xSemaphoreGive(m_socketsMutex);
@@ -574,7 +555,7 @@ void EspUdpLink::receive(int socket)
     const Neighbour sender =
         NeighbourOf(hostAddress(from.sin_addr.s_addr), hostPort(from.sin_port));
     // The whole datagram is checked before its first block is given: a damaged one gives none.
-    const bool cut =
+    const framing::CutResult cut =
         framing::cutDatagram(std::span<const std::uint8_t>(m_receiveBuffer).first(size),
                              [this, sender](std::span<const std::uint8_t> block) {
                                  if (m_listener != nullptr)
@@ -582,13 +563,23 @@ void EspUdpLink::receive(int socket)
                                      m_listener->onFrame(sender, block);
                                  }
                              });
-    if (!cut)
+    if (cut != framing::CutResult::OK)
     {
         m_droppedMalformed.fetch_add(1);
         if (logsTheDrop(m_malformedLogged, m_lastMalformedLog))
         {
-            m_logger.warning() << "a datagram of " << size
-                               << " bytes is dropped: its blocks do not cut";
+            if (cut == framing::CutResult::WRONG_FORMAT)
+            {
+                m_logger.warning()
+                    << "a datagram of " << size << " bytes is dropped: its format byte is "
+                    << static_cast<unsigned>(m_receiveBuffer[0]) << ", not "
+                    << static_cast<unsigned>(framing::DATAGRAM_FORMAT);
+            }
+            else
+            {
+                m_logger.warning()
+                    << "a datagram of " << size << " bytes is dropped: its blocks do not cut";
+            }
         }
     }
 }

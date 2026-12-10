@@ -14,8 +14,9 @@ namespace quadrille::datalink
 {
 
 DatagramPacker::DatagramPacker(std::size_t size)
-    : m_limit(size)
+    : m_limit(std::clamp<std::size_t>(size, ONE_BLOCK_DATAGRAM_SIZE, UDP_DATAGRAM_SIZE))
 {
+    // The clamp keeps the buffer safe where the asserts are off; a size out of range is a bug.
     assert(size >= ONE_BLOCK_DATAGRAM_SIZE && size <= UDP_DATAGRAM_SIZE);
 }
 
