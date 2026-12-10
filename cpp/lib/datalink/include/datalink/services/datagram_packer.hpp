@@ -15,7 +15,9 @@ namespace quadrille::datalink
  * @brief Packs blocks for one neighbour into a datagram of a UDP link
  *
  * The datagram is the format byte, then each block with its length on one byte
- * (utilities/datagram_frame.hpp). It is pure logic with no lock: its owner guards it.
+ * (utilities/datagram_frame.hpp). A packer of ONE_BLOCK_DATAGRAM_SIZE holds one block, whatever
+ * its size: one block per datagram; a packer of any other size packs by bytes. It is pure logic
+ * with no lock: its owner guards it.
  */
 class DatagramPacker
 {
@@ -32,7 +34,8 @@ class DatagramPacker
      * @param to The neighbour of the block
      * @param blockSize The size of the block
      * @return true if the packer is empty, or holds blocks of the same neighbour and has room for
-     *         the length byte and the block
+     *         the length byte and the block; never once it holds a block when its size is
+     *         ONE_BLOCK_DATAGRAM_SIZE
      */
     [[nodiscard]] bool fits(Neighbour to, std::size_t blockSize) const;
 
