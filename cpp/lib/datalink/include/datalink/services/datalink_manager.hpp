@@ -134,11 +134,13 @@ class DatalinkManager : public act::foundation::AbsManager,
 
   public:
     /**
-     * @brief Start the thread, the links and the tick; the first turn of the thread starts the
+     * @brief Start the links, the thread and the tick; the first turn of the thread starts the
      *        layers, which broadcast their first beacon
-     * @return true if all started, false otherwise, the reason logged: the links or their
-     *         storage given to the constructor are not valid, or a link or the thread did not
-     *         start
+     * @note The links first: the first turn may run before the start of the thread returns. A
+     *       block a link gives before the thread runs is queued for it.
+     * @return true if all started, false otherwise, the reason logged, and the links started
+     *         stopped: the links or their storage given to the constructor are not valid, or a
+     *         link or the thread did not start
      */
     bool init() override;
 

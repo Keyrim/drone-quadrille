@@ -544,8 +544,10 @@ A watch or a service may be in a call of the thread with the lock
 released, so the thread cannot wait for one that is being destroyed:
 `stop()` comes before their owners are destroyed, and is never called
 from the thread, so never from a watch. The layers start in the first
-turn of the thread, once `init()` has started the driver, the links and
-the tick.
+turn of the thread. `init()` starts the links, then the driver, then the
+tick: on a board, the task of the driver may run the first turn before
+its start returns, and its first beacons find the links started. A block
+a link gives before that turn is queued for it.
 
 ### The memory
 

@@ -7,6 +7,7 @@
 #include <task.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -80,7 +81,7 @@ class FreeRtosDatalinkDriver : public AbsDatalinkDriver
     SemaphoreHandle_t m_callMutex{nullptr}; ///< Held by the task during a call of the listener
     std::array<StackType_t, STACK_DEPTH> m_stack{};
     StaticTask_t m_taskBuffer{};
-    TaskHandle_t m_task{nullptr};
+    std::atomic<TaskHandle_t> m_task{nullptr}; ///< Written once by start(), read by any task
 };
 
 } // namespace quadrille::datalink
