@@ -428,6 +428,51 @@ namespace
         EXPECT_EQ(announcementsFrom(nodes.b.link(0), B_ID), 0U);
     }
 
+    TEST(NodeLayer, ARelayedMessageIsCounted)
+    {
+        ThreeNodes nodes;
+        nodes.rig.advance(4 * ANNOUNCE_PERIOD);
+        // The announcements the relay forwards are not messages.
+        EXPECT_EQ(nodes.g.layer().counters().relayed, 0U);
+
+        EXPECT_EQ(nodes.a.layer().send(Destination::ToNode(B_ID),
+                                       TEST_ACKED_ID,
+                                       Delivery::ACKED,
+                                       PAYLOAD,
+                                       nodes.rig.now()),
+                  SendResult::OK);
+        nodes.rig.pump();
+        EXPECT_EQ(nodes.g.layer().counters().relayed, 1U);
+
+        EXPECT_EQ(nodes.b.layer().send(Destination::EveryNodeOf(NodeType::FLIGHT_CONTROLLER),
+                                       TEST_NO_ACK_ID,
+                                       Delivery::NO_ACK,
+                                       PAYLOAD,
+                                       nodes.rig.now()),
+                  SendResult::OK);
+        nodes.rig.pump();
+        EXPECT_EQ(nodes.g.layer().counters().relayed, 2U);
+
+        // A message for the relay itself, to its node or to its type, goes no further.
+        EXPECT_EQ(nodes.a.layer().send(Destination::ToNode(G_ID),
+                                       TEST_ACKED_ID,
+                                       Delivery::ACKED,
+                                       PAYLOAD,
+                                       nodes.rig.now()),
+                  SendResult::OK);
+        EXPECT_EQ(nodes.a.layer().send(Destination::EveryNodeOf(NodeType::GATEWAY),
+                                       TEST_ACKED_ID,
+                                       Delivery::ACKED,
+                                       PAYLOAD,
+                                       nodes.rig.now()),
+                  SendResult::OK);
+        nodes.rig.pump();
+        EXPECT_EQ(nodes.g.listener.about(Kind::MESSAGE, A_ID).size(), 2U);
+        EXPECT_EQ(nodes.g.layer().counters().relayed, 2U);
+        EXPECT_EQ(nodes.a.layer().counters().relayed, 0U);
+        EXPECT_EQ(nodes.b.layer().counters().relayed, 0U);
+    }
+
     TEST(NodeLayer, AMessageWithNoRouteIsDroppedAndCounted)
     {
         ThreeNodes nodes;

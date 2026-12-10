@@ -117,10 +117,15 @@ chooses a container or a variant.
 
 The test programs of the boards are targets of their preset too, beside
 the containers: the board checks of [Commands](#commands). The laptop has
-one too, `discovery-check`, of the `linux` preset, built with every target:
-a node of [datalink](../architecture/components/datalink.md#the-transports)
-over UDP that tells the nodes it finds, run by hand as
-[tests](tests.md#manual-tests) says.
+two, of the `linux` preset, built with every target, run by hand as
+[tests](tests.md#manual-tests) says:
+
+- `discovery-check`, a node of
+  [datalink](../architecture/components/datalink.md#the-transports) over
+  UDP that tells the nodes it finds;
+- `ground-speed-check`, the ground end of the speed test of
+  [datalink](../architecture/components/datalink.md#variants), on the path
+  of its settings.
 
 ## Commands
 
@@ -157,6 +162,21 @@ in a task and logs each result over RTT, read as its
 [logs](setup.md#logs) are. The check of each library is a library of the
 `stm32f405` preset, `datalink-stm32f405-check` for `datalink`, and the
 program is built with every target: the CI compiles it.
+
+The laptop has a test program for the speed test of
+[datalink](../architecture/components/datalink.md#variants) too,
+`ground-speed-check`: its ground end, on the paths that reach the ground,
+`WIFI` and `CHAIN`. It runs in the devcontainer, which is on the network
+of the host, from `cpp/build/linux/check/linux/`, with no argument:
+
+```sh
+./ground-speed-check
+```
+
+It logs its report on its standard output, and exits 0 when its test
+passed, or when the ground is not on the path. Its test is a library of
+the `linux` preset, `datalink-linux-check`, and the program is built with
+every target: the CI compiles it, and does not run it.
 
 The Wi-Fi module has one check program for every library,
 `esp32c3-board-check`: the check of `time`, then the checks of
