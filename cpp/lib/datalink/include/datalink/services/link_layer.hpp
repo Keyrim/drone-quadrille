@@ -37,10 +37,11 @@ namespace quadrille::datalink
  * within neighbourLostAfter of its HELLO is freed, with nothing told.
  *
  * A neighbour is down until a HELLO or a HELLO_ACK of the same version comes from it; every HELLO
- * is answered by a HELLO_ACK. A greeting from an address no place has, whose start number another
- * place up holds, is ignored and counted in secondAddress; one that another place greeted holds
- * moves that place to its address. A HELLO with another start number from a neighbour up is a
- * restart, told down then up. A greeting of another version leaves the neighbour incompatible.
+ * is answered by a HELLO_ACK. A greeting from a neighbour not up, whose start number another place
+ * up holds, is ignored and counted in secondAddress. One whose start number another place only
+ * greeted holds moves that place to its address, or frees it when the greeting has a place of its
+ * own. A HELLO with another start number from a neighbour up is a restart, told down then up. A
+ * greeting of another version leaves the neighbour incompatible.
  * Any other block from a neighbour not up is answered by a NACK; a NACK puts a neighbour up down,
  * and greets it at once. A NACK from a neighbour not up changes nothing: one HELLO for the NACK of
  * a whole window. A KEEPALIVE goes to a neighbour up that nothing was sent to for keepaliveAfter;

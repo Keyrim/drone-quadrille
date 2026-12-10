@@ -207,14 +207,18 @@ Its header says how it behaves. What it does not say is why:
   neighbour up is a restart: the neighbour goes down, which fails its
   frames in flight, and is greeted again.
 - A beacon with the start number of the node is its own, come back by the
-  loopback of the transport, and ignored. A beacon or a greeting with the
-  start number of another place of the link, up or greeted, is the same
-  node heard by a second address: one node has one place on a link, so it
-  is ignored, and counted (`secondAddress`). A greeting moves a place only
-  greeted to its address, where the node answers from; it leaves a place
-  up where it is. So two nodes that meet must have start numbers of their
-  own: one drawn twice on a link, 1 in 2³² per pair, leaves the second
-  node out until the first is lost.
+  loopback of the transport, and ignored. A start number held by another
+  place of the link is the same node heard by a second address, and one
+  node has one place on a link. So a beacon whose start another place, up
+  or greeted, holds is ignored, and counted (`secondAddress`). A greeting
+  from a neighbour not up, whose start another place up holds, is ignored
+  and counted too: the node stays where it is up. One whose start another
+  place only greeted holds takes that place where the node answers from,
+  where it is reached: the place moves to its address, or, when the
+  greeting has a place of its own, the place greeted is freed. So two
+  nodes that meet must have start numbers of their own: one drawn twice on
+  a link, 1 in 2³² per pair, leaves the second node out until the first is
+  lost.
 - A neighbour is **up** once a `HELLO` or a `HELLO_ACK` of the same
   version comes from it, and **down** until then. Two nodes that hear each
   other's beacons at once greet each other at once: the second `HELLO`
@@ -728,6 +732,11 @@ delivery take only the ids above.
   flight on the other side. A `HELLO` lost leaves its place greeted until
   `neighbourLostAfter`, unless a frame of the other side gets a `NACK`
   first.
+- After a `NACK` greets a place with the old start of its neighbour, a
+  beacon with a new start that comes before the `HELLO_ACK` greets it
+  again: the neighbour, already up, then fails its first frames in flight.
+  On a UART only, and only when the first beacon of the restart was lost;
+  the reliable delivery sends again what failed.
 - The first messages of a node to a node that has not heard it yet are
   dropped; a record relayed just as a link comes back, or sent to a node
   that just restarted, may reach it before it hears the sender again, and

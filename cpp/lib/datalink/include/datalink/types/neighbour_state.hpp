@@ -8,7 +8,7 @@ namespace quadrille::datalink
 /** @brief Where the link layer is with a neighbour */
 enum class NeighbourState : std::uint8_t
 {
-    DOWN, ///< No handshake yet, or lost: only HELLO and HELLO_ACK are taken from it
+    DOWN, ///< No handshake yet, or lost: only HELLO, HELLO_ACK and BEACON are taken from it
     /** @brief Heard by its beacon, or put down by its NACK, sent a HELLO, no answer yet: as DOWN,
      *         and its place kept for neighbourLostAfter after the HELLO */
     GREETED,

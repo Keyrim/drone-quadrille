@@ -127,6 +127,7 @@ namespace
     /** @brief Reads the start number of a greeting or a beacon of this version, big-endian */
     std::uint32_t readStart(std::span<const std::uint8_t> block)
     {
+        assert(block.size() >= START_OFFSET + START_SIZE); // isGreetingSized() checked it
         std::uint32_t start = 0;
         for (const std::uint8_t byte : block.subspan<START_OFFSET, START_SIZE>())
         {
@@ -292,20 +293,25 @@ void LinkLayer::onGreeting(Neighbour from,
 {
     const std::uint8_t version = block[VERSION_OFFSET];
     NeighbourEntry *entry = find(from);
-    if (entry == nullptr && version == PROTOCOL_VERSION)
+    if (version == PROTOCOL_VERSION && (entry == nullptr || entry->state != NeighbourState::UP))
     {
-        // A node heard by a second address: it keeps its one place. Greeted only, the place moves
-        // to where the node answers from, where it is reached; up, the greeting is ignored.
+        // A node heard by a second address keeps its one place. Up elsewhere, the greeting is
+        // ignored. Greeted only elsewhere, the node is reached where it answers from: the place
+        // greeted moves there, or is freed when the greeting has a place of its own.
         NeighbourEntry *const same = holding(readStart(block), from);
         if (same != nullptr && same->state == NeighbourState::UP)
         {
             ++m_counters.secondAddress;
             return;
         }
-        if (same != nullptr)
+        if (same != nullptr && entry == nullptr)
         {
             same->address = from;
             entry = same;
+        }
+        else if (same != nullptr)
+        {
+            *same = NeighbourEntry{}; // never up, nothing to tell
         }
     }
     if (entry == nullptr)
