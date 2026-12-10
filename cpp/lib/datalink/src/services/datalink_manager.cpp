@@ -213,26 +213,31 @@ bool DatalinkManager::init()
                          << " links, of consistent times, each with a place for a neighbour";
         return false;
     }
-    const AbsDatalinkDriver::StartResult driverStarted = m_driver.start(*this);
-    if (driverStarted != AbsDatalinkDriver::StartResult::OK)
-    {
-        m_logger.error() << "the thread did not start: " << static_cast<unsigned>(driverStarted);
-        return false;
-    }
+    const auto stopLinks = [this](std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            m_ports.at(i).link().stop();
+        }
+    };
+    // The links before the thread: on a board, its task may run the first turn before start()
+    // returns, and the first beacons go then. A block a link gives before is queued for it.
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         const AbsLink::StartResult linkStarted = m_ports.at(i).link().start(m_ports.at(i));
         if (linkStarted != AbsLink::StartResult::OK)
         {
-            m_driver.stop();
-            for (std::size_t started = 0; started < i; ++started)
-            {
-                m_ports.at(started).link().stop();
-            }
+            stopLinks(i);
             m_logger.error() << "link " << i
                              << " did not start: " << static_cast<unsigned>(linkStarted);
             return false;
         }
+    }
+    const AbsDatalinkDriver::StartResult driverStarted = m_driver.start(*this);
+    if (driverStarted != AbsDatalinkDriver::StartResult::OK)
+    {
+        stopLinks(m_linkCount);
+        m_logger.error() << "the thread did not start: " << static_cast<unsigned>(driverStarted);
+        return false;
     }
     m_tick.start(TICK_PERIOD);
     // The first turn starts the layers: their first beacons go at once.
