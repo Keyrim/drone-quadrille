@@ -5,7 +5,10 @@
 #include "datalink/models/node_layer_counters.hpp"
 #include "datalink/models/transport_counters.hpp"
 
+#include "time/types/clocks.hpp"
+
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 // What the nodes of the speed test log of the counters of their manager, one fact per line, so
@@ -47,6 +50,16 @@ void reportLinkCounters(const DatalinkCounters &counters,
     line(prefix, "link layer: neighboursFull ", layer.neighboursFull);
     line(prefix, "link layer: secondAddress ", layer.secondAddress);
     line(prefix, "link layer: transportRefused ", layer.transportRefused);
+    const RoundTrips &trips = layer.roundTrips;
+    const auto micros = [](time::Duration duration) {
+        return static_cast<std::uint32_t>(duration.count());
+    };
+    line(prefix, "link layer: roundTrips ", trips.count);
+    line(prefix,
+         "link layer: roundTripMeanUs ",
+         trips.count == 0 ? 0U : micros(trips.total / trips.count));
+    line(prefix, "link layer: roundTripShortestUs ", micros(trips.shortest));
+    line(prefix, "link layer: roundTripLongestUs ", micros(trips.longest));
 }
 
 /**

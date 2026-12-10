@@ -5,6 +5,7 @@
 #include "datalink/models/link_layer_storage.hpp"
 #include "datalink/models/link_timing.hpp"
 #include "datalink/models/neighbour_entry.hpp"
+#include "datalink/models/round_trips.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_layer_listener.hpp"
 #include "datalink/types/delivery.hpp"
@@ -430,14 +431,14 @@ void LinkLayer::onFrame(Neighbour from,
             m_listener->onEnvelope(m_index, from, Delivery::NO_ACK, block.subspan(KIND_SIZE), now);
             return;
         case LinkKind::ACK:
-            onAck(from, block[1]);
+            onAck(from, block[1], now);
             return;
         default:
             return; // KEEPALIVE: refresh the neighbour only
     }
 }
 
-void LinkLayer::onAck(Neighbour from, std::uint8_t id)
+void LinkLayer::onAck(Neighbour from, std::uint8_t id, SysTime now)
 {
     // An ACK of a DATA already acknowledged or failed names nothing: it is dropped.
     const auto acked =
@@ -446,6 +447,16 @@ void LinkLayer::onAck(Neighbour from, std::uint8_t id)
         });
     if (acked != m_storage.inFlight.end())
     {
+        if (acked->sends == 1)
+        {
+            // A DATA sent again is not measured: its ACK may answer any of its sends.
+            RoundTrips &trips = m_counters.roundTrips;
+            const time::Duration trip = now - acked->firstSent;
+            trips.shortest = trips.count == 0 ? trip : std::min(trips.shortest, trip);
+            trips.longest = std::max(trips.longest, trip);
+            trips.total += trip;
+            ++trips.count;
+        }
         acked->used = false;
     }
 }

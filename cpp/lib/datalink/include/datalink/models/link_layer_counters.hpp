@@ -1,11 +1,14 @@
 #pragma once
 
+#include "datalink/models/round_trips.hpp"
+
 #include <cstdint>
 
 namespace quadrille::datalink
 {
 
-/** @brief What a link layer dropped or refused, since it was made */
+/** @brief What a link layer dropped or refused, and the round trips it measured, since it was made
+ */
 struct LinkLayerCounters
 {
     std::uint32_t failedAfterRetries{}; ///< DATA dropped with no ACK: retries out, neighbour gone
@@ -20,6 +23,9 @@ struct LinkLayerCounters
     std::uint32_t secondAddress{};
     /** @brief Blocks of any kind the transport refused to send, as lost: a DATA is sent again */
     std::uint32_t transportRefused{};
+    /** @brief The DATA acknowledged at their first send: a DATA sent again is not measured, as its
+     *         ACK may answer any of its sends */
+    RoundTrips roundTrips{};
 };
 
 } // namespace quadrille::datalink

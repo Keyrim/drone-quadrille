@@ -60,6 +60,8 @@ namespace quadrille::datalink
  * when its id is new: it keeps the highest id received and a bitmap of the 64 ids below it,
  * forgotten when the neighbour goes down or up, on a HELLO, and after neighbourLostAfter with no
  * DATA. Order is not kept: a DATA sent again comes after those sent behind it.
+ * A DATA acknowledged after one send gives a round trip, from its send to its ACK, counted in
+ * counters(): their count, sum, shortest and longest.
  *
  * Passive: it reads no clock, arms no timer and starts no thread; the time is given to each call.
  * Not reentrant: onBlock() and process() are never called from inside a call of this layer, from
@@ -211,8 +213,11 @@ class LinkLayer
                  std::span<const std::uint8_t> block,
                  time::TimePoint<time::SystemClock> now);
 
-    /** @brief Takes an ACK: frees the DATA in flight it names, if any */
-    void onAck(Neighbour from, std::uint8_t id);
+    /**
+     * @brief Takes an ACK: frees the DATA in flight it names, if any, and measures its round trip
+     *        when it was sent once
+     */
+    void onAck(Neighbour from, std::uint8_t id, time::TimePoint<time::SystemClock> now);
 
     /** @brief Puts a neighbour up down: fails its DATA in flight, forgets its ids, and tells it */
     void goDown(NeighbourEntry &entry);
