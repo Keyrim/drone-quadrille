@@ -10,6 +10,7 @@
 #include "datalink/models/link_timing.hpp"
 #include "datalink/models/neighbour_entry.hpp"
 #include "datalink/models/round_trips.hpp"
+#include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/link_layer.hpp"
 #include "datalink/types/delivery.hpp"
@@ -1338,6 +1339,70 @@ namespace
         EXPECT_EQ(pair.listenerA.count(Kind::ENVELOPE), 1U); // the DATA; the DATA_NO_ACK is lost
         EXPECT_EQ(pair.b().counters().transportRefused, 4U);
         EXPECT_EQ(pair.b().counters().failedAfterRetries, 0U);
+    }
+
+    /** @brief A link that sends nothing and refuses a fixed count of blocks at each flush */
+    class RefusingAtFlushLink final : public AbsLink
+    {
+      public:
+        explicit RefusingAtFlushLink(std::size_t refused)
+            : m_refused(refused)
+        {
+        }
+
+        [[nodiscard]] StartResult start(AbsLinkListener & /*listener*/) override
+        {
+            return StartResult::OK;
+        }
+
+        void stop() override
+        {
+        }
+
+        [[nodiscard]] SendResult send(Neighbour /*to*/,
+                                      std::span<const std::uint8_t> /*block*/) override
+        {
+            return SendResult::OK;
+        }
+
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> /*block*/) override
+        {
+            return SendResult::OK;
+        }
+
+        [[nodiscard]] std::size_t flush() override
+        {
+            return m_refused;
+        }
+
+        [[nodiscard]] TransportCounters counters() const override
+        {
+            return {};
+        }
+
+      private:
+        std::size_t m_refused;
+    };
+
+    TEST(LinkLayer, TheBlocksTheLinkRefusesAtTheFlushAreCounted)
+    {
+        constexpr std::size_t REFUSED = 3;
+        RefusingAtFlushLink link{REFUSED};
+        std::array<NeighbourEntry, 1> neighbours{};
+        std::array<InFlightFrame, 1> inFlight{};
+        LinkLayer layer{0,
+                        link,
+                        TIMING,
+                        MAX_IN_FLIGHT_PER_NEIGHBOUR,
+                        A_START,
+                        LinkLayerStorage{.neighbours = neighbours, .inFlight = inFlight}};
+        ASSERT_EQ(layer.counters().transportRefused, 0U);
+
+        layer.flush();
+
+        EXPECT_EQ(layer.counters().transportRefused, REFUSED);
+        layer.flush();
+        EXPECT_EQ(layer.counters().transportRefused, 2 * REFUSED);
     }
 
     TEST(LinkLayer, OrderIsNotKeptAfterARetry)

@@ -381,7 +381,7 @@ namespace
     };
 
     /** @brief A link that takes the lock of a driver at each block sent or broadcast, then sends
-     *         it */
+     *         it, and at each flush */
     class LockCheckingLink : public AbsLink
     {
       public:
@@ -415,6 +415,14 @@ namespace
             return m_link.broadcast(block);
         }
 
+        [[nodiscard]] std::size_t flush() override
+        {
+            m_driver.lock();
+            m_driver.unlock();
+            ++m_flushes;
+            return m_link.flush();
+        }
+
         [[nodiscard]] TransportCounters counters() const override
         {
             m_driver.lock();
@@ -422,9 +430,76 @@ namespace
             return m_link.counters();
         }
 
+        /** @return How many times flush() was called */
+        [[nodiscard]] std::size_t flushes() const
+        {
+            return m_flushes;
+        }
+
       private:
         MemoryLink &m_link;
         ManualDatalinkDriver &m_driver;
+        std::size_t m_flushes{0};
+    };
+
+    /** @brief A link that records, in order, each block it sends or broadcasts and each flush, as
+     *         "send", "broadcast" or "flush", then sends as a MemoryLink */
+    class FlushRecordingLink : public AbsLink
+    {
+      public:
+        explicit FlushRecordingLink(MemoryLink &link)
+            : m_link(link)
+        {
+        }
+
+        [[nodiscard]] StartResult start(AbsLinkListener &listener) override
+        {
+            return m_link.start(listener);
+        }
+
+        void stop() override
+        {
+            m_link.stop();
+        }
+
+        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
+        {
+            m_calls.emplace_back("send");
+            return m_link.send(to, block);
+        }
+
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
+        {
+            m_calls.emplace_back("broadcast");
+            return m_link.broadcast(block);
+        }
+
+        [[nodiscard]] std::size_t flush() override
+        {
+            m_calls.emplace_back("flush");
+            return m_link.flush();
+        }
+
+        [[nodiscard]] TransportCounters counters() const override
+        {
+            return m_link.counters();
+        }
+
+        /** @return The calls so far, in order */
+        [[nodiscard]] const std::vector<std::string> &calls() const
+        {
+            return m_calls;
+        }
+
+        /** @brief Forget the calls so far */
+        void clear()
+        {
+            m_calls.clear();
+        }
+
+      private:
+        MemoryLink &m_link;
+        std::vector<std::string> m_calls;
     };
 
     /** @brief What a node did, in order: each start and stop of its driver and its links, and
@@ -510,6 +585,11 @@ namespace
         {
             m_events.push_back(std::format("broadcast {}", m_index));
             return SendResult::OK;
+        }
+
+        [[nodiscard]] std::size_t flush() override
+        {
+            return 0;
         }
 
         [[nodiscard]] TransportCounters counters() const override
@@ -1400,6 +1480,73 @@ namespace
         EXPECT_EQ(groundSeen.events, (std::vector<std::string>{"appeared d1", "lost d1"}));
         // The second watch, the node appeared, the node lost.
         EXPECT_EQ(countLines(sink.lines, " datalink: "), 3U);
+    }
+
+    TEST_F(DatalinkFixture, EachTurnFlushesEveryLinkAfterItsSends)
+    {
+        m_ground.manager.stop();
+        diag::CaptureLogSink sink;
+        diag::DiagManager diag{m_time, sink};
+        ManualDatalinkDriver driver;
+        MemoryLink memoryLink{GROUND_ADDRESS};
+        FlushRecordingLink link{memoryLink};
+        DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
+        const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
+        DatalinkManager recordingGround{
+            m_time,
+            diag,
+            driver,
+            links,
+            {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
+            buffers.storage()};
+        MemoryLink::Connect(m_drone.link(), memoryLink);
+        ASSERT_TRUE(diag.init());
+        ASSERT_TRUE(recordingGround.init());
+        settleAlso(driver);
+        advance(ANNOUNCE_PERIOD);
+        link.clear();
+
+        // One turn: the message is sent to the drone, then the link is flushed.
+        EXPECT_EQ(recordingGround.send(Destination::ToNode(DRONE_ID), acked(VALUE)),
+                  SendResult::OK);
+        ASSERT_TRUE(driver.runPending());
+
+        const std::vector<std::string> &calls = link.calls();
+        ASSERT_FALSE(calls.empty());
+        EXPECT_EQ(calls.back(), "flush");
+        EXPECT_EQ(std::ranges::count(calls, "flush"), 1);
+        EXPECT_EQ(std::ranges::count(calls, "send"), 1);
+        recordingGround.stop();
+    }
+
+    TEST_F(DatalinkFixture, AFlushIsCalledWithTheLockReleased)
+    {
+        // As TheLogsAndTheLinksAreCalledWithTheLockReleased: the link takes the lock of its
+        // driver at each flush, which fails the test when the manager holds it.
+        m_ground.manager.stop();
+        diag::CaptureLogSink sink;
+        diag::DiagManager diag{m_time, sink};
+        ManualDatalinkDriver driver;
+        MemoryLink memoryLink{GROUND_ADDRESS};
+        LockCheckingLink link{memoryLink, driver};
+        DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
+        const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
+        DatalinkManager lockedGround{
+            m_time,
+            diag,
+            driver,
+            links,
+            {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
+            buffers.storage()};
+        MemoryLink::Connect(m_drone.link(), memoryLink);
+        ASSERT_TRUE(diag.init());
+        ASSERT_TRUE(lockedGround.init());
+        settleAlso(driver);
+
+        advance(ANNOUNCE_PERIOD);
+
+        EXPECT_GT(link.flushes(), 0U);
+        lockedGround.stop();
     }
 
     TEST_F(DatalinkFixture, EachLinkIsStartedBeforeItsFirstBroadcast)

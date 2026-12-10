@@ -186,6 +186,12 @@ class LinkLayer
         time::TimePoint<time::SystemClock> now);
 
     /**
+     * @brief Flush the link, and count the blocks it refused
+     * @note Called by the caller of process(), after it, at the end of each turn.
+     */
+    void flush();
+
+    /**
      * @brief Get what the layer dropped or refused
      * @return The counts since it was made
      */

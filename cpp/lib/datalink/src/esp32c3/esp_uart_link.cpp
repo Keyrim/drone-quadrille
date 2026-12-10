@@ -211,6 +211,11 @@ AbsLink::SendResult EspUartLink::broadcast(std::span<const std::uint8_t> block)
     return send(NEIGHBOUR, block);
 }
 
+std::size_t EspUartLink::flush()
+{
+    return 0;
+}
+
 TransportCounters EspUartLink::counters() const
 {
     xSemaphoreTake(m_countsMutex, portMAX_DELAY);

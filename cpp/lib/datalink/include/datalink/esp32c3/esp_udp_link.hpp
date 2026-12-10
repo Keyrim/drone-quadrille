@@ -131,6 +131,9 @@ class EspUdpLink final : public AbsLink
      */
     [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
 
+    /** @brief Does nothing yet: send() hands each block to the system at once; always returns 0 */
+    [[nodiscard]] std::size_t flush() override;
+
     /**
      * @brief Get what the link dropped before it gave a block
      * @note A datagram has no framing of its own: only droppedOversize counts, a datagram longer

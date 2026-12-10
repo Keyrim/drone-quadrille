@@ -138,6 +138,11 @@ namespace
             return m_link.broadcast(block);
         }
 
+        [[nodiscard]] std::size_t flush() override
+        {
+            return m_link.flush();
+        }
+
         [[nodiscard]] TransportCounters counters() const override
         {
             return m_link.counters();
