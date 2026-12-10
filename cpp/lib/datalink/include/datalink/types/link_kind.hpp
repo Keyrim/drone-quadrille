@@ -19,8 +19,11 @@ enum class LinkKind : std::uint8_t
     /** @brief [kind][id]: a frame refused, the receiver not connected; the id is always 0, and
      *         the node that gets one puts its neighbour down, whatever id it reads */
     NACK = 5,
-    KEEPALIVE = 6,  ///< [kind]: sent to a neighbour that nothing was sent to for a while
-    DATA_NO_ACK = 7 ///< [kind][envelope]: an envelope that is not acknowledged
+    KEEPALIVE = 6,   ///< [kind]: sent to a neighbour that nothing was sent to for a while
+    DATA_NO_ACK = 7, ///< [kind][envelope]: an envelope that is not acknowledged
+    /** @brief [kind][version][start]: broadcast at a period to the neighbours the link reaches, so
+     *         that they greet the node; it refreshes nothing */
+    BEACON = 8
 };
 
 } // namespace quadrille::datalink

@@ -143,7 +143,6 @@ namespace
         ASSERT_EQ(link.start(listener), StartResult::OK);
 
         EXPECT_NE(link.localPort(), 0);
-        EXPECT_EQ(link.fixedNeighbour(), std::nullopt);
     }
 
     TEST_F(UdpLinkTest, StartFailsForAPortAlreadyBound)
@@ -156,7 +155,7 @@ namespace
         EXPECT_EQ(second.start(listener), StartResult::NO_SOCKET);
     }
 
-    TEST_F(UdpLinkTest, DeliversAFrameToItsFixedNeighbour)
+    TEST_F(UdpLinkTest, BroadcastsAFrameToTheNeighbourItWasGiven)
     {
         UdpLink server{m_diag, 0, std::nullopt};
         RecordingListener serverListener;
@@ -165,15 +164,23 @@ namespace
         UdpLink client{m_diag, 0, serverNeighbour};
         RecordingListener clientListener;
         ASSERT_EQ(client.start(clientListener), StartResult::OK);
-        EXPECT_EQ(client.fixedNeighbour(), serverNeighbour);
         const std::vector<std::uint8_t> frame{1, 2, 3, 4};
 
-        EXPECT_EQ(client.send(serverNeighbour, frame), SendResult::OK);
+        EXPECT_EQ(client.broadcast(frame), SendResult::OK);
 
         ASSERT_TRUE(serverListener.waitFor(1));
         const auto received = serverListener.frames();
         EXPECT_EQ(received[0].bytes, frame);
         EXPECT_EQ(received[0].from, UdpLink::NeighbourOf(LOOPBACK, client.localPort()));
+    }
+
+    TEST_F(UdpLinkTest, ABroadcastWithNoNeighbourGivenReachesNone)
+    {
+        UdpLink link{m_diag, 0, std::nullopt};
+        RecordingListener listener;
+        ASSERT_EQ(link.start(listener), StartResult::OK);
+
+        EXPECT_EQ(link.broadcast(bytesOf(3)), SendResult::OK);
     }
 
     TEST_F(UdpLinkTest, AnswersTheNeighbourItHeard)

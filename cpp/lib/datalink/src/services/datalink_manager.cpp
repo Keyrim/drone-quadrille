@@ -145,9 +145,11 @@ AbsLink::SendResult DatalinkManager::LinkPort::send(Neighbour to,
     return m_link->send(to, block);
 }
 
-std::optional<Neighbour> DatalinkManager::LinkPort::fixedNeighbour() const
+AbsLink::SendResult DatalinkManager::LinkPort::broadcast(std::span<const std::uint8_t> block)
 {
-    return m_link->fixedNeighbour();
+    // As send(): called by a link layer, in the thread, the lock held.
+    const DriverUnlock unlocked{m_manager->m_driver};
+    return m_link->broadcast(block);
 }
 
 TransportCounters DatalinkManager::LinkPort::counters() const
@@ -233,7 +235,7 @@ bool DatalinkManager::init()
         }
     }
     m_tick.start(TICK_PERIOD);
-    // The first turn starts the layers: the fixed neighbours are greeted at once.
+    // The first turn starts the layers: their first beacons go at once.
     m_driver.wakeUp();
     return true;
 }

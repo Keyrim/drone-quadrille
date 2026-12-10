@@ -14,7 +14,10 @@ struct LinkLayerCounters
     std::uint32_t duplicates{};         ///< DATA received again, acknowledged and not given up
     std::uint32_t incompatible{};       ///< Neighbours found speaking another version
     std::uint32_t malformed{};          ///< Blocks of an unknown kind, or of a wrong size
-    std::uint32_t neighboursFull{};     ///< Greetings dropped: no place for a new neighbour
+    std::uint32_t neighboursFull{};     ///< Beacons and greetings dropped: no place for a new one
+    /** @brief Beacons and greetings ignored: their start number held by another place of the link,
+     *         the same node heard by a second address */
+    std::uint32_t secondAddress{};
 };
 
 } // namespace quadrille::datalink

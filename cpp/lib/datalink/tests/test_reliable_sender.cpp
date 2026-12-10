@@ -48,6 +48,8 @@ namespace
     constexpr NodeId STRANGER_ID = 0xE1;
     constexpr NodeId SMALL_GROUND_ID = 0xB3;
     constexpr Neighbour STRANGER_ADDRESS = 7;
+    /** @brief The start number of a node a test makes by hand: held by no node of the fixture */
+    constexpr std::uint32_t STRANGER_START = 0xE00;
     constexpr std::uint32_t SECOND_START = 2;
     constexpr std::uint32_t VALUE = 7;
     constexpr std::size_t VALUES = 10;
@@ -96,15 +98,17 @@ namespace
             }));
     }
 
-    /** @brief A HELLO of the version of datalink, as a neighbour that starts sends it */
-    std::vector<std::uint8_t> hello()
+    /**
+     * @brief A HELLO of the version of datalink, as a neighbour that starts sends it
+     * @param start Its start number: one node, one start, held by no node of the fixture
+     */
+    std::vector<std::uint8_t> hello(std::uint32_t start)
     {
         std::vector<std::uint8_t> block{static_cast<std::uint8_t>(LinkKind::HELLO),
                                         PROTOCOL_VERSION};
         for (std::size_t i = START_BYTES; i > 0; --i)
         {
-            block.push_back(
-                static_cast<std::uint8_t>(DatalinkFixture::FIRST_START >> ((i - 1) * BYTE_BITS)));
+            block.push_back(static_cast<std::uint8_t>(start >> ((i - 1) * BYTE_BITS)));
         }
         return block;
     }
@@ -353,8 +357,8 @@ namespace
         // A backend of a table of one place, whose sender has one stream, joined to the drone.
         TestNode<1, 1, RELAY_RECEIVED> smallGround{
             m_time,
-            {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = FIRST_START},
-            {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+            {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
+            {{{.address = GROUND_ADDRESS}}}};
         ASSERT_TRUE(smallGround.start());
         MemoryLink::Connect(m_drone.link(), smallGround.link());
         settleAlso(smallGround.driver);
@@ -369,7 +373,7 @@ namespace
         ASSERT_TRUE(sendValues(sender, DRONE_ID, 1, HELD));
 
         // A new node takes the place of the drone in the table: the drone is forgotten.
-        smallGround.link().inject(STRANGER_ADDRESS, hello());
+        smallGround.link().inject(STRANGER_ADDRESS, hello(STRANGER_START));
         smallGround.link().inject(STRANGER_ADDRESS, announcementOf(STRANGER_ID));
         settle();
         ASSERT_FALSE(smallGround.manager.typeOf(DRONE_ID).has_value());
@@ -386,8 +390,8 @@ namespace
         // A backend of a table of one place, whose sender has one stream, joined to the drone.
         TestNode<1, 1, RELAY_RECEIVED> smallGround{
             m_time,
-            {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = FIRST_START},
-            {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+            {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
+            {{{.address = GROUND_ADDRESS}}}};
         ASSERT_TRUE(smallGround.start());
         MemoryLink::Connect(m_drone.link(), smallGround.link());
         settleAlso(smallGround.driver);
@@ -404,7 +408,7 @@ namespace
         // The ground forgets the drone for a new node; the drone keeps the ground, and its stream.
         m_drone.link().setDown(true);
         advance(LOST_AFTER + ANNOUNCE_PERIOD);
-        smallGround.link().inject(STRANGER_ADDRESS, hello());
+        smallGround.link().inject(STRANGER_ADDRESS, hello(STRANGER_START));
         smallGround.link().inject(STRANGER_ADDRESS, announcementOf(STRANGER_ID));
         settle();
         ASSERT_FALSE(smallGround.manager.typeOf(DRONE_ID).has_value());
@@ -445,7 +449,7 @@ namespace
         DroneNode newDrone{
             m_time,
             {.id = DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = SECOND_START},
-            {{{.address = DRONE_ADDRESS, .fixedNeighbour = GROUND_ADDRESS}}}};
+            {{{.address = DRONE_ADDRESS}}}};
         MemoryLink::Connect(newDrone.link(), m_gateway.link(0));
         ASSERT_TRUE(newDrone.start());
         ReliableReceiverBuffers<NODES> newBuffers;

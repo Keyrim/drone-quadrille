@@ -66,6 +66,8 @@ namespace
     constexpr Neighbour STRANGER_ADDRESS = 7;
     constexpr Neighbour SMALL_GROUND_ADDRESS = 9;
     constexpr std::uint32_t SECOND_START = 2;
+    /** @brief The start number of a node a test makes by hand: held by no node of the fixture */
+    constexpr std::uint32_t STRANGER_START = 0xE00;
     constexpr std::uint32_t VALUE = 7;
     constexpr std::size_t MESSAGES = 100;
     constexpr std::size_t FLIP_EVERY = 5;
@@ -375,7 +377,8 @@ namespace
         std::vector<std::string> lines;        ///< The lines written
     };
 
-    /** @brief A link that takes the lock of a driver at each block sent, then sends it */
+    /** @brief A link that takes the lock of a driver at each block sent or broadcast, then sends
+     *         it */
     class LockCheckingLink : public AbsLink
     {
       public:
@@ -402,9 +405,11 @@ namespace
             return m_link.send(to, block);
         }
 
-        [[nodiscard]] std::optional<Neighbour> fixedNeighbour() const override
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
         {
-            return m_link.fixedNeighbour();
+            m_driver.lock();
+            m_driver.unlock();
+            return m_link.broadcast(block);
         }
 
         [[nodiscard]] TransportCounters counters() const override
@@ -736,7 +741,7 @@ namespace
         DroneNode newDrone{
             m_time,
             {.id = DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = SECOND_START},
-            {{{.address = DRONE_ADDRESS, .fixedNeighbour = GROUND_ADDRESS}}}};
+            {{{.address = DRONE_ADDRESS}}}};
         MemoryLink::Connect(newDrone.link(), m_gateway.link(0));
         ASSERT_TRUE(newDrone.start());
         settleAlso(newDrone.driver);
@@ -882,7 +887,11 @@ namespace
         }
 
         EXPECT_EQ(countLines(m_ground.sink.lines, " WARN datalink: neighbour"), 1U);
-        EXPECT_EQ(countLines(m_ground.sink.lines, "speaks version 2, not 1: refused"), 1U);
+        EXPECT_EQ(
+            countLines(
+                m_ground.sink.lines,
+                std::format("speaks version {}, not {}: refused", OTHER_VERSION, PROTOCOL_VERSION)),
+            1U);
         EXPECT_EQ(m_ground.manager.counters().link.at(0).incompatible, 1U);
         EXPECT_FALSE(m_ground.manager.typeOf(STRANGER_ID).has_value());
         EXPECT_EQ(m_ground.manager.typeOf(DRONE_ID), NodeType::FLIGHT_CONTROLLER);
@@ -984,11 +993,9 @@ namespace
 
         // The gateway restarts, with another start number, before the ground runs.
         m_gateway.manager.stop();
-        GatewayNode newGateway{
-            m_time,
-            {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = SECOND_START},
-            {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt},
-              {.address = GATEWAY_GROUND_SIDE, .fixedNeighbour = GROUND_ADDRESS}}}};
+        GatewayNode newGateway{m_time,
+                               {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = SECOND_START},
+                               {{{.address = GROUND_ADDRESS}, {.address = GATEWAY_GROUND_SIDE}}}};
         MemoryLink::Connect(m_drone.link(), newGateway.link(0));
         MemoryLink::Connect(newGateway.link(1), m_ground.link());
         ASSERT_TRUE(newGateway.start());
@@ -1089,7 +1096,7 @@ namespace
         GroundNode newGround{
             m_time,
             {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = SECOND_START},
-            {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+            {{{.address = GROUND_ADDRESS}}}};
         MemoryLink::Connect(m_drone.link(), newGround.link());
         const GroundRecorder<datalink_test_TestGround> newReceived{newGround.manager};
         ASSERT_TRUE(newGround.start());
@@ -1136,12 +1143,14 @@ namespace
         constexpr NodeId SMALL_GROUND_ID = 0xB3;
         TestNode<1, 1> smallGround{
             m_time,
-            {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = FIRST_START},
-            {{{.address = SMALL_GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+            {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
+            {{{.address = SMALL_GROUND_ADDRESS}}}};
         ASSERT_TRUE(smallGround.start());
         settleAlso(smallGround.driver);
-        smallGround.link().inject(STRANGER_ADDRESS, helloOf(PROTOCOL_VERSION, FIRST_START));
-        smallGround.link().inject(STRANGER_ADDRESS + 1, helloOf(PROTOCOL_VERSION, FIRST_START));
+        // Two nodes, each with a start of its own.
+        smallGround.link().inject(STRANGER_ADDRESS, helloOf(PROTOCOL_VERSION, STRANGER_START));
+        smallGround.link().inject(STRANGER_ADDRESS + 1,
+                                  helloOf(PROTOCOL_VERSION, STRANGER_START + 1));
 
         for (time::Duration elapsed{}; elapsed < 2s; elapsed += ANNOUNCE_PERIOD)
         {
@@ -1194,7 +1203,7 @@ namespace
         LockCheckingSink sink;
         diag::DiagManager diag{m_time, sink};
         ManualDatalinkDriver driver;
-        MemoryLink memoryLink{GROUND_ADDRESS, std::nullopt};
+        MemoryLink memoryLink{GROUND_ADDRESS};
         LockCheckingLink link{memoryLink, driver};
         DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
         const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
@@ -1203,7 +1212,7 @@ namespace
             diag,
             driver,
             links,
-            {.id = GROUND_ID, .type = NodeType::BACKEND, .start = FIRST_START},
+            {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
             buffers.storage()};
         sink.driver = &driver;
         MemoryLink::Connect(m_drone.link(), memoryLink);

@@ -17,7 +17,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 
 namespace quadrille::datalink
@@ -207,9 +206,9 @@ AbsLink::SendResult EspUartLink::send(Neighbour /*to*/, std::span<const std::uin
     return result;
 }
 
-std::optional<Neighbour> EspUartLink::fixedNeighbour() const
+AbsLink::SendResult EspUartLink::broadcast(std::span<const std::uint8_t> block)
 {
-    return NEIGHBOUR;
+    return send(NEIGHBOUR, block);
 }
 
 TransportCounters EspUartLink::counters() const

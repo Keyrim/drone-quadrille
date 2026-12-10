@@ -49,6 +49,8 @@ namespace
     constexpr std::uint32_t OTHER_ID = 5;
     constexpr std::array<std::uint8_t, 3> PAYLOAD{0x01, 0x02, 0x03};
     constexpr Neighbour STRANGER_ADDRESS = 7;
+    /** @brief The start number of a node a test makes by hand: held by no node of the fixture */
+    constexpr std::uint32_t STRANGER_START = 0xE00;
     constexpr Neighbour SMALL_NODE_ADDRESS = 9;
     constexpr NodeId SMALL_NODE_ID = 0xB3;
     constexpr NodeId FIRST_STRANGER_ID = 0xE1;
@@ -73,15 +75,17 @@ namespace
             }));
     }
 
-    /** @brief A HELLO of the version of datalink, as a neighbour that starts sends it */
-    std::vector<std::uint8_t> hello()
+    /**
+     * @brief A HELLO of the version of datalink, as a neighbour that starts sends it
+     * @param start Its start number: one node, one start, held by no node of the fixture
+     */
+    std::vector<std::uint8_t> hello(std::uint32_t start)
     {
         std::vector<std::uint8_t> block{static_cast<std::uint8_t>(LinkKind::HELLO),
                                         PROTOCOL_VERSION};
         for (std::size_t i = START_BYTES; i > 0; --i)
         {
-            block.push_back(
-                static_cast<std::uint8_t>(DatalinkFixture::FIRST_START >> ((i - 1) * BYTE_BITS)));
+            block.push_back(static_cast<std::uint8_t>(start >> ((i - 1) * BYTE_BITS)));
         }
         return block;
     }
@@ -240,15 +244,15 @@ namespace
         // A table of one place: the node lost is forgotten for the next one.
         TestNode<1, 1> smallNode{
             m_time,
-            {.id = SMALL_NODE_ID, .type = NodeType::BACKEND, .start = FIRST_START},
-            {{{.address = SMALL_NODE_ADDRESS, .fixedNeighbour = std::nullopt}}}};
+            {.id = SMALL_NODE_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
+            {{{.address = SMALL_NODE_ADDRESS}}}};
         const RecordingService smallService{smallNode.manager};
         ASSERT_TRUE(smallNode.start());
         settleAlso(smallNode.driver);
-        smallNode.link().inject(STRANGER_ADDRESS, hello());
+        smallNode.link().inject(STRANGER_ADDRESS, hello(STRANGER_START));
         smallNode.link().inject(STRANGER_ADDRESS, announcementOf(FIRST_STRANGER_ID));
         advance(LOST_AFTER + TICK_PERIOD);
-        smallNode.link().inject(STRANGER_ADDRESS + 1, hello());
+        smallNode.link().inject(STRANGER_ADDRESS + 1, hello(STRANGER_START + 1));
         smallNode.link().inject(STRANGER_ADDRESS + 1, announcementOf(SECOND_STRANGER_ID));
         settle();
         smallNode.manager.stop();

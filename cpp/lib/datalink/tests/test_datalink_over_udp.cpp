@@ -65,9 +65,9 @@ namespace
     class UdpNode
     {
       public:
-        UdpNode(time::TimeManager &time, NodeIdentity self, std::optional<Neighbour> fixedNeighbour)
+        UdpNode(time::TimeManager &time, NodeIdentity self, std::optional<Neighbour> broadcastTo)
             : m_diag(time, m_sink),
-              m_link(m_diag, 0, fixedNeighbour),
+              m_link(m_diag, 0, broadcastTo),
               m_manager(time, m_diag, m_driver, m_links, self, m_buffers.storage())
         {
         }

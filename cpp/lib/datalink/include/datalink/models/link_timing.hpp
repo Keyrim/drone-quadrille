@@ -17,7 +17,7 @@ struct LinkTiming
     std::uint8_t retries;              ///< The most times a DATA is sent again
     time::Duration keepaliveAfter;     ///< The silence towards a neighbour up before a KEEPALIVE
     time::Duration neighbourLostAfter; ///< The silence from a neighbour up before it is down
-    time::Duration helloPeriod; ///< The period of the HELLO to the fixed neighbour while down
+    time::Duration beaconPeriod; ///< The period of the beacon, whether the neighbours are up or not
 
     /**
      * @brief Tell whether the times hold together

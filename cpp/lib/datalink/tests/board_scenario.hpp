@@ -140,19 +140,19 @@ class BoardScenario
                   diag,
                   drone,
                   m_droneLinks,
-                  {.id = DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = START},
+                  {.id = DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = DRONE_START},
                   m_droneBuffers.storage()),
           m_gateway(time,
                     diag,
                     gateway,
                     m_gatewayLinks,
-                    {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = START},
+                    {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = GATEWAY_START},
                     m_gatewayBuffers.storage()),
           m_ground(time,
                    diag,
                    ground,
                    m_groundLinks,
-                   {.id = GROUND_ID, .type = NodeType::BACKEND, .start = START},
+                   {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
                    m_groundBuffers.storage())
     {
     }
@@ -186,7 +186,8 @@ class BoardScenario
             end->setFramed(true);
             end->flipBitEvery(LOSE_ONE_FRAME_IN);
         }
-        // From the ground to the drone: each end is started before an end that greets it runs.
+        // From the ground to the drone. A beacon that reaches an end not started yet is lost: the
+        // next one comes a beaconPeriod later.
         if (!m_ground.init() || !m_gateway.init() || !m_drone.init())
         {
             results.done = 1U;
@@ -376,13 +377,15 @@ class BoardScenario
         LogsToGround logs;                                ///< The drone sends the lines of log
     };
 
-    /** @brief The start number of every node */
-    static constexpr std::uint32_t START = 1;
+    /** @brief The start number of the drone: each node meets the others with a start of its own */
+    static constexpr std::uint32_t DRONE_START = 1;
+    static constexpr std::uint32_t GATEWAY_START = 2; ///< The start number of the gateway
+    static constexpr std::uint32_t GROUND_START = 3;  ///< The start number of the ground
     /** @brief The address of the link of the drone */
     static constexpr Neighbour DRONE_ADDRESS = 1;
-    /** @brief The address of the end of the gateway the drone greets */
+    /** @brief The address of the end of the gateway towards the drone */
     static constexpr Neighbour GATEWAY_DRONE_SIDE = 2;
-    /** @brief The address of the end of the gateway that greets the ground */
+    /** @brief The address of the end of the gateway towards the ground */
     static constexpr Neighbour GATEWAY_GROUND_SIDE = 3;
     /** @brief The address of the link of the ground */
     static constexpr Neighbour GROUND_ADDRESS = 4;
@@ -511,23 +514,23 @@ class BoardScenario
     time::TimeManager &m_time;
     diag::DiagManager &m_diag;
 
-    // The drone: one link, which greets the gateway.
-    MemoryLink m_droneLink{DRONE_ADDRESS, GATEWAY_DRONE_SIDE};
+    // The drone: one link, towards the gateway.
+    MemoryLink m_droneLink{DRONE_ADDRESS};
     std::array<LinkConfig, 1> m_droneLinks{{{.link = &m_droneLink, .timing = UART_TIMING}}};
     DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> m_droneBuffers;
     DatalinkManager m_drone;
 
-    // The gateway: link 0 answers the drone, link 1 greets the ground.
-    MemoryLink m_gatewayDroneSide{GATEWAY_DRONE_SIDE, std::nullopt};
-    MemoryLink m_gatewayGroundSide{GATEWAY_GROUND_SIDE, GROUND_ADDRESS};
+    // The gateway: link 0 towards the drone, link 1 towards the ground.
+    MemoryLink m_gatewayDroneSide{GATEWAY_DRONE_SIDE};
+    MemoryLink m_gatewayGroundSide{GATEWAY_GROUND_SIDE};
     std::array<LinkConfig, 2> m_gatewayLinks{
         {{.link = &m_gatewayDroneSide, .timing = UART_TIMING},
          {.link = &m_gatewayGroundSide, .timing = UART_TIMING}}};
     DatalinkBuffers<2, NODES, NEIGHBOURS, IN_FLIGHT, RELAY_RECEIVED> m_gatewayBuffers;
     DatalinkManager m_gateway;
 
-    // The ground: one link, which answers the gateway.
-    MemoryLink m_groundLink{GROUND_ADDRESS, std::nullopt};
+    // The ground: one link, towards the gateway.
+    MemoryLink m_groundLink{GROUND_ADDRESS};
     std::array<LinkConfig, 1> m_groundLinks{{{.link = &m_groundLink, .timing = UART_TIMING}}};
     DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RELAY_RECEIVED> m_groundBuffers;
     DatalinkManager m_ground;

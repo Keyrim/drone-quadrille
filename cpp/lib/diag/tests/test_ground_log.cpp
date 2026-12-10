@@ -406,8 +406,7 @@ namespace
         CaptureLogSink m_droneLogs;
         DiagManager m_droneDiag{m_time, m_droneLogs};
         MutexDatalinkDriver m_droneDriver;
-        datalink::MemoryLink m_droneLink{datalink::DatalinkFixture::DRONE_ADDRESS,
-                                         datalink::DatalinkFixture::GROUND_ADDRESS};
+        datalink::MemoryLink m_droneLink{datalink::DatalinkFixture::DRONE_ADDRESS};
         std::array<datalink::LinkConfig, 1> m_droneLinks{
             {{.link = &m_droneLink, .timing = datalink::DatalinkFixture::TIMING}}};
         datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> m_droneBuffers;
@@ -417,23 +416,24 @@ namespace
                                                  m_droneLinks,
                                                  {.id = datalink::DatalinkFixture::DRONE_ID,
                                                   .type = datalink::NodeType::FLIGHT_CONTROLLER,
-                                                  .start = 1},
+                                                  .start = datalink::DatalinkFixture::FIRST_START},
                                                  m_droneBuffers.storage()};
         CaptureLogSink m_groundLogs;
         DiagManager m_groundDiag{m_time, m_groundLogs};
         datalink::ManualDatalinkDriver m_groundDriver;
-        datalink::MemoryLink m_groundLink{datalink::DatalinkFixture::GROUND_ADDRESS, std::nullopt};
+        datalink::MemoryLink m_groundLink{datalink::DatalinkFixture::GROUND_ADDRESS};
         std::array<datalink::LinkConfig, 1> m_groundLinks{
             {{.link = &m_groundLink, .timing = datalink::DatalinkFixture::TIMING}}};
         datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> m_groundBuffers;
-        datalink::DatalinkManager m_groundManager{m_time,
-                                                  m_groundDiag,
-                                                  m_groundDriver,
-                                                  m_groundLinks,
-                                                  {.id = datalink::DatalinkFixture::GROUND_ID,
-                                                   .type = datalink::NodeType::BACKEND,
-                                                   .start = 1},
-                                                  m_groundBuffers.storage()};
+        datalink::DatalinkManager m_groundManager{
+            m_time,
+            m_groundDiag,
+            m_groundDriver,
+            m_groundLinks,
+            {.id = datalink::DatalinkFixture::GROUND_ID,
+             .type = datalink::NodeType::BACKEND,
+             .start = datalink::DatalinkFixture::GROUND_START},
+            m_groundBuffers.storage()};
         CaptureLogSink m_file;
         CaptureLogSink m_console;
         GroundLogWriter m_writer{

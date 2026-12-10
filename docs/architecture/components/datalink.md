@@ -171,9 +171,9 @@ reentrant: a link gives its blocks to a queue, which the thread of
 
 | Layer             | Code                                                                                                                                                                                                                         | Does                                                                                                                           |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Link              | [abs_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_link.hpp)                                                                                                                                             | One transport. Gives whole, intact blocks, each from a neighbour, and sends a block to a neighbour.                            |
+| Link              | [abs_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_link.hpp)                                                                                                                                             | One transport. Gives whole, intact blocks, each from a neighbour; sends a block to a neighbour, or broadcasts it.              |
 | Framing           | [stream_frame.hpp](../../../cpp/lib/datalink/include/datalink/utilities/stream_frame.hpp), [framing_decoder.hpp](../../../cpp/lib/datalink/include/datalink/services/framing_decoder.hpp)                                    | On a byte stream only, inside its link: delimits a block and checks it.                                                        |
-| Link layer        | [link_layer.hpp](../../../cpp/lib/datalink/include/datalink/services/link_layer.hpp)                                                                                                                                         | Per neighbour of one link: handshake, heartbeat, version, acknowledgement and retry of a frame, duplicates.                    |
+| Link layer        | [link_layer.hpp](../../../cpp/lib/datalink/include/datalink/services/link_layer.hpp)                                                                                                                                         | Per neighbour of one link: discovery, handshake, heartbeat, version, acknowledgement and retry of a frame, duplicates.         |
 | Node layer        | [node_layer.hpp](../../../cpp/lib/datalink/include/datalink/services/node_layer.hpp), [node_table.hpp](../../../cpp/lib/datalink/include/datalink/services/node_table.hpp)                                                   | The table of the nodes, the announcements, the routes, the relay, a message to its listener.                                   |
 | Services          | [abs_datalink_service.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_datalink_service.hpp), [abs_datalink_service_port.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_datalink_service_port.hpp) | What components hold to communicate, run in the thread of `datalink`: the reliable delivery, and the helpers to come.          |
 | Reliable delivery | [reliable_stream.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_stream.hpp), [reliable_receive_streams.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_receive_streams.hpp)             | A service. Numbers, keeps and sends again what goes to a node, until it acknowledges it; delivers each record once, any order. |
@@ -188,30 +188,57 @@ its program and its components send, not on its role.
 
 Its header says how it behaves. What it does not say is why:
 
+- Each link layer **beacons**: it broadcasts a `BEACON`, its version and
+  its start number, at `start()`, then every `beaconPeriod`, whether its
+  neighbours are up or not. The link says where a broadcast goes: on a
+  UART the one peer, over UDP the neighbours the transport reaches. So
+  every node finds the others the same way, on every link, and a node
+  that appears or restarts is found within one period; no node needs to
+  know the address of another in advance
+  ([ADR-0005](../../decisions/0005-the-protocol-of-datalink.md)).
+- A node that hears the beacon of a neighbour not known, or down, keeps a
+  place for it with its start number, and **greets** it by a `HELLO`. A
+  place greeted that does not come up within `neighbourLostAfter` is
+  freed, and nothing is told: it never was up. A beacon from a neighbour
+  greeted with the same start greets it no more: its answer is awaited.
+- A beacon **refreshes nothing**: a neighbour up stays up by what it sends
+  to this node, its frames and its `KEEPALIVE`, which test the path its
+  frames take; a broadcast does not. A beacon with another start from a
+  neighbour up is a restart: the neighbour goes down, which fails its
+  frames in flight, and is greeted again.
+- A beacon with the start number of the node is its own, come back by the
+  loopback of the transport, and ignored. A beacon or a greeting with the
+  start number of another place of the link, up or greeted, is the same
+  node heard by a second address: one node has one place on a link, so it
+  is ignored, and counted (`secondAddress`). A greeting moves a place only
+  greeted to its address, where the node answers from; it leaves a place
+  up where it is. So two nodes that meet must have start numbers of their
+  own: one drawn twice on a link, 1 in 2³² per pair, leaves the second
+  node out until the first is lost.
 - A neighbour is **up** once a `HELLO` or a `HELLO_ACK` of the same
-  version comes from it, and **down** until then. While the fixed
-  neighbour of the link, if it has one, is down, a `HELLO` goes to it
-  every `helloPeriod`: a link up again is seen at once. The side with no
-  fixed neighbour, as the `backend`, only answers.
+  version comes from it, and **down** until then. Two nodes that hear each
+  other's beacons at once greet each other at once: the second `HELLO`
+  finds the neighbour up, with no frame in flight yet, and is harmless.
 - A frame other than a greeting from a neighbour not up is answered by a
-  `NACK`, and a `NACK` puts the neighbour down. So an announcement waits
-  for the handshake, and a `backend` that restarted, with no fixed
-  neighbour, makes the drone greet it again. A `NACK` always names the id
-  0, "not connected": putting the neighbour down fails every frame in
-  flight to it, so naming one would change nothing, and the ids of a
-  `DATA` use 0 too.
-- The `NACK` that puts the fixed neighbour down greets it at once; the
-  `NACK` of the other frames of the same window find it down, and the
-  `HELLO` keep their period: each `HELLO` makes the other side fail its
+  `NACK`, and a `NACK` puts the neighbour down and greets it at once. So
+  an announcement waits for the handshake, and a node that restarted
+  quicker than its next beacon is greeted at the first frame sent to it.
+  A `NACK` always names the id 0, "not connected": putting the neighbour
+  down fails every frame in flight to it, so naming one would change
+  nothing, and the ids of a `DATA` use 0 too.
+- The `NACK` of the other frames of the same window find the neighbour
+  down, and greet nothing: each `HELLO` makes the other side fail its
   frames in flight.
 - A neighbour of another version is **incompatible**: only greetings are
-  exchanged with it, with no `NACK`, and the node logs it once. Its place,
-  as the place of a neighbour down, may go to a new neighbour.
+  exchanged with it, with no `NACK`, and the node logs it once. Its beacon
+  is not greeted. Its place, as the place of a neighbour down, may go to a
+  new neighbour; a place greeted is kept until it is freed, so that two
+  nodes heard at once do not take it from each other in turn.
 - The ids received from a neighbour, to tell a duplicate, are forgotten
   each time it goes up or down, and after `neighbourLostAfter` with no
-  `DATA`. On every way up, not only on a `HELLO`: a `backend` that
-  restarted is greeted by the drone, and sends no `HELLO` itself; its new
-  ids must not be taken for duplicates.
+  `DATA`. On every way up, not only on a `HELLO`: a node that restarted
+  may be put up by the `HELLO_ACK` that answers its greeting; its new ids
+  must not be taken for duplicates.
 - A `DATA` is sent again every `ackTimeout`, `retries` times at most, then
   it fails: it is dropped and counted. It is never sent again once its
   receiver may have forgotten its id, so it is never delivered twice; the
@@ -270,7 +297,8 @@ normal traffic for it. A message from a node not heard, or lost, is
 dropped and counted, though its hop acknowledged it: the receiver must
 have heard the sender before its messages count. Over UDP, the `backend`
 can only reach the addresses it has heard: a simulated
-`flight-controller` knows the port of the `backend`, and is heard first.
+`flight-controller` sends its beacons to the port of the `backend`, and is
+heard first.
 
 The **relay**: a node gives a message that is not for it to the route of
 its destination, with the delivery it came with, and an announcement to
@@ -562,7 +590,7 @@ accelerated or paused simulation does not touch them.
 | `retries`                     | A few, as the layers the design follows ([ADR-0005](../../decisions/0005-the-protocol-of-datalink.md)); a frame lives `ackTimeout` x (`retries` + 1) at most. |
 | `keepaliveAfter`              | Several heartbeats before `neighbourLostAfter`.                                                                                                               |
 | `neighbourLostAfter`          | Longer than the life of a frame, so its duplicates are forgotten only once it cannot come again.                                                              |
-| `helloPeriod`                 | A link up again is seen at once.                                                                                                                              |
+| `beaconPeriod`                | A node that appears or restarts is found within one period; the beacons of a link up cost little: 0.2 % of a UART at 921600 baud.                             |
 | `ANNOUNCE_PERIOD`             | A drone seen on the ground less than 2 s after its power-up ([QG-3](../../specs/context.md#quality-goals)), with room for the Wi-Fi to join.                  |
 | `LOST_AFTER`                  | Several periods of announcement: one announcement lost does not lose a node.                                                                                  |
 | `RELIABLE_RETRY`              | Longer than a frame lives on every hop: it only covers what a hop dropped.                                                                                    |
@@ -617,15 +645,16 @@ The start number is big-endian.
 | ------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `HELLO`       | The version of the protocol, the start number (4) | `HELLO_ACK`, whatever the version.                                                              |
 | `HELLO_ACK`   | The version of the protocol, the start number (4) | None.                                                                                           |
+| `BEACON`      | The version of the protocol, the start number (4) | None. Broadcast; a neighbour not up, or restarted, is greeted by a `HELLO`.                     |
 | `DATA`        | The id, then the envelope                         | `ACK` with the same id, duplicate or not; `NACK` from a receiver to which the sender is not up. |
 | `DATA_NO_ACK` | The envelope                                      | None; `NACK` from a receiver to which the sender is not up.                                     |
 | `ACK`         | The id acknowledged                               | None.                                                                                           |
-| `NACK`        | 0: the receiver is not connected                  | None. Puts a neighbour up down, failing every `DATA` in flight to it, and greets it if fixed.   |
+| `NACK`        | 0: the receiver is not connected                  | None. Puts a neighbour up down, failing every `DATA` in flight to it, and greets it.            |
 | `KEEPALIVE`   | None                                              | None; `NACK` from a receiver to which the sender is not up.                                     |
 
-The version is the byte after the kind of a greeting in every version of
-the protocol, so that a node of another version is told apart, and
-refused. The current one is `PROTOCOL_VERSION`. A block of an unknown
+The version is the byte after the kind of a greeting and of a beacon in
+every version of the protocol, so that a node of another version is told
+apart, and refused. The current one is `PROTOCOL_VERSION`. A block of an unknown
 kind or of a wrong size is dropped and counted.
 
 ### The envelope and the ids
@@ -660,7 +689,7 @@ delivery take only the ids above.
   ([The counters](#the-counters)).
 - [ADR-0002](../../decisions/0002-freertos-on-the-flight-controller.md):
   `datalink` is called from any thread, as a low layer, yet has a thread
-  of its own per node, as `time` has. Its periodic work, the greetings,
+  of its own per node, as `time` has. Its periodic work, the beacons,
   the retries, the announcements, the losses and the reliable delivery, has
   no caller to run in, and `send()` returns without waiting for a link.
 
@@ -694,9 +723,11 @@ delivery take only the ids above.
   would carry a message round and round. TBD: a count of hops, or the
   messages seen dropped; blocked by the owner's choice.
 - A neighbour that restarts quicker than `neighbourLostAfter` is seen by
-  its `HELLO`, or, with no fixed neighbour, by the `NACK` its first frame
-  gets: a `HELLO_ACK` lost makes it send `HELLO` again, which fails the
-  frames in flight on the other side.
+  its beacon, by its `HELLO`, or by the `NACK` its first frame gets: a
+  `HELLO_ACK` lost makes it send `HELLO` again, which fails the frames in
+  flight on the other side. A `HELLO` lost leaves its place greeted until
+  `neighbourLostAfter`, unless a frame of the other side gets a `NACK`
+  first.
 - The first messages of a node to a node that has not heard it yet are
   dropped; a record relayed just as a link comes back, or sent to a node
   that just restarted, may reach it before it hears the sender again, and

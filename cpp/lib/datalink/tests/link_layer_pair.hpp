@@ -27,8 +27,8 @@ namespace quadrille::datalink
 {
 
 /**
- * @brief Two link layers over a pair of MemoryLink, for the tests: A has the fixed neighbour B, as
- *        a drone has the backend; B has none, as the backend
+ * @brief Two link layers over a pair of MemoryLink, for the tests: each beacons, and greets the
+ *        other once it hears it, as two nodes on any link
  *
  * Each end queues the blocks its link receives in a BlockInbox; pump() gives them to the layer of
  * the end, in turn, until none is left. A layer is so never called from inside its own calls. The
@@ -39,8 +39,12 @@ struct LinkLayerPair
 {
     /** @brief The address of A on its link, which B hears it from */
     static constexpr Neighbour A_ADDRESS = 0x0A;
-    /** @brief The address of B on its link, which A hears it from: the fixed neighbour of A */
+    /** @brief The address of B on its link, which A hears it from */
     static constexpr Neighbour B_ADDRESS = 0x0B;
+    /** @brief The start number of A, unless made again with another */
+    static constexpr std::uint32_t A_START = 0xA1;
+    /** @brief The start number of B, unless made again with another */
+    static constexpr std::uint32_t B_START = 0xB1;
     /** @brief The index of the link layer of A in its node */
     static constexpr std::uint8_t A_INDEX = 0;
     /** @brief The index of the link layer of B in its node */
@@ -62,8 +66,8 @@ struct LinkLayerPair
         MemoryLink::Connect(linkA, linkB);
         EXPECT_EQ(linkA.start(inboxA), AbsLink::StartResult::OK);
         EXPECT_EQ(linkB.start(inboxB), AbsLink::StartResult::OK);
-        makeA(1);
-        makeB(1);
+        makeA(A_START);
+        makeB(B_START);
     }
 
     /**
@@ -193,8 +197,8 @@ struct LinkLayerPair
     }
 
     LinkTiming timing;                                    ///< The times of both layers
-    MemoryLink linkA{A_ADDRESS, B_ADDRESS};               ///< The link of A
-    MemoryLink linkB{B_ADDRESS, std::nullopt};            ///< The link of B
+    MemoryLink linkA{A_ADDRESS};                          ///< The link of A
+    MemoryLink linkB{B_ADDRESS};                          ///< The link of B
     BlockInbox inboxA;                                    ///< The blocks for A
     BlockInbox inboxB;                                    ///< The blocks for B
     RecordingLinkLayerListener listenerA;                 ///< What A told
