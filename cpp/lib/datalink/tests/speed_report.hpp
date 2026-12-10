@@ -39,6 +39,7 @@ void reportLinkCounters(const DatalinkCounters &counters,
     line(prefix, "transport: droppedOversize ", transport.droppedOversize);
     line(prefix, "transport: lostBytes ", transport.lostBytes);
     line(prefix, "transport: lineErrors ", transport.lineErrors);
+    line(prefix, "transport: droppedMalformed ", transport.droppedMalformed);
     line(prefix, "manager: receivedQueueFull ", counters.receivedQueueFull.at(link));
     const LinkLayerCounters &layer = counters.link.at(link);
     line(prefix, "link layer: failedAfterRetries ", layer.failedAfterRetries);
