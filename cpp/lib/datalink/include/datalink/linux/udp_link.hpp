@@ -140,12 +140,14 @@ class UdpLink : public AbsLink
     void run(int discoverySocket, int dataSocket, AbsLinkListener &listener);
 
     /**
-     * @brief Log each address that refused a broadcast and did not refuse the one before, then
-     *        keep the addresses that refused it
-     * @note From broadcast() only, with the mutex released.
+     * @brief Get the failures whose address did not refuse the broadcast before, which start a
+     *        run of failures, then keep the addresses that refused this one
+     * @note From broadcast() only, with the mutex held.
      * @param failures The addresses that refused this broadcast, each with why
+     * @return The failures to log
      */
-    void logBroadcastFailures(const std::vector<BroadcastFailure> &failures);
+    [[nodiscard]] std::vector<BroadcastFailure> newBroadcastFailures(
+        const std::vector<BroadcastFailure> &failures);
 
     /**
      * @brief Receive one datagram of a socket, and give its block to the listener, from its
@@ -188,7 +190,8 @@ class UdpLink : public AbsLink
     diag::Logger m_logger;               ///< Logs as `udp`
     const std::uint16_t m_discoveryPort; ///< The port the socket of the discovery binds
 
-    mutable std::mutex m_mutex;  ///< Guards the sockets and m_dataPort; never held while logging
+    /// Guards the sockets, m_dataPort and m_failingBroadcasts; never held while logging
+    mutable std::mutex m_mutex;
     int m_discoverySocket{-1};   ///< The socket of the discovery, or -1 when not started
     int m_dataSocket{-1};        ///< The socket of the data, or -1 when not started
     std::uint16_t m_dataPort{0}; ///< The port of the socket of the data
@@ -206,7 +209,7 @@ class UdpLink : public AbsLink
     std::atomic<std::uint32_t> m_droppedOversize{0}; ///< The datagrams longer than a block
 
     /// The broadcast addresses that refused the last broadcast, in host order: their run is
-    /// logged. Used by broadcast() only, which one thread calls at a time.
+    /// logged. Cleared by start().
     std::vector<std::uint32_t> m_failingBroadcasts;
 
     /** @name Used by the thread that receives only, set by start() before it is made */
