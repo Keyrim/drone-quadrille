@@ -642,11 +642,11 @@ The contract of the links between the containers that carry the drone
 data ([containers](../containers.md#links)), decided by their components:
 `datalink` at both ends. Agreed, both ends being in this repository.
 
-| Link                                    | Transport                                                                                                                          | Neighbour                                                                                             |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                   | `127.0.0.1` and the port of the data of the sender, found by its beacon: no port is known in advance. |
-| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at the baud rate its programs give; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                |
-| `gateway` - `backend`                   | UDP on the Wi-Fi network.                                                                                                          | TBD, with how the `gateway` finds the `backend`; blocked by the programs of the boards.               |
+| Link                                    | Transport                                                                                                                          | Neighbour                                                                                                         |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                   | `127.0.0.1` and the port of the data of the sender, found by its beacon: no port is known in advance.             |
+| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at the baud rate its programs give; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                            |
+| `gateway` - `backend`                   | UDP on the Wi-Fi network, by `EspUdpLink` on the module, `UdpLink` on the laptop.                                                  | The address and the port of the data of the sender, found by its beacon: no address nor port is known in advance. |
 
 ### The transports
 
@@ -861,6 +861,16 @@ delivery take only the ids above.
   the id 0; a message refused by a second sender of a type; a message too
   large for the reliable delivery. They get a counter when the counts are
   read on the ground.
+- The discovery and the announcements do not hold the 50 drones of
+  [QG-4](../../specs/context.md#quality-goals): every node greets every
+  other node it hears, and announces itself to each neighbour up, so 50
+  drones would send about 20 000 frames a second on one Wi-Fi channel, and
+  relay about 400 announcements a second onto each UART. A filter of who
+  greets whom is not the way out, by the owner's choice: a rework of the
+  routing, and of how the nodes are made known, on a graph, will hold them.
+  It comes with the test of QG-4 with 50 simulated drones, blocked by a
+  launcher of several simulated drones
+  ([tests](../../process/tests.md#quality-goals)).
 - The ignored node of a full table is counted at each of its
   announcements, about four a second, relayed ones included, though its
   log is written once. TBD: whether the count, too, is once per node;
