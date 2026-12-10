@@ -438,6 +438,30 @@ namespace
         EXPECT_TRUE(pair.listenerB.events().empty()); // never up: nothing to tell
     }
 
+    TEST(LinkLayer, OnAUartOnlyTheBeaconPastAckTimeoutGreetsAPlaceGreetedAgain)
+    {
+        // On a UART, the beacons come quicker than ackTimeout: those before it are ignored.
+        LinkLayerPair pair(UART_TIMING);
+        ASSERT_LT(UART_TIMING.beaconPeriod, UART_TIMING.ackTimeout);
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
+
+        const SysTime due = T0 + UART_TIMING.ackTimeout;
+        for (SysTime now = T0 + UART_TIMING.beaconPeriod; now < due;
+             now += UART_TIMING.beaconPeriod)
+        {
+            pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+            pair.pump(now);
+        }
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U);
+
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(due);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 2U);
+    }
+
     TEST(LinkLayer, ABeaconWithAnotherStartFromAPlaceGreetedGreetsAgain)
     {
         LinkLayerPair pair;

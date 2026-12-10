@@ -256,9 +256,10 @@ Its header says how it behaves. What it does not say is why:
   answered by a `NACK`, and a `NACK` puts the neighbour down and greets it
   at once. So an announcement waits for the handshake, and a node that
   restarted quicker than its next beacon is greeted at the first frame
-  sent to it. A `NACK` always names the id 0, "not connected": putting
-  the neighbour down fails every frame in flight to it, so naming one
-  would change nothing, and the ids of a `DATA` use 0 too.
+  sent to it, unless it greeted first: its `HELLO` then tells the
+  restart. A `NACK` always names the id 0, "not connected": putting the
+  neighbour down fails every frame in flight to it, so naming one would
+  change nothing, and the ids of a `DATA` use 0 too.
 - A neighbour greeted gets no `NACK`: the `HELLO` sent to it tells it
   more, and a `NACK` still in transit when it comes up would put it down
   again. Under load both ways, each side would then go down and greet in
@@ -815,10 +816,16 @@ delivery take only the ids above.
   its beacon, by its `HELLO`, or by the `NACK` its first frame gets: a
   `HELLO_ACK` lost makes it send `HELLO` again, which fails the frames in
   flight on the other side. A `HELLO` lost leaves its place greeted until
-  the next beacon of the other side `ackTimeout` or more after it. A
-  `HELLO_ACK` only late, past `ackTimeout` under load, gets a `HELLO` sent
-  again too: the other side, already up, fails its frames in flight once
-  more.
+  the next beacon of the other side `ackTimeout` or more after it, or
+  until `neighbourLostAfter` when those beacons are lost too; meanwhile
+  the frames of the other side get no answer. A `HELLO_ACK` only late,
+  past `ackTimeout` under load, gets a `HELLO` sent again too: the other
+  side, already up, fails its frames in flight once more.
+- A node that beacons and never answers, its table full or the frames
+  sent to it lost, keeps its place greeted: each of its beacons past
+  `ackTimeout` greets it again. A table full of such places leaves a new
+  node out, where a place freed after `neighbourLostAfter` gave it a
+  chance.
 - After a `NACK` greets a place with the old start of its neighbour, a
   beacon with a new start that comes before the `HELLO_ACK` greets it
   again: the neighbour, already up, then fails its first frames in flight.
