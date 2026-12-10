@@ -9,3 +9,7 @@ set(QUADRILLE_LOG_MIN_LEVEL DEBUG)
 # The UDP port of the discovery of datalink: every node over UDP binds it, shared, and broadcasts
 # its beacons to it (docs/architecture/components/datalink.md).
 set(QUADRILLE_DATALINK_PORT 14700)
+
+# The Wi-Fi network the Wi-Fi module joins; empty leaves its Wi-Fi off.
+set(QUADRILLE_WIFI_SSID "")
+set(QUADRILLE_WIFI_PASSWORD "")
