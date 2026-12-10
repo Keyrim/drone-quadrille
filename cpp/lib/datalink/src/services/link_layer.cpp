@@ -626,7 +626,10 @@ void LinkLayer::retry(Neighbour to, SysTime now, SysTime &next)
 void LinkLayer::sendBeacon(SysTime now)
 {
     // A block the transport refuses is as one it loses: the next beacon goes a period later.
-    static_cast<void>(m_link.broadcast(greetingOf(LinkKind::BEACON, m_ownStart)));
+    if (m_link.broadcast(greetingOf(LinkKind::BEACON, m_ownStart)) == AbsLink::SendResult::FAILED)
+    {
+        ++m_counters.transportRefused;
+    }
     m_nextBeacon = now + m_timing.beaconPeriod;
 }
 
@@ -643,10 +646,13 @@ void LinkLayer::sendBlock(Neighbour to,
     std::array<std::uint8_t, BLOCK_SIZE> block{};
     assert(header.size() + body.size() <= block.size());
     std::ranges::copy(body, std::ranges::copy(header, block.begin()).out);
-    // A block the transport refuses is as one it loses: the acknowledgement covers it. A transport
-    // counts what it drops on reception, and the oversize blocks it drops; the UDP links only log
-    // a refused send, once per run, and the UART links do not count it.
-    static_cast<void>(m_link.send(to, std::span(block).first(header.size() + body.size())));
+    // A block the transport refuses is as one it loses: the acknowledgement covers it. It is
+    // counted here, for every transport; a transport counts what it drops on reception.
+    if (m_link.send(to, std::span(block).first(header.size() + body.size())) ==
+        AbsLink::SendResult::FAILED)
+    {
+        ++m_counters.transportRefused;
+    }
     NeighbourEntry *entry = find(to);
     if (entry != nullptr)
     {

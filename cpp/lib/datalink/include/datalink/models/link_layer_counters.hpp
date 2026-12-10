@@ -18,6 +18,8 @@ struct LinkLayerCounters
     /** @brief Beacons and greetings ignored: their start number held by another place of the link,
      *         the same node heard by a second address */
     std::uint32_t secondAddress{};
+    /** @brief Blocks of any kind the transport refused to send, as lost: a DATA is sent again */
+    std::uint32_t transportRefused{};
 };
 
 } // namespace quadrille::datalink

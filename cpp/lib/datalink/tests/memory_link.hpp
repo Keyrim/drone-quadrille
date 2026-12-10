@@ -30,10 +30,10 @@ namespace quadrille::datalink
  * FramingDecoder: a bit flipped on the way, by flipBitEvery(), is caught there, and counted in
  * its counters().
  * @note No GoogleTest and no allocation: the checks on the boards use it. Connected and framed at
- *       start-up; start(), stop(), setDown() and dropNext() may be called from any thread: a block
- *       sent to an end not started is lost, as the beacon of a node that starts before its
- *       neighbour. loseAtRandom() is for the tests that run every node in one thread: its
- *       generator is not shared safely.
+ *       start-up; start(), stop(), setDown(), setRefusing() and dropNext() may be called from any
+ *       thread: a block sent to an end not started is lost, as the beacon of a node that starts
+ *       before its neighbour. loseAtRandom() is for the tests that run every node in one thread:
+ *       its generator is not shared safely.
  * @note The listener is called from inside send(): it queues the block, and the caller gives it to
  *       its layer later, as the thread of datalink does (BlockInbox).
  */
@@ -101,11 +101,15 @@ class MemoryLink : public AbsLink
 
     /**
      * @brief Give the block to the end joined to this one that has the address `to`, if it listens
-     * @note Counted by countSent() even when it is lost.
+     * @note Counted by countSent() even when it is lost or refused.
      */
     [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
     {
         const std::uint8_t kind = count(block);
+        if (m_refusing.load())
+        {
+            return SendResult::FAILED;
+        }
         if (isLost(kind))
         {
             return SendResult::OK;
@@ -124,11 +128,15 @@ class MemoryLink : public AbsLink
     /**
      * @brief Give the block to every end joined to this one that listens, each copy lost as send()
      *        loses a block
-     * @note Counted once by countSent(), whatever the ends joined.
+     * @note Counted once by countSent(), whatever the ends joined; refused as send() refuses.
      */
     [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
     {
         const std::uint8_t kind = count(block);
+        if (m_refusing.load())
+        {
+            return SendResult::FAILED;
+        }
         for (MemoryLink *peer : m_peers)
         {
             if (peer != nullptr && !isLost(kind))
@@ -180,6 +188,16 @@ class MemoryLink : public AbsLink
     void setDown(bool down)
     {
         m_down.store(down);
+    }
+
+    /**
+     * @brief Refuse every block sent or broadcast: send() and broadcast() answer FAILED, as a
+     *        transport with no room left
+     * @param refusing True to refuse them, false to take them again
+     */
+    void setRefusing(bool refusing)
+    {
+        m_refusing.store(refusing);
     }
 
     /**
@@ -389,6 +407,7 @@ class MemoryLink : public AbsLink
     /** @brief Read by the thread of an end joined to this one: set by start(), while it may send */
     std::atomic<AbsLinkListener *> m_listener{nullptr};
     std::atomic<bool> m_down{false};
+    std::atomic<bool> m_refusing{false};
     std::atomic<std::size_t> m_toDrop{0};
     std::atomic<std::uint8_t> m_dropKind{0};
     std::array<std::size_t, KINDS> m_sent{};

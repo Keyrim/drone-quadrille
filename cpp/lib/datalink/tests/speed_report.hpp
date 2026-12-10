@@ -46,6 +46,7 @@ void reportLinkCounters(const DatalinkCounters &counters,
     line(prefix, "link layer: malformed ", layer.malformed);
     line(prefix, "link layer: neighboursFull ", layer.neighboursFull);
     line(prefix, "link layer: secondAddress ", layer.secondAddress);
+    line(prefix, "link layer: transportRefused ", layer.transportRefused);
 }
 
 /**
