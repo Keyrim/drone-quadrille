@@ -9,6 +9,7 @@
 #include "datalink/models/link_layer_storage.hpp"
 #include "datalink/models/link_timing.hpp"
 #include "datalink/models/neighbour_entry.hpp"
+#include "datalink/models/round_trips.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/link_layer.hpp"
 #include "datalink/types/delivery.hpp"
@@ -1100,6 +1101,78 @@ namespace
         EXPECT_EQ(pair.listenerB.events()[0].time, sent + TIMING.ackTimeout);
         EXPECT_EQ(pair.listenerB.events()[0].envelope, numbered(1));
         EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 2U);
+    }
+
+    TEST(LinkLayer, ARoundTripIsMeasuredForADataAcknowledgedAtItsFirstSend)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const SysTime sent = T0 + LATER;
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        ASSERT_TRUE(pair.deliverOneToB(sent + milliseconds(30)));
+        ASSERT_TRUE(pair.deliverOneToA(sent + milliseconds(40)));
+
+        const RoundTrips trips = pair.a().counters().roundTrips;
+        EXPECT_EQ(trips.count, 1U);
+        EXPECT_EQ(trips.total, milliseconds(40));
+        EXPECT_EQ(trips.shortest, milliseconds(40));
+        EXPECT_EQ(trips.longest, milliseconds(40));
+    }
+
+    TEST(LinkLayer, TheShortestAndTheLongestRoundTripsAreKept)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+
+        const SysTime first = T0 + LATER;
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), first), LinkLayer::SendResult::OK);
+        ASSERT_TRUE(pair.deliverOneToB(first + milliseconds(10)));
+        ASSERT_TRUE(pair.deliverOneToA(first + milliseconds(20)));
+        const SysTime second = first + milliseconds(100);
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(2), second),
+                  LinkLayer::SendResult::OK);
+        ASSERT_TRUE(pair.deliverOneToB(second + milliseconds(25)));
+        ASSERT_TRUE(pair.deliverOneToA(second + milliseconds(50)));
+
+        const RoundTrips trips = pair.a().counters().roundTrips;
+        EXPECT_EQ(trips.count, 2U);
+        EXPECT_EQ(trips.total, milliseconds(70));
+        EXPECT_EQ(trips.shortest, milliseconds(20));
+        EXPECT_EQ(trips.longest, milliseconds(50));
+    }
+
+    TEST(LinkLayer, ADataSentAgainIsNotMeasured)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const SysTime sent = T0 + LATER;
+        pair.linkA.dropNext(1, LinkKind::DATA);
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        pair.pump(sent);
+        pair.process(sent + TIMING.ackTimeout);
+        pair.pump(sent + TIMING.ackTimeout);
+
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 2U);
+        EXPECT_EQ(pair.a().counters().roundTrips.count, 0U);
+        EXPECT_EQ(pair.a().counters().roundTrips.shortest, time::Duration{});
+        EXPECT_EQ(pair.a().counters().roundTrips.longest, time::Duration{});
+    }
+
+    TEST(LinkLayer, ADataThatFailsIsNotMeasured)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.linkA.setDown(true); // B is mute: nothing A sends reaches it
+        const SysTime sent = T0 + LATER;
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        runUntil(pair, sent, sent + FRAME_LIFE - STEP);
+        pair.process(sent + FRAME_LIFE);
+
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U);
+        EXPECT_EQ(pair.a().counters().roundTrips.count, 0U);
     }
 
     TEST(LinkLayer, ALostAckGivesADuplicateNotDeliveredTwice)
