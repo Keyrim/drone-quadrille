@@ -30,28 +30,28 @@ class ImuStateMachine
     /** @brief What to do with the watchdog */
     enum class TimerOrder : std::uint8_t
     {
-        KEEP, ///< Leave it as it is
+        KEEP,  ///< Leave it as it is
         START, ///< Start it again from its full time
-        STOP  ///< Stop it
+        STOP   ///< Stop it
     };
 
     /** @brief The sample to publish */
     enum class Sample : std::uint8_t
     {
-        NONE,           ///< No sample
-        WITH_VALUES,    ///< A sample with its values
-        WITHOUT_VALUES  ///< A sample whose values are missing, as its read failed
+        NONE,          ///< No sample
+        WITH_VALUES,   ///< A sample with its values
+        WITHOUT_VALUES ///< A sample whose values are missing, as its read failed
     };
 
     /** @brief What the manager does after an event, in the order of the fields */
     struct Actions
     {
-        bool abortStep{false};            ///< Abort the step that runs
-        std::optional<ImuStep> startStep; ///< Start this step
+        bool abortStep{false};                 ///< Abort the step that runs
+        std::optional<ImuStep> startStep;      ///< Start this step
         TimerOrder watchdog{TimerOrder::KEEP}; ///< What to do with the watchdog
-        bool startRetry{false};           ///< Start the countdown of the next retry
-        Sample sample{Sample::NONE};      ///< The sample to publish
-        std::optional<ImuState> newState; ///< The new public state, when it changes
+        bool startRetry{false};                ///< Start the countdown of the next retry
+        Sample sample{Sample::NONE};           ///< The sample to publish
+        std::optional<ImuState> newState;      ///< The new public state, when it changes
     };
 
     /**

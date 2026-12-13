@@ -9,9 +9,9 @@ namespace quadrille::imu
 /** @brief The state of the IMU, as the rest of the system sees it */
 enum class ImuState : std::uint8_t
 {
-    STARTING, ///< The IMU is being probed and configured for the first time
+    STARTING,  ///< The IMU is being probed and configured for the first time
     MEASURING, ///< The IMU gives its samples
-    LOST      ///< The IMU does not answer, and is probed again regularly
+    LOST       ///< The IMU does not answer, and is probed again regularly
 };
 
 /**
