@@ -182,11 +182,13 @@ StepResult Gy86Backend::probe()
         .write = std::span<const std::uint8_t>(m_command.data(), 1),
         .read = std::span<std::uint8_t>(m_identityRx.data(), 1),
     };
+    // The step is set before the bus starts: its end may be told as soon as start() has run.
+    m_step = Step::PROBE;
     if (m_bus.start(transfer, *this) != i2c::AbsI2cBus::StartResult::OK)
     {
+        m_step = Step::NONE;
         return StepResult::BUS_ERROR;
     }
-    m_step = Step::PROBE;
     return StepResult::OK;
 }
 
@@ -195,6 +197,7 @@ StepResult Gy86Backend::configure()
     m_readCount = 0;
     m_compassValid = false;
     m_compassResult = StepResult::OK;
+    m_compassConfigured = false;
     m_step = Step::CONFIGURE;
     m_entry = 0;
     const Entry &entry = CONFIGURE[0];
@@ -220,11 +223,13 @@ StepResult Gy86Backend::read()
         .write = std::span<const std::uint8_t>(m_command.data(), 1),
         .read = std::span<std::uint8_t>(m_mpuRx),
     };
+    // The step is set before the bus starts: its end may be told as soon as start() has run.
+    m_step = Step::READ;
     if (m_bus.start(transfer, *this) != i2c::AbsI2cBus::StartResult::OK)
     {
+        m_step = Step::NONE;
         return StepResult::BUS_ERROR;
     }
-    m_step = Step::READ;
     return StepResult::OK;
 }
 
@@ -270,7 +275,7 @@ void Gy86Backend::onTransferDone(i2c::TransferResult result)
                 break;
             }
             m_mpuRaw = m_mpuRx;
-            if (m_readCount++ % COMPASS_EVERY == 0)
+            if (m_readCount++ % COMPASS_EVERY == 0 && m_compassConfigured)
             {
                 startCompass();
             }
@@ -317,6 +322,7 @@ void Gy86Backend::configureNext(i2c::TransferResult result)
 
     if (next >= CONFIGURE.size())
     {
+        m_compassConfigured = m_compassResult == StepResult::OK;
         finish(StepResult::OK);
         return;
     }
