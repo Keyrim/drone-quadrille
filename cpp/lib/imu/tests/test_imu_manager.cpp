@@ -1,0 +1,392 @@
+#include "capture_log_sink.hpp"
+#include "fake_imu_backend.hpp"
+#include "manual_clock_driver.hpp"
+#include "manual_imu_driver.hpp"
+#include "recording_imu_listener.hpp"
+
+#include "diag/services/diag_manager.hpp"
+#include "imu/constants/imu_timings.hpp"
+#include "imu/models/imu_data.hpp"
+#include "imu/models/imu_measures.hpp"
+#include "imu/models/vector3.hpp"
+#include "imu/services/abs_imu_backend.hpp"
+#include "imu/services/abs_imu_driver.hpp"
+#include "imu/services/imu_manager.hpp"
+#include "imu/types/imu_state.hpp"
+#include "imu/types/step_result.hpp"
+#include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstddef>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace quadrille::imu
+{
+namespace
+{
+
+    using std::chrono::milliseconds;
+
+    constexpr int RETRIES = 10;
+    constexpr int COMPASS_FAILURES = 5;
+
+    /** @brief The measures the backend gives, each axis its own value */
+    constexpr ImuMeasures MEASURES{
+        .angularRate = Vector3{.x = 1.0F, .y = 2.0F, .z = 3.0F},
+        .acceleration = Vector3{.x = 4.0F, .y = 5.0F, .z = 6.0F},
+        .magneticField = Vector3{.x = 7.0F, .y = 8.0F, .z = 9.0F},
+    };
+
+    /** @brief Check a measure against the one expected */
+    void expectVector(const std::optional<Vector3> &actual, const std::optional<Vector3> &expected)
+    {
+        ASSERT_EQ(actual.has_value(), expected.has_value());
+        if (actual.has_value() && expected.has_value())
+        {
+            EXPECT_FLOAT_EQ(actual->x, expected->x);
+            EXPECT_FLOAT_EQ(actual->y, expected->y);
+            EXPECT_FLOAT_EQ(actual->z, expected->z);
+        }
+    }
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class ImuManagerTest : public ::testing::Test
+    {
+      protected:
+        void SetUp() override
+        {
+            ASSERT_TRUE(m_time.init());
+            ASSERT_TRUE(m_diag.init());
+        }
+
+        /** @brief Run the calls of the task asked so far, in the thread of the test */
+        void pump()
+        {
+            m_driver.runPending();
+        }
+
+        /** @brief Count the lines of the log that hold every text given */
+        [[nodiscard]] std::size_t linesWith(std::initializer_list<std::string_view> texts) const
+        {
+            std::size_t count = 0;
+            for (const std::string &line : m_sink.lines)
+            {
+                bool all = true;
+                for (const std::string_view text : texts)
+                {
+                    all = all && line.find(text) != std::string::npos;
+                }
+                count += all ? 1 : 0;
+            }
+            return count;
+        }
+
+        /** @brief Start the manager, then probe and configure the IMU: MEASURING */
+        void measuring()
+        {
+            ASSERT_TRUE(m_manager.init());
+            pump();
+            m_backend.finish(StepResult::OK);
+            pump();
+            m_backend.finish(StepResult::OK);
+            pump();
+            ASSERT_FALSE(m_listener.data.empty());
+            ASSERT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+        }
+
+        /** @brief Start the manager, and lose the IMU: its probe does not answer */
+        void lost()
+        {
+            ASSERT_TRUE(m_manager.init());
+            pump();
+            m_backend.finish(StepResult::NO_ANSWER);
+            pump();
+            ASSERT_FALSE(m_listener.data.empty());
+            ASSERT_EQ(m_listener.data.back().state, ImuState::LOST);
+        }
+
+        /** @brief A data ready, then the end of its read */
+        void sample(StepResult result)
+        {
+            m_backend.fireDataReady();
+            pump();
+            m_backend.finish(result);
+            pump();
+        }
+
+        time::ManualClockDriver m_system;
+        time::ManualClockDriver m_logical;
+        time::TimeManager m_time{m_system, m_logical};
+        diag::CaptureLogSink m_sink;
+        diag::DiagManager m_diag{m_time, m_sink};
+        ManualImuDriver m_driver;
+        FakeImuBackend m_backend;
+        RecordingImuListener m_listener;
+        ImuManager m_manager{m_time, m_diag, m_driver, m_backend, m_listener};
+    };
+
+    TEST_F(ImuManagerTest, InitStartsTheDriverThenTheBackend)
+    {
+        EXPECT_TRUE(m_manager.init());
+        EXPECT_EQ(m_backend.starts, 1U);
+        // The machine starts in the task, not in init().
+        EXPECT_EQ(m_backend.probes, 0U);
+
+        pump();
+
+        EXPECT_EQ(m_backend.probes, 1U);
+        ASSERT_EQ(m_listener.data.size(), 1U);
+        EXPECT_EQ(m_listener.data[0].state, ImuState::STARTING);
+    }
+
+    TEST_F(ImuManagerTest, InitFailsWithoutATask)
+    {
+        m_driver.startResult = AbsImuDriver::StartResult::NO_CONTEXT;
+
+        EXPECT_FALSE(m_manager.init());
+        pump();
+
+        EXPECT_EQ(m_backend.starts, 0U);
+        EXPECT_EQ(m_backend.probes, 0U);
+        EXPECT_TRUE(m_listener.data.empty());
+        EXPECT_EQ(linesWith({"ERROR", "task"}), 1U);
+    }
+
+    TEST_F(ImuManagerTest, InitFailsWithoutADataReady)
+    {
+        m_backend.startResult = AbsImuBackend::StartResult::NO_DATA_READY;
+
+        EXPECT_FALSE(m_manager.init());
+        pump();
+
+        EXPECT_EQ(m_backend.probes, 0U);
+        EXPECT_TRUE(m_listener.data.empty());
+        EXPECT_EQ(linesWith({"ERROR", "data ready"}), 1U);
+    }
+
+    TEST_F(ImuManagerTest, ReachesMeasuringAndGivesSamples)
+    {
+        m_backend.measuresValue = MEASURES;
+        measuring();
+
+        m_logical.advance(milliseconds{2});
+        m_backend.fireDataReady();
+        // The time of the sample is read at its data ready, not when the task runs.
+        m_logical.advance(milliseconds{1});
+        pump();
+        EXPECT_EQ(m_backend.reads, 1U);
+
+        // A data ready while the read runs: no second read, the sample missed.
+        m_backend.fireDataReady();
+        pump();
+        EXPECT_EQ(m_backend.reads, 1U);
+        EXPECT_EQ(m_manager.missedSamples(), 1U);
+
+        m_backend.finish(StepResult::OK);
+        pump();
+
+        const ImuData &data = m_listener.data.back();
+        EXPECT_EQ(data.state, ImuState::MEASURING);
+        EXPECT_EQ(data.time, time::TimePoint<time::LogicalClock>{milliseconds{2}});
+        expectVector(data.measures.angularRate, MEASURES.angularRate);
+        expectVector(data.measures.acceleration, MEASURES.acceleration);
+        expectVector(data.measures.magneticField, MEASURES.magneticField);
+    }
+
+    TEST_F(ImuManagerTest, AFailedReadGivesNoValues)
+    {
+        m_backend.measuresValue = MEASURES;
+        measuring();
+        const std::size_t before = m_listener.data.size();
+
+        sample(StepResult::NO_ANSWER);
+
+        ASSERT_EQ(m_listener.data.size(), before + 1);
+        const ImuData &data = m_listener.data.back();
+        EXPECT_EQ(data.state, ImuState::MEASURING);
+        EXPECT_FALSE(data.measures.angularRate.has_value());
+        EXPECT_FALSE(data.measures.acceleration.has_value());
+        EXPECT_FALSE(data.measures.magneticField.has_value());
+    }
+
+    TEST_F(ImuManagerTest, AStepPastItsDeadlineIsAborted)
+    {
+        ASSERT_TRUE(m_manager.init());
+        pump();
+
+        m_system.advance(STEP_DEADLINE - milliseconds{1});
+        pump();
+        EXPECT_EQ(m_backend.aborts, 0U);
+
+        m_system.advance(milliseconds{1});
+        pump();
+
+        EXPECT_EQ(m_backend.aborts, 1U);
+        EXPECT_EQ(m_listener.data.back().state, ImuState::LOST);
+        EXPECT_EQ(linesWith({"WARN", "lost"}), 1U);
+    }
+
+    TEST_F(ImuManagerTest, StepDoneBeforeTheDeadlineWins)
+    {
+        ASSERT_TRUE(m_manager.init());
+        pump();
+
+        // Both are posted before the task runs: the end was first.
+        m_backend.finish(StepResult::OK);
+        m_system.advance(STEP_DEADLINE);
+        pump();
+
+        EXPECT_EQ(m_backend.aborts, 0U);
+        EXPECT_EQ(m_backend.configures, 1U);
+        EXPECT_EQ(m_listener.data.back().state, ImuState::STARTING);
+    }
+
+    TEST_F(ImuManagerTest, AnEndDuringAbortIsDropped)
+    {
+        // The probe past its deadline ends during its abort: LOST all the same.
+        ASSERT_TRUE(m_manager.init());
+        pump();
+        m_backend.finishDuringAbort = true;
+        m_system.advance(STEP_DEADLINE);
+        pump();
+        EXPECT_EQ(m_backend.aborts, 1U);
+        EXPECT_EQ(m_listener.data.back().state, ImuState::LOST);
+        pump();
+        EXPECT_EQ(m_backend.configures, 0U);
+
+        // Back to MEASURING; a read past its deadline ends during its abort, while the next data
+        // ready is already there: the next read starts, and the end of the read aborted is not its
+        // end.
+        m_backend.finishDuringAbort = false;
+        m_system.advance(RETRY_DELAY);
+        pump();
+        m_backend.finish(StepResult::OK);
+        pump();
+        m_backend.finish(StepResult::OK);
+        pump();
+        ASSERT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+        m_backend.measuresValue = MEASURES;
+        m_backend.fireDataReady();
+        pump();
+        const std::size_t before = m_listener.data.size();
+
+        m_backend.finishDuringAbort = true;
+        m_system.advance(STEP_DEADLINE);
+        m_backend.fireDataReady();
+        pump();
+
+        EXPECT_EQ(m_backend.aborts, 2U);
+        EXPECT_EQ(m_backend.reads, 2U);
+        // The read aborted gives a sample without values, and the next read has not ended.
+        ASSERT_EQ(m_listener.data.size(), before + 1);
+        EXPECT_FALSE(m_listener.data.back().measures.angularRate.has_value());
+    }
+
+    TEST_F(ImuManagerTest, TheWatchdogIsOnTheLogicalClock)
+    {
+        measuring();
+
+        m_system.advance(std::chrono::seconds{1});
+        pump();
+        EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+
+        m_logical.advance(WATCHDOG);
+        pump();
+
+        EXPECT_EQ(m_listener.data.back().state, ImuState::LOST);
+        EXPECT_EQ(linesWith({"WARN", "lost", "no data ready"}), 1U);
+    }
+
+    TEST_F(ImuManagerTest, TheRetryIsOnTheSystemClock)
+    {
+        lost();
+
+        m_logical.advance(RETRY_DELAY);
+        pump();
+        EXPECT_EQ(m_backend.probes, 1U);
+
+        m_system.advance(RETRY_DELAY - milliseconds{1});
+        pump();
+        EXPECT_EQ(m_backend.probes, 1U);
+
+        m_system.advance(milliseconds{1});
+        pump();
+        EXPECT_EQ(m_backend.probes, 2U);
+    }
+
+    TEST_F(ImuManagerTest, PlugBackRecovers)
+    {
+        lost();
+
+        m_system.advance(RETRY_DELAY);
+        pump();
+        m_backend.finish(StepResult::OK);
+        pump();
+        m_backend.finish(StepResult::OK);
+        pump();
+
+        ASSERT_EQ(m_listener.data.size(), 3U);
+        EXPECT_EQ(m_listener.data[0].state, ImuState::STARTING);
+        EXPECT_EQ(m_listener.data[1].state, ImuState::LOST);
+        EXPECT_EQ(m_listener.data[2].state, ImuState::MEASURING);
+        EXPECT_EQ(linesWith({"INFO", "back"}), 1U);
+    }
+
+    TEST_F(ImuManagerTest, RetriesDoNotFloodTheLog)
+    {
+        // Each probe fails at once: the IMU is LOST from the start.
+        m_backend.immediate = StepResult::NO_ANSWER;
+        ASSERT_TRUE(m_manager.init());
+        pump();
+        // The listener is told the start before the step that fails at once.
+        ASSERT_EQ(m_listener.data.size(), 2U);
+        EXPECT_EQ(m_listener.data[0].state, ImuState::STARTING);
+        EXPECT_EQ(m_listener.data[1].state, ImuState::LOST);
+
+        for (int i = 0; i < RETRIES; ++i)
+        {
+            m_system.advance(RETRY_DELAY);
+            pump();
+        }
+
+        EXPECT_EQ(m_backend.probes, 1U + RETRIES);
+        EXPECT_EQ(linesWith({"WARN"}), 1U);
+        EXPECT_EQ(linesWith({"DEBUG"}), static_cast<std::size_t>(RETRIES));
+
+        // The end of the run, with how many failed.
+        m_backend.immediate = StepResult::OK;
+        m_system.advance(RETRY_DELAY);
+        pump();
+        m_backend.finish(StepResult::OK);
+        pump();
+        m_backend.finish(StepResult::OK);
+        pump();
+        EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+        EXPECT_EQ(linesWith({"INFO", "back", "10"}), 1U);
+    }
+
+    TEST_F(ImuManagerTest, ACompassFailureIsLoggedOnce)
+    {
+        measuring();
+
+        m_backend.compassValue = StepResult::NO_ANSWER;
+        for (int i = 0; i < COMPASS_FAILURES; ++i)
+        {
+            sample(StepResult::OK);
+        }
+        m_backend.compassValue = StepResult::OK;
+        sample(StepResult::OK);
+
+        EXPECT_EQ(linesWith({"WARN", "compass"}), 1U);
+        EXPECT_EQ(linesWith({"DEBUG", "compass"}), static_cast<std::size_t>(COMPASS_FAILURES - 1));
+        EXPECT_EQ(linesWith({"INFO", "compass", "5"}), 1U);
+    }
+
+} // namespace
+} // namespace quadrille::imu
