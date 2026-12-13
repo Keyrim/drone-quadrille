@@ -65,6 +65,8 @@ Read it first, then [AGENTS.md](../../../AGENTS.md), "Code work".
    keep reaching the file once it is back (Task 7, step 5).
 3. An SSID left empty: the `gateway` runs, its Wi-Fi off, logs the error,
    and does not stop (Task 5, step 3).
+   Ruling since: with no SSID, the `gateway` logs an error and runs
+   without `datalink`, as lwIP is not started.
 4. The RNG of the STM32 giving no word: the board logs the error on RTT
    and runs on without `datalink` (Task 4, step 2).
 5. The heap of the module after the start of the Wi-Fi and of `datalink`:
@@ -295,6 +297,8 @@ size the build prints, or `arm-none-eabi-size` on its `.elf`.
   `OFF`, its `init()` true; the program goes on, `datalink` started, the
   UART relayed to no ground. Check it by reading `WifiManager::init()`;
   no build with an empty SSID is needed.
+  Ruling since: the `gateway` logs an error and runs without `datalink`
+  when no SSID is set, as lwIP is not started.
 
 - [ ] **Step 4: Build**
 

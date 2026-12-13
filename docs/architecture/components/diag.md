@@ -98,7 +98,8 @@ hexadecimal, then the line as its node wrote it. A negative display time is
 written as its sign and its magnitude. When the display time of a line is not
 known, `+` then the system time of its node stands for it. A line of a board
 shows `+` and its system time until the ground gives the board its display
-offset, which it does not yet. A line of the file is never parsed.
+offset. TBD: the ground giving the boards their display offset; blocked
+by the owner's choice to leave it for later. A line of the file is never parsed.
 
 What a node sends is not trusted: its text is made one line of the file, its
 end of line taken off, an end of line or a carriage return inside it replaced
@@ -115,9 +116,12 @@ The lines written before `datalink` starts reach the sink of their node
 only, not the ground: the sinks are added once it runs. Each board starts
 `datalink` in its program, after `diag`, with its identity read from its
 hardware ([datalink](datalink.md#nodes)), and adds its `GroundLogSink` over
-64 slots. When the start fails, or the Wi-Fi module has no network
-configured, the program logs the error on its own port and runs on without
-the ground: nothing is relayed, and its lines stay on that port.
+64 slots. When the start fails, the program logs the error on its own
+port and runs on without the ground, its lines staying on that port. On
+the flight controller board, nothing is relayed anyway. On the Wi-Fi
+module, a start that fails, or no network configured, relays nothing; a
+sink that cannot be added leaves `datalink` running, which relays the
+drone data.
 
 The Wi-Fi module relays the lines of the flight controller board without
 holding them, and sends its own through its `GroundLogSink`. A line it
@@ -140,9 +144,12 @@ holds it until the `backend` acknowledges it.
   stripped at compile time.
 - The line of a log is on the stack of its caller: a function that holds a
   compiled log reserves about 190 bytes while it runs, whether its log
-  runs or not, and a log that runs adds about 0.5 KB below it, on the
-  flight controller board. The stack of a task grows with the functions
-  that log on its deepest path, and with the minimum level compiled.
+  runs or not. A log that runs through `GroundLogSink` adds about 750
+  bytes below it, estimated: the sink, the sends of `datalink` and the
+  encoding of the record. The stack of a task grows with the functions
+  that log on its deepest path, and with the minimum level compiled. The
+  tasks that run the sink, with the margins left on the bench, are in
+  [datalink](datalink.md#the-memory).
 - The loggers are made at start-up, in one thread: their list is not
   guarded, and a logger made while another thread logs or looks for one is
   not supported.
@@ -154,15 +161,13 @@ holds it until the `backend` acknowledges it.
 - The log file of the ground grows with no limit: each start of the
   `backend` makes a new one.
 - On a board, each line held for the ground takes a slot of the reliable
-  delivery, 216 bytes, and `GroundLogSink` encodes a line on the stack of
-  its caller, about 170 bytes then a payload of 192, below the line of the
-  log. The 64 slots of each board take 13 896 bytes of RAM on the flight
-  controller board, which the flight software will want: the count is
-  revisited with the rate of its logs.
+  delivery, 216 bytes. The 64 slots of each board take 13 896 bytes of RAM
+  on the flight controller board
+  ([datalink](datalink.md#the-memory)), which the flight software will
+  want: the count is revisited with the rate of its logs.
 - On the flight controller board, the 64 slots are in `.data`, not
   `.bss`, as a stream of the reliable delivery starts two counters at 1:
   they take 13.9 KB of flash more, and are copied to RAM at each reset.
-  Debt: put them in `.bss`, by starting the counters at the first use.
 - `GroundLogSink::write()` takes the lock of `datalink` to copy a line: a
   task of high priority that logs may wait for the task of `datalink`
   while it holds it.

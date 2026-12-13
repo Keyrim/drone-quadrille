@@ -89,10 +89,10 @@ On a board, `readHardwareIdentity()` of the target of its node reads the
 identity from the hardware, so that it is the same at each power-up, and
 draws the start number:
 
-| Node                    | Identity                                                                                                                                                                                         | Start number                                                                 |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| Flight controller board | The unique ID of the STM32, 96 bits, hashed to 64 bits by `identityFromUniqueId()` ([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/stm32f405/hardware_identity.hpp)).        | A word of the RNG of the STM32.                                              |
-| Wi-Fi module            | The base MAC address of the ESP32-C3, from its eFuses, 48 bits in 64 by `identityFromMac()` ([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/esp32c3/hardware_identity.hpp)). | `esp_random()`, read once the Wi-Fi is started: its entropy needs the radio. |
+| Node                    | Identity                                                                                                                                                                                           | Start number                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Flight controller board | The unique ID of the STM32, 96 bits, hashed to 64 bits by `identityFromUniqueId()` ([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/utilities/hardware_identity.hpp)).          | A word of the RNG of the STM32.                                              |
+| Wi-Fi module            | The base MAC address of the ESP32-C3, from its eFuses, 48 bits in 64 by `identityFromMac()` ([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/utilities/hardware_identity.hpp)). | `esp_random()`, read once the Wi-Fi is started: its entropy needs the radio. |
 
 The hash and the packing are portable code
 ([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/utilities/hardware_identity.hpp)),
@@ -711,8 +711,8 @@ are estimated from the sizes of the storage, not measured on a board.
 
 On the flight controller board, a record held takes 216 bytes. The
 program of the board, `flight-controller-board`, takes 56 520 bytes of
-RAM (13 924 of `.data`, 42 596 of `.bss`) of its 128 KB, against 4 876
-before it starts `datalink`. In it, as measured:
+RAM (13 924 of `.data`, 42 596 of `.bss`) of its 128 KB. In it, as
+measured:
 
 | Part                                                                                                      | RAM          |
 | --------------------------------------------------------------------------------------------------------- | ------------ |
@@ -723,17 +723,37 @@ before it starts `datalink`. In it, as measured:
 | `DatalinkManager`                                                                                         | about 1.2 KB |
 
 So the node of one link, its buffers, link, driver and manager, takes
-about 33.5 KB. The program takes 68 856 bytes of flash, against 16 544.
+about 33.5 KB. The program takes 68 856 bytes of flash.
 
-The program of the Wi-Fi module, `gateway`, runs `DatalinkBuffers<2, 16,
-4, 32, 64>`, a window of 16 on both links, and its 64 slots. Its image
-holds 116 252 bytes of static DRAM (27 340 of data, 88 912 of `.bss`),
-against 19 588 without `datalink`, and 74 752 bytes of IRAM, against
-45 056; the image is 941 104 bytes, 10 % of its 1 MB application
-partition free. It logs the heap free at its start, once the Wi-Fi and
-`datalink` run: 128 544 bytes on the bench. The stack of the start-up
-task of the board, and that of `app_main()` of the module, 3584 bytes, are
-not measured; neither overflowed on the bench.
+The program of the Wi-Fi module, `gateway`, runs the buffers of two
+links, 16 nodes, 4 neighbours each, a window of 16 on both links, and 64
+slots for its lines. Its image holds 116 252 bytes of static DRAM (27 340
+of data, 88 912 of `.bss`) and 74 752 bytes of IRAM; the image is 941 104
+bytes, 10 % of its 1 MB application partition free. It logs the heap free
+at its start, once the Wi-Fi and `datalink` run: 128 544 bytes on the
+bench, 95 744 at its lowest.
+
+The log of a line through `GroundLogSink` runs in several tasks: the
+start-up task and `app_main()` of each program, the threads of `datalink`
+when it logs, and `sys_evt` of ESP-IDF, which logs the events of the
+Wi-Fi. The stacks hold it. Measured on the bench, each board reset with the
+`backend` connected, so that `datalink` logged a node lost and appeared
+through the sink:
+
+| Board                   | Task                              | Stack      | Left free, at the least |
+| ----------------------- | --------------------------------- | ---------- | ----------------------- |
+| Flight controller board | Start-up task                     | 1024 words | 685 words               |
+| Flight controller board | Thread of `datalink`              | 1024 words | 470 words               |
+| Flight controller board | Task of `Usart1Link`              | 512 words  | 418 words               |
+| Wi-Fi module            | `app_main()`, which returns       | 3584 bytes | 2240 bytes              |
+| Wi-Fi module            | Thread of `datalink`              | 3584 bytes | 1192 bytes              |
+| Wi-Fi module            | Task of `EspUartLink`             | 3584 bytes | 3028 bytes              |
+| Wi-Fi module            | Task of `EspUdpLink`              | 3584 bytes | 2512 bytes              |
+| Wi-Fi module            | `sys_evt` of ESP-IDF, "connected" | 2304 bytes | 1400 bytes              |
+
+The path of a line through the sink, estimated rather than measured, takes
+about 750 bytes of stack on top of the `LogStream` of the log: the sink
+itself, the sends of `datalink`, and the encoding of the record.
 
 ### The values
 
@@ -858,16 +878,16 @@ A block starts with its kind, a byte
 ([link_kind.hpp](../../../cpp/lib/datalink/include/datalink/types/link_kind.hpp)).
 The start number is big-endian.
 
-| Kind          | Bytes after the kind                              | Answer                                                                                        |
-| ------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `HELLO`       | The version of the protocol, the start number (4) | `HELLO_ACK`, whatever the version.                                                            |
-| `HELLO_ACK`   | The version of the protocol, the start number (4) | None.                                                                                         |
-| `BEACON`      | The version of the protocol, the start number (4) | None. Broadcast; a neighbour not up, or restarted, is greeted by a `HELLO`.                   |
-| `DATA`        | The id, then the envelope                         | `ACK` with the same id, duplicate or not; `NACK` from a receiver to which the sender is down. |
-| `DATA_NO_ACK` | The envelope                                      | None; `NACK` from a receiver to which the sender is down.                                     |
-| `ACK`         | The id acknowledged                               | None.                                                                                         |
-| `NACK`        | 0: the receiver is not connected                  | None. Puts a neighbour up down, failing every `DATA` in flight to it, and greets it.          |
-| `KEEPALIVE`   | None                                              | None; `NACK` from a receiver to which the sender is down.                                     |
+| Kind          | Bytes after the kind                              | Answer                                                                                          |
+| ------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `HELLO`       | The version of the protocol, the start number (4) | `HELLO_ACK`, whatever the version.                                                              |
+| `HELLO_ACK`   | The version of the protocol, the start number (4) | None.                                                                                           |
+| `BEACON`      | The version of the protocol, the start number (4) | None. Broadcast; a neighbour not up, or restarted, is greeted by a `HELLO`.                     |
+| `DATA`        | The id, then the envelope                         | `ACK` with the same id, duplicate or not; `NACK` from a receiver to which the sender is down.   |
+| `DATA_NO_ACK` | The envelope                                      | None; `NACK` from a receiver to which the sender is down.                                       |
+| `ACK`         | The id acknowledged                               | None.                                                                                           |
+| `NACK`        | 0: the receiver is not connected                  | None. Puts a neighbour up down, failing every `DATA` in flight to it, and greets it.            |
+| `KEEPALIVE`   | None                                              | None; `NACK` from a receiver to which the sender is down.                                       |
 
 The version is the byte after the kind of a greeting and of a beacon in
 every version of the protocol, so that a node of another version is told
@@ -908,10 +928,10 @@ varies by about 6 % on `WIFI` and 15 % on `CHAIN`.
 layer of the module:
 
 | Window | One block per datagram     | 1400 bytes                        |
-| ------ | -------------------------- | --------------------------------- |
-| 16     | 51 KB/s, round trip 49 ms  | 186 to 198 KB/s, round trip 14 ms |
-| 32     | 44 KB/s, round trip 96 ms  | 194 KB/s, round trip 23 ms        |
-| 63     | 20 KB/s, round trip 114 ms | 219 to 228 KB/s, round trip 39 ms |
+| -----: | -------------------------- | --------------------------------- |
+|     16 | 51 KB/s, round trip 49 ms  | 186 to 198 KB/s, round trip 14 ms |
+|     32 | 44 KB/s, round trip 96 ms  | 194 KB/s, round trip 23 ms        |
+|     63 | 20 KB/s, round trip 114 ms | 219 to 228 KB/s, round trip 39 ms |
 
 - With one block per datagram, the packets per second cap: a bigger window
   fills the queues, and its sends again take the bandwidth; at 63, 1079
@@ -954,6 +974,9 @@ layer of the module:
   when it can. What
   the layers drop is counted, not logged
   ([The counters](#the-counters)).
+  `readHardwareIdentity()` of each board does not log its failure either:
+  it is a free function with no logger, and returns the reason, which its
+  program logs.
 - [CPP-7](../../../rules/coding-rules/cpp.md#cpp-7-no-dynamic-allocation-on-a-board-once-started):
   on the Wi-Fi module, `EspUdpLink` goes through the sockets of lwIP,
   which allocates in its own code, a buffer for each datagram sent or
