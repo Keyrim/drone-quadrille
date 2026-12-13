@@ -18,7 +18,7 @@ namespace
     constexpr std::uint32_t BYTE_MASK = 0xFFU;
 } // namespace
 
-NodeId identityFromUniqueId(std::span<const std::uint32_t, 3> words)
+NodeId identityFromUniqueId(std::span<const std::uint32_t, UNIQUE_ID_WORDS> words)
 {
     std::uint64_t hash = FNV_OFFSET_BASIS;
     for (const std::uint32_t word : words)

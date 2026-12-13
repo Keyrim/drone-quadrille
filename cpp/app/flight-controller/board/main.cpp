@@ -44,8 +44,8 @@ constexpr std::size_t RECEIVED = 2 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEIG
 /** @brief The lines kept while the backend is not heard, or has not acknowledged them */
 constexpr std::size_t KEPT_LINES = 64;
 
-/** @brief The depth of the stack of the start-up task, in words: 4 KB, for the start of datalink
- *         and a log, about 0.5 KB, with the line GroundLogSink encodes below it */
+/** @brief The depth of the stack of the start-up task, in words: 4 KB. It runs the start of
+ *         datalink and its logs through GroundLogSink, about 1.4 KB used, measured on the board */
 constexpr std::size_t START_STACK_DEPTH = 1024;
 
 /** @brief The priority of the start-up task: below the task of datalink, which may run its first
@@ -89,16 +89,17 @@ const std::array<quadrille::datalink::LinkConfig, 1> links{
 void startGroundLog()
 {
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
-    const std::optional<quadrille::datalink::NodeIdentity> self =
-        quadrille::datalink::readHardwareIdentity(quadrille::datalink::NodeType::FLIGHT_CONTROLLER);
-    if (!self.has_value())
+    quadrille::datalink::NodeIdentity self{};
+    if (quadrille::datalink::readHardwareIdentity(quadrille::datalink::NodeType::FLIGHT_CONTROLLER,
+                                                  self) !=
+        quadrille::datalink::ReadIdentityResult::OK)
     {
         logger.error() << "no start number, the RNG gave no word: the lines stay on the board";
         return;
     }
 
     quadrille::datalink::DatalinkManager &datalink =
-        datalinkManager.emplace(timeManager, diagManager, driver, links, *self, buffers.storage());
+        datalinkManager.emplace(timeManager, diagManager, driver, links, self, buffers.storage());
     if (!datalink.init())
     {
         logger.error() << "datalink did not start: the lines stay on the board";
@@ -115,7 +116,7 @@ void startGroundLog()
         return;
     }
     logger.info() << "flight-controller-board started, identity "
-                  << quadrille::datalink::NodeIdText{self->id}.text();
+                  << quadrille::datalink::NodeIdText{self.id}.text();
 }
 
 /** @brief The start-up task: starts the log of the ground, then blocks for ever, while the tasks

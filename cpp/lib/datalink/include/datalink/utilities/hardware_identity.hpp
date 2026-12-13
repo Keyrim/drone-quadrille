@@ -9,8 +9,11 @@
 namespace quadrille::datalink
 {
 
-/// @brief The number of bytes of a MAC address
+/** @brief The number of bytes of a MAC address */
 inline constexpr std::size_t MAC_BYTES = 6;
+
+/** @brief The number of 32-bit words of the unique ID of a microcontroller */
+inline constexpr std::size_t UNIQUE_ID_WORDS = 3;
 
 /**
  * @brief Makes the identity of a node from the unique ID of its microcontroller: the 64-bit
@@ -18,7 +21,7 @@ inline constexpr std::size_t MAC_BYTES = 6;
  * @param words The three words of the unique ID
  * @return The identity
  */
-[[nodiscard]] NodeId identityFromUniqueId(std::span<const std::uint32_t, 3> words);
+[[nodiscard]] NodeId identityFromUniqueId(std::span<const std::uint32_t, UNIQUE_ID_WORDS> words);
 
 /**
  * @brief Makes the identity of a node from its MAC address: the six bytes in the low 48 bits,

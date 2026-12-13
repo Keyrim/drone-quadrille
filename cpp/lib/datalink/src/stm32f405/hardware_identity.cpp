@@ -9,9 +9,7 @@
 #include <stm32f4xx_ll_rng.h>
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 
 namespace quadrille::datalink
@@ -25,9 +23,6 @@ namespace
 
     /** @brief The tries of the RNG for one word, each after a restart but the first */
     constexpr std::uint32_t RNG_TRIES = 3;
-
-    /** @brief The words of the unique ID of the STM32 */
-    constexpr std::size_t UNIQUE_ID_WORDS = 3;
 
     // The address of the peripheral, from CMSIS.
     // NOLINTBEGIN(*-pro-type-cstyle-cast,*-pro-type-reinterpret-cast,performance-no-int-to-ptr)
@@ -68,10 +63,11 @@ namespace
     /**
      * @brief Draw a word from the RNG, started: read once DRDY is set, dropped when a seed or a
      *        clock error came with it, as a word of a seed error may lack entropy (RM0090, 24.3.3)
-     * @return The word, or std::nullopt after RNG_TRIES tries, each restarting the RNG after an
-     *         error or a wait of RNG_POLLS reads
+     * @param word Where the word is written, when the result is OK
+     * @return OK, or NO_WORD after RNG_TRIES tries, each restarting the RNG after an error or a
+     *         wait of RNG_POLLS reads
      */
-    std::optional<std::uint32_t> drawWord()
+    DrawResult drawWord(std::uint32_t &word)
     {
         for (std::uint32_t tryCount = 0; tryCount < RNG_TRIES; ++tryCount)
         {
@@ -79,40 +75,42 @@ namespace
             {
                 if (LL_RNG_IsActiveFlag_DRDY(rng()) != 0U)
                 {
-                    const std::uint32_t word = LL_RNG_ReadRandData32(rng());
+                    const std::uint32_t drawn = LL_RNG_ReadRandData32(rng());
                     if (!rngInError())
                     {
-                        return word;
+                        word = drawn;
+                        return DrawResult::OK;
                     }
                     break;
                 }
             }
             restartRng();
         }
-        return std::nullopt;
+        return DrawResult::NO_WORD;
     }
 
 } // namespace
 
-std::optional<std::uint32_t> drawRandomWord()
+DrawResult drawRandomWord(std::uint32_t &word)
 {
     LL_AHB2_GRP1_EnableClock(LL_AHB2_GRP1_PERIPH_RNG);
     LL_RNG_Enable(rng());
-    const std::optional<std::uint32_t> word = drawWord();
+    const DrawResult result = drawWord(word);
     LL_RNG_Disable(rng());
     LL_AHB2_GRP1_DisableClock(LL_AHB2_GRP1_PERIPH_RNG);
-    return word;
+    return result;
 }
 
-std::optional<NodeIdentity> readHardwareIdentity(NodeType type)
+ReadIdentityResult readHardwareIdentity(NodeType type, NodeIdentity &identity)
 {
-    const std::optional<std::uint32_t> start = drawRandomWord();
-    if (!start.has_value())
+    std::uint32_t start = 0;
+    if (drawRandomWord(start) != DrawResult::OK)
     {
-        return std::nullopt;
+        return ReadIdentityResult::NO_START_NUMBER;
     }
     const std::array<std::uint32_t, UNIQUE_ID_WORDS> words = uniqueId();
-    return NodeIdentity{.id = identityFromUniqueId(words), .type = type, .start = *start};
+    identity = NodeIdentity{.id = identityFromUniqueId(words), .type = type, .start = start};
+    return ReadIdentityResult::OK;
 }
 
 } // namespace quadrille::datalink

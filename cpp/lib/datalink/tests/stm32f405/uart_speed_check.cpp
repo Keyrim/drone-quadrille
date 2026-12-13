@@ -51,28 +51,23 @@ namespace
     /**
      * @brief Draw the identity of the node, two words, and its start number, one, from the RNG
      * @param identity Where the identity and the start number are written
-     * @return false when the RNG gave no word
+     * @return OK, or NO_WORD when the RNG gave no word
      */
-    [[nodiscard]] bool drawIdentity(NodeIdentity &identity)
+    [[nodiscard]] DrawResult drawIdentity(NodeIdentity &identity)
     {
-        const std::optional<std::uint32_t> high = drawRandomWord();
-        if (!high.has_value())
+        std::uint32_t high = 0;
+        std::uint32_t low = 0;
+        std::uint32_t start = 0;
+        for (std::uint32_t *word : {&high, &low, &start})
         {
-            return false;
+            if (drawRandomWord(*word) != DrawResult::OK)
+            {
+                return DrawResult::NO_WORD;
+            }
         }
-        const std::optional<std::uint32_t> low = drawRandomWord();
-        if (!low.has_value())
-        {
-            return false;
-        }
-        const std::optional<std::uint32_t> start = drawRandomWord();
-        if (!start.has_value())
-        {
-            return false;
-        }
-        identity.id = (NodeId{*high} << std::numeric_limits<std::uint32_t>::digits) | *low;
-        identity.start = *start;
-        return true;
+        identity.id = (NodeId{high} << std::numeric_limits<std::uint32_t>::digits) | low;
+        identity.start = start;
+        return DrawResult::OK;
     }
 
     /** @brief Blocks the calling task for the time asked, and for one tick at least, so that the
@@ -104,7 +99,7 @@ bool runUartSpeedTest(time::TimeManager &time, diag::DiagManager &diag)
         return true;
     }
     NodeIdentity self{.id = 0, .type = NodeType::FLIGHT_CONTROLLER, .start = 0};
-    if (!drawIdentity(self))
+    if (drawIdentity(self) != DrawResult::OK)
     {
         logger.error() << "speed test: the RNG gave no number";
         return false;
