@@ -107,6 +107,14 @@ Each program writes its logs to the link of its node to the PC
 | Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line.                                                                                                |
 | Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too.                                                                |
 
+When the `backend` runs on the network of the Wi-Fi module, the lines of
+the flight controller board and of the Wi-Fi module reach the log of the
+ground too, each with the type and the identity of its node, and `+` then
+the system time of the node as display time, until the ground gives the
+node its offset ([diag](../architecture/components/diag.md#the-log-of-the-ground)).
+A Wi-Fi module with no network in the configuration logs the error on its
+USB port and runs without `datalink`.
+
 To run the simulation, in the devcontainer, start Gazebo, whose clock the
 simulated drone waits for, then the `backend`, then the drone, each in a
 terminal of its own, from `cpp/build/linux/app/`:
