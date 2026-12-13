@@ -27,8 +27,14 @@ namespace
 
     TEST(HardwareIdentity, MacFillsTheLow48BitsFirstByteHighest)
     {
-        const std::array<std::uint8_t, 6> mac{0x34, 0x85, 0x18, 0x01, 0x02, 0xFF};
+        const std::array<std::uint8_t, MAC_BYTES> mac{0x34, 0x85, 0x18, 0x01, 0x02, 0xFF};
         EXPECT_EQ(identityFromMac(mac), 0x0000'3485'1801'02FFULL);
+    }
+
+    TEST(HardwareIdentity, MacOfSixFfBytesKeepsTheHigh16BitsZero)
+    {
+        const std::array<std::uint8_t, MAC_BYTES> mac{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+        EXPECT_EQ(identityFromMac(mac), 0x0000'FFFF'FFFF'FFFFULL);
     }
 
 } // namespace

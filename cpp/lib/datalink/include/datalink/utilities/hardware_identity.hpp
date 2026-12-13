@@ -2,11 +2,15 @@
 
 #include "datalink/types/node_id.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
 namespace quadrille::datalink
 {
+
+/// @brief The number of bytes of a MAC address
+inline constexpr std::size_t MAC_BYTES = 6;
 
 /**
  * @brief Makes the identity of a node from the unique ID of its microcontroller: the 64-bit
@@ -22,6 +26,6 @@ namespace quadrille::datalink
  * @param mac The six bytes of the MAC address
  * @return The identity
  */
-[[nodiscard]] NodeId identityFromMac(std::span<const std::uint8_t, 6> mac);
+[[nodiscard]] NodeId identityFromMac(std::span<const std::uint8_t, MAC_BYTES> mac);
 
 } // namespace quadrille::datalink
