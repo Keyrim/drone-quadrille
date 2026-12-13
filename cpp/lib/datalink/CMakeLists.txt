@@ -153,10 +153,11 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
         src/esp32c3/esp_datalink_driver.cpp
         src/esp32c3/esp_uart_link.cpp
         src/esp32c3/esp_udp_link.cpp
+        src/esp32c3/hardware_identity.cpp
     )
     target_link_libraries(quadrille-datalink-esp32c3
         PUBLIC quadrille-datalink idf::freertos idf::esp_driver_uart idf::lwip
-        PRIVATE quadrille-warnings
+        PRIVATE idf::esp_hw_support quadrille-warnings
     )
 
     # The checks of datalink on the module, run by the board check of the module, under one time
