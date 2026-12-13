@@ -85,8 +85,19 @@ The program gives them to `DatalinkManager`, which does not know where
 they come from. On the laptop, `drawRandomNumber()` draws the identity and
 the start number
 ([random_number.hpp](../../../cpp/lib/datalink/include/datalink/linux/random_number.hpp)).
-TBD: where a board reads its identity and draws its start number; blocked
-by the programs of the boards starting `datalink`.
+On a board, `readHardwareIdentity()` of the target of its node reads the
+identity from the hardware, so that it is the same at each power-up, and
+draws the start number:
+
+| Node                    | Identity                                                                                                                                                                                         | Start number                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Flight controller board | The unique ID of the STM32, 96 bits, hashed to 64 bits by `identityFromUniqueId()` ([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/stm32f405/hardware_identity.hpp)).        | A word of the RNG of the STM32.                                              |
+| Wi-Fi module            | The base MAC address of the ESP32-C3, from its eFuses, 48 bits in 64 by `identityFromMac()` ([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/esp32c3/hardware_identity.hpp)). | `esp_random()`, read once the Wi-Fi is started: its entropy needs the radio. |
+
+The hash and the packing are portable code
+([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/utilities/hardware_identity.hpp)),
+unit tested on the laptop. Two boards whose unique IDs hash to the same 64
+bits share an identity; at a few boards, the odds are negligible.
 
 A **neighbour** is the peer at the other end of a link, told apart by the
 link: an address and a port over UDP, nothing on a UART. A node knows its
@@ -698,8 +709,31 @@ controller board runs no UDP link: its speed test holds a window of 16
 whatever `SPEED_TEST_UDP_WINDOW`, and pays nothing for it. These figures
 are estimated from the sizes of the storage, not measured on a board.
 
-On the flight controller board, a node of one link, with its window full
-and its queues, takes about 14 KB, and a record held 216 bytes.
+On the flight controller board, a record held takes 216 bytes. The
+program of the board, `flight-controller-board`, takes 56 520 bytes of
+RAM (13 924 of `.data`, 42 596 of `.bss`) of its 128 KB, against 4 876
+before it starts `datalink`. In it, as measured:
+
+| Part                                                                                                      | RAM          |
+| --------------------------------------------------------------------------------------------------------- | ------------ |
+| `DatalinkBuffers<1, 16, 1, 16, 32>`: 16 nodes, 32 blocks received, 16 outgoing, 16 in flight, 1 neighbour | 19 400 B     |
+| The 64 slots of the lines of its `GroundLogSink`, and its stream                                          | 13 896 B     |
+| `Usart1Link`: its 2 KB task stack, its rings, its decoder                                                 | 8 504 B      |
+| `FreeRtosDatalinkDriver`, with its 4 KB stack                                                             | 4 344 B      |
+| `DatalinkManager`                                                                                         | about 1.2 KB |
+
+So the node of one link, its buffers, link, driver and manager, takes
+about 33.5 KB. The program takes 68 856 bytes of flash, against 16 544.
+
+The program of the Wi-Fi module, `gateway`, runs `DatalinkBuffers<2, 16,
+4, 32, 64>`, a window of 16 on both links, and its 64 slots. Its image
+holds 116 252 bytes of static DRAM (27 340 of data, 88 912 of `.bss`),
+against 19 588 without `datalink`, and 74 752 bytes of IRAM, against
+45 056; the image is 941 104 bytes, 10 % of its 1 MB application
+partition free. It logs the heap free at its start, once the Wi-Fi and
+`datalink` run: 128 544 bytes on the bench. The stack of the start-up
+task of the board, and that of `app_main()` of the module, 3584 bytes, are
+not measured; neither overflowed on the bench.
 
 ### The values
 
@@ -737,11 +771,11 @@ The contract of the links between the containers that carry the drone
 data ([containers](../containers.md#links)), decided by their components:
 `datalink` at both ends. Agreed, both ends being in this repository.
 
-| Link                                    | Transport                                                                                                                          | Neighbour                                                                                                         |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                   | `127.0.0.1` and the port of the data of the sender, found by its beacon: no port is known in advance.             |
-| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at the baud rate its programs give; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                            |
-| `gateway` - `backend`                   | UDP on the Wi-Fi network, by `EspUdpLink` on the module, `UdpLink` on the laptop.                                                  | The address and the port of the data of the sender, found by its beacon: no address nor port is known in advance. |
+| Link                                    | Transport                                                                                                                                                                                                                 | Neighbour                                                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                                                                                                          | `127.0.0.1` and the port of the data of the sender, found by its beacon: no port is known in advance.             |
+| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at `QUADRILLE_DATALINK_UART_BAUD` of [default.cmake](../../../cpp/config/default.cmake), 921600, which both programs take; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                            |
+| `gateway` - `backend`                   | UDP on the Wi-Fi network, by `EspUdpLink` on the module, `UdpLink` on the laptop.                                                                                                                                         | The address and the port of the data of the sender, found by its beacon: no address nor port is known in advance. |
 
 ### The transports
 
@@ -824,16 +858,16 @@ A block starts with its kind, a byte
 ([link_kind.hpp](../../../cpp/lib/datalink/include/datalink/types/link_kind.hpp)).
 The start number is big-endian.
 
-| Kind          | Bytes after the kind                              | Answer                                                                                          |
-| ------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `HELLO`       | The version of the protocol, the start number (4) | `HELLO_ACK`, whatever the version.                                                              |
-| `HELLO_ACK`   | The version of the protocol, the start number (4) | None.                                                                                           |
-| `BEACON`      | The version of the protocol, the start number (4) | None. Broadcast; a neighbour not up, or restarted, is greeted by a `HELLO`.                     |
-| `DATA`        | The id, then the envelope                         | `ACK` with the same id, duplicate or not; `NACK` from a receiver to which the sender is down.   |
-| `DATA_NO_ACK` | The envelope                                      | None; `NACK` from a receiver to which the sender is down.                                       |
-| `ACK`         | The id acknowledged                               | None.                                                                                           |
-| `NACK`        | 0: the receiver is not connected                  | None. Puts a neighbour up down, failing every `DATA` in flight to it, and greets it.            |
-| `KEEPALIVE`   | None                                              | None; `NACK` from a receiver to which the sender is down.                                       |
+| Kind          | Bytes after the kind                              | Answer                                                                                        |
+| ------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `HELLO`       | The version of the protocol, the start number (4) | `HELLO_ACK`, whatever the version.                                                            |
+| `HELLO_ACK`   | The version of the protocol, the start number (4) | None.                                                                                         |
+| `BEACON`      | The version of the protocol, the start number (4) | None. Broadcast; a neighbour not up, or restarted, is greeted by a `HELLO`.                   |
+| `DATA`        | The id, then the envelope                         | `ACK` with the same id, duplicate or not; `NACK` from a receiver to which the sender is down. |
+| `DATA_NO_ACK` | The envelope                                      | None; `NACK` from a receiver to which the sender is down.                                     |
+| `ACK`         | The id acknowledged                               | None.                                                                                         |
+| `NACK`        | 0: the receiver is not connected                  | None. Puts a neighbour up down, failing every `DATA` in flight to it, and greets it.          |
+| `KEEPALIVE`   | None                                              | None; `NACK` from a receiver to which the sender is down.                                     |
 
 The version is the byte after the kind of a greeting and of a beacon in
 every version of the protocol, so that a node of another version is told
@@ -874,10 +908,10 @@ varies by about 6 % on `WIFI` and 15 % on `CHAIN`.
 layer of the module:
 
 | Window | One block per datagram     | 1400 bytes                        |
-| -----: | -------------------------- | --------------------------------- |
-|     16 | 51 KB/s, round trip 49 ms  | 186 to 198 KB/s, round trip 14 ms |
-|     32 | 44 KB/s, round trip 96 ms  | 194 KB/s, round trip 23 ms        |
-|     63 | 20 KB/s, round trip 114 ms | 219 to 228 KB/s, round trip 39 ms |
+| ------ | -------------------------- | --------------------------------- |
+| 16     | 51 KB/s, round trip 49 ms  | 186 to 198 KB/s, round trip 14 ms |
+| 32     | 44 KB/s, round trip 96 ms  | 194 KB/s, round trip 23 ms        |
+| 63     | 20 KB/s, round trip 114 ms | 219 to 228 KB/s, round trip 39 ms |
 
 - With one block per datagram, the packets per second cap: a bigger window
   fills the queues, and its sends again take the bandwidth; at 63, 1079
