@@ -24,6 +24,7 @@ links, changes, after the owner's approval.
   - [The transports](#the-transports)
   - [The blocks of the link layer](#the-blocks-of-the-link-layer)
   - [The envelope and the ids](#the-envelope-and-the-ids)
+- [Limitations](#limitations)
 - [Rules not followed](#rules-not-followed)
 - [Risks](#risks)
 - [Debt](#debt)
@@ -174,10 +175,9 @@ waits for a record, then logs its counters, `relayed` among them. It
 grades nothing: the ends do. As every relay, it drops a message its next
 hop cannot take ([Risks](#risks)): the records of the way into the
 narrower hop come again by the reliable delivery after `RELIABLE_RETRY`,
-so that way is the slower one. On the bench, the UDP hop (a window of 16,
-about 60 KB/s one way, its round trip in the paragraph "The bench, later"
-below) was narrower than the UART at 921600, so the way from the board was
-the slow one.
+so that way is the slower one. On the bench, the UART at 921600 is the
+narrower hop, so the way to the board is the slow one
+([Limitations](#limitations)).
 
 Each path also runs on the laptop as a unit test, over `MemoryLink`:
 `UART` over a pair framed as on a UART, one frame in ten damaged on each
@@ -210,40 +210,28 @@ on `CHAIN` too, so that both hops of the chain have the same window; its
 UDP link takes the datagram size. So `CHAIN` does not tell the levers
 apart: the runs that do are those of `WIFI`.
 
-**The bench, later.** On the bench, `WIFI` carried about 60 KB/s one way,
-near 2 % of what the radio can do. Two causes fit the figures, and the
-figures alone cannot tell them apart: the round trip, 16 `DATA` in flight
-over a round trip of about 50 ms give about 60 KB/s; or the packets, the
-module, lwIP or the radio cannot take more datagrams per second, the
-frames queue, and the round trip grows to 50 ms. One session tells them
-apart, when the boards are back. `WIFI`, one way, then both ways, at a
-window of 16, 32 and 63, each with one block per datagram
-(`ONE_BLOCK_DATAGRAM_SIZE`) and with 1400 bytes (`UDP_DATAGRAM_SIZE`): twelve
-runs, a rebuild and a flash for each. Read each against its round trip:
+A run of `WIFI` is read against its round trip:
 
 - The throughput grows with the window, and the shortest round trip stays
   where it was: the window caps. A bigger window is the lever.
 - The throughput does not grow with the window, and the round trip grows
   with it: the frames queue, so the packets per second cap. Packing, 1400
-  bytes against one block, should then raise the throughput.
+  bytes against one block, then raises the throughput.
 - The mean round trip tells the queue: far above the shortest, the frames
   wait in the module, lwIP or the radio.
-- A round trip past `ackTimeout` (100 ms on UDP) is never measured: only a
-  `DATA` acknowledged at its first send is, and past `ackTimeout` every
-  `DATA` is sent again before its `ACK` comes. Under the packets, the round
-  trip grows with the window, about 50 ms at 16, 100 ms at 32, 200 ms at
-  63, so a large window shows as: a `roundTrips` count well below the
-  records acknowledged, `link layer: duplicates` on the receiver, possibly
-  `failedAfterRetries`, a longest round trip near 100 ms, and a throughput
-  that falls with the window instead of staying flat. Those are the sends
-  again, which take the bandwidth the new ones would use.
+- Only a `DATA` acknowledged at its first send is measured, and a `DATA`
+  is sent again at the first turn past its `ackTimeout` (100 ms on UDP): a
+  round trip past `ackTimeout` is measured only when that turn comes late.
+  So a window too large under the packets shows as: a `roundTrips` count
+  well below the records acknowledged, `link layer: duplicates` on the
+  receiver, possibly `failedAfterRetries`, and a throughput that falls with
+  the window instead of staying flat. Those are the sends again, which take
+  the bandwidth the new ones would use.
 
-Packing alone does not raise the cap of the window, which counts frames,
-not bytes: it helps under the packets, and with a bigger window. The next
-cap, if the bench reaches it, is the window of the reliable delivery,
-`RELIABLE_WINDOW`: 64 records, acknowledged every `RELIABLE_ACK_PERIOD`,
-about 120 to 160 KB/s at the same round trip. Nothing of this was run on
-the boards yet.
+Packing does not raise the cap of the window, which counts frames, not
+bytes: it helps under the packets, and with a bigger window.
+[Limitations](#limitations) gives what the bench measured, and what caps
+each path.
 
 ## Inside
 
@@ -873,6 +861,56 @@ the registry is checked. The ids 1 to 15 are reserved to `datalink`, and
 `send()`, the watches, the senders and the receivers of the reliable
 delivery take only the ids above.
 
+## Limitations
+
+What caps the throughput of each path of the speed test
+([Variants](#variants)), as the bench measured it: the Wi-Fi of an access
+point at home, channel 6, a signal near -65 dBm; the window and the
+datagram size as committed, unless said. A throughput counts
+`RELIABLE_PAYLOAD_SIZE` bytes per record. From one run to the next, it
+varies by about 6 % on `WIFI` and 15 % on `CHAIN`.
+
+`WIFI`, from the module to the ground, with the mean round trip of the link
+layer of the module:
+
+| Window | One block per datagram     | 1400 bytes                        |
+| -----: | -------------------------- | --------------------------------- |
+|     16 | 51 KB/s, round trip 49 ms  | 186 to 198 KB/s, round trip 14 ms |
+|     32 | 44 KB/s, round trip 96 ms  | 194 KB/s, round trip 23 ms        |
+|     63 | 20 KB/s, round trip 114 ms | 219 to 228 KB/s, round trip 39 ms |
+
+- With one block per datagram, the packets per second cap: a bigger window
+  fills the queues, and its sends again take the bandwidth; at 63, 1079
+  `DATA` failed after their retries.
+- With 1400 bytes, the throughput is four times higher at 16, and barely
+  grows with the window: the reliable delivery caps it. A stream holds
+  `RELIABLE_WINDOW` records, acknowledged once per `RELIABLE_ACK_PERIOD` at
+  most: 64 records per 50 ms, about 245 KB/s. At 63, 228 KB/s is 64 records
+  every 54 ms, and the sender found its stream full almost the whole run.
+- From the ground to the module: 196 to 202 KB/s at 16, 205 to 212 at 63.
+- Both ways at once, at 16 or 63: the ground sends at 191 to 215 KB/s, the
+  module at 94 to 98 KB/s only. TBD: why the module sends half as fast
+  while it receives; no run measured it apart.
+- A window of 63 on the module: its free heap at the start of the test
+  falls from 152 KB to 112 KB, and to 52 KB at its lowest with one block
+  per datagram.
+
+`CHAIN`, a window of 16 on each hop:
+
+- From the board to the ground: 26 to 31 KB/s, while the UART alone, path
+  `UART`, carries 62 KB/s, 82 % of its theoretical 75 KB/s, and the UDP hop
+  about 190 KB/s. The UDP link of the relay fills its window of 16 during
+  the peaks of its round trip, up to about 105 ms, and the relay drops the
+  record, about 80 a run: each one holds its stream until
+  `RELIABLE_RETRY`, 1 s later ([Risks](#risks)). With a window of 63 on
+  that link, a trial not kept, the relay drops none and the way carries 54
+  to 57 KB/s; the free heap of the module at the start of the relay falls
+  from 147 KB to 118 KB.
+- From the ground to the board: 11 to 13 KB/s, by the same drops into the
+  UART of the relay, 627 to 679 a run.
+- Both ways at once: 21 KB/s from the board, 46 KB/s with the window of 63
+  on the relay, and 11 KB/s from the ground.
+
 ## Rules not followed
 
 - [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
@@ -897,20 +935,17 @@ delivery take only the ids above.
 
 ## Risks
 
-- The levers of the throughput of `WIFI`, the window of a link and the
-  datagram of several blocks, are checked by unit tests on the laptop
-  only. Nothing of them ran on the boards: the throughput, the round trips
-  and the memory of a window of 63 on the module are unknown, and so is
-  what the module, lwIP and the radio do with a datagram of 1400 bytes.
-  The relay keeps a window of 16 on both its links for the RAM of the
-  module, and the ground takes 16 on `CHAIN`, so `CHAIN` does not tell the
-  levers. The next cap is the window
-  of the reliable delivery, 64 records.
-  TBD: the bench runs of `WIFI` at 16, 32 and 63, one block and 1400
-  bytes; blocked by the boards.
-- A round trip past `ackTimeout` is never measured, and the sends again of
-  a large window are not counted: a window of 32 or 63 under the packets
-  shows only through `roundTrips`, `duplicates` and the throughput.
+- The reliable delivery caps the throughput of `WIFI`, and the window of 16
+  of the relay towards the ground caps that of `CHAIN`
+  ([Limitations](#limitations)).
+  TBD: whether to raise them, by a shorter `RELIABLE_ACK_PERIOD` or a
+  larger `RELIABLE_WINDOW`, and by a window of 63 on the UDP link of the
+  relay; blocked by the owner's choice, and by the RAM of the real
+  `gateway`.
+- A round trip past `ackTimeout` is measured only when the turn that sends
+  its `DATA` again comes late, and the sends again of a large window are
+  not counted: a window of 32 or 63 under the packets shows only through
+  `roundTrips`, `duplicates` and the throughput.
   TBD: a counter of the `DATA` sent again, and `ackTimeout` as a setting of
   the speed test, so that a run past 100 ms can be told from a run with a
   longer timeout.
@@ -937,8 +972,9 @@ delivery take only the ids above.
   `backend`, its window full of blocks it then drops. The way from the
   ground of the speed test on `CHAIN` meets it at each window of records:
   in its unit test, where the UART is the narrower hop, it takes about
-  four times as long as the other way; on the bench, where the UDP hop was
-  the narrower, it was the way from the board.
+  four times as long as the other way; on the bench too, where the UART is
+  the narrower hop, it carries 11 to 13 KB/s against 26 to 31
+  ([Limitations](#limitations)).
   TBD: whether the relay holds a block until its next hop has room, or
   takes the acknowledgements before the frames in a turn; blocked by the
   owner's choice, and by the timing of the real `gateway`.
