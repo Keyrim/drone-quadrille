@@ -22,7 +22,9 @@
 #include "time/services/time_manager.hpp"
 #include "wifi/esp32c3/esp_wifi_driver.hpp"
 #include "wifi/models/wifi_config.hpp"
+#include "wifi/models/wifi_status.hpp"
 #include "wifi/services/wifi_manager.hpp"
+#include "wifi/types/wifi_state.hpp"
 #include "wifi/wifi_values.hpp"
 
 #include <esp_system.h>
@@ -83,6 +85,13 @@ extern "C" void app_main()
     if (!wifiManager.init())
     {
         logger.error() << "the Wi-Fi did not start: nothing relayed, the lines stay on the module";
+        return;
+    }
+    // EspUdpLink needs lwIP, which only the driver of the Wi-Fi starts: not with an empty SSID.
+    if (wifiManager.status().state == quadrille::wifi::WifiState::OFF)
+    {
+        logger.error() << "no Wi-Fi network is configured: nothing relayed, the lines stay on the "
+                          "USB port";
         return;
     }
 
