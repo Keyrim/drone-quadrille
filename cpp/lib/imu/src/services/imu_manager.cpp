@@ -193,6 +193,13 @@ void ImuManager::takeWatchdog()
     {
         m_logger.warning() << "lost: no data ready for " << toMilliseconds(WATCHDOG) << " ms";
     }
+    else if (actions.startRetry)
+    {
+        // Configured on a retry, but no data ready came: a failed retry of the run.
+        ++m_failedRetries;
+        m_logger.debug() << "retry " << m_failedRetries << ": no data ready for "
+                         << toMilliseconds(WATCHDOG) << " ms";
+    }
     apply(actions);
 }
 

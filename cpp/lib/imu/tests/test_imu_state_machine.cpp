@@ -57,11 +57,16 @@ namespace
         const Actions probed = machine.onStepDone(StepResult::OK);
         EXPECT_EQ(probed.startStep, ImuStep::CONFIGURE);
         EXPECT_EQ(machine.state(), State::CONFIGURING);
+        // Configured: measuring, but MEASURING is told at the first data ready.
         const Actions configured = machine.onStepDone(StepResult::OK);
-        EXPECT_EQ(configured.newState, ImuState::MEASURING);
+        EXPECT_FALSE(configured.newState);
         EXPECT_EQ(configured.watchdog, TimerOrder::START);
         EXPECT_FALSE(configured.startStep);
         EXPECT_EQ(machine.state(), State::MEASURING);
+        EXPECT_EQ(machine.publicState(), ImuState::STARTING);
+        const Actions first = machine.onDataReady();
+        EXPECT_EQ(first.newState, ImuState::MEASURING);
+        EXPECT_EQ(first.startStep, ImuStep::READ);
         EXPECT_EQ(machine.publicState(), ImuState::MEASURING);
     }
 
@@ -72,6 +77,7 @@ namespace
         const Actions actions = machine.onDataReady();
         EXPECT_EQ(actions.startStep, ImuStep::READ);
         EXPECT_EQ(actions.watchdog, TimerOrder::START);
+        EXPECT_EQ(actions.newState, ImuState::MEASURING);
         EXPECT_EQ(machine.stepRunning(), ImuStep::READ);
     }
 
@@ -92,6 +98,7 @@ namespace
         (void)machine.onDataReady();
         const Actions second = machine.onDataReady();
         EXPECT_FALSE(second.startStep);
+        EXPECT_FALSE(second.newState);
         EXPECT_EQ(second.watchdog, TimerOrder::START);
         EXPECT_EQ(machine.missedSamples(), 1U);
     }
@@ -216,9 +223,29 @@ namespace
         lost(machine);
         (void)machine.onRetryDue();
         (void)machine.onStepDone(StepResult::OK);
-        const Actions actions = machine.onStepDone(StepResult::OK);
-        EXPECT_EQ(actions.newState, ImuState::MEASURING);
+        const Actions configured = machine.onStepDone(StepResult::OK);
+        EXPECT_FALSE(configured.newState);
+        EXPECT_EQ(machine.publicState(), ImuState::LOST);
+        const Actions first = machine.onDataReady();
+        EXPECT_EQ(first.newState, ImuState::MEASURING);
         EXPECT_EQ(machine.publicState(), ImuState::MEASURING);
+    }
+
+    TEST(ImuStateMachine, NoDataReadyAfterARetryStaysLost)
+    {
+        ImuStateMachine machine;
+        lost(machine);
+        (void)machine.onRetryDue();
+        (void)machine.onStepDone(StepResult::OK);
+        const Actions configured = machine.onStepDone(StepResult::OK);
+        EXPECT_FALSE(configured.newState);
+        EXPECT_EQ(configured.watchdog, TimerOrder::START);
+        const Actions watchdog = machine.onWatchdog();
+        EXPECT_FALSE(watchdog.newState);
+        EXPECT_EQ(watchdog.watchdog, TimerOrder::STOP);
+        EXPECT_TRUE(watchdog.startRetry);
+        EXPECT_EQ(machine.state(), State::LOST);
+        EXPECT_EQ(machine.publicState(), ImuState::LOST);
     }
 
     TEST(ImuStateMachine, EventsOutOfPlaceDoNothing)

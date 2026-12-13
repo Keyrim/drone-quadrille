@@ -117,7 +117,8 @@ class ImuManager : public act::foundation::AbsManager,
     /** @brief Feed the data ready to the machine, if one came */
     void takeDataReady();
 
-    /** @brief Feed the watchdog to the machine, if it fired */
+    /** @brief Feed the watchdog to the machine, if it fired, and log the loss, or the failed
+     *         retry when the IMU was lost already */
     void takeWatchdog();
 
     /** @brief Feed the retry to the machine, if it is due */
@@ -206,7 +207,8 @@ class ImuManager : public act::foundation::AbsManager,
     time::TimePoint<time::LogicalClock> m_sampleTime;
     /** @brief The state last told to the listener */
     ImuState m_state{ImuState::STARTING};
-    /** @brief The retries failed since the IMU was lost: the run being logged; reset at the loss */
+    /** @brief The retries failed since the IMU was lost, a missing data ready included: the run
+     *         being logged; reset at the loss */
     std::uint32_t m_failedRetries{0};
     /** @brief Whether a failed read was logged since MEASURING was reached: the next ones are
      *         not */
