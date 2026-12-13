@@ -23,7 +23,7 @@ class ImuStateMachine
     {
         PROBING,     ///< A probe runs, or is to run
         CONFIGURING, ///< The configuration runs
-        MEASURING,   ///< The IMU gives its samples at each data ready
+        MEASURING,   ///< Configured: a read at each data ready, the watchdog running
         LOST         ///< Waiting for the next retry
     };
 
@@ -81,6 +81,7 @@ class ImuStateMachine
 
     /**
      * @brief The IMU has a sample ready
+     * @note The first one after a configuration tells the new state MEASURING, with its read.
      * @return The actions; empty unless measuring
      */
     [[nodiscard]] Actions onDataReady();
@@ -100,7 +101,8 @@ class ImuStateMachine
     /** @return What the machine is doing */
     [[nodiscard]] State state() const;
 
-    /** @return The state that the rest of the system sees: LOST until MEASURING after a loss */
+    /** @return The state that the rest of the system sees: MEASURING from the first data ready
+     *          after a configuration; once lost, LOST until then */
     [[nodiscard]] ImuState publicState() const;
 
     /** @return The step that runs, if any */

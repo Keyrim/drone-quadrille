@@ -45,11 +45,10 @@ ImuStateMachine::Actions ImuStateMachine::onStepDone(StepResult result)
             actions.startStep = ImuStep::CONFIGURE;
             break;
         case ImuStep::CONFIGURE:
+            // MEASURING is told at the first data ready: until then, no sample comes.
             m_state = State::MEASURING;
             m_failedReads = 0;
-            m_publicState = ImuState::MEASURING;
             actions.watchdog = TimerOrder::START;
-            actions.newState = ImuState::MEASURING;
             break;
         case ImuStep::READ:
             m_failedReads = 0;
@@ -81,6 +80,11 @@ ImuStateMachine::Actions ImuStateMachine::onDataReady()
         return actions;
     }
     actions.watchdog = TimerOrder::START;
+    if (m_publicState != ImuState::MEASURING)
+    {
+        m_publicState = ImuState::MEASURING;
+        actions.newState = ImuState::MEASURING;
+    }
     if (m_step)
     {
         ++m_missedSamples;

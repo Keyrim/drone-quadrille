@@ -88,15 +88,23 @@ namespace
             return count;
         }
 
-        /** @brief Start the manager, then probe and configure the IMU: MEASURING */
+        /** @brief End the probe, then the configuration, both OK */
+        void configured()
+        {
+            m_backend.finish(StepResult::OK);
+            pump();
+            m_backend.finish(StepResult::OK);
+            pump();
+        }
+
+        /** @brief Start the manager, probe and configure the IMU, then its first sample, read OK:
+         *         MEASURING */
         void measuring()
         {
             ASSERT_TRUE(m_manager.init());
             pump();
-            m_backend.finish(StepResult::OK);
-            pump();
-            m_backend.finish(StepResult::OK);
-            pump();
+            configured();
+            sample(StepResult::OK);
             ASSERT_FALSE(m_listener.data.empty());
             ASSERT_EQ(m_listener.data.back().state, ImuState::MEASURING);
         }
@@ -112,8 +120,8 @@ namespace
             ASSERT_EQ(m_listener.data.back().state, ImuState::LOST);
         }
 
-        /** @brief From MEASURING, lose the IMU by its watchdog, then probe and configure it again:
-         *         MEASURING again */
+        /** @brief From MEASURING, lose the IMU by its watchdog, then probe and configure it again,
+         *         and read its first sample: MEASURING again */
         void lostAndBack()
         {
             m_logical.advance(WATCHDOG);
@@ -121,11 +129,18 @@ namespace
             ASSERT_EQ(m_listener.data.back().state, ImuState::LOST);
             m_system.advance(RETRY_DELAY);
             pump();
-            m_backend.finish(StepResult::OK);
-            pump();
-            m_backend.finish(StepResult::OK);
-            pump();
+            configured();
+            sample(StepResult::OK);
             ASSERT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+        }
+
+        /** @brief End the probe and the configuration OK, then let the watchdog fire: no data
+         *         ready came */
+        void configuredWithoutDataReady()
+        {
+            configured();
+            m_logical.advance(WATCHDOG);
+            pump();
         }
 
         /** @brief A data ready, then the end of its read */
@@ -197,12 +212,12 @@ namespace
         // The time of the sample is read at its data ready, not when the task runs.
         m_logical.advance(milliseconds{1});
         pump();
-        EXPECT_EQ(m_backend.reads, 1U);
+        EXPECT_EQ(m_backend.reads, 2U);
 
         // A data ready while the read runs: no second read, the sample missed.
         m_backend.fireDataReady();
         pump();
-        EXPECT_EQ(m_backend.reads, 1U);
+        EXPECT_EQ(m_backend.reads, 2U);
         EXPECT_EQ(m_manager.missedSamples(), 1U);
 
         m_backend.finish(StepResult::OK);
@@ -283,14 +298,11 @@ namespace
         m_backend.finishDuringAbort = false;
         m_system.advance(RETRY_DELAY);
         pump();
-        m_backend.finish(StepResult::OK);
-        pump();
-        m_backend.finish(StepResult::OK);
-        pump();
-        ASSERT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+        configured();
         m_backend.measuresValue = MEASURES;
         m_backend.fireDataReady();
         pump();
+        ASSERT_EQ(m_listener.data.back().state, ImuState::MEASURING);
         const std::size_t before = m_listener.data.size();
 
         m_backend.finishDuringAbort = true;
@@ -343,9 +355,10 @@ namespace
 
         m_system.advance(RETRY_DELAY);
         pump();
-        m_backend.finish(StepResult::OK);
-        pump();
-        m_backend.finish(StepResult::OK);
+        configured();
+        // MEASURING is told at the first data ready.
+        EXPECT_EQ(m_listener.data.back().state, ImuState::LOST);
+        m_backend.fireDataReady();
         pump();
 
         ASSERT_EQ(m_listener.data.size(), 3U);
@@ -380,9 +393,40 @@ namespace
         m_backend.immediate = StepResult::OK;
         m_system.advance(RETRY_DELAY);
         pump();
-        m_backend.finish(StepResult::OK);
+        configured();
+        m_backend.fireDataReady();
         pump();
-        m_backend.finish(StepResult::OK);
+        EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+        EXPECT_EQ(linesWith({"INFO", "back", "10"}), 1U);
+    }
+
+    TEST_F(ImuManagerTest, AMissingDataReadyDoesNotFloodTheLog)
+    {
+        // The chips answer, but no data ready comes, as when INTA is not wired.
+        ASSERT_TRUE(m_manager.init());
+        pump();
+        configuredWithoutDataReady();
+        for (int i = 0; i < RETRIES; ++i)
+        {
+            m_system.advance(RETRY_DELAY);
+            pump();
+            configuredWithoutDataReady();
+        }
+
+        EXPECT_EQ(m_backend.configures, 1U + RETRIES);
+        EXPECT_EQ(linesWith({"WARN"}), 1U);
+        EXPECT_EQ(linesWith({"WARN", "lost", "no data ready"}), 1U);
+        EXPECT_EQ(linesWith({"DEBUG"}), static_cast<std::size_t>(RETRIES));
+        EXPECT_EQ(linesWith({"DEBUG", "no data ready"}), static_cast<std::size_t>(RETRIES));
+        ASSERT_EQ(m_listener.data.size(), 2U);
+        EXPECT_EQ(m_listener.data[0].state, ImuState::STARTING);
+        EXPECT_EQ(m_listener.data[1].state, ImuState::LOST);
+
+        // The data ready comes: the end of the run, with how many failed.
+        m_system.advance(RETRY_DELAY);
+        pump();
+        configured();
+        m_backend.fireDataReady();
         pump();
         EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
         EXPECT_EQ(linesWith({"INFO", "back", "10"}), 1U);
