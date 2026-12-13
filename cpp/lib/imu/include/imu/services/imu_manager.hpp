@@ -156,7 +156,8 @@ class ImuManager : public act::foundation::AbsManager,
     void tell(const Actions &actions);
 
     /**
-     * @brief Log a failed step: the loss it leads to, a failed retry, or a failed read
+     * @brief Log a failed step: the loss it leads to, a failed retry, or the first failed read
+     *        since MEASURING was reached
      * @param step The step
      * @param why How it failed
      * @param actions What it leads to
@@ -207,6 +208,9 @@ class ImuManager : public act::foundation::AbsManager,
     ImuState m_state{ImuState::STARTING};
     /** @brief The retries failed since the IMU was lost: the run being logged; reset at the loss */
     std::uint32_t m_failedRetries{0};
+    /** @brief Whether a failed read was logged since MEASURING was reached: the next ones are
+     *         not */
+    bool m_readFailureLogged{false};
     /** @brief The reads without the compass since it failed: the run being logged; none while it
      *         answers */
     std::optional<std::uint32_t> m_readsWithoutCompass;

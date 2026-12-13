@@ -35,6 +35,7 @@ namespace
 
     constexpr int RETRIES = 10;
     constexpr int COMPASS_FAILURES = 5;
+    constexpr int FLAKY_READS = 3;
 
     /** @brief The measures the backend gives, each axis its own value */
     constexpr ImuMeasures MEASURES{
@@ -109,6 +110,22 @@ namespace
             pump();
             ASSERT_FALSE(m_listener.data.empty());
             ASSERT_EQ(m_listener.data.back().state, ImuState::LOST);
+        }
+
+        /** @brief From MEASURING, lose the IMU by its watchdog, then probe and configure it again:
+         *         MEASURING again */
+        void lostAndBack()
+        {
+            m_logical.advance(WATCHDOG);
+            pump();
+            ASSERT_EQ(m_listener.data.back().state, ImuState::LOST);
+            m_system.advance(RETRY_DELAY);
+            pump();
+            m_backend.finish(StepResult::OK);
+            pump();
+            m_backend.finish(StepResult::OK);
+            pump();
+            ASSERT_EQ(m_listener.data.back().state, ImuState::MEASURING);
         }
 
         /** @brief A data ready, then the end of its read */
@@ -369,6 +386,28 @@ namespace
         pump();
         EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
         EXPECT_EQ(linesWith({"INFO", "back", "10"}), 1U);
+    }
+
+    TEST_F(ImuManagerTest, FailedReadsDoNotFloodTheLog)
+    {
+        measuring();
+
+        for (int i = 0; i < FLAKY_READS; ++i)
+        {
+            sample(StepResult::NO_ANSWER);
+            sample(StepResult::OK);
+        }
+
+        EXPECT_EQ(linesWith({"WARN", "read failed: no answer"}), 1U);
+        EXPECT_EQ(linesWith({"DEBUG", "read"}), 0U);
+        EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+
+        // Lost, then MEASURING again: the first failed read is logged again.
+        lostAndBack();
+        sample(StepResult::NO_ANSWER);
+
+        EXPECT_EQ(linesWith({"WARN", "read failed: no answer"}), 2U);
+        EXPECT_EQ(linesWith({"DEBUG", "read"}), 0U);
     }
 
     TEST_F(ImuManagerTest, ACompassFailureIsLoggedOnce)

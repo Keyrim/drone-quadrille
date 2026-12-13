@@ -307,10 +307,15 @@ void ImuManager::tell(const Actions &actions)
         // TBD: raise the system error of the IMU; blocked by the system errors of diag.
         m_failedRetries = 0;
     }
-    else if (state == ImuState::MEASURING && m_state == ImuState::LOST)
+    else if (state == ImuState::MEASURING)
     {
-        // TBD: clear the system error of the IMU; blocked by the system errors of diag.
-        m_logger.info() << "back: measuring again after " << m_failedRetries << " failed retries";
+        m_readFailureLogged = false;
+        if (m_state == ImuState::LOST)
+        {
+            // TBD: clear the system error of the IMU; blocked by the system errors of diag.
+            m_logger.info() << "back: measuring again after " << m_failedRetries
+                            << " failed retries";
+        }
     }
     m_state = state;
     m_listener.onImuData(
@@ -337,9 +342,13 @@ void ImuManager::logFailure(ImuStep step, std::string_view why, const Actions &a
         m_logger.debug() << "retry " << m_failedRetries << ": " << imuStepName(step)
                          << " failed: " << why;
     }
-    else
+    else if (!m_readFailureLogged)
     {
-        m_logger.debug() << imuStepName(step) << " failed: " << why;
+        // At the rate of the samples, a flaky bus would flood the link of the logs: only the first
+        // failed read since MEASURING is logged; each one still reaches the listener.
+        m_readFailureLogged = true;
+        m_logger.warning() << imuStepName(step) << " failed: " << why
+                           << "; the next ones are not logged";
     }
 }
 
