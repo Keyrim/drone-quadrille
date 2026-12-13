@@ -26,6 +26,7 @@ add_library(quadrille-datalink STATIC
     src/types/node_type.cpp
     src/utilities/crc16.cpp
     src/utilities/envelope_codec.cpp
+    src/utilities/hardware_identity.cpp
     src/utilities/ring_read.cpp
     src/utilities/stream_frame.cpp
     src/utilities/usart_divider.cpp
@@ -73,6 +74,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_envelope_codec.cpp
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
+            tests/test_hardware_identity.cpp
             tests/test_link_layer.cpp
             tests/test_link_speed_test.cpp
             tests/test_node_id_text.cpp
