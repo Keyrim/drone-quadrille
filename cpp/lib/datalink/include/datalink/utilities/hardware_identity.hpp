@@ -1,0 +1,27 @@
+#pragma once
+
+#include "datalink/types/node_id.hpp"
+
+#include <cstdint>
+#include <span>
+
+namespace quadrille::datalink
+{
+
+/**
+ * @brief Makes the identity of a node from the unique ID of its microcontroller: the 64-bit
+ *        FNV-1a of the 12 bytes of the three words, each word little-endian, the first word first
+ * @param words The three words of the unique ID
+ * @return The identity
+ */
+[[nodiscard]] NodeId identityFromUniqueId(std::span<const std::uint32_t, 3> words);
+
+/**
+ * @brief Makes the identity of a node from its MAC address: the six bytes in the low 48 bits,
+ *        the first byte the most significant, the high 16 bits zero
+ * @param mac The six bytes of the MAC address
+ * @return The identity
+ */
+[[nodiscard]] NodeId identityFromMac(std::span<const std::uint8_t, 6> mac);
+
+} // namespace quadrille::datalink
