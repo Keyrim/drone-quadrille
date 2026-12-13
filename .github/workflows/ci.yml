@@ -15,7 +15,9 @@
 #   every area;
 # - markdown (area markdown): lints every Markdown file, in the image (scripts/lint-markdown.sh);
 # - lint-cpp (area cpp): lints the C++ of cpp/, and checks the registry of the message ids, in the
-#   image (scripts/lint-cpp.sh, scripts/lint-message-ids.sh);
+#   image (scripts/lint-cpp.sh, scripts/lint-message-ids.sh). It runs the tests of the scripts
+#   first (scripts/tests/), and keeps the cache of clang-tidy from run to run in the cache of
+#   GitHub Actions;
 # - cpp (area cpp): builds every target of cpp/, one CMake preset per node, and runs the unit
 #   tests in the linux one (docs/process/build.md);
 # - promote: on a push to main only, moves dev to this image;
@@ -134,6 +136,8 @@ jobs:
               - 'cpp/**/*.options'
               - 'cpp/config/message-ids.txt'
               - 'scripts/lint-cpp.sh'
+              - 'scripts/clang_tidy_cache.py'
+              - 'scripts/tests/**'
               - 'scripts/*message*'
             markdown:
               - *shared
@@ -175,7 +179,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+      # The container runs as root and the checkout belongs to the user of the runner: git
+      # refuses such a repository unless it is declared safe, and lint-cpp.sh lists its files
+      # with git.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: python3 -m unittest discover -s scripts/tests
+      # The cache of clang-tidy (scripts/clang_tidy_cache.py): the last one saved, from this
+      # branch, or else from main. Each run saves its own, even when the lint fails: its entries
+      # are only the clean files.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cpp/build/clang-tidy-cache
+          key: clang-tidy-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: clang-tidy-
       - run: scripts/lint-cpp.sh
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: cpp/build/clang-tidy-cache
+          key: clang-tidy-${{ github.run_id }}-${{ github.run_attempt }}
       - run: scripts/lint-message-ids.sh
 
   cpp:
