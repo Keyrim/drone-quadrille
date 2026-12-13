@@ -384,8 +384,8 @@ namespace
         sample(StepResult::OK);
 
         EXPECT_EQ(linesWith({"WARN", "compass"}), 1U);
-        EXPECT_EQ(linesWith({"DEBUG", "compass"}), static_cast<std::size_t>(COMPASS_FAILURES - 1));
-        EXPECT_EQ(linesWith({"INFO", "compass", "5"}), 1U);
+        EXPECT_EQ(linesWith({"DEBUG", "compass"}), 0U);
+        EXPECT_EQ(linesWith({"INFO", "compass", "5 reads"}), 1U);
     }
 
 } // namespace

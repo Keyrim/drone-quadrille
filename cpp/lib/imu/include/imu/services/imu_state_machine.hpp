@@ -12,8 +12,8 @@ namespace quadrille::imu
 
 /**
  * @brief The rules that start an IMU, watch it and recover it
- * @note Pure: no I/O, no time, no log. The manager feeds it with the events, and applies the
- *       Actions that each one returns, in the order of their fields.
+ * @note Pure: no I/O, no time, no log. Its caller feeds it with the events, and applies the
+ *       Actions that each one returns, in the order that Actions gives.
  */
 class ImuStateMachine
 {
@@ -43,7 +43,13 @@ class ImuStateMachine
         WITHOUT_VALUES ///< A sample whose values are missing, as its read failed
     };
 
-    /** @brief What the manager does after an event, in the order of the fields */
+    /**
+     * @brief What the caller does after an event
+     * @note Applied in this order, which is not that of the fields: abortStep, watchdog,
+     *       startRetry, sample, newState, then startStep last. A step that fails at once is fed
+     *       back to the machine as its end, a new event whose Actions are applied in turn: the
+     *       sample and the new state of this event are told before them.
+     */
     struct Actions
     {
         bool abortStep{false};                 ///< Abort the step that runs
