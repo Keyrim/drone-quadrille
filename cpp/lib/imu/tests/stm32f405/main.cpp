@@ -63,7 +63,7 @@ float norm(const Vector3 &vector)
 }
 
 /**
- * @brief Write a vector and its norm, or `none` when it is absent
+ * @brief Write a vector, or `none` when it is absent
  * @param stream The stream of the log
  * @param name What the vector is
  * @param unit Its unit
@@ -81,13 +81,33 @@ void write(TStream &stream,
         stream << " none";
         return;
     }
-    stream << " (" << vector->x << ", " << vector->y << ", " << vector->z << ") " << unit
-           << " norm " << norm(*vector);
+    stream << " (" << vector->x << ", " << vector->y << ", " << vector->z << ") " << unit;
+}
+
+/**
+ * @brief Write a vector and its norm, or `none` when it is absent
+ * @param stream The stream of the log
+ * @param name What the vector is
+ * @param unit Its unit
+ * @param vector The vector, if measured
+ */
+template <typename TStream>
+void writeWithNorm(TStream &stream,
+                   const char *name,
+                   const char *unit,
+                   const std::optional<Vector3> &vector)
+{
+    write(stream, name, unit, vector);
+    if (vector.has_value())
+    {
+        stream << " norm " << norm(*vector);
+    }
 }
 
 /**
  * @brief The listener of the IMU: logs, in the task of imu, the changes of state, the values
- *        every VALUES_EVERY samples and the rate of the samples every RATE_EVERY
+ *        every VALUES_EVERY samples and the rate of the samples every RATE_EVERY, both counted
+ *        from the last MEASURING
  */
 class CheckListener final : public quadrille::imu::AbsImuListener
 {
@@ -119,6 +139,13 @@ class CheckListener final : public quadrille::imu::AbsImuListener
         {
             m_state = data.state;
             m_logger.info() << "imu: " << quadrille::imu::imuStateName(data.state);
+            if (data.state == ImuState::MEASURING)
+            {
+                // The rate is measured from here: not from the start of the program, nor across
+                // the time the IMU was lost.
+                m_samples = 0;
+                m_rateTime = m_time.now<quadrille::time::SystemClock>();
+            }
             return;
         }
         if (data.state != ImuState::MEASURING)
@@ -132,11 +159,19 @@ class CheckListener final : public quadrille::imu::AbsImuListener
         }
         if (m_samples % VALUES_EVERY == 0)
         {
-            auto line = m_logger.info();
-            line << "imu:";
-            write(line, "rate", "rad/s", data.measures.angularRate);
-            write(line, "accel", "m/s2", data.measures.acceleration);
-            write(line, "field", "uT", data.measures.magneticField);
+            // Two lines, each written at the end of its block: one line would pass LINE_SIZE at
+            // the widest values, and be cut.
+            {
+                auto line = m_logger.info();
+                line << "imu:";
+                write(line, "rate", "rad/s", data.measures.angularRate);
+                writeWithNorm(line, "accel", "m/s2", data.measures.acceleration);
+            }
+            {
+                auto line = m_logger.info();
+                line << "imu:";
+                writeWithNorm(line, "field", "uT", data.measures.magneticField);
+            }
         }
         if (m_samples % RATE_EVERY == 0)
         {
