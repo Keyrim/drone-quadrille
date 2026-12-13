@@ -54,7 +54,8 @@ class FakeGy86Bus : public i2c::AbsI2cBus
         ++starts;
         if (endBeforeStartReturns)
         {
-            // An interrupt that preempts the task right after the transfer started.
+            // An interrupt that preempts the task right after the transfer started: see
+            // endBeforeStartReturns.
             listener.onTransferDone(perform(transfer));
             return StartResult::OK;
         }
@@ -130,7 +131,10 @@ class FakeGy86Bus : public i2c::AbsI2cBus
     std::vector<RegisterWrite> writes;              ///< The registers written, in order
     std::optional<int>
         busyFrom; ///< When set, start() is BUSY once this many transfers have started
-    bool endBeforeStartReturns{false}; ///< The end of a transfer is told before start() returns
+    bool endBeforeStartReturns{false}; ///< The end of a transfer is told inside start(), which the
+                                       ///< contract forbids: it stands in for an end told from an
+                                       ///< interrupt before start() returns to its caller, which
+                                       ///< the backend cannot tell apart
     int starts{0};                     ///< How many transfers were started
     int recovers{0};                   ///< How many times recover() was called
     int aborts{0};                     ///< How many times abort() was called
