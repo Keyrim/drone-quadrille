@@ -51,6 +51,10 @@ case $preset in
             -ExitOnError 1 -CommanderScript "$script"
         ;;
     esp32c3)
+        # ESP-IDF makes the image of the gateway, the bootloader and the partition table in
+        # targets of their own, of the default build: the program alone leaves the image of an
+        # older build, which would be flashed. The board check makes all of its own.
+        "$root/scripts/build.sh" "$preset"
         # ESP-IDF makes the image of one program per build, the one flash_project_args names: the
         # board check has its own build, in board-check/.
         image=$(find "$build" -name "$target.bin" -not -path '*/CMakeFiles/*' | head -n 1)
