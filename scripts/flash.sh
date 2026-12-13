@@ -3,7 +3,9 @@
 # - stm32f405: <target>.bin, through the J-Link, at the start of the flash;
 # - esp32c3: the bootloader, the partition table and <target>.bin, through the USB serial of
 #   the module, at the addresses of flash_project_args. ESPPORT picks the port, /dev/ttyACM0
-#   by default.
+#   by default. The module then waits in its bootloader, running nothing, until it is reset (its
+#   button, or the RTS line of its USB serial port): the program starts when the developer
+#   chooses, not at the flash.
 #
 # Usage, in the devcontainer, from anywhere in the repository:
 #   scripts/flash.sh stm32f405 <target>
@@ -57,7 +59,7 @@ case $preset in
         . "$IDF_PATH/export.sh" > /dev/null
         cd "$(dirname "$image")"
         esptool --chip esp32c3 --port "${ESPPORT:-/dev/ttyACM0}" --baud 460800 \
-            --before default-reset --after hard-reset write-flash @flash_project_args
+            --before default-reset --after no-reset write-flash @flash_project_args
         ;;
     *)
         echo "$usage" >&2
