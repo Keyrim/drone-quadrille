@@ -127,8 +127,11 @@ namespace
     {
         ImuStateMachine machine;
         measuring(machine);
-        for (const StepResult result : {StepResult::NO_ANSWER, StepResult::NO_ANSWER, StepResult::OK,
-                                        StepResult::NO_ANSWER, StepResult::NO_ANSWER})
+        for (const StepResult result : {StepResult::NO_ANSWER,
+                                        StepResult::NO_ANSWER,
+                                        StepResult::OK,
+                                        StepResult::NO_ANSWER,
+                                        StepResult::NO_ANSWER})
         {
             (void)machine.onDataReady();
             (void)machine.onStepDone(result);
