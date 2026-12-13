@@ -112,6 +112,7 @@ endif()
 if(QUADRILLE_NODE STREQUAL "stm32f405")
     add_library(quadrille-datalink-stm32f405 STATIC
         src/stm32f405/freertos_datalink_driver.cpp
+        src/stm32f405/hardware_identity.cpp
         src/stm32f405/usart1_link.cpp
     )
     target_link_libraries(quadrille-datalink-stm32f405
