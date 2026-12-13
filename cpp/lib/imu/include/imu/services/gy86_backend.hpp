@@ -59,7 +59,9 @@ class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private A
     [[nodiscard]] StepResult configure() override;
 
     /** @copydoc AbsImuBackend::read
-     *  @note The 14 bytes of the MPU-6050, then the compass when it is due. */
+     *  @note The 14 bytes of the MPU-6050, then the compass when it is due and
+     *        the last configure left it ready; a compass that failed to configure is not read
+     *        until the next configure. */
     [[nodiscard]] StepResult read() override;
 
     /** @copydoc AbsImuBackend::abort */
@@ -69,7 +71,8 @@ class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private A
      *  @note The field is empty while the compass fails, or when an axis overflows. */
     [[nodiscard]] ImuMeasures measures() const override;
 
-    /** @copydoc AbsImuBackend::compassResult */
+    /** @copydoc AbsImuBackend::compassResult
+     *  @note A failure of the configure is kept until the next configure. */
     [[nodiscard]] StepResult compassResult() const override;
 
   private:
@@ -110,7 +113,8 @@ class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private A
     AbsDataReadyPin &m_dataReady;
     AbsImuBackendListener *m_listener{nullptr};
 
-    Step m_step{Step::NONE};
+    /** @brief Set by the task before the bus starts, read by the interrupt of its end */
+    std::atomic<Step> m_step{Step::NONE};
     std::size_t m_entry{0};                  ///< The entry of the configure that runs
     std::uint32_t m_readCount{0};            ///< The reads since the configure
     std::array<std::uint8_t, 2> m_command{}; ///< The bytes written by the transfer that runs
@@ -121,8 +125,9 @@ class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private A
     std::array<std::uint8_t, MPU_SAMPLE_SIZE>
         m_mpuRaw{}; ///< The last read of the MPU-6050 that ended OK
     std::array<std::uint8_t, COMPASS_SAMPLE_SIZE>
-        m_compassRaw{};         ///< The last read of the HMC5883L that ended OK
-    bool m_compassValid{false}; ///< Whether m_compassRaw holds a read
+        m_compassRaw{};              ///< The last read of the HMC5883L that ended OK
+    bool m_compassConfigured{false}; ///< Whether the last configure left the compass ready
+    bool m_compassValid{false};      ///< Whether m_compassRaw holds a read
     std::atomic<StepResult> m_compassResult{
         StepResult::OK}; ///< How the last try of the compass ended
 };

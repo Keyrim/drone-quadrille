@@ -378,6 +378,54 @@ namespace
         EXPECT_EQ(m_listener.results, std::vector<StepResult>{StepResult::BUS_ERROR});
     }
 
+    TEST_F(Gy86BackendTest, AStepEndedBeforeStartReturnsIsNotLost)
+    {
+        configure();
+        m_bus.endBeforeStartReturns = true;
+        const std::size_t ended = m_listener.results.size();
+
+        EXPECT_EQ(m_backend.probe(), StepResult::OK);
+        EXPECT_EQ(m_backend.read(), StepResult::OK);
+
+        EXPECT_EQ(m_listener.results.size(), ended + 2);
+        EXPECT_EQ(m_listener.results.back(), StepResult::OK);
+    }
+
+    TEST_F(Gy86BackendTest, AFailedCompassConfigureIsNotReadAgain)
+    {
+        m_bus.compass()[0x0A] = 'X';
+        configure();
+        m_bus.starts = 0;
+        const int compassStartsBefore = static_cast<int>(m_bus.writes.size());
+
+        for (int i = 0; i < 14; ++i)
+        {
+            read();
+        }
+
+        EXPECT_EQ(m_bus.starts, 14); // the MPU-6050 only
+        EXPECT_EQ(static_cast<int>(m_bus.writes.size()), compassStartsBefore);
+        EXPECT_FALSE(m_backend.measures().magneticField.has_value());
+        EXPECT_EQ(m_backend.compassResult(), StepResult::WRONG_DEVICE);
+    }
+
+    TEST_F(Gy86BackendTest, AMissingCompassIsNotReadAgain)
+    {
+        m_bus.compassPresent = false;
+        configure();
+        m_bus.compassPresent = true; // plugged later: still left alone until the next configure
+        m_bus.starts = 0;
+
+        for (int i = 0; i < 14; ++i)
+        {
+            read();
+        }
+
+        EXPECT_EQ(m_bus.starts, 14);
+        EXPECT_FALSE(m_backend.measures().magneticField.has_value());
+        EXPECT_EQ(m_backend.compassResult(), StepResult::NO_ANSWER);
+    }
+
     TEST_F(Gy86BackendTest, TheDataReadyIsPassedOn)
     {
         m_pin.fire();

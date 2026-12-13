@@ -51,8 +51,14 @@ class FakeGy86Bus : public i2c::AbsI2cBus
         {
             return StartResult::BUSY;
         }
-        m_pending = Pending{.transfer = transfer, .listener = &listener};
         ++starts;
+        if (endBeforeStartReturns)
+        {
+            // An interrupt that preempts the task right after the transfer started.
+            listener.onTransferDone(perform(transfer));
+            return StartResult::OK;
+        }
+        m_pending = Pending{.transfer = transfer, .listener = &listener};
         return StartResult::OK;
     }
 
@@ -123,10 +129,11 @@ class FakeGy86Bus : public i2c::AbsI2cBus
     RecoverResult recoverResult{RecoverResult::OK}; ///< What recover() returns
     std::vector<RegisterWrite> writes;              ///< The registers written, in order
     std::optional<int>
-        busyFrom;    ///< When set, start() is BUSY once this many transfers have started
-    int starts{0};   ///< How many transfers were started
-    int recovers{0}; ///< How many times recover() was called
-    int aborts{0};   ///< How many times abort() was called
+        busyFrom; ///< When set, start() is BUSY once this many transfers have started
+    bool endBeforeStartReturns{false}; ///< The end of a transfer is told before start() returns
+    int starts{0};                     ///< How many transfers were started
+    int recovers{0};                   ///< How many times recover() was called
+    int aborts{0};                     ///< How many times abort() was called
 
   private:
     static constexpr std::uint8_t PWR_MGMT_1 = 0x6B;
