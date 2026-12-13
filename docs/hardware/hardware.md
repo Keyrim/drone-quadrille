@@ -106,7 +106,8 @@ I2C bypass of the MPU-6050 is enabled.
 INTA, the INT pin of the MPU-6050, is used: it says when a sample is ready,
 and paces [imu](../architecture/components/imu.md#the-beat). It is wired as
 the [wiring](#wiring) says. Unplugged, the board loses its power: plugged
-back, the MPU-6050 is asleep and its bypass off.
+back, the MPU-6050 is asleep, its registers at their defaults and its bypass
+off.
 
 ## Barometer
 

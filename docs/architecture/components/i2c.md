@@ -70,11 +70,12 @@ address, a byte written, ends in an event that asks the next. Its code
 follows the sequences of the reference manual of the chip.
 
 - A read of 3 bytes or more goes through DMA 1, stream 0, channel 1: the DMA
-  moves the bytes, and the end of its transfer asks the STOP.
+  moves the bytes, and the end of its transfer asks the STOP. Not the
+  stream 5: it is the only one of USART2_RX, kept for the telemetry of the
+  ESCs.
 - A read of 1 or 2 bytes follows the sequences of the reference manual for
   them, by interrupts: the DMA does not end them.
-- A write goes byte by byte in the interrupt, without DMA. The stream 5 is
-  the only one of USART2_RX, kept for the telemetry of the ESCs.
+- A write goes byte by byte in the interrupt, without DMA.
 
 The state of a transfer is guarded by `BASEPRI`, at the level of FreeRTOS, so
 `start()` is safe from a task and from an interrupt at the level of those of
@@ -85,9 +86,10 @@ most urgent that may call FreeRTOS.
 
 The end is told from the interrupt that sees it, once the STOP is on the
 bus, which the interrupt waits for. After any failure, I2C1 is reset
-(`SWRST`), so that nothing left over reaches the next transfer. The end
-is never told from within `start()`, as the contract says: the listener may
-start the next transfer.
+(`SWRST`), so that nothing left over reaches the next transfer; an error
+raised after the end, as a bus error during the STOP or a glitch on the idle
+bus, is cleared by the next `start()`. The end is never told from within
+`start()`, as the contract says: the listener may start the next transfer.
 
 ### abort()
 
@@ -130,8 +132,7 @@ The pitfalls of the I2C of the STM32F4, as found:
 - A GY-86 pulled out in the middle of a read can end that read `OK` with
   bytes `0xFF`: one wrong sample before the next reads fail.
 - Every timed spin uses the cycle counter of the DWT: a debugger that stops
-  it would stall them.
+  it would stall them. `recover()` starts it again before its own.
 - The end of a transfer may come before `start()` returns to its caller:
-  the contract says only that it is never told from within `start()`. A user
-  sets what the end needs before it starts a transfer.
-- Its recovery may need tuning on the bench.
+  what that asks of a caller is in the contract of
+  [abs_i2c_bus.hpp](../../../cpp/lib/i2c/include/i2c/services/abs_i2c_bus.hpp).
