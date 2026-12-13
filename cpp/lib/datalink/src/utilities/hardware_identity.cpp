@@ -32,7 +32,7 @@ NodeId identityFromUniqueId(std::span<const std::uint32_t, 3> words)
     return hash;
 }
 
-NodeId identityFromMac(std::span<const std::uint8_t, 6> mac)
+NodeId identityFromMac(std::span<const std::uint8_t, MAC_BYTES> mac)
 {
     std::uint64_t identity = 0;
     for (const std::uint8_t byte : mac)
