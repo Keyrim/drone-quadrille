@@ -53,9 +53,6 @@ constexpr std::uint32_t VALUES_EVERY = 100;
 /** @brief The samples between two lines of the rate of the samples */
 constexpr std::uint32_t RATE_EVERY = 1000;
 
-/** @brief The microseconds in a second */
-constexpr float MICROSECONDS_PER_SECOND = 1.0e6F;
-
 /** @brief Get the norm of a vector */
 float norm(const Vector3 &vector)
 {
@@ -127,7 +124,11 @@ class CheckListener final : public quadrille::imu::AbsImuListener
     {
     }
 
-    /** @brief Gives the manager, for the samples it missed; set once, before it starts */
+    /**
+     * @brief Gives the manager, for the samples it missed; set once, before it starts
+     * @note A setter, not a parameter of the constructor: the manager is made with this listener,
+     *       so the listener is made first, without it.
+     */
     void setManager(const quadrille::imu::ImuManager &manager)
     {
         m_manager = &manager;
@@ -141,9 +142,10 @@ class CheckListener final : public quadrille::imu::AbsImuListener
             m_logger.info() << "imu: " << quadrille::imu::imuStateName(data.state);
             if (data.state == ImuState::MEASURING)
             {
-                // The rate is measured from here: not from the start of the program, nor across
-                // the time the IMU was lost.
+                // The rate and the samples without values are counted from here: not from the
+                // start of the program, nor across the time the IMU was lost.
                 m_samples = 0;
+                m_withoutValues = 0;
                 m_rateTime = m_time.now<quadrille::time::SystemClock>();
             }
             return;
@@ -180,8 +182,9 @@ class CheckListener final : public quadrille::imu::AbsImuListener
     }
 
   private:
-    /** @brief Log the samples a second since the last such line, the samples without values, the
-     *         samples missed and the stack left free in the task of imu */
+    /** @brief Log the samples a second since the last such line, the samples without values since
+     *         the last MEASURING, the samples missed since the start and the stack left free in
+     *         the task of imu */
     void logRate()
     {
         const auto now = m_time.now<quadrille::time::SystemClock>();
@@ -208,7 +211,9 @@ class CheckListener final : public quadrille::imu::AbsImuListener
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
-// starts, and started by the start-up task once it runs.
+// starts, and started by the start-up task once it runs. The listener and imuManager are made
+// before the init() of timeManager and diagManager, in main(): their constructors only create a
+// logger and countdowns, which need neither manager started.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
 quadrille::time::FreeRtosClockDriver systemClockDriver{timeCounter,
