@@ -31,7 +31,6 @@
 
 #include <array>
 #include <cstddef>
-#include <optional>
 
 namespace
 {
@@ -84,7 +83,8 @@ extern "C" void app_main()
                                     .password = quadrille::wifi::WIFI_PASSWORD}};
     if (!wifiManager.init())
     {
-        logger.error() << "the Wi-Fi did not start: nothing relayed, the lines stay on the module";
+        logger.error()
+            << "the Wi-Fi did not start: nothing relayed, the lines stay on the USB port";
         return;
     }
     // EspUdpLink needs lwIP, which only the driver of the Wi-Fi starts: not with an empty SSID.
@@ -96,12 +96,12 @@ extern "C" void app_main()
     }
 
     // Once the Wi-Fi is started: esp_random() is then truly random.
-    const std::optional<quadrille::datalink::NodeIdentity> self =
-        quadrille::datalink::readHardwareIdentity(quadrille::datalink::NodeType::GATEWAY);
-    if (!self.has_value())
+    quadrille::datalink::NodeIdentity self{};
+    if (quadrille::datalink::readHardwareIdentity(quadrille::datalink::NodeType::GATEWAY, self) !=
+        quadrille::datalink::ReadIdentityResult::OK)
     {
         logger.error() << "no identity, the MAC address was not read: nothing relayed, the lines "
-                          "stay on the module";
+                          "stay on the USB port";
         return;
     }
 
@@ -119,11 +119,11 @@ extern "C" void app_main()
                                                          diagManager,
                                                          datalinkDriver,
                                                          links,
-                                                         *self,
+                                                         self,
                                                          buffers.storage()};
     if (!datalink.init())
     {
-        logger.error() << "datalink did not start: nothing relayed, the lines stay on the module";
+        logger.error() << "datalink did not start: nothing relayed, the lines stay on the USB port";
         return;
     }
 
@@ -133,10 +133,9 @@ extern "C" void app_main()
     static quadrille::diag::GroundLogSink groundSink{timeManager, datalink, lines.storage()};
     if (diagManager.addSink(groundSink) != quadrille::diag::DiagManager::AddSinkResult::OK)
     {
-        logger.error() << "the sink of the ground is not added: the lines stay on the module";
+        logger.error() << "the sink of the ground is not added: the lines stay on the USB port";
         return;
     }
-    logger.info() << "gateway started, identity "
-                  << quadrille::datalink::NodeIdText{self->id}.text() << ", heap free "
-                  << esp_get_free_heap_size();
+    logger.info() << "gateway started, identity " << quadrille::datalink::NodeIdText{self.id}.text()
+                  << ", heap free " << esp_get_free_heap_size();
 }
