@@ -161,10 +161,10 @@ holds it until the `backend` acknowledges it.
 - The log file of the ground grows with no limit: each start of the
   `backend` makes a new one.
 - On a board, each line held for the ground takes a slot of the reliable
-  delivery, 216 bytes. The 64 slots of each board take 13 896 bytes of RAM
-  on the flight controller board
-  ([datalink](datalink.md#the-memory)), which the flight software will
-  want: the count is revisited with the rate of its logs.
+  delivery, 216 bytes. On the flight controller board, the 64 slots take
+  RAM the flight software will want
+  ([the memory of datalink](datalink.md#the-memory)): the count is
+  revisited with the rate of its logs.
 - On the flight controller board, the 64 slots are in `.data`, not
   `.bss`, as a stream of the reliable delivery starts two counters at 1:
   they take 13.9 KB of flash more, and are copied to RAM at each reset.
