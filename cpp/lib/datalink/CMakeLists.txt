@@ -26,6 +26,7 @@ add_library(quadrille-datalink STATIC
     src/types/node_type.cpp
     src/utilities/crc16.cpp
     src/utilities/envelope_codec.cpp
+    src/utilities/hardware_identity.cpp
     src/utilities/ring_read.cpp
     src/utilities/stream_frame.cpp
     src/utilities/usart_divider.cpp
@@ -73,6 +74,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_envelope_codec.cpp
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
+            tests/test_hardware_identity.cpp
             tests/test_link_layer.cpp
             tests/test_link_speed_test.cpp
             tests/test_node_id_text.cpp
@@ -110,6 +112,7 @@ endif()
 if(QUADRILLE_NODE STREQUAL "stm32f405")
     add_library(quadrille-datalink-stm32f405 STATIC
         src/stm32f405/freertos_datalink_driver.cpp
+        src/stm32f405/hardware_identity.cpp
         src/stm32f405/usart1_link.cpp
     )
     target_link_libraries(quadrille-datalink-stm32f405
@@ -150,10 +153,11 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
         src/esp32c3/esp_datalink_driver.cpp
         src/esp32c3/esp_uart_link.cpp
         src/esp32c3/esp_udp_link.cpp
+        src/esp32c3/hardware_identity.cpp
     )
     target_link_libraries(quadrille-datalink-esp32c3
         PUBLIC quadrille-datalink idf::freertos idf::esp_driver_uart idf::lwip
-        PRIVATE quadrille-warnings
+        PRIVATE idf::esp_hw_support quadrille-warnings
     )
 
     # The checks of datalink on the module, run by the board check of the module, under one time

@@ -85,8 +85,19 @@ The program gives them to `DatalinkManager`, which does not know where
 they come from. On the laptop, `drawRandomNumber()` draws the identity and
 the start number
 ([random_number.hpp](../../../cpp/lib/datalink/include/datalink/linux/random_number.hpp)).
-TBD: where a board reads its identity and draws its start number; blocked
-by the programs of the boards starting `datalink`.
+On a board, `readHardwareIdentity()` of the target of its node reads the
+identity from the hardware, so that it is the same at each power-up, and
+draws the start number:
+
+| Node                    | Identity                                                                                                                                                                                           | Start number                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Flight controller board | The unique ID of the STM32, 96 bits, hashed to 64 bits by `identityFromUniqueId()` ([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/utilities/hardware_identity.hpp)).          | A word of the RNG of the STM32.                                              |
+| Wi-Fi module            | The base MAC address of the ESP32-C3, from its eFuses, 48 bits in 64 by `identityFromMac()` ([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/utilities/hardware_identity.hpp)). | `esp_random()`, read once the Wi-Fi is started: its entropy needs the radio. |
+
+The hash and the packing are portable code
+([hardware_identity.hpp](../../../cpp/lib/datalink/include/datalink/utilities/hardware_identity.hpp)),
+unit tested on the laptop. Two boards whose unique IDs hash to the same 64
+bits share an identity; at a few boards, the odds are negligible.
 
 A **neighbour** is the peer at the other end of a link, told apart by the
 link: an address and a port over UDP, nothing on a UART. A node knows its
@@ -698,8 +709,51 @@ controller board runs no UDP link: its speed test holds a window of 16
 whatever `SPEED_TEST_UDP_WINDOW`, and pays nothing for it. These figures
 are estimated from the sizes of the storage, not measured on a board.
 
-On the flight controller board, a node of one link, with its window full
-and its queues, takes about 14 KB, and a record held 216 bytes.
+On the flight controller board, a record held takes 216 bytes. The
+program of the board, `flight-controller-board`, takes 56 520 bytes of
+RAM (13 924 of `.data`, 42 596 of `.bss`) of its 128 KB. In it, as
+measured:
+
+| Part                                                                                                      | RAM          |
+| --------------------------------------------------------------------------------------------------------- | ------------ |
+| `DatalinkBuffers<1, 16, 1, 16, 32>`: 16 nodes, 32 blocks received, 16 outgoing, 16 in flight, 1 neighbour | 19 400 B     |
+| The 64 slots of the lines of its `GroundLogSink`, and its stream                                          | 13 896 B     |
+| `Usart1Link`: its 2 KB task stack, its rings, its decoder                                                 | 8 504 B      |
+| `FreeRtosDatalinkDriver`, with its 4 KB stack                                                             | 4 344 B      |
+| `DatalinkManager`                                                                                         | about 1.2 KB |
+
+So the node of one link, its buffers, link, driver and manager, takes
+about 33.5 KB. The program takes 68 856 bytes of flash.
+
+The program of the Wi-Fi module, `gateway`, runs the buffers of two
+links, 16 nodes, 4 neighbours each, a window of 16 on both links, and 64
+slots for its lines. Its image holds 116 252 bytes of static DRAM (27 340
+of data, 88 912 of `.bss`) and 74 752 bytes of IRAM; the image is 941 104
+bytes, 10 % of its 1 MB application partition free. It logs the heap free
+at its start, once the Wi-Fi and `datalink` run: 128 544 bytes on the
+bench, 95 744 at its lowest.
+
+The log of a line through `GroundLogSink` runs in several tasks: the
+start-up task and `app_main()` of each program, the threads of `datalink`
+when it logs, and `sys_evt` of ESP-IDF, which logs the events of the
+Wi-Fi. The stacks hold it. Measured on the bench, each board reset with the
+`backend` connected, so that `datalink` logged a node lost and appeared
+through the sink:
+
+| Board                   | Task                              | Stack      | Left free, at the least |
+| ----------------------- | --------------------------------- | ---------- | ----------------------- |
+| Flight controller board | Start-up task                     | 1024 words | 685 words               |
+| Flight controller board | Thread of `datalink`              | 1024 words | 470 words               |
+| Flight controller board | Task of `Usart1Link`              | 512 words  | 418 words               |
+| Wi-Fi module            | `app_main()`, which returns       | 3584 bytes | 2240 bytes              |
+| Wi-Fi module            | Thread of `datalink`              | 3584 bytes | 1192 bytes              |
+| Wi-Fi module            | Task of `EspUartLink`             | 3584 bytes | 3028 bytes              |
+| Wi-Fi module            | Task of `EspUdpLink`              | 3584 bytes | 2512 bytes              |
+| Wi-Fi module            | `sys_evt` of ESP-IDF, "connected" | 2304 bytes | 1400 bytes              |
+
+The path of a line through the sink, estimated rather than measured, takes
+about 750 bytes of stack on top of the `LogStream` of the log: the sink
+itself, the sends of `datalink`, and the encoding of the record.
 
 ### The values
 
@@ -737,11 +791,11 @@ The contract of the links between the containers that carry the drone
 data ([containers](../containers.md#links)), decided by their components:
 `datalink` at both ends. Agreed, both ends being in this repository.
 
-| Link                                    | Transport                                                                                                                          | Neighbour                                                                                                         |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                   | `127.0.0.1` and the port of the data of the sender, found by its beacon: no port is known in advance.             |
-| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at the baud rate its programs give; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                            |
-| `gateway` - `backend`                   | UDP on the Wi-Fi network, by `EspUdpLink` on the module, `UdpLink` on the laptop.                                                  | The address and the port of the data of the sender, found by its beacon: no address nor port is known in advance. |
+| Link                                    | Transport                                                                                                                                                                                                                 | Neighbour                                                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                                                                                                          | `127.0.0.1` and the port of the data of the sender, found by its beacon: no port is known in advance.             |
+| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at `QUADRILLE_DATALINK_UART_BAUD` of [default.cmake](../../../cpp/config/default.cmake), 921600, which both programs take; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                            |
+| `gateway` - `backend`                   | UDP on the Wi-Fi network, by `EspUdpLink` on the module, `UdpLink` on the laptop.                                                                                                                                         | The address and the port of the data of the sender, found by its beacon: no address nor port is known in advance. |
 
 ### The transports
 
@@ -920,6 +974,9 @@ layer of the module:
   when it can. What
   the layers drop is counted, not logged
   ([The counters](#the-counters)).
+  `readHardwareIdentity()` of each board does not log its failure either:
+  it is a free function with no logger, and returns the reason, which its
+  program logs.
 - [CPP-7](../../../rules/coding-rules/cpp.md#cpp-7-no-dynamic-allocation-on-a-board-once-started):
   on the Wi-Fi module, `EspUdpLink` goes through the sockets of lwIP,
   which allocates in its own code, a buffer for each datagram sent or
