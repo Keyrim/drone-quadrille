@@ -25,7 +25,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <vector>
 
 namespace quadrille::datalink
@@ -48,14 +47,20 @@ class DatalinkFixture : public ::testing::Test
     static constexpr NodeId GATEWAY_ID = 0xC1; ///< The identity of the gateway
     /** @brief The address of the link of the drone */
     static constexpr Neighbour DRONE_ADDRESS = 1;
-    /** @brief The address of the link of the ground, greeted by the drone; the gateway answers
-     *         the drone at it too */
+    /** @brief The address of the link of the ground; the link of the gateway towards the drone
+     *         has it too */
     static constexpr Neighbour GROUND_ADDRESS = 2;
     /** @brief The address of the link of the gateway towards the ground */
     static constexpr Neighbour GATEWAY_GROUND_SIDE = 3;
-    static constexpr std::uint32_t FIRST_START = 1; ///< The start number of every node
-    static constexpr std::size_t NODES = 8;         ///< The table of a node, unless made smaller
-    static constexpr std::size_t NEIGHBOURS = 4;    ///< The neighbours of each link layer
+    /** @brief The start number of the drone, and of the blocks a test makes for a node */
+    static constexpr std::uint32_t FIRST_START = 1;
+    /** @brief The start number of the ground: each node meets the others with a start of its own */
+    static constexpr std::uint32_t GROUND_START = 0x100;
+    static constexpr std::uint32_t GATEWAY_START = 0x200; ///< The start number of the gateway
+    /** @brief The start number of a node a test adds, held by no other */
+    static constexpr std::uint32_t EXTRA_START = 0x300;
+    static constexpr std::size_t NODES = 8;      ///< The table of a node, unless made smaller
+    static constexpr std::size_t NEIGHBOURS = 4; ///< The neighbours of each link layer
     /** @brief The DATA in flight on each link layer */
     static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR;
     /** @brief The blocks a node that relays queues: the windows of both its links at once */
@@ -68,8 +73,7 @@ class DatalinkFixture : public ::testing::Test
     /** @brief An end of a link of a node */
     struct LinkEnd
     {
-        Neighbour address{};                     ///< Its address
-        std::optional<Neighbour> fixedNeighbour; ///< The neighbour it greets first, if any
+        Neighbour address{}; ///< Its address
     };
 
     /**
@@ -133,8 +137,7 @@ class DatalinkFixture : public ::testing::Test
             std::array<std::unique_ptr<MemoryLink>, LINKS> made;
             for (std::size_t i = 0; i < LINKS; ++i)
             {
-                made.at(i) =
-                    std::make_unique<MemoryLink>(ends.at(i).address, ends.at(i).fixedNeighbour);
+                made.at(i) = std::make_unique<MemoryLink>(ends.at(i).address);
             }
             return made;
         }
@@ -217,19 +220,18 @@ class DatalinkFixture : public ::testing::Test
     time::ManualClockDriver m_system;              ///< The system clock of every node
     time::ManualClockDriver m_logical;             ///< The logical clock of every node
     time::TimeManager m_time{m_system, m_logical}; ///< The time of every node
-    /** @brief The drone, whose link greets the ground, or the gateway */
+    /** @brief The drone, joined to the ground, or to the gateway */
     DroneNode m_drone{m_time,
                       {.id = DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = FIRST_START},
-                      {{{.address = DRONE_ADDRESS, .fixedNeighbour = GROUND_ADDRESS}}}};
-    /** @brief The ground, which answers what it hears */
+                      {{{.address = DRONE_ADDRESS}}}};
+    /** @brief The ground */
     GroundNode m_ground{m_time,
-                        {.id = GROUND_ID, .type = NodeType::BACKEND, .start = FIRST_START},
-                        {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt}}}};
-    /** @brief The gateway: link 0 answers the drone, link 1 greets the ground */
+                        {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
+                        {{{.address = GROUND_ADDRESS}}}};
+    /** @brief The gateway: link 0 towards the drone, link 1 towards the ground */
     GatewayNode m_gateway{m_time,
-                          {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = FIRST_START},
-                          {{{.address = GROUND_ADDRESS, .fixedNeighbour = std::nullopt},
-                            {.address = GATEWAY_GROUND_SIDE, .fixedNeighbour = GROUND_ADDRESS}}}};
+                          {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = GATEWAY_START},
+                          {{{.address = GROUND_ADDRESS}, {.address = GATEWAY_GROUND_SIDE}}}};
     /**
      * @brief The threads settle() runs, in turn, in the order the blocks go to the ground: the
      *        gateway takes the ACKs of the ground before the next DATA of the drone, as a gateway

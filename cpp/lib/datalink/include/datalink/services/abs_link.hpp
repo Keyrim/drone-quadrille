@@ -3,8 +3,8 @@
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/types/neighbour.hpp"
 
+#include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 
 namespace quadrille::datalink
@@ -13,8 +13,8 @@ namespace quadrille::datalink
 class AbsLinkListener;
 
 /**
- * @brief A transport from a node to its neighbours: it sends a block to one neighbour, and
- *        receives blocks from any
+ * @brief A transport from a node to its neighbours: it sends a block to one neighbour, or to
+ *        every neighbour it reaches, and receives blocks from any
  * @note The contract: onFrame() gives only whole, intact blocks. What the transport frames (COBS,
  *       CRC) it checks itself, drops what fails and counts it in counters().
  * @note One implementation per transport, each in its own files: the target of the program picks
@@ -61,17 +61,27 @@ class AbsLink
     /**
      * @brief Send a block to a neighbour; never waits for it
      * @note Called by one thread at a time, never from an interrupt.
-     * @param to The neighbour, as onFrame() gave it, or the fixed neighbour
-     * @param block The bytes to send, at most BLOCK_SIZE
+     * @param to The neighbour, as onFrame() gave it
+     * @param block The bytes to send, 1 to BLOCK_SIZE
      * @return OK when the block is handed to the transport, else why not
      */
     [[nodiscard]] virtual SendResult send(Neighbour to, std::span<const std::uint8_t> block) = 0;
 
     /**
-     * @brief Get the neighbour reached before any is heard, as the peer of a simulated node
-     * @return The neighbour, or none when the link only answers the neighbours it hears
+     * @brief Send a block to every neighbour the transport reaches without knowing it; never
+     *        waits for them
+     * @note Called as send() is, never at once with it.
+     * @param block The bytes to send, 1 to BLOCK_SIZE
+     * @return OK when the block is handed to the transport, else why not
      */
-    [[nodiscard]] virtual std::optional<Neighbour> fixedNeighbour() const = 0;
+    [[nodiscard]] virtual SendResult broadcast(std::span<const std::uint8_t> block) = 0;
+
+    /**
+     * @brief Send what the link holds; called by the thread that sends, at the end of each of its
+     *        turns
+     * @return The blocks the transport refused since the last flush that send() had answered OK
+     */
+    [[nodiscard]] virtual std::size_t flush() = 0;
 
     /**
      * @brief Get what the transport dropped before it gave a block

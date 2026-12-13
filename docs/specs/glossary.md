@@ -37,6 +37,7 @@ Defined where they are introduced.
 
 | Term              | Defined in                                                               |
 | ----------------- | ------------------------------------------------------------------------ |
+| Beacon            | [datalink](../architecture/components/datalink.md#the-link-layer)        |
 | Display time      | [concepts](../architecture/concepts.md#time)                             |
 | Ground            | [context](context.md#actors)                                             |
 | Identity          | [concepts](../architecture/concepts.md#identity)                         |

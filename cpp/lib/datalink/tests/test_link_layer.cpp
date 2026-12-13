@@ -9,6 +9,8 @@
 #include "datalink/models/link_layer_storage.hpp"
 #include "datalink/models/link_timing.hpp"
 #include "datalink/models/neighbour_entry.hpp"
+#include "datalink/models/round_trips.hpp"
+#include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/link_layer.hpp"
 #include "datalink/types/delivery.hpp"
@@ -18,6 +20,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -40,6 +43,16 @@ namespace
     constexpr Neighbour A = LinkLayerPair::A_ADDRESS;
     constexpr Neighbour B = LinkLayerPair::B_ADDRESS;
     constexpr Neighbour STRANGER = 0x99;
+    /** @brief A second address on the link of B: another node, or A heard by another way */
+    constexpr Neighbour SECOND_ADDRESS = 0x0C;
+    constexpr std::uint32_t A_START = LinkLayerPair::A_START;
+    constexpr std::uint32_t B_START = LinkLayerPair::B_START;
+    /** @brief A start number held by neither side of the pair: a node that restarts takes it */
+    constexpr std::uint32_t NEW_START = 0x2;
+    /** @brief The start number of a node at SECOND_ADDRESS, held by neither side of the pair */
+    constexpr std::uint32_t SECOND_START = 0xC1;
+    /** @brief A version of the protocol other than this one */
+    constexpr std::uint8_t OTHER_VERSION = PROTOCOL_VERSION + 1;
     /** @brief The time the tests start at: any time, far from 0 */
     constexpr SysTime T0{seconds(100)};
     /** @brief The step of the time in the tests, as the tick of the thread of datalink */
@@ -58,16 +71,100 @@ namespace
         return static_cast<std::uint8_t>(kind);
     }
 
-    /** @brief A HELLO as a neighbour sends it: [kind][version][start, big-endian] */
-    std::vector<std::uint8_t> hello(std::uint8_t version, std::uint32_t start)
+    /** @brief A greeting or a beacon as a neighbour sends it: [kind][version][start, big-endian] */
+    std::vector<std::uint8_t> greeting(LinkKind kind, std::uint8_t version, std::uint32_t start)
     {
         constexpr unsigned BYTE = 8;
-        return {byteOf(LinkKind::HELLO),
+        return {byteOf(kind),
                 version,
                 static_cast<std::uint8_t>(start >> (3 * BYTE)),
                 static_cast<std::uint8_t>(start >> (2 * BYTE)),
                 static_cast<std::uint8_t>(start >> BYTE),
                 static_cast<std::uint8_t>(start)};
+    }
+
+    /** @brief A HELLO as a neighbour sends it */
+    std::vector<std::uint8_t> hello(std::uint8_t version, std::uint32_t start)
+    {
+        return greeting(LinkKind::HELLO, version, start);
+    }
+
+    /** @brief A HELLO_ACK as a neighbour sends it */
+    std::vector<std::uint8_t> helloAck(std::uint8_t version, std::uint32_t start)
+    {
+        return greeting(LinkKind::HELLO_ACK, version, start);
+    }
+
+    /** @brief A BEACON as a neighbour broadcasts it */
+    std::vector<std::uint8_t> beacon(std::uint8_t version, std::uint32_t start)
+    {
+        return greeting(LinkKind::BEACON, version, start);
+    }
+
+    /** @brief Counts the neighbours up of a layer */
+    std::size_t countUp(const LinkLayer &layer)
+    {
+        std::size_t up = 0;
+        layer.forEachUp([&up](Neighbour) { ++up; });
+        return up;
+    }
+
+    /**
+     * @brief Sends one envelope to a neighbour once it is up
+     * @param sent Whether it was sent before
+     * @return Whether it is sent, before or now
+     */
+    bool sendOnceUp(LinkLayer &layer, Neighbour to, bool sent, SysTime now)
+    {
+        const std::array<std::uint8_t, 1> envelope{1};
+        return sent || (layer.isUp(to) && layer.send(to, Delivery::ACKED, envelope, now) ==
+                                              LinkLayer::SendResult::OK);
+    }
+
+    /** @brief Whether each side of a pair sent its envelope */
+    struct BothSent
+    {
+        bool a = false; ///< A sent to B
+        bool b = false; ///< B sent to A
+    };
+
+    /**
+     * @brief Gives one block at a time to each side of the pair, until none is left; each side
+     *        sends one envelope to the other as soon as it is up, so that a HELLO coming after it
+     *        would fail it
+     */
+    BothSent crossOneAtATime(LinkLayerPair &pair, SysTime now)
+    {
+        BothSent sent;
+        for (std::size_t given = 0; given < LinkLayerPair::PUMP_LIMIT; ++given)
+        {
+            const bool toA = pair.deliverOneToA(now);
+            const bool toB = pair.deliverOneToB(now);
+            sent.a = sendOnceUp(pair.a(), B, sent.a, now);
+            sent.b = sendOnceUp(pair.b(), A, sent.b, now);
+            if (!toA && !toB)
+            {
+                return sent;
+            }
+        }
+        ADD_FAILURE() << "crossOneAtATime: the layers never stop sending to each other";
+        return sent;
+    }
+
+    /**
+     * @brief Gives B NACKs from A, each delivered before the next is given
+     * @return The NACKs delivered
+     */
+    std::size_t nackB(LinkLayerPair &pair, std::size_t count, SysTime now)
+    {
+        const std::array<std::uint8_t, 2> nack{byteOf(LinkKind::NACK), 0};
+        std::size_t delivered = 0;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            pair.linkB.inject(A, nack);
+            delivered += pair.deliverOneToB(now) ? 1U : 0U;
+        }
+        return delivered;
     }
 
     /** @brief Runs process() on both layers of the pair at each step after from, up to to */
@@ -101,34 +198,350 @@ namespace
         EXPECT_EQ(up, std::vector<Neighbour>{B});
     }
 
-    TEST(LinkLayer, TheSideWithNoFixedNeighbourSendsNoHello)
+    TEST(LinkLayer, EachSideBeaconsAtStartThenEveryBeaconPeriod)
+    {
+        LinkLayerPair up;
+        up.start(T0);
+        ASSERT_TRUE(up.a().isUp(B));
+        // B alone: A is not started, and B never hears it.
+        LinkLayerPair alone;
+        alone.b().start(alone.listenerB, T0);
+        const auto beacons = [&up, &alone] {
+            return std::vector<std::size_t>{up.linkA.countSent(LinkKind::BEACON),
+                                            up.linkB.countSent(LinkKind::BEACON),
+                                            alone.linkB.countSent(LinkKind::BEACON)};
+        };
+        EXPECT_EQ(beacons(), (std::vector<std::size_t>{1, 1, 1}));
+
+        for (SysTime now = T0 + STEP; now < T0 + TIMING.beaconPeriod; now += STEP)
+        {
+            up.process(now);
+            alone.process(now);
+        }
+        EXPECT_EQ(beacons(), (std::vector<std::size_t>{1, 1, 1}));
+        up.process(T0 + TIMING.beaconPeriod);
+        alone.process(T0 + TIMING.beaconPeriod);
+
+        EXPECT_EQ(beacons(), (std::vector<std::size_t>{2, 2, 2}));
+        EXPECT_TRUE(up.a().isUp(B));
+        EXPECT_FALSE(alone.b().isUp(A));
+    }
+
+    TEST(LinkLayer, ABeaconFromANodeNotKnownIsGreeted)
     {
         LinkLayerPair pair;
         pair.b().start(pair.listenerB, T0);
+        pair.pump(T0); // the beacon of B is lost: A is not started
+        const SysTime now = T0 + LATER;
 
-        for (SysTime now = T0; now <= T0 + LONG_RUN; now += STEP)
+        pair.a().start(pair.listenerA, now);
+        ASSERT_TRUE(pair.deliverOneToB(now)); // the beacon of A
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U);
+        EXPECT_FALSE(pair.b().isUp(A)); // greeted: up once it answers
+        pair.pump(now);
+
+        EXPECT_TRUE(pair.a().isUp(B));
+        EXPECT_TRUE(pair.b().isUp(A));
+        EXPECT_EQ(pair.listenerA.kinds(), std::vector<Kind>{Kind::UP});
+        EXPECT_EQ(pair.listenerB.kinds(), std::vector<Kind>{Kind::UP});
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), 0U);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO_ACK), 1U);
+    }
+
+    TEST(LinkLayer, CrossedGreetingsBringBothUpOnce)
+    {
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.a().start(pair.listenerA, T0); // both beacon before either hears the other
+
+        const BothSent sent = crossOneAtATime(pair, T0);
+        runUntil(pair, T0, T0 + LONG_RUN);
+
+        EXPECT_TRUE(sent.a);
+        EXPECT_TRUE(sent.b);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), 1U);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U);
+        EXPECT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::UP, Kind::ENVELOPE}));
+        EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::ENVELOPE}));
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 0U);
+        EXPECT_EQ(pair.b().counters().failedAfterRetries, 0U);
+    }
+
+    TEST(LinkLayer, ABeaconFromANeighbourUpWithTheSameStartChangesNothing)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.linkA.setDown(true); // B hears A only by the beacons given below
+        const std::size_t hellos = pair.linkB.countSent(LinkKind::HELLO);
+
+        for (SysTime now = T0 + STEP; now < T0 + TIMING.neighbourLostAfter; now += STEP)
+        {
+            pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+            pair.process(now);
+        }
+        EXPECT_TRUE(pair.b().isUp(A));
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), hellos);
+        pair.process(T0 + TIMING.neighbourLostAfter);
+
+        // A beacon refreshes nothing: with only beacons, A is lost as if silent.
+        EXPECT_FALSE(pair.b().isUp(A));
+        EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN}));
+    }
+
+    TEST(LinkLayer, ItsOwnBeaconIsIgnored)
+    {
+        LinkLayerPair pair;
+        pair.makeB(B_START, 1);
+        pair.b().start(pair.listenerB, T0);
+
+        // Its own beacon, come back by another way: it takes no place and is not greeted.
+        pair.linkB.inject(STRANGER, beacon(PROTOCOL_VERSION, B_START));
+        pair.pump(T0);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 0U);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A, in the one place
+        EXPECT_EQ(pair.b().counters().neighboursFull, 0U);
+        EXPECT_EQ(pair.b().counters().secondAddress, 0U);
+        EXPECT_TRUE(pair.listenerB.events().empty());
+    }
+
+    TEST(LinkLayer, ANodeHeardByASecondAddressIsIgnoredOnceUp)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const std::size_t hellos = pair.linkB.countSent(LinkKind::HELLO);
+        const std::size_t helloAcks = pair.linkB.countSent(LinkKind::HELLO_ACK);
+
+        pair.linkB.inject(SECOND_ADDRESS, beacon(PROTOCOL_VERSION, A_START));
+        pair.linkB.inject(SECOND_ADDRESS, hello(PROTOCOL_VERSION, A_START));
+        pair.pump(T0 + LATER);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), hellos);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO_ACK), helloAcks);
+        EXPECT_EQ(pair.b().counters().secondAddress, 2U);
+        EXPECT_EQ(countUp(pair.b()), 1U);
+        EXPECT_TRUE(pair.b().isUp(A));
+        EXPECT_EQ(pair.listenerB.kinds(), std::vector<Kind>{Kind::UP});
+    }
+
+    TEST(LinkLayer, AGreetingFromASecondAddressMovesAPlaceOnlyGreeted)
+    {
+        LinkLayerPair pair;
+        pair.makeB(B_START, 1);
+        pair.b().start(pair.listenerB, T0);
+        // A heard by its beacon at a second address: greeted there, where it is not reached.
+        pair.linkB.inject(SECOND_ADDRESS, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U);
+
+        // A answers from its own address, where it is reached.
+        pair.linkB.inject(A, helloAck(PROTOCOL_VERSION, A_START));
+        pair.pump(T0 + LATER);
+
+        EXPECT_TRUE(pair.b().isUp(A));
+        EXPECT_FALSE(pair.b().isUp(SECOND_ADDRESS));
+        EXPECT_EQ(countUp(pair.b()), 1U);
+        EXPECT_EQ(pair.b().counters().neighboursFull, 0U); // the one place moved
+        EXPECT_EQ(pair.b().counters().secondAddress, 0U);
+        ASSERT_EQ(pair.listenerB.kinds(), std::vector<Kind>{Kind::UP});
+        EXPECT_EQ(pair.listenerB.events()[0].neighbour, A);
+    }
+
+    TEST(LinkLayer, ANodeUpAtASecondAddressIsNotTakenAgainAtItsFirst)
+    {
+        // A up at its address, then lost by silence: its place stays, down, with its start.
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, hello(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        const SysTime lost = T0 + TIMING.neighbourLostAfter;
+        static_cast<void>(pair.b().process(lost));
+        ASSERT_FALSE(pair.b().isUp(A));
+        // A greets from a second address: the place down holds its start, so it comes up there.
+        pair.linkB.inject(SECOND_ADDRESS, hello(PROTOCOL_VERSION, A_START));
+        pair.pump(lost + STEP);
+        ASSERT_TRUE(pair.b().isUp(SECOND_ADDRESS));
+        const std::size_t helloAcks = pair.linkB.countSent(LinkKind::HELLO_ACK);
+
+        // Its frames come from its first address again: answered by a NACK, it greets from there.
+        const std::array<std::uint8_t, 3> data{byteOf(LinkKind::DATA), 0, 0xAB};
+        pair.linkB.inject(A, data);
+        pair.linkB.inject(A, hello(PROTOCOL_VERSION, A_START));
+        pair.pump(lost + 2 * STEP);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO_ACK), helloAcks);
+        EXPECT_EQ(pair.b().counters().secondAddress, 1U);
+        EXPECT_EQ(countUp(pair.b()), 1U);
+        EXPECT_TRUE(pair.b().isUp(SECOND_ADDRESS));
+        EXPECT_FALSE(pair.b().isUp(A));
+    }
+
+    TEST(LinkLayer, AGreetingAtAPlaceOfItsOwnFreesAnotherPlaceOnlyGreetedWithItsStart)
+    {
+        // A up at its address, then lost by silence: its place stays, down, with its start.
+        LinkLayerPair pair;
+        pair.makeB(B_START, 2);
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, hello(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        const SysTime lost = T0 + TIMING.neighbourLostAfter;
+        static_cast<void>(pair.b().process(lost));
+        ASSERT_FALSE(pair.b().isUp(A));
+        // Its beacon heard at a second address: greeted there, in the second place.
+        pair.linkB.inject(SECOND_ADDRESS, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(lost + STEP);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U);
+
+        // A answers from its first address, which has its place: the place greeted is freed.
+        pair.linkB.inject(A, helloAck(PROTOCOL_VERSION, A_START));
+        pair.pump(lost + 2 * STEP);
+        ASSERT_TRUE(pair.b().isUp(A));
+        EXPECT_EQ(countUp(pair.b()), 1U);
+        EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN, Kind::UP}));
+
+        // The place freed takes the next node: the table of 2 has room.
+        constexpr Neighbour THIRD_ADDRESS = 0x0D;
+        pair.linkB.inject(THIRD_ADDRESS, beacon(PROTOCOL_VERSION, SECOND_START));
+        pair.pump(lost + 3 * STEP);
+        EXPECT_EQ(pair.b().counters().neighboursFull, 0U);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 2U);
+    }
+
+    TEST(LinkLayer, ABeaconWithTheSameStartFromAPlaceGreetedSendsNoHelloWithinAckTimeout)
+    {
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
+
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0 + TIMING.ackTimeout - STEP);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // its answer is awaited
+    }
+
+    TEST(LinkLayer, ABeaconWithTheSameStartFromAPlaceGreetedGreetsAgainAfterAckTimeout)
+    {
+        // Its HELLO, or the answer, may be lost: a side greeted sends no NACK, so the beacon of the
+        // other side is what greets it again.
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
+
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0 + TIMING.ackTimeout);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 2U);
+        EXPECT_TRUE(pair.listenerB.events().empty()); // never up: nothing to tell
+    }
+
+    TEST(LinkLayer, OnAUartOnlyTheBeaconPastAckTimeoutGreetsAPlaceGreetedAgain)
+    {
+        // On a UART, the beacons come quicker than ackTimeout: those before it are ignored.
+        LinkLayerPair pair(UART_TIMING);
+        ASSERT_LT(UART_TIMING.beaconPeriod, UART_TIMING.ackTimeout);
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
+
+        const SysTime due = T0 + UART_TIMING.ackTimeout;
+        for (SysTime now = T0 + UART_TIMING.beaconPeriod; now < due;
+             now += UART_TIMING.beaconPeriod)
+        {
+            pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+            pair.pump(now);
+        }
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U);
+
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(due);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 2U);
+    }
+
+    TEST(LinkLayer, ABeaconWithAnotherStartFromAPlaceGreetedGreetsAgain)
+    {
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
+
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, NEW_START));
+        pair.pump(T0 + STEP);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 2U);
+        EXPECT_TRUE(pair.listenerB.events().empty()); // never up: nothing to tell
+    }
+
+    TEST(LinkLayer, ABeaconWithTheStartOfAPlaceGreetedElsewhereIsASecondAddress)
+    {
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // A not started: no answer
+
+        pair.linkB.inject(SECOND_ADDRESS, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0 + STEP);
+
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U);
+        EXPECT_EQ(pair.b().counters().secondAddress, 1U);
+        EXPECT_EQ(pair.b().counters().neighboursFull, 0U);
+    }
+
+    TEST(LinkLayer, APlaceGreetedThatNeverAnswersIsFreed)
+    {
+        LinkLayerPair pair;
+        pair.makeB(B_START, 1);
+        pair.b().start(pair.listenerB, T0);
+        pair.linkB.inject(SECOND_ADDRESS, beacon(PROTOCOL_VERSION, SECOND_START));
+        pair.pump(T0);
+        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 1U); // to a node that never answers
+        const SysTime held = T0 + TIMING.neighbourLostAfter - STEP;
+        for (SysTime now = T0 + STEP; now <= held; now += STEP)
         {
             static_cast<void>(pair.b().process(now));
         }
 
-        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 0U);
+        // Held until neighbourLostAfter: the next node finds no place.
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(held);
+        EXPECT_EQ(pair.b().counters().neighboursFull, 1U);
+        static_cast<void>(pair.b().process(T0 + TIMING.neighbourLostAfter));
+        pair.linkB.inject(A, beacon(PROTOCOL_VERSION, A_START));
+        pair.pump(T0 + TIMING.neighbourLostAfter);
+
+        EXPECT_EQ(pair.b().counters().neighboursFull, 1U);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 2U); // A, in the place freed
+        EXPECT_TRUE(pair.listenerB.events().empty());         // freed with no call: never up
     }
 
-    TEST(LinkLayer, AHelloIsSentAgainEveryHelloPeriodWhileDown)
+    TEST(LinkLayer, ABeaconOfAnotherVersionLeavesTheNeighbourIncompatible)
     {
         LinkLayerPair pair;
-        pair.linkA.setDown(true);
-        pair.start(T0);
-        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), 1U);
+        pair.b().start(pair.listenerB, T0);
+        // The second longer, as another version may make it: its version is still read.
+        std::vector<std::uint8_t> longer = beacon(OTHER_VERSION, A_START);
+        longer.push_back(0);
 
-        runUntil(pair, T0, T0 + TIMING.helloPeriod - STEP);
-        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), 1U);
-        runUntil(pair, T0 + TIMING.helloPeriod - STEP, T0 + seconds(1));
+        pair.linkB.inject(A, beacon(OTHER_VERSION, A_START));
+        pair.linkB.inject(A, longer);
+        pair.pump(T0);
 
-        // At 0, 250, 500, 750 and 1000 ms
-        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO),
-                  static_cast<std::size_t>(1 + (seconds(1) / TIMING.helloPeriod)));
-        EXPECT_FALSE(pair.a().isUp(B));
+        ASSERT_EQ(pair.listenerB.kinds(), std::vector<Kind>{Kind::INCOMPATIBLE});
+        EXPECT_EQ(pair.listenerB.events()[0].neighbour, A);
+        EXPECT_EQ(pair.listenerB.events()[0].version, OTHER_VERSION);
+        EXPECT_EQ(pair.b().counters().incompatible, 1U);
+        EXPECT_EQ(pair.b().counters().malformed, 0U);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 0U);
+        EXPECT_FALSE(pair.b().isUp(A));
     }
 
     TEST(LinkLayer, AKeepaliveGoesOutAfterKeepaliveAfterWithNothingSent)
@@ -176,12 +589,11 @@ namespace
         EXPECT_FALSE(pair.b().isUp(A));
         EXPECT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN}));
         EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN}));
-        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), hellos + 1); // the HELLO start again
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), hellos); // greeted again at its beacon
     }
 
     TEST(LinkLayer, AHelloOfAnotherVersionLeavesTheNeighbourIncompatible)
     {
-        constexpr std::uint8_t OTHER_VERSION = PROTOCOL_VERSION + 1;
         LinkLayerPair pair;
         pair.b().start(pair.listenerB, T0);
 
@@ -214,64 +626,71 @@ namespace
         EXPECT_EQ(pair.linkB.countSent(LinkKind::NACK), 1U);
         EXPECT_TRUE(pair.listenerB.events().empty());
         EXPECT_FALSE(pair.b().isUp(STRANGER));
-        std::size_t up = 0;
-        pair.b().forEachUp([&up](Neighbour) { ++up; });
-        EXPECT_EQ(up, 0U);
+        EXPECT_EQ(countUp(pair.b()), 0U);
     }
 
-    TEST(LinkLayer, ANackPutsTheNeighbourDownAndAHelloGoesOutAtOnce)
+    TEST(LinkLayer, ANackGreetsTheNeighbourAtOnce)
     {
+        // A window of NACK, one per frame that was in flight, gets one HELLO: each HELLO makes the
+        // neighbour fail its own frames in flight.
         LinkLayerPair pair;
         pair.start(T0);
-        const std::size_t hellos = pair.linkA.countSent(LinkKind::HELLO);
-        const std::array<std::uint8_t, 2> nack{byteOf(LinkKind::NACK), 0};
+        const std::size_t hellos = pair.linkB.countSent(LinkKind::HELLO);
         const std::array<std::uint8_t, 1> envelope{1};
         const SysTime now = T0 + LATER;
-        pair.linkA.dropNext(1, LinkKind::DATA);
-        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, envelope, now), LinkLayer::SendResult::OK);
+        pair.linkB.dropNext(1, LinkKind::DATA);
+        ASSERT_EQ(pair.b().send(A, Delivery::ACKED, envelope, now), LinkLayer::SendResult::OK);
 
-        pair.linkA.inject(B, nack);
-        ASSERT_TRUE(pair.deliverOneToA(now));
+        ASSERT_EQ(nackB(pair, MAX_IN_FLIGHT_PER_NEIGHBOUR, now), MAX_IN_FLIGHT_PER_NEIGHBOUR);
 
-        EXPECT_FALSE(pair.a().isUp(B));
-        EXPECT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN}));
-        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), hellos + 1);
+        EXPECT_FALSE(pair.b().isUp(A));
+        EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN}));
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), hellos + 1);
         // The frame in flight fails: counted as refused by the NACK, and as failed.
-        EXPECT_EQ(pair.a().counters().refusedNack, 1U);
-        EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U);
+        EXPECT_EQ(pair.b().counters().refusedNack, 1U);
+        EXPECT_EQ(pair.b().counters().failedAfterRetries, 1U);
 
         pair.pump(now);
-        EXPECT_TRUE(pair.a().isUp(B));
-        EXPECT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN, Kind::UP}));
+        EXPECT_TRUE(pair.b().isUp(A));
+        EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN, Kind::UP}));
     }
 
-    TEST(LinkLayer, NacksWhileDownSendNoHelloBeforeHelloPeriod)
+    TEST(LinkLayer, ASideGreetedAnswersNoFrameByANack)
     {
-        // A burst of NACK, one per frame that was in flight, must not answer each by a HELLO: each
-        // HELLO makes the peer fail its own frames in flight.
-        constexpr std::size_t NACKS = MAX_IN_FLIGHT_PER_NEIGHBOUR;
+        // Its NACK would reach the other side once up again, and put it down: under load both
+        // ways, the two sides would go down in turn for as long as they send.
         LinkLayerPair pair;
         pair.start(T0);
-        const std::array<std::uint8_t, 2> nack{byteOf(LinkKind::NACK), 0};
+        const std::array<std::uint8_t, 1> envelope{1};
         const SysTime now = T0 + LATER;
+        pair.linkB.dropNext(1, LinkKind::HELLO);
+        ASSERT_EQ(nackB(pair, 1, now), 1U); // a stale NACK of A: B greets A, its HELLO lost
+        ASSERT_FALSE(pair.b().isUp(A));
 
-        // The first NACK puts B down, and greets it at once.
-        pair.linkA.inject(B, nack);
-        ASSERT_TRUE(pair.deliverOneToA(now));
-        ASSERT_FALSE(pair.a().isUp(B));
-        const std::size_t hellos = pair.linkA.countSent(LinkKind::HELLO);
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, envelope, now), LinkLayer::SendResult::OK);
+        pair.pump(now);
 
-        // The others find B down: the HELLO keep their period.
-        for (std::size_t i = 1; i < NACKS; ++i)
-        {
-            pair.linkA.inject(B, nack);
-            ASSERT_TRUE(pair.deliverOneToA(now + STEP));
-        }
-        static_cast<void>(pair.a().process(now + TIMING.helloPeriod - STEP));
-        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), hellos);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::NACK), 0U);
+        EXPECT_EQ(pair.listenerB.count(Kind::ENVELOPE), 0U);
+        EXPECT_TRUE(pair.a().isUp(B));
+    }
 
-        static_cast<void>(pair.a().process(now + TIMING.helloPeriod));
-        EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), hellos + 1);
+    TEST(LinkLayer, AHelloLostIsSentAgainAtTheNextBeaconAfterAckTimeout)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const SysTime now = T0 + LATER;
+        const std::size_t hellos = pair.linkB.countSent(LinkKind::HELLO);
+        pair.linkB.dropNext(1, LinkKind::HELLO);
+        ASSERT_EQ(nackB(pair, 1, now), 1U); // B greets A, its HELLO lost
+        ASSERT_LT(LATER + TIMING.ackTimeout, TIMING.beaconPeriod);
+
+        runUntil(pair, now, T0 + TIMING.beaconPeriod); // the next beacon of A
+
+        EXPECT_TRUE(pair.b().isUp(A));
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), hellos + 2);
+        EXPECT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::UP})); // never down
+        EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN, Kind::UP}));
     }
 
     TEST(LinkLayer, ARestartIsToldDownThenUp)
@@ -281,7 +700,7 @@ namespace
         pair.listenerA.clear();
         const SysTime restart = T0 + LATER;
 
-        pair.makeB(2);
+        pair.makeB(NEW_START);
         pair.b().start(pair.listenerB, restart);
         runUntil(pair, restart, T0 + seconds(1));
 
@@ -297,8 +716,7 @@ namespace
         pair.listenerB.clear();
         const SysTime restart = T0 + LATER;
 
-        pair.makeA(2);
-        pair.a().start(pair.listenerA, restart);
+        pair.linkB.inject(A, hello(PROTOCOL_VERSION, NEW_START));
         pair.pump(restart);
 
         ASSERT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::DOWN, Kind::UP}));
@@ -312,73 +730,24 @@ namespace
         LinkLayerPair pair;
         pair.start(T0);
 
-        pair.linkB.inject(A, hello(PROTOCOL_VERSION, 1));
+        pair.linkB.inject(A, hello(PROTOCOL_VERSION, A_START));
         pair.pump(T0 + LATER);
 
         EXPECT_EQ(pair.listenerB.kinds(), std::vector<Kind>{Kind::UP});
         EXPECT_TRUE(pair.b().isUp(A));
     }
 
-    TEST(LinkLayer, AFastRestartOfTheSideWithNoFixedNeighbourRecovers)
-    {
-        LinkLayerPair pair;
-        pair.start(T0);
-        const SysTime restart = T0 + LATER;
-        const std::array<std::uint8_t, 2> envelope{1, 2};
-
-        pair.makeB(2);
-        pair.b().start(pair.listenerB, restart);
-        EXPECT_EQ(pair.a().send(B, Delivery::ACKED, envelope, restart), LinkLayer::SendResult::OK);
-        pair.pump(restart);
-        SysTime now = restart;
-        while (!(pair.a().isUp(B) && pair.b().isUp(A)) && now < restart + 2 * TIMING.helloPeriod)
-        {
-            now += STEP;
-            pair.process(now);
-        }
-
-        EXPECT_TRUE(pair.a().isUp(B));
-        EXPECT_TRUE(pair.b().isUp(A));
-        EXPECT_EQ(pair.linkB.countSent(LinkKind::NACK), 1U);
-        EXPECT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN, Kind::UP}));
-    }
-
-    /** @brief A second drone, A2, on a link of its own, joined to the link of B */
-    struct SecondA
-    {
-        static constexpr Neighbour ADDRESS = 0x0C;
-
-        explicit SecondA(LinkLayerPair &pair)
-        {
-            EXPECT_EQ(link.start(inbox), AbsLink::StartResult::OK);
-            MemoryLink::Connect(link, pair.linkB);
-        }
-
-        MemoryLink link{ADDRESS, B};
-        BlockInbox inbox;
-        RecordingLinkLayerListener listener;
-        std::array<NeighbourEntry, 1> neighbours{};
-        std::array<InFlightFrame, 1> inFlight{};
-        LinkLayer layer{0,
-                        link,
-                        UDP_TIMING,
-                        3,
-                        LinkLayerStorage{.neighbours = neighbours, .inFlight = inFlight}};
-    };
-
     TEST(LinkLayer, AFullNeighbourTableDropsANewHello)
     {
         LinkLayerPair pair;
-        pair.makeB(1, 1);
+        pair.makeB(B_START, 1);
         pair.start(T0);
-        SecondA second{pair};
-        const SysTime now = T0 + LATER;
 
-        second.layer.start(second.listener, now);
-        pair.pump(now);
+        pair.linkB.inject(SECOND_ADDRESS, hello(PROTOCOL_VERSION, SECOND_START));
+        pair.pump(T0 + LATER);
 
         EXPECT_EQ(pair.b().counters().neighboursFull, 1U);
-        EXPECT_FALSE(pair.b().isUp(SecondA::ADDRESS));
+        EXPECT_FALSE(pair.b().isUp(SECOND_ADDRESS));
         EXPECT_TRUE(pair.b().isUp(A));
         EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO_ACK), 1U); // the HELLO of A only
     }
@@ -386,26 +755,96 @@ namespace
     TEST(LinkLayer, AHelloTakesThePlaceOfANeighbourDownWhenTheTableIsFull)
     {
         LinkLayerPair pair;
-        pair.makeB(1, 1);
+        pair.makeB(B_START, 1);
         pair.start(T0);
         pair.linkA.setDown(true);
         runUntil(pair, T0, T0 + TIMING.neighbourLostAfter);
         ASSERT_FALSE(pair.b().isUp(A));
-        SecondA second{pair};
-        const SysTime now = T0 + TIMING.neighbourLostAfter + LATER;
 
-        second.layer.start(second.listener, now);
-        pair.pump(now);
-        while (second.inbox.deliverOne(
-            [&second, now](Neighbour from, std::span<const std::uint8_t> block) {
-                second.layer.onBlock(from, block, now);
-            }))
-        {
-        }
+        pair.linkB.inject(SECOND_ADDRESS, hello(PROTOCOL_VERSION, SECOND_START));
+        pair.pump(T0 + TIMING.neighbourLostAfter + LATER);
 
         EXPECT_EQ(pair.b().counters().neighboursFull, 0U);
-        EXPECT_TRUE(pair.b().isUp(SecondA::ADDRESS));
+        EXPECT_TRUE(pair.b().isUp(SECOND_ADDRESS));
+    }
+
+    /** @brief A second node on a link of its own, joined to the link of B in place of A */
+    struct SecondNode
+    {
+        explicit SecondNode(LinkLayerPair &pair)
+        {
+            EXPECT_EQ(link.start(inbox), AbsLink::StartResult::OK);
+            MemoryLink::Connect(link, pair.linkB);
+        }
+
+        /** @brief Gives the blocks queued for B and for this node, in turn, until none is left */
+        void pump(LinkLayerPair &pair, SysTime now)
+        {
+            for (std::size_t given = 0; given < LinkLayerPair::PUMP_LIMIT; ++given)
+            {
+                const bool toB = pair.deliverOneToB(now);
+                const bool toSecond = inbox.deliverOne(
+                    [this, now](Neighbour from, std::span<const std::uint8_t> block) {
+                        layer.onBlock(from, block, now);
+                    });
+                if (!toB && !toSecond)
+                {
+                    return;
+                }
+            }
+            ADD_FAILURE() << "pump: the layers never stop sending to each other";
+        }
+
+        /** @brief Runs process() of B and of this node at each step after from, up to to */
+        void runUntil(LinkLayerPair &pair, SysTime from, SysTime to)
+        {
+            for (SysTime now = from + STEP; now <= to; now += STEP)
+            {
+                static_cast<void>(pair.b().process(now));
+                static_cast<void>(layer.process(now));
+                pump(pair, now);
+            }
+        }
+
+        MemoryLink link{SECOND_ADDRESS};
+        BlockInbox inbox;
+        RecordingLinkLayerListener listener;
+        std::array<NeighbourEntry, 1> neighbours{};
+        std::array<InFlightFrame, 1> inFlight{};
+        LinkLayer layer{0,
+                        link,
+                        TIMING,
+                        MAX_IN_FLIGHT_PER_NEIGHBOUR,
+                        SECOND_START,
+                        LinkLayerStorage{.neighbours = neighbours, .inFlight = inFlight}};
+    };
+
+    TEST(LinkLayer, ARestartOnANewAddressTakesThePlaceOnceTheOldIsLost)
+    {
+        LinkLayerPair pair;
+        pair.makeB(B_START, 1);
+        pair.start(T0); // B last hears A at T0
+        const SysTime restart = T0 + LATER;
+        const SysTime lost = T0 + TIMING.neighbourLostAfter;
+
+        // A starts again at a new address, with a new start: its old address falls silent.
+        SecondNode second{pair};
+        second.layer.start(second.listener, restart);
+        second.pump(pair, restart);
+        second.runUntil(pair, restart, lost - STEP);
+
+        EXPECT_TRUE(pair.b().isUp(A));
+        EXPECT_FALSE(pair.b().isUp(SECOND_ADDRESS));
+        // Each beacon and each greeting of the new address found no place.
+        EXPECT_GT(pair.b().counters().neighboursFull, 1U);
+        EXPECT_EQ(pair.b().counters().neighboursFull,
+                  second.link.countSent(LinkKind::BEACON) + second.link.countSent(LinkKind::HELLO));
+        second.runUntil(pair, lost - STEP, lost + TIMING.beaconPeriod);
+
+        EXPECT_FALSE(pair.b().isUp(A));
+        EXPECT_TRUE(pair.b().isUp(SECOND_ADDRESS));
         EXPECT_TRUE(second.layer.isUp(B));
+        EXPECT_EQ(pair.listenerB.kinds(), (std::vector<Kind>{Kind::UP, Kind::DOWN, Kind::UP}));
     }
 
     TEST(LinkLayer, AnEnvelopeReachesTheNeighbourWithItsDelivery)
@@ -455,16 +894,24 @@ namespace
 
     TEST(LinkLayer, ProcessReturnsTheNextTimeSomethingIsDue)
     {
+        // With nothing up, the next beacon, due a beaconPeriod after the last: not now + IDLE_WAIT.
         LinkLayerPair alone;
         alone.b().start(alone.listenerB, T0);
-        EXPECT_EQ(alone.b().process(T0), T0 + LinkLayer::IDLE_WAIT);
+        EXPECT_EQ(alone.b().process(T0), T0 + TIMING.beaconPeriod);
+        EXPECT_EQ(alone.b().process(T0 + STEP), T0 + TIMING.beaconPeriod);
 
-        LinkLayerPair unplugged;
-        unplugged.linkA.setDown(true);
-        unplugged.start(T0);
-        EXPECT_EQ(unplugged.a().process(T0), T0 + TIMING.helloPeriod);
+        // With beacons rarer than the rest, what else is due shows.
+        LinkTiming rareBeacons = TIMING;
+        rareBeacons.beaconPeriod = LONG_RUN;
+        // A place greeted is freed neighbourLostAfter after its HELLO.
+        LinkLayerPair greeted{rareBeacons};
+        greeted.b().start(greeted.listenerB, T0);
+        greeted.linkB.inject(STRANGER, beacon(PROTOCOL_VERSION, NEW_START));
+        greeted.pump(T0);
+        EXPECT_EQ(greeted.b().process(T0 + TIMING.neighbourLostAfter - STEP),
+                  T0 + TIMING.neighbourLostAfter);
 
-        LinkLayerPair up;
+        LinkLayerPair up{rareBeacons};
         up.start(T0);
         ASSERT_TRUE(up.a().isUp(B));
         EXPECT_EQ(up.a().process(T0), T0 + TIMING.keepaliveAfter);
@@ -484,17 +931,22 @@ namespace
         const std::array<std::uint8_t, 0> empty{};
         const std::array<std::uint8_t, 1> unknownKind{9};
         const std::array<std::uint8_t, 3> shortHello{byteOf(LinkKind::HELLO), PROTOCOL_VERSION, 0};
+        const std::array<std::uint8_t, 3> shortBeacon{byteOf(LinkKind::BEACON),
+                                                      PROTOCOL_VERSION,
+                                                      0};
         const std::array<std::uint8_t, 1> shortAck{byteOf(LinkKind::ACK)};
 
         pair.linkB.inject(A, empty);
         pair.linkB.inject(A, unknownKind);
         pair.linkB.inject(A, shortHello);
+        pair.linkB.inject(A, shortBeacon);
         pair.linkB.inject(A, shortAck);
         pair.pump(T0);
 
-        EXPECT_EQ(pair.b().counters().malformed, 4U);
+        EXPECT_EQ(pair.b().counters().malformed, 5U);
         EXPECT_EQ(pair.linkB.countSent(LinkKind::NACK), 0U);
         EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO_ACK), 0U);
+        EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO), 0U);
         EXPECT_FALSE(pair.b().isUp(A));
     }
 
@@ -502,13 +954,14 @@ namespace
     {
         LinkLayerPair pair;
 
-        pair.linkB.inject(A, hello(PROTOCOL_VERSION, 1));
+        pair.linkB.inject(A, hello(PROTOCOL_VERSION, A_START));
         pair.pump(T0);
         static_cast<void>(pair.a().process(T0));
 
         EXPECT_FALSE(pair.b().isUp(A));
         EXPECT_EQ(pair.linkB.countSent(LinkKind::HELLO_ACK), 0U);
         EXPECT_EQ(pair.linkA.countSent(LinkKind::HELLO), 0U);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::BEACON), 0U);
     }
 
     /** @brief An envelope of two bytes that holds a number, big-endian */
@@ -653,6 +1106,78 @@ namespace
         EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 2U);
     }
 
+    TEST(LinkLayer, ARoundTripIsMeasuredForADataAcknowledgedAtItsFirstSend)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const SysTime sent = T0 + LATER;
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        ASSERT_TRUE(pair.deliverOneToB(sent + milliseconds(30)));
+        ASSERT_TRUE(pair.deliverOneToA(sent + milliseconds(40)));
+
+        const RoundTrips trips = pair.a().counters().roundTrips;
+        EXPECT_EQ(trips.count, 1U);
+        EXPECT_EQ(trips.total, milliseconds(40));
+        EXPECT_EQ(trips.shortest, milliseconds(40));
+        EXPECT_EQ(trips.longest, milliseconds(40));
+    }
+
+    TEST(LinkLayer, TheShortestAndTheLongestRoundTripsAreKept)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+
+        const SysTime first = T0 + LATER;
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), first), LinkLayer::SendResult::OK);
+        ASSERT_TRUE(pair.deliverOneToB(first + milliseconds(10)));
+        ASSERT_TRUE(pair.deliverOneToA(first + milliseconds(20)));
+        const SysTime second = first + milliseconds(100);
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(2), second),
+                  LinkLayer::SendResult::OK);
+        ASSERT_TRUE(pair.deliverOneToB(second + milliseconds(25)));
+        ASSERT_TRUE(pair.deliverOneToA(second + milliseconds(50)));
+
+        const RoundTrips trips = pair.a().counters().roundTrips;
+        EXPECT_EQ(trips.count, 2U);
+        EXPECT_EQ(trips.total, milliseconds(70));
+        EXPECT_EQ(trips.shortest, milliseconds(20));
+        EXPECT_EQ(trips.longest, milliseconds(50));
+    }
+
+    TEST(LinkLayer, ADataSentAgainIsNotMeasured)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const SysTime sent = T0 + LATER;
+        pair.linkA.dropNext(1, LinkKind::DATA);
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        pair.pump(sent);
+        pair.process(sent + TIMING.ackTimeout);
+        pair.pump(sent + TIMING.ackTimeout);
+
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 2U);
+        EXPECT_EQ(pair.a().counters().roundTrips.count, 0U);
+        EXPECT_EQ(pair.a().counters().roundTrips.shortest, time::Duration{});
+        EXPECT_EQ(pair.a().counters().roundTrips.longest, time::Duration{});
+    }
+
+    TEST(LinkLayer, ADataThatFailsIsNotMeasured)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        pair.linkA.setDown(true); // B is mute: nothing A sends reaches it
+        const SysTime sent = T0 + LATER;
+
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(1), sent), LinkLayer::SendResult::OK);
+        runUntil(pair, sent, sent + FRAME_LIFE - STEP);
+        pair.process(sent + FRAME_LIFE);
+
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U);
+        EXPECT_EQ(pair.a().counters().roundTrips.count, 0U);
+    }
+
     TEST(LinkLayer, ALostAckGivesADuplicateNotDeliveredTwice)
     {
         LinkLayerPair pair;
@@ -731,6 +1256,153 @@ namespace
         runUntil(pair, sent, sent + FRAME_LIFE);
         EXPECT_TRUE(pair.a().hasRoom(B)); // the frames failed: their places are free again
         EXPECT_EQ(pair.a().counters().failedAfterRetries, MAX_IN_FLIGHT_PER_NEIGHBOUR);
+    }
+
+    TEST(LinkLayer, TheWindowOfTheLinkCapsTheDataInFlight)
+    {
+        constexpr std::size_t WINDOW = 40;
+        LinkLayerPair pair(UDP_TIMING, WINDOW);
+        pair.start(T0);
+        pair.linkB.setDown(true); // B mute: no ACK comes back
+        const SysTime sent = T0 + STEP;
+
+        EXPECT_EQ(sendNumbered(pair.a(), B, 0, WINDOW, sent), WINDOW);
+        pair.pump(sent);
+
+        EXPECT_FALSE(pair.a().hasRoom(B));
+        EXPECT_EQ(pair.a().send(B, Delivery::ACKED, numbered(WINDOW), sent),
+                  LinkLayer::SendResult::WINDOW_FULL);
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), WINDOW);
+    }
+
+    TEST(LinkLayer, AWindowOfMaxWindowDeliversEveryEnvelopeOnceAcrossTheWrapOfTheIds)
+    {
+        constexpr std::size_t COUNT = 300;
+        constexpr std::uint32_t ONE_IN = 7;
+        constexpr std::uint32_t SEED = 11;
+        LinkLayerPair pair(UDP_TIMING, MAX_WINDOW);
+        pair.start(T0);
+        const std::array<LinkKind, 1> lost{LinkKind::DATA};
+        pair.linkA.loseAtRandom(lost, ONE_IN, SEED);
+
+        SysTime now = T0;
+        std::size_t next = 0;
+        while (next < COUNT)
+        {
+            now += STEP;
+            pair.process(now);
+            // Keep the window full.
+            while (next < COUNT && pair.a().hasRoom(B))
+            {
+                EXPECT_EQ(sendNumbered(pair.a(), B, next, 1, now), 1U);
+                ++next;
+            }
+            pair.pump(now);
+        }
+        runUntil(pair, now, now + FRAME_LIFE + FRAME_LIFE);
+
+        std::vector<std::size_t> delivered;
+        for (const LinkLayerEvent &event : pair.listenerB.events())
+        {
+            if (event.kind == Kind::ENVELOPE)
+            {
+                delivered.push_back(numberOf(event.envelope));
+            }
+        }
+        std::vector<std::size_t> sorted = delivered;
+        std::ranges::sort(sorted);
+        EXPECT_EQ(std::ranges::adjacent_find(sorted), sorted.end()) << "a number delivered twice";
+        EXPECT_EQ(delivered.size() + pair.a().counters().failedAfterRetries, COUNT);
+    }
+
+    TEST(LinkLayer, ABlockTheTransportRefusesIsCountedAndCoveredByTheRetry)
+    {
+        LinkLayerPair pair;
+        pair.start(T0);
+        const std::array<std::uint8_t, 1> envelope{1};
+        const SysTime sent = T0 + LATER;
+        const SysTime beaconDue = T0 + TIMING.beaconPeriod;
+        ASSERT_LT(LATER + TIMING.ackTimeout, TIMING.beaconPeriod);
+        pair.linkB.setRefusing(true);
+
+        // A refused send is as a lost one: send() answers OK.
+        EXPECT_EQ(pair.b().send(A, Delivery::ACKED, envelope, sent), LinkLayer::SendResult::OK);
+        EXPECT_EQ(pair.b().send(A, Delivery::NO_ACK, envelope, sent), LinkLayer::SendResult::OK);
+        EXPECT_EQ(pair.b().counters().transportRefused, 2U);
+        static_cast<void>(pair.b().process(beaconDue));
+        EXPECT_EQ(pair.b().counters().transportRefused, 4U); // the retry of the DATA, the beacon
+
+        pair.linkB.setRefusing(false);
+        static_cast<void>(pair.b().process(beaconDue + TIMING.ackTimeout));
+        pair.pump(beaconDue + TIMING.ackTimeout);
+
+        EXPECT_EQ(pair.listenerA.count(Kind::ENVELOPE), 1U); // the DATA; the DATA_NO_ACK is lost
+        EXPECT_EQ(pair.b().counters().transportRefused, 4U);
+        EXPECT_EQ(pair.b().counters().failedAfterRetries, 0U);
+    }
+
+    /** @brief A link that sends nothing and refuses a fixed count of blocks at each flush */
+    class RefusingAtFlushLink final : public AbsLink
+    {
+      public:
+        explicit RefusingAtFlushLink(std::size_t refused)
+            : m_refused(refused)
+        {
+        }
+
+        [[nodiscard]] StartResult start(AbsLinkListener & /*listener*/) override
+        {
+            return StartResult::OK;
+        }
+
+        void stop() override
+        {
+        }
+
+        [[nodiscard]] SendResult send(Neighbour /*to*/,
+                                      std::span<const std::uint8_t> /*block*/) override
+        {
+            return SendResult::OK;
+        }
+
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> /*block*/) override
+        {
+            return SendResult::OK;
+        }
+
+        [[nodiscard]] std::size_t flush() override
+        {
+            return m_refused;
+        }
+
+        [[nodiscard]] TransportCounters counters() const override
+        {
+            return {};
+        }
+
+      private:
+        std::size_t m_refused;
+    };
+
+    TEST(LinkLayer, TheBlocksTheLinkRefusesAtTheFlushAreCounted)
+    {
+        constexpr std::size_t REFUSED = 3;
+        RefusingAtFlushLink link{REFUSED};
+        std::array<NeighbourEntry, 1> neighbours{};
+        std::array<InFlightFrame, 1> inFlight{};
+        LinkLayer layer{0,
+                        link,
+                        TIMING,
+                        MAX_IN_FLIGHT_PER_NEIGHBOUR,
+                        A_START,
+                        LinkLayerStorage{.neighbours = neighbours, .inFlight = inFlight}};
+        ASSERT_EQ(layer.counters().transportRefused, 0U);
+
+        layer.flush();
+
+        EXPECT_EQ(layer.counters().transportRefused, REFUSED);
+        layer.flush();
+        EXPECT_EQ(layer.counters().transportRefused, 2 * REFUSED);
     }
 
     TEST(LinkLayer, OrderIsNotKeptAfterARetry)
@@ -823,40 +1495,43 @@ namespace
         pair.pump(sent);
         const SysTime restart = sent + STEP;
 
-        pair.makeB(2);
+        pair.makeB(NEW_START);
         pair.b().start(pair.listenerB, restart);
         runUntil(pair, restart, T0 + seconds(1));
 
         EXPECT_EQ(pair.listenerB.count(Kind::ENVELOPE), 0U);
         EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U);
-        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 2U); // its retry got the NACK
+        EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 1U); // failed at the beacon, not retried
         EXPECT_TRUE(pair.a().isUp(B));
         EXPECT_TRUE(pair.b().isUp(A));
         EXPECT_TRUE(pair.a().hasRoom(B));
     }
 
-    TEST(LinkLayer, ARestartedNeighbourWithNoFixedNeighbourHasItsNewIdsDelivered)
+    TEST(LinkLayer, ABeaconWithAnotherStartFromANeighbourUpIsARestart)
     {
         constexpr std::size_t COUNT = 3;
         LinkLayerPair pair;
         pair.start(T0);
         const SysTime sent = T0 + STEP;
         ASSERT_EQ(sendNumbered(pair.b(), A, 0, COUNT, sent), COUNT);
+        pair.linkA.dropNext(1, LinkKind::DATA);
+        ASSERT_EQ(pair.a().send(B, Delivery::ACKED, numbered(COUNT), sent),
+                  LinkLayer::SendResult::OK);
         pair.pump(sent);
         ASSERT_EQ(pair.listenerA.count(Kind::ENVELOPE), COUNT);
         pair.listenerA.clear();
         const SysTime restart = sent + STEP;
 
-        // B sends no HELLO: A finds the restart by the NACK of its KEEPALIVE, and keeps its entry.
-        pair.makeB(2);
+        // B starts again, its ids from 0: A finds the restart at its first beacon.
+        pair.makeB(NEW_START);
         pair.b().start(pair.listenerB, restart);
-        runUntil(pair, restart, T0 + seconds(1));
-        ASSERT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::DOWN, Kind::UP}));
-        ASSERT_EQ(pair.linkB.countSent(LinkKind::HELLO), 0U);
-        const SysTime now = T0 + seconds(1);
-        ASSERT_EQ(sendNumbered(pair.b(), A, 0, COUNT, now), COUNT);
-        pair.pump(now);
+        pair.pump(restart);
 
+        EXPECT_EQ(pair.listenerA.kinds(), (std::vector<Kind>{Kind::DOWN, Kind::UP}));
+        EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U); // the DATA in flight to the old B
+        EXPECT_TRUE(pair.b().isUp(A));
+        ASSERT_EQ(sendNumbered(pair.b(), A, 0, COUNT, restart), COUNT);
+        pair.pump(restart);
         EXPECT_EQ(pair.listenerA.count(Kind::ENVELOPE), COUNT); // ids 0 to 2 again, all new
         EXPECT_EQ(pair.a().counters().duplicates, 0U);
     }
@@ -913,7 +1588,7 @@ namespace
     {
         constexpr std::size_t BLOCKS = 10000;
         constexpr std::uint32_t SEED = 1234;
-        constexpr int LAST_KIND = 8;        // one past the last kind known
+        constexpr int LAST_KIND = 9;        // one past the last kind known
         constexpr std::size_t SHORT = 8;    // half of the blocks are at most this long
         constexpr std::size_t B_EVERY = 10; // B sends a DATA and both process at this period
         constexpr milliseconds BLOCK_STEP{1};
@@ -953,6 +1628,50 @@ namespace
         }
         runUntil(pair, now, now + LONG_RUN);
 
+        EXPECT_TRUE(pair.a().isUp(B));
+        EXPECT_TRUE(pair.b().isUp(A));
+    }
+
+    /** @brief Sends envelopes from a layer to a neighbour while send() would take them */
+    void fillWindow(LinkLayer &layer, Neighbour to, SysTime now)
+    {
+        const std::array<std::uint8_t, 1> envelope{1};
+        while (layer.hasRoom(to) &&
+               layer.send(to, Delivery::ACKED, envelope, now) == LinkLayer::SendResult::OK)
+        {
+        }
+    }
+
+    TEST(LinkLayer, OneStaleNackUnderLoadBothWaysPutsTheLinkDownOnce)
+    {
+        // Both sides keep their window full, and a NACK of B left in transit reaches A while up.
+        // A goes down once and greets B; B, greeted by nothing, never goes down.
+        constexpr std::size_t STEPS = 4000;
+        constexpr std::size_t BLOCKS_PER_MS = 50;
+        LinkLayerPair pair;
+        pair.start(T0);
+        SysTime now = T0 + LATER;
+        fillWindow(pair.a(), B, now);
+        fillWindow(pair.b(), A, now);
+        const std::array<std::uint8_t, 2> nack{byteOf(LinkKind::NACK), 0};
+        pair.linkA.inject(B, nack);
+
+        for (std::size_t step = 0; step < STEPS; ++step)
+        {
+            static_cast<void>(pair.deliverOneToA(now));
+            static_cast<void>(pair.deliverOneToB(now));
+            fillWindow(pair.a(), B, now);
+            fillWindow(pair.b(), A, now);
+            if (step % BLOCKS_PER_MS == BLOCKS_PER_MS - 1)
+            {
+                now += milliseconds(1);
+                static_cast<void>(pair.a().process(now));
+                static_cast<void>(pair.b().process(now));
+            }
+        }
+
+        EXPECT_EQ(pair.listenerA.count(Kind::DOWN), 1U);
+        EXPECT_EQ(pair.listenerB.count(Kind::DOWN), 0U);
         EXPECT_TRUE(pair.a().isUp(B));
         EXPECT_TRUE(pair.b().isUp(A));
     }

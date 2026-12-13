@@ -46,6 +46,15 @@ devcontainer adds only what a developer needs on top:
 | SEGGER J-Link                                             | Downloaded once per developer: [J-Link](../../.devcontainer/README.md#j-link)                                       | Its licence forbids redistributing it.                       |
 | The display, the GPU and the sound of the host            | `host.yml`, written at each start: [host](../../.devcontainer/README.md#host-name-display-gpu-and-sound)            | They depend on the host.                                     |
 
+The container runs on the network of the host: the beacons of the Wi-Fi
+module, broadcast on the local network, must reach the programs of the
+laptop, which a bridge network would stop. The firewall of the laptop, if
+one runs, must let in UDP on the port of the discovery
+(`QUADRILLE_DATALINK_PORT`) and on the ports of the data. The test of the
+whole link needs a native Linux host; WSL2 is untested, and its mirrored
+networking must be on
+([the network of the host](../../.devcontainer/README.md#the-network-of-the-host)).
+
 The logins and the settings of gh and Claude Code live in one Docker
 volume per machine, which every clone shares and which survives rebuilds.
 
@@ -108,12 +117,14 @@ backend/backend [<folder of the logs>]
 flight-controller/sim/flight-controller-sim
 ```
 
-SIGINT or SIGTERM stops a program cleanly. The drone reaches the
-`backend` on the port `QUADRILLE_DATALINK_PORT` of
-[default.cmake](../../cpp/config/default.cmake). The simulated drone logs
-`heartbeat <n>` every second, so that its lines keep reaching the file
-while the `backend` is away. TBD: whether this line stays; blocked by the
-owner's choice.
+SIGINT or SIGTERM stops a program cleanly. The drone and the `backend`
+find each other by the beacons each broadcasts to the port of the
+discovery, `QUADRILLE_DATALINK_PORT` of
+[default.cmake](../../cpp/config/default.cmake)
+([datalink](../architecture/components/datalink.md#the-transports)). The
+simulated drone logs `heartbeat <n>` every second, so that its lines keep
+reaching the file while the `backend` is away. TBD: whether this line
+stays; blocked by the owner's choice.
 
 ## Before a push
 

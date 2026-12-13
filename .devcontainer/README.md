@@ -9,6 +9,7 @@ Changed: when the image, its tags or the devcontainer change, after the owner's 
 - [First start on a machine](#first-start-on-a-machine)
 - [gh and Claude Code](#gh-and-claude-code)
 - [SSH](#ssh)
+- [The network of the host](#the-network-of-the-host)
 - [Host name, display, GPU and sound](#host-name-display-gpu-and-sound)
 - [J-Link](#j-link)
 - [Image tags](#image-tags)
@@ -85,6 +86,25 @@ Host quadrille
 
 `<container>` is `<folder of the clone>_devcontainer-devcontainer-1`, `docker ps` lists it: one
 `Host` per clone or worktree. `ssh quadrille` tests it; the container must be running.
+
+## The network of the host
+
+The container runs on the network of the host (`network_mode: host` in
+[docker-compose.yml](docker-compose.yml)): it has the interfaces and the routes of the
+laptop. The Wi-Fi module broadcasts UDP beacons on the local network, and a container on
+Docker's bridge network never hears them: the programs of the laptop, which run in the
+container, must.
+
+- The container shares the loopback of the host, so it reaches the services that listen on
+  the host only, and its own listening sockets face the LAN.
+- The firewall of the laptop, if one runs, must let in UDP on the port of the discovery
+  (`QUADRILLE_DATALINK_PORT`, 14700) and on the ports of the data.
+- The test of the whole link needs a native Linux host. WSL2 is untested: behind its NAT the
+  container does not hear the local network, and its mirrored networking must be on.
+- A port a program of the container listens on is a port of the host: two programs, one in the
+  container and one on the host, cannot take the same port.
+
+An existing devcontainer takes this at its next "Rebuild Container".
 
 ## Host name, display, GPU and sound
 

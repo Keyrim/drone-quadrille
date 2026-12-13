@@ -46,6 +46,13 @@ of one program per build: the `esp32c3` preset has one target. Its program
 is declared in the directory of `cpp/` itself, where ESP-IDF requires it
 ([CMakeLists.txt](../../cpp/CMakeLists.txt) says why).
 
+ESP-IDF builds only the components that
+[node.cmake](../../cpp/node/esp32c3/node.cmake) names, with those they
+require; none is fetched from the registry of components. What the
+project sets in the configuration of ESP-IDF, and why, is in
+[sdkconfig.defaults](../../cpp/node/esp32c3/sdkconfig.defaults); the rest
+keeps the defaults of ESP-IDF.
+
 Every preset builds in Debug, at `-Og`: the binaries keep their debug
 information, and are optimised only as far as debugging stays easy.
 Neither the size nor the speed of the code needs more today. Debt: a
@@ -64,6 +71,17 @@ preset, are CMake variables in two files of `cpp/config/`:
 
 A value is set in these files, not with `-D` on the command line, which
 `default.cmake` would override.
+
+The Wi-Fi network that the Wi-Fi module joins is two of these values,
+`QUADRILLE_WIFI_SSID` and `QUADRILLE_WIFI_PASSWORD`, empty in
+`default.cmake`, which leaves the Wi-Fi off; the CI builds with both
+empty. A machine that joins a network sets them in its `local.cmake`. They
+reach a program that starts a `WifiManager` by a header,
+`wifi/wifi_values.hpp`, that `quadrille_wifi_values()`
+([wifi_values.cmake](../../cpp/cmake/wifi_values.cmake)) makes in the
+build directory of its target, its strings escaped for C: any character of
+a password survives, where a compile definition would break on a quote or
+a semicolon.
 
 ## Message ids
 
@@ -98,7 +116,16 @@ chooses a container or a variant.
 | `backend`                 | `linux`     |
 
 The test programs of the boards are targets of their preset too, beside
-the containers: the board checks of [Commands](#commands).
+the containers: the board checks of [Commands](#commands). The laptop has
+two, of the `linux` preset, built with every target, run by hand as
+[tests](tests.md#manual-tests) says:
+
+- `discovery-check`, a node of
+  [datalink](../architecture/components/datalink.md#the-transports) over
+  UDP that tells the nodes it finds;
+- `ground-speed-check`, the ground end of the speed test of
+  [datalink](../architecture/components/datalink.md#variants), on the path
+  of its settings.
 
 ## Commands
 
@@ -129,21 +156,40 @@ of that code on the board, `<library>-board-check`, built by the
 
 Beside them, the flight controller board has a test program,
 `stm32f405-board-check`, for the checks that log their results rather
-than being read with a debugger: the speed test of the UART link of
-[datalink](../architecture/components/datalink.md#variants). It runs them
+than being read with a debugger: the speed test of
+[datalink](../architecture/components/datalink.md#variants) over its UART
+link, on the paths that reach the board, `UART` and `CHAIN`. It runs them
 in a task and logs each result over RTT, read as its
 [logs](setup.md#logs) are. The check of each library is a library of the
 `stm32f405` preset, `datalink-stm32f405-check` for `datalink`, and the
 program is built with every target: the CI compiles it.
 
+The laptop has a test program for the speed test of
+[datalink](../architecture/components/datalink.md#variants) too,
+`ground-speed-check`: its ground end, on the paths that reach the ground,
+`WIFI` and `CHAIN`. It runs in the devcontainer, which is on the network
+of the host, from `cpp/build/linux/check/linux/`, with no argument:
+
+```sh
+./ground-speed-check
+```
+
+It logs its report on its standard output, and exits 0 when its test
+passed, or when the ground is not on the path. Its test is a library of
+the `linux` preset, `datalink-linux-check`, and the program is built with
+every target: the CI compiles it, and does not run it.
+
 The Wi-Fi module has one check program for every library,
-`esp32c3-board-check`: the check of `time`, then the checks of
-`datalink`, the scenario in memory and the speed test of its UART link.
-It prints its results on the USB serial port of the module, read as its
-[logs](setup.md#logs) are. ESP-IDF makes the image of one program per
-build, the `gateway`: this target configures `cpp/` a second time, in a
-folder of `build/esp32c3/board-check/`, where ESP-IDF makes the check
-program instead ([CMakeLists.txt](../../cpp/CMakeLists.txt)). It is left
+`esp32c3-board-check`: the check of `time`, then the checks of `datalink`
+on the path of the speed test ([tests](tests.md#levels)): on `UART`, the
+scenario in memory and the speed test of its UART link; on `WIFI` and
+`CHAIN`, the check of `wifi`, which joins the network, then the speed test
+over UDP, or the relay. It prints its results on the USB serial port of
+the module, read as its [logs](setup.md#logs) are. ESP-IDF makes the
+image of one program per build, the `gateway`: this target configures
+`cpp/` a second time, in a folder of `build/esp32c3/board-check/`, where
+ESP-IDF makes the check program instead
+([CMakeLists.txt](../../cpp/CMakeLists.txt)). It is left
 out of the build of every target, and out of the CI: it doubles the time
 of the `esp32c3` build. The check of each library is a library of the
 `esp32c3` preset, built with every target: the CI still compiles it.
@@ -174,4 +220,8 @@ module, ESP-IDF adds the bootloader and the partition table, and
 
 ## Secrets
 
-None.
+The password of the Wi-Fi network
+([Configuration](#configuration)): in `local.cmake`, a variable and not a
+cache entry of CMake, then in the build directory, in the header made from
+it and in what is compiled from it, and in the image of the Wi-Fi module.
+None of them is committed, and the code never logs it.

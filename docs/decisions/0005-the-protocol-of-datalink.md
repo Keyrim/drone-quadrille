@@ -14,6 +14,7 @@ Date: 2026-12-09
   - [Where the guarantee of delivery lives](#where-the-guarantee-of-delivery-lives)
   - [Whose code](#whose-code)
   - [Where the identity of a node comes from](#where-the-identity-of-a-node-comes-from)
+  - [How a node finds its neighbours](#how-a-node-finds-its-neighbours)
 - [Decision](#decision)
 - [Consequences](#consequences)
 
@@ -108,6 +109,40 @@ dropped is counted.
   program with no chip of its own, a simulated drone or the `backend`,
   still draws one.
 
+### How a node finds its neighbours
+
+Over UDP, the address of the ground changes with DHCP and with the
+network, and the port of a node may change at each start.
+
+- **A beacon broadcast by the link layer**: each link layer broadcasts a
+  block of its own, its version and its start number, at a period; a node
+  that hears the beacon of a neighbour not up greets it by the `HELLO`,
+  and a beacon with another start number tells a restart. The link says
+  where a broadcast goes: on a UART the one peer, over UDP the broadcast
+  address of each interface. Pro: the same code on every node and every
+  link; a node that appears or restarts is found within one period. Con:
+  a block kind more, so a new version of the protocol; a broadcast every
+  period on each link, even up.
+- **The ground announces itself, in the transports**: the UDP link of the
+  laptop broadcasts a datagram of its own, outside the blocks, and the
+  link of the module learns the address of the ground from it. Pro: the
+  link layer does not change. Con: the ground and the drones behave
+  differently, and the link layer must still learn a neighbour after it
+  starts: two mechanisms for one result.
+- **The address of the ground in the configuration of the build**, and a
+  fixed neighbour greeted by the drone. Pro: no change to `datalink`. Con:
+  the address of the laptop changes with DHCP and with the network; the
+  drones are not discovered, and the ground only answers.
+- **A multicast group rather than a broadcast**: every node joins a group,
+  and sends its beacon to it. Pro: only the nodes of the group get it.
+  Con: on a laptop with a VPN, the membership is taken on the interface of
+  the default route, and the laptop does not hear the module; on the
+  Wi-Fi, the access point sends a multicast as a broadcast anyway, and
+  some access points filter multicast.
+- **mDNS**. Pro: a standard. Con: a managed component of ESP-IDF that the
+  build does not fetch, and a name to resolve before the link layer
+  starts.
+
 ## Decision
 
 Each hop is reliable on its own, in the link layer of `datalink`, and a
@@ -124,15 +159,27 @@ node runs them.
 The links:
 
 - A link gives only whole, intact blocks. On a byte stream, a block is
-  framed by COBS and a CRC16; over UDP, one datagram is one block, and
-  the checksum of UDP is enough.
+  framed by COBS and a CRC16; over UDP, a datagram carries several
+  blocks, after a format byte, each after its length, and the checksum of
+  UDP is enough. A datagram whose blocks do not cut is dropped whole and
+  counted: a node of another format is ignored, not taken for blocks.
+- The link layer finds its neighbours by a beacon: it broadcasts its
+  version and its start number at a period, on every link, and greets the
+  nodes it hears. No node knows the address of another in advance, on a
+  UART as over UDP.
 - The link layer knows each neighbour by a handshake, with the version of
-  the protocol and the start number, and keeps it by a heartbeat. The
-  version is checked there, not in the announcements: a relayed
+  the protocol and the start number, and keeps it by a heartbeat; a beacon
+  refreshes nothing, as a broadcast does not test the path of a frame.
+  The version is checked there, not in the announcements: a relayed
   announcement cannot tell whether its node is a neighbour.
-- A frame from a neighbour not up is answered by a `NACK`, and a `NACK`
-  puts the neighbour down: else a `backend` restarted quickly, with no
-  fixed neighbour, would never be greeted again.
+- A frame from a neighbour down, or not known, is answered by a `NACK`,
+  and a `NACK` puts the neighbour down and greets it: a node that
+  restarted quicker than its next beacon is greeted at the first frame
+  sent to it. A neighbour greeted gets no `NACK`: a `NACK` still in
+  transit when it comes up would put it down again, and under load both
+  ways the two sides would go down in turn. It is greeted again by its
+  beacon, past the timeout of an acknowledgement, as a `HELLO` may be
+  lost.
 - A frame is acknowledged and sent again on its hop, a few times, then
   dropped and counted. Order is not kept.
 

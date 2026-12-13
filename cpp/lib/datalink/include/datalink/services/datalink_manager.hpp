@@ -134,11 +134,13 @@ class DatalinkManager : public act::foundation::AbsManager,
 
   public:
     /**
-     * @brief Start the thread, the links and the tick; the first turn of the thread starts the
-     *        layers, which greet the fixed neighbours and announce the node
-     * @return true if all started, false otherwise, the reason logged: the links or their
-     *         storage given to the constructor are not valid, or a link or the thread did not
-     *         start
+     * @brief Start the links, the thread and the tick; the first turn of the thread starts the
+     *        layers, which broadcast their first beacon
+     * @note The links first: the first turn may run before the start of the thread returns. A
+     *       block a link gives before the thread runs is queued for it.
+     * @return true if all started, false otherwise, the reason logged, and the links started
+     *         stopped: the links or their storage given to the constructor are not valid, or a
+     *         link or the thread did not start
      */
     bool init() override;
 
@@ -335,7 +337,7 @@ class DatalinkManager : public act::foundation::AbsManager,
     [[nodiscard]] const NodeIdentity &self() const;
 
     /**
-     * @brief Get what datalink dropped or refused, layer by layer
+     * @brief Get what datalink dropped, refused or relayed, layer by layer
      * @note From any thread; the counts of each layer are read under the lock.
      * @return The counts since the manager was made
      */
@@ -388,8 +390,12 @@ class DatalinkManager : public act::foundation::AbsManager,
         /** @brief Gives the block to the link, the lock of the manager released meanwhile */
         [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
 
-        /** @brief The fixed neighbour of the link */
-        [[nodiscard]] std::optional<Neighbour> fixedNeighbour() const override;
+        /** @brief Gives the block to the link to broadcast, the lock of the manager released
+         *         meanwhile */
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
+
+        /** @brief Flushes the link, the lock of the manager released meanwhile */
+        [[nodiscard]] std::size_t flush() override;
 
         /** @brief The counts of the link */
         [[nodiscard]] TransportCounters counters() const override;

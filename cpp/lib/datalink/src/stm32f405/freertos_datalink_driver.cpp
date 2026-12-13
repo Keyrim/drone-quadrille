@@ -35,22 +35,24 @@ FreeRtosDatalinkDriver::StartResult FreeRtosDatalinkDriver::start(
     xSemaphoreTake(m_callMutex, portMAX_DELAY);
     m_listener = &listener;
     xSemaphoreGive(m_callMutex);
-    if (m_task == nullptr)
+    if (m_task.load() == nullptr)
     {
-        m_task = xTaskCreateStatic(&FreeRtosDatalinkDriver::TaskEntry,
-                                   "datalink",
-                                   STACK_DEPTH,
-                                   this,
-                                   TASK_PRIORITY,
-                                   m_stack.data(),
-                                   &m_taskBuffer);
-        if (m_task == nullptr)
+        // A link started before may call wakeUp() meanwhile: it reads m_task.
+        TaskHandle_t task = xTaskCreateStatic(&FreeRtosDatalinkDriver::TaskEntry,
+                                              "datalink",
+                                              STACK_DEPTH,
+                                              this,
+                                              TASK_PRIORITY,
+                                              m_stack.data(),
+                                              &m_taskBuffer);
+        if (task == nullptr)
         {
             return StartResult::NO_CONTEXT;
         }
+        m_task.store(task);
     }
     // A first call: what was asked before the start is not lost.
-    xTaskNotifyGive(m_task);
+    xTaskNotifyGive(m_task.load());
     return StartResult::OK;
 }
 
@@ -64,9 +66,10 @@ void FreeRtosDatalinkDriver::stop()
 
 void FreeRtosDatalinkDriver::wakeUp()
 {
-    if (m_task != nullptr)
+    TaskHandle_t task = m_task.load();
+    if (task != nullptr)
     {
-        xTaskNotifyGive(m_task);
+        xTaskNotifyGive(task);
     }
 }
 
@@ -82,11 +85,12 @@ void FreeRtosDatalinkDriver::unlock()
 
 std::uint32_t FreeRtosDatalinkDriver::minimumFreeStackWords() const
 {
-    if (m_task == nullptr)
+    TaskHandle_t task = m_task.load();
+    if (task == nullptr)
     {
         return 0;
     }
-    return static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(m_task));
+    return static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(task));
 }
 
 void FreeRtosDatalinkDriver::TaskEntry(void *driver)
