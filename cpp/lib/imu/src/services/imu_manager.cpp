@@ -218,7 +218,7 @@ ImuManager::Actions ImuManager::endStep(StepResult result)
     }
     else if (*step != ImuStep::PROBE)
     {
-        logCompass();
+        logCompass(*step);
     }
     return actions;
 }
@@ -343,27 +343,30 @@ void ImuManager::logFailure(ImuStep step, std::string_view why, const Actions &a
     }
 }
 
-void ImuManager::logCompass()
+void ImuManager::logCompass(ImuStep step)
 {
     const StepResult result = m_backend.compassResult();
     if (result == StepResult::OK)
     {
-        if (m_compassFailures > 0)
+        if (m_readsWithoutCompass.has_value())
         {
-            m_logger.info() << "compass back after " << m_compassFailures << " failures";
-            m_compassFailures = 0;
+            m_logger.info() << "compass back after " << *m_readsWithoutCompass
+                            << " reads without it";
+            m_readsWithoutCompass.reset();
         }
         return;
     }
-    ++m_compassFailures;
-    if (m_compassFailures == 1)
+    // Checked at each read, at the rate of the samples: the run is logged at its start and at its
+    // end only, as a line per read would flood the link of the logs.
+    if (!m_readsWithoutCompass.has_value())
     {
         m_logger.warning() << "compass failed: " << stepResultName(result)
                            << "; the field stays empty until it answers";
+        m_readsWithoutCompass = 0;
     }
-    else
+    if (step == ImuStep::READ)
     {
-        m_logger.debug() << "compass failed: " << stepResultName(result);
+        ++*m_readsWithoutCompass;
     }
 }
 

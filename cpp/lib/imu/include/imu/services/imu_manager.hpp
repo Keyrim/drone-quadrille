@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace quadrille::time
@@ -162,8 +163,11 @@ class ImuManager : public act::foundation::AbsManager,
      */
     void logFailure(ImuStep step, std::string_view why, const Actions &actions);
 
-    /** @brief Log how the compass ended, after a configure or a read that ended OK */
-    void logCompass();
+    /**
+     * @brief Log how the compass ended, after a configure or a read that ended OK
+     * @param step The step that ended
+     */
+    void logCompass(ImuStep step);
 
     /** @brief Write the time of a data ready; from its interrupt, the only writer */
     void storeDataReadyTime(time::TimePoint<time::LogicalClock> time);
@@ -203,8 +207,9 @@ class ImuManager : public act::foundation::AbsManager,
     ImuState m_state{ImuState::STARTING};
     /** @brief The retries failed since the IMU was lost: the run being logged; reset at the loss */
     std::uint32_t m_failedRetries{0};
-    /** @brief The tries of the compass failed in a row: the run being logged; 0 when it answers */
-    std::uint32_t m_compassFailures{0};
+    /** @brief The reads without the compass since it failed: the run being logged; none while it
+     *         answers */
+    std::optional<std::uint32_t> m_readsWithoutCompass;
 };
 
 } // namespace quadrille::imu
