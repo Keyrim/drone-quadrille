@@ -27,3 +27,26 @@ if(QUADRILLE_NODE STREQUAL "linux")
     )
     target_include_directories(imu-tests PRIVATE tests ../time/tests ../diag/tests)
 endif()
+
+if(QUADRILLE_NODE STREQUAL "stm32f405")
+    # The task of imu and the data ready of the flight controller board: PA15 on EXTI15.
+    add_library(quadrille-imu-stm32f405 STATIC
+        src/stm32f405/freertos_imu_driver.cpp
+        src/stm32f405/pa15_data_ready.cpp
+    )
+    target_link_libraries(quadrille-imu-stm32f405
+        PUBLIC quadrille-imu freertos_kernel
+        PRIVATE stm32f405-device quadrille-warnings
+    )
+
+    # The test program of the board: the values, the loss and the recovery of the IMU on RTT.
+    quadrille_stm32f405_executable(imu-board-check tests/stm32f405/main.cpp)
+    target_link_libraries(imu-board-check
+        PRIVATE
+            quadrille-imu-stm32f405
+            quadrille-i2c-stm32f405
+            quadrille-time-stm32f405
+            quadrille-diag-stm32f405
+            stm32f405-device
+    )
+endif()
