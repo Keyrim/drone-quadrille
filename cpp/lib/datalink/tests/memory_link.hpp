@@ -14,7 +14,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <optional>
 #include <span>
 
 namespace quadrille::datalink
@@ -22,7 +21,8 @@ namespace quadrille::datalink
 
 /**
  * @brief A link in memory between nodes, for the tests and the checks on the boards: a block sent
- *        is given at once to the listener of the end it is sent to, in the thread of the sender
+ *        is given at once to the listener of the end it is sent to, a block broadcast to the
+ *        listener of every end joined, in the thread of the sender
  *
  * Two ends are joined by Connect(). An end shared by several, as the link of a ground with several
  * drones, is joined to each of them by Join(). An end set framed sends each block as a byte stream
@@ -30,8 +30,10 @@ namespace quadrille::datalink
  * FramingDecoder: a bit flipped on the way, by flipBitEvery(), is caught there, and counted in
  * its counters().
  * @note No GoogleTest and no allocation: the checks on the boards use it. Connected and framed at
- *       start-up; setDown() and dropNext() may be called from any thread. loseAtRandom() is for the
- *       tests that run every node in one thread: its generator is not shared safely.
+ *       start-up; start(), stop(), setDown(), setRefusing() and dropNext() may be called from any
+ *       thread: a block sent to an end not started is lost, as the beacon of a node that starts
+ *       before its neighbour. loseAtRandom() is for the tests that run every node in one thread:
+ *       its generator is not shared safely.
  * @note The listener is called from inside send(): it queues the block, and the caller gives it to
  *       its layer later, as the thread of datalink does (BlockInbox).
  */
@@ -41,11 +43,9 @@ class MemoryLink : public AbsLink
     /**
      * @brief Constructor
      * @param self The address of this end, which the other end hears the blocks from
-     * @param fixedNeighbour The neighbour reached before any is heard; none to only answer
      */
-    MemoryLink(Neighbour self, std::optional<Neighbour> fixedNeighbour)
-        : m_self(self),
-          m_fixedNeighbour(fixedNeighbour)
+    explicit MemoryLink(Neighbour self)
+        : m_self(self)
     {
     }
 
@@ -90,63 +90,67 @@ class MemoryLink : public AbsLink
 
     [[nodiscard]] StartResult start(AbsLinkListener &listener) override
     {
-        m_listener = &listener;
+        m_listener.store(&listener);
         return StartResult::OK;
     }
 
     void stop() override
     {
-        m_listener = nullptr;
+        m_listener.store(nullptr);
     }
 
     /**
      * @brief Give the block to the end joined to this one that has the address `to`, if it listens
-     * @note Counted by countSent() even when it is lost.
+     * @note Counted by countSent() even when it is lost or refused.
      */
     [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
     {
-        const std::uint8_t kind = block.empty() ? 0 : block.front();
-        ++m_sent.at(kind);
-        if (m_down.load())
+        const std::uint8_t kind = count(block);
+        if (m_refusing.load())
+        {
+            return SendResult::FAILED;
+        }
+        if (isLost(kind))
         {
             return SendResult::OK;
-        }
-        if (m_loseOneIn != 0 && m_loseKinds.at(kind) && nextRandom() % m_loseOneIn == 0)
-        {
-            return SendResult::OK;
-        }
-        if (kind == m_dropKind.load())
-        {
-            std::size_t toDrop = m_toDrop.load();
-            while (toDrop > 0)
-            {
-                if (m_toDrop.compare_exchange_weak(toDrop, toDrop - 1))
-                {
-                    return SendResult::OK;
-                }
-            }
         }
         for (MemoryLink *peer : m_peers)
         {
-            if (peer != nullptr && peer->m_self == to && peer->m_listener != nullptr)
+            if (peer != nullptr && peer->m_self == to)
             {
-                if (m_framed)
-                {
-                    sendFramed(*peer, block);
-                }
-                else
-                {
-                    peer->m_listener->onFrame(m_self, block);
-                }
+                give(*peer, block);
                 break;
             }
         }
         return SendResult::OK;
     }
 
-    [[nodiscard]] std::optional<Neighbour> fixedNeighbour() const override
+    /**
+     * @brief Give the block to every end joined to this one that listens, each copy lost as send()
+     *        loses a block
+     * @note Counted once by countSent(), whatever the ends joined; refused as send() refuses.
+     */
+    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
     {
-        return m_fixedNeighbour;
+        const std::uint8_t kind = count(block);
+        if (m_refusing.load())
+        {
+            return SendResult::FAILED;
+        }
+        for (MemoryLink *peer : m_peers)
+        {
+            if (peer != nullptr && !isLost(kind))
+            {
+                give(*peer, block);
+            }
+        }
+        return SendResult::OK;
+    }
+
+    /** @brief Does nothing: each block is given at once; always returns 0 */
+    [[nodiscard]] std::size_t flush() override
+    {
+        return 0;
     }
 
     /**
@@ -193,6 +197,16 @@ class MemoryLink : public AbsLink
     }
 
     /**
+     * @brief Refuse every block sent or broadcast: send() and broadcast() answer FAILED, as a
+     *        transport with no room left
+     * @param refusing True to refuse them, false to take them again
+     */
+    void setRefusing(bool refusing)
+    {
+        m_refusing.store(refusing);
+    }
+
+    /**
      * @brief Lose the next blocks sent of one kind; the blocks of the other kinds go through
      * @param count How many
      * @param kind Their kind, the first byte of the block
@@ -231,9 +245,10 @@ class MemoryLink : public AbsLink
      */
     void inject(Neighbour from, std::span<const std::uint8_t> block)
     {
-        if (m_listener != nullptr)
+        AbsLinkListener *const listener = m_listener.load();
+        if (listener != nullptr)
         {
-            m_listener->onFrame(from, block);
+            listener->onFrame(from, block);
         }
     }
 
@@ -251,9 +266,70 @@ class MemoryLink : public AbsLink
     static constexpr std::size_t MAX_PEERS = 4;
 
   private:
+    /**
+     * @brief Counts a block sent
+     * @return Its kind, its first byte; 0 for an empty block
+     */
+    std::uint8_t count(std::span<const std::uint8_t> block)
+    {
+        const std::uint8_t kind = block.empty() ? 0 : block.front();
+        ++m_sent.at(kind);
+        return kind;
+    }
+
+    /**
+     * @brief Tell whether a block sent is lost: the link down, lost at random, or one of the next
+     *        to drop
+     * @param kind Its kind, the first byte of the block
+     * @return True when it is lost; a block to drop is then dropped
+     */
+    bool isLost(std::uint8_t kind)
+    {
+        if (m_down.load())
+        {
+            return true;
+        }
+        if (m_loseOneIn != 0 && m_loseKinds.at(kind) && nextRandom() % m_loseOneIn == 0)
+        {
+            return true;
+        }
+        if (kind == m_dropKind.load())
+        {
+            std::size_t toDrop = m_toDrop.load();
+            while (toDrop > 0)
+            {
+                if (m_toDrop.compare_exchange_weak(toDrop, toDrop - 1))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @brief Gives a block to an end joined to this one, framed or not, if it listens */
+    void give(MemoryLink &peer, std::span<const std::uint8_t> block)
+    {
+        AbsLinkListener *const listener = peer.m_listener.load();
+        if (listener == nullptr)
+        {
+            return;
+        }
+        if (m_framed)
+        {
+            sendFramed(peer, *listener, block);
+        }
+        else
+        {
+            listener->onFrame(m_self, block);
+        }
+    }
+
     /** @brief Frames a block, flips a bit of it when its turn comes, and gives the bytes to the
-     *         decoder of the end it is sent to */
-    void sendFramed(MemoryLink &peer, std::span<const std::uint8_t> block)
+     *         decoder of the end it is sent to, which gives the blocks it cuts to its listener */
+    void sendFramed(MemoryLink &peer,
+                    AbsLinkListener &listener,
+                    std::span<const std::uint8_t> block)
     {
         std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> frame{};
         const std::size_t size = framing::encodeStreamFrame(block, frame);
@@ -266,8 +342,8 @@ class MemoryLink : public AbsLink
             byte ^= byte == 1 ? 2 : 1;
         }
         peer.m_decoder.feed(std::span<const std::uint8_t>(frame).first(size),
-                            [this, &peer](std::span<const std::uint8_t> decoded) {
-                                peer.m_listener->onFrame(m_self, decoded);
+                            [this, &listener](std::span<const std::uint8_t> decoded) {
+                                listener.onFrame(m_self, decoded);
                             });
     }
 
@@ -333,10 +409,11 @@ class MemoryLink : public AbsLink
     static constexpr std::size_t KINDS = 256;
 
     Neighbour m_self;
-    std::optional<Neighbour> m_fixedNeighbour;
     std::array<MemoryLink *, MAX_PEERS> m_peers{};
-    AbsLinkListener *m_listener{nullptr};
+    /** @brief Read by the thread of an end joined to this one: set by start(), while it may send */
+    std::atomic<AbsLinkListener *> m_listener{nullptr};
     std::atomic<bool> m_down{false};
+    std::atomic<bool> m_refusing{false};
     std::atomic<std::size_t> m_toDrop{0};
     std::atomic<std::uint8_t> m_dropKind{0};
     std::array<std::size_t, KINDS> m_sent{};

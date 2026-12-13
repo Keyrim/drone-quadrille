@@ -96,8 +96,8 @@ namespace
 
     /**
      * @brief Tell whether the links and their storage can make the link layers
-     * @return True for 1 to MAX_LINKS links, each given, of consistent times, with a place for a
-     *         neighbour at least
+     * @return True for 1 to MAX_LINKS links, each given, of consistent times, of a window of 1 to
+     *         MAX_WINDOW, with a place for a neighbour at least
      */
     bool areValid(std::span<const LinkConfig> links, const DatalinkStorage &storage)
     {
@@ -108,6 +108,7 @@ namespace
         for (std::size_t i = 0; i < links.size(); ++i)
         {
             if (links[i].link == nullptr || !links[i].timing.isConsistent() ||
+                links[i].window < 1 || links[i].window > MAX_WINDOW ||
                 storage.links.at(i).neighbours.empty())
             {
                 return false;
@@ -145,9 +146,18 @@ AbsLink::SendResult DatalinkManager::LinkPort::send(Neighbour to,
     return m_link->send(to, block);
 }
 
-std::optional<Neighbour> DatalinkManager::LinkPort::fixedNeighbour() const
+AbsLink::SendResult DatalinkManager::LinkPort::broadcast(std::span<const std::uint8_t> block)
 {
-    return m_link->fixedNeighbour();
+    // As send(): called by a link layer, in the thread, the lock held.
+    const DriverUnlock unlocked{m_manager->m_driver};
+    return m_link->broadcast(block);
+}
+
+std::size_t DatalinkManager::LinkPort::flush()
+{
+    // As send(): called by a link layer, in the thread, the lock held.
+    const DriverUnlock unlocked{m_manager->m_driver};
+    return m_link->flush();
 }
 
 TransportCounters DatalinkManager::LinkPort::counters() const
@@ -193,6 +203,7 @@ DatalinkManager::DatalinkManager(time::TimeManager &time,
         m_layerPointers.at(i) = &m_linkLayers.at(i).emplace(index,
                                                             m_ports.at(i),
                                                             links[i].timing,
+                                                            links[i].window,
                                                             self.start,
                                                             storage.links.at(i));
     }
@@ -208,32 +219,38 @@ bool DatalinkManager::init()
     if (m_linkCount == 0)
     {
         m_logger.error() << "the links are not valid: 1 to " << MAX_LINKS
-                         << " links, of consistent times, each with a place for a neighbour";
+                         << " links, of consistent times, of a window of 1 to " << MAX_WINDOW
+                         << ", each with a place for a neighbour";
         return false;
     }
-    const AbsDatalinkDriver::StartResult driverStarted = m_driver.start(*this);
-    if (driverStarted != AbsDatalinkDriver::StartResult::OK)
-    {
-        m_logger.error() << "the thread did not start: " << static_cast<unsigned>(driverStarted);
-        return false;
-    }
+    const auto stopLinks = [this](std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            m_ports.at(i).link().stop();
+        }
+    };
+    // The links before the thread: on a board, its task may run the first turn before start()
+    // returns, and the first beacons go then. A block a link gives before is queued for it.
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         const AbsLink::StartResult linkStarted = m_ports.at(i).link().start(m_ports.at(i));
         if (linkStarted != AbsLink::StartResult::OK)
         {
-            m_driver.stop();
-            for (std::size_t started = 0; started < i; ++started)
-            {
-                m_ports.at(started).link().stop();
-            }
+            stopLinks(i);
             m_logger.error() << "link " << i
                              << " did not start: " << static_cast<unsigned>(linkStarted);
             return false;
         }
     }
+    const AbsDatalinkDriver::StartResult driverStarted = m_driver.start(*this);
+    if (driverStarted != AbsDatalinkDriver::StartResult::OK)
+    {
+        stopLinks(m_linkCount);
+        m_logger.error() << "the thread did not start: " << static_cast<unsigned>(driverStarted);
+        return false;
+    }
     m_tick.start(TICK_PERIOD);
-    // The first turn starts the layers: the fixed neighbours are greeted at once.
+    // The first turn starts the layers: their first beacons go at once.
     m_driver.wakeUp();
     return true;
 }
@@ -308,6 +325,11 @@ void DatalinkManager::onWakeUp()
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         static_cast<void>(m_layerPointers.at(i)->process(now));
+    }
+    // After every send of the turn: a link that holds blocks sends them now.
+    for (std::size_t i = 0; i < m_linkCount; ++i)
+    {
+        m_layerPointers.at(i)->flush();
     }
     if (blocksLeft || messagesLeft)
     {

@@ -17,7 +17,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 
 namespace quadrille::datalink
@@ -115,8 +114,11 @@ class EspUartLink final : public AbsLink
      */
     [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
 
-    /** @return Neighbour 0, the one neighbour of the line */
-    [[nodiscard]] std::optional<Neighbour> fixedNeighbour() const override;
+    /** @brief Send a block to neighbour 0, the one neighbour of the line, as send() does */
+    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
+
+    /** @brief Does nothing: send() puts each frame in the ring at once; always returns 0 */
+    [[nodiscard]] std::size_t flush() override;
 
     /**
      * @brief Get what the link dropped or lost before it gave a block

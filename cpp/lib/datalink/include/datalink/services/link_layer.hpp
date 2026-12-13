@@ -17,7 +17,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 
 namespace quadrille::datalink
@@ -27,17 +26,32 @@ namespace quadrille::datalink
  * @brief The link layer of one link: knows its neighbours by a handshake, keeps them by a
  *        heartbeat, and carries the envelopes to them and from them, acknowledged or not
  *
- * A neighbour is down until a HELLO or a HELLO_ACK of the same version comes from it. While the
- * fixed neighbour of the link, if any, is not up, a HELLO goes to it every helloPeriod; every
- * HELLO is answered by a HELLO_ACK. A HELLO with another start number from a neighbour up is a
- * restart, told down then up. A greeting of another version leaves the neighbour incompatible.
- * Any other block from a neighbour not up is answered by a NACK; a NACK puts a neighbour up down,
- * and a HELLO goes to it at once if it is the fixed neighbour. A NACK from a neighbour not up
- * changes nothing: its HELLO keep their period. A KEEPALIVE goes to a neighbour up that nothing
- * was sent to for keepaliveAfter; a neighbour up silent for neighbourLostAfter is down.
+ * The layer broadcasts a BEACON at start(), then every beaconPeriod, whether its neighbours are up
+ * or not. A beacon is taken by its rules, in order: of another version, the neighbour is left
+ * incompatible; with the start number of this node, it is its own, ignored; with the start number
+ * of another place up or greeted, it is that node heard by a second address, ignored and counted
+ * in secondAddress; from a neighbour up with the same start, it changes nothing and refreshes
+ * nothing; from a neighbour up with another start, it is a restart, told down, then greeted; from a
+ * neighbour not known, or down, it takes a place, its start kept, and is greeted. Greeted is sent a
+ * HELLO; greeted again by a beacon of another start, or by one of the same start ackTimeout or more
+ * after its last HELLO, as the HELLO or its answer may be lost. A place greeted that does not come
+ * up within neighbourLostAfter of its last HELLO is freed, with nothing told.
+ *
+ * A neighbour is down until a HELLO or a HELLO_ACK of the same version comes from it; every HELLO
+ * is answered by a HELLO_ACK. A greeting from a neighbour not up, whose start number another place
+ * up holds, is ignored and counted in secondAddress. One whose start number another place only
+ * greeted holds moves that place to its address, or frees it when the greeting has a place of its
+ * own. A HELLO with another start number from a neighbour up is a restart, told down then up. A
+ * greeting of another version leaves the neighbour incompatible.
+ * Any other block from a neighbour down, or not known, is answered by a NACK; from a neighbour
+ * greeted or incompatible, it is dropped: a NACK sent while greeted would reach the other side once
+ * up, and put it down again. A NACK puts a neighbour up down, and greets it at once. A NACK from a
+ * neighbour not up changes nothing: one HELLO for the NACK of a whole window. A KEEPALIVE goes to
+ * a neighbour up that nothing was sent to for keepaliveAfter; a neighbour up silent for
+ * neighbourLostAfter is down.
  *
  * A DATA takes the next 8-bit id of its neighbour and a place in the window, at most
- * MAX_IN_FLIGHT_PER_NEIGHBOUR per neighbour, and only while its id is less than 64 ids past the
+ * the window of its link per neighbour, and only while its id is less than 64 ids past the
  * oldest DATA in flight to that neighbour: the ids in flight then stay inside the bitmap of the
  * receiver, and an id is never used twice while in flight. It is sent again every ackTimeout until
  * its ACK comes, retries times at most, then it fails: dropped and counted. It fails too when its
@@ -46,6 +60,8 @@ namespace quadrille::datalink
  * when its id is new: it keeps the highest id received and a bitmap of the 64 ids below it,
  * forgotten when the neighbour goes down or up, on a HELLO, and after neighbourLostAfter with no
  * DATA. Order is not kept: a DATA sent again comes after those sent behind it.
+ * A DATA acknowledged after one send gives a round trip, from its send to its ACK, counted in
+ * counters(): their count, sum, shortest and longest.
  *
  * Passive: it reads no clock, arms no timer and starts no thread; the time is given to each call.
  * Not reentrant: onBlock() and process() are never called from inside a call of this layer, from
@@ -69,8 +85,8 @@ class LinkLayer
     static constexpr std::size_t MAX_ENVELOPE_SIZE = BLOCK_SIZE - 2;
 
     /**
-     * @brief The wait process() returns when nothing is due: with no neighbour up and no fixed
-     *        neighbour, the layer has nothing to do until a block comes, which wakes its caller
+     * @brief The longest wait process() returns: what it returns when nothing else is due, as
+     *        before start()
      */
     static constexpr time::Duration IDLE_WAIT = std::chrono::seconds(1);
 
@@ -79,17 +95,19 @@ class LinkLayer
      * @param index The index of the link in its node, given back to the listener
      * @param link The link it sends with; its blocks are given to onBlock() by the caller
      * @param timing The times of the link layer, consistent (LinkTiming::isConsistent())
+     * @param window The most DATA in flight to one neighbour, 1 to MAX_WINDOW
      * @param ownStart The start number of this run of the node, different at each start
      * @param storage The places it works in, emptied here; at least one neighbour
      */
     LinkLayer(std::uint8_t index,
               AbsLink &link,
               LinkTiming timing,
+              std::size_t window,
               std::uint32_t ownStart,
               LinkLayerStorage storage);
 
     /**
-     * @brief Starts: sends the first HELLO to the fixed neighbour of the link, if it has one
+     * @brief Starts: broadcasts the first beacon
      * @note Blocks given before start() are dropped.
      * @param listener Told the envelopes and the neighbours, from the calls of this layer
      * @param now The time
@@ -124,9 +142,9 @@ class LinkLayer
     /**
      * @brief Tell whether send() would take a DATA to a neighbour now
      * @param to The neighbour
-     * @return True when it is up, fewer than MAX_IN_FLIGHT_PER_NEIGHBOUR DATA are in flight to
-     *         it, its next id is less than 64 ids past the oldest DATA in flight to it, and a
-     *         place of the storage is free
+     * @return True when it is up, fewer DATA than the window of the link are in flight to it,
+     *         its next id is less than 64 ids past the oldest DATA in flight to it, and a place of
+     *         the storage is free
      */
     [[nodiscard]] bool hasRoom(Neighbour to) const;
 
@@ -155,17 +173,23 @@ class LinkLayer
     }
 
     /**
-     * @brief Does what is due: the neighbours lost, the DATA sent again or failed, the KEEPALIVE,
-     *        the HELLO
+     * @brief Does what is due: the neighbours lost, the places greeted freed, the DATA sent again
+     *        or failed, the KEEPALIVE, the beacon
      * @note onBlock() and send() can bring a deadline earlier than the last value returned: a
      *       DATA sent is due again after ackTimeout, a neighbour up needs its KEEPALIVE. The
      *       caller runs process() again after them.
      * @param now The time
      * @return The next time something is due, among them lastSent + ackTimeout of each DATA in
-     *         flight; now + IDLE_WAIT when nothing is
+     *         flight and the next beacon; now + IDLE_WAIT at most
      */
     [[nodiscard]] time::TimePoint<time::SystemClock> process(
         time::TimePoint<time::SystemClock> now);
+
+    /**
+     * @brief Flush the link, and count the blocks it refused
+     * @note Called by the caller of process(), after it, at the end of each turn.
+     */
+    void flush();
 
     /**
      * @brief Get what the layer dropped or refused
@@ -180,7 +204,11 @@ class LinkLayer
     [[nodiscard]] std::uint8_t index() const;
 
   private:
-    /** @brief Takes a HELLO or a HELLO_ACK */
+    /** @brief Takes a BEACON of the right size, by the rules of the class */
+    void onBeacon(Neighbour from,
+                  std::span<const std::uint8_t> block,
+                  time::TimePoint<time::SystemClock> now);
+    /** @brief Takes a HELLO or a HELLO_ACK of the right size */
     void onGreeting(Neighbour from,
                     LinkKind kind,
                     std::span<const std::uint8_t> block,
@@ -193,14 +221,24 @@ class LinkLayer
                  std::span<const std::uint8_t> block,
                  time::TimePoint<time::SystemClock> now);
 
-    /** @brief Takes an ACK: frees the DATA in flight it names, if any */
-    void onAck(Neighbour from, std::uint8_t id);
-
     /**
-     * @brief Puts a neighbour up down: fails its DATA in flight, forgets its ids, and tells it;
-     *        the HELLO start again to the fixed one
+     * @brief Takes an ACK: frees the DATA in flight it names, if any, and measures its round trip
+     *        when it was sent once
      */
-    void goDown(NeighbourEntry &entry, time::TimePoint<time::SystemClock> now);
+    void onAck(Neighbour from, std::uint8_t id, time::TimePoint<time::SystemClock> now);
+
+    /** @brief Puts a neighbour up down: fails its DATA in flight, forgets its ids, and tells it */
+    void goDown(NeighbourEntry &entry);
+    /**
+     * @brief Leaves a neighbour incompatible: down first if up, told once
+     * @param version The version it speaks
+     */
+    void makeIncompatible(NeighbourEntry &entry, std::uint8_t version);
+    /**
+     * @brief Greets a neighbour not up: a HELLO, and the place kept as greeted
+     * @param start The start number it is greeted at
+     */
+    void greet(NeighbourEntry &entry, std::uint32_t start, time::TimePoint<time::SystemClock> now);
     /** @brief Fails every DATA in flight to a neighbour, counted in failedAfterRetries */
     void failInFlight(Neighbour to);
     /**
@@ -210,8 +248,8 @@ class LinkLayer
     void retry(Neighbour to,
                time::TimePoint<time::SystemClock> now,
                time::TimePoint<time::SystemClock> &next);
-    /** @brief Sends a HELLO to the fixed neighbour, and schedules the next one */
-    void sendHello(Neighbour to, time::TimePoint<time::SystemClock> now);
+    /** @brief Broadcasts a beacon, and schedules the next one */
+    void sendBeacon(time::TimePoint<time::SystemClock> now);
     /** @brief Sends a HELLO or a HELLO_ACK */
     void sendGreeting(Neighbour to, LinkKind kind, time::TimePoint<time::SystemClock> now);
     /** @brief Sends a block of a header and an optional body; refreshes lastSent of its entry */
@@ -222,6 +260,11 @@ class LinkLayer
 
     /** @brief The entry of a neighbour, or nullptr */
     [[nodiscard]] NeighbourEntry *find(Neighbour address);
+    /**
+     * @brief The place up or greeted that holds a start number, at another address
+     * @return The entry, or nullptr
+     */
+    [[nodiscard]] NeighbourEntry *holding(std::uint32_t start, Neighbour other);
     /** @brief The entry of a neighbour, or nullptr */
     [[nodiscard]] const NeighbourEntry *find(Neighbour address) const;
     /** @brief How many DATA are in flight to a neighbour */
@@ -233,17 +276,20 @@ class LinkLayer
     [[nodiscard]] bool windowHasRoom(const NeighbourEntry &entry) const;
     /** @brief A place of the storage for a DATA in flight, or nullptr */
     [[nodiscard]] InFlightFrame *freeInFlight();
-    /** @brief A place for a new neighbour: a free one, else the one not up heard the longest ago */
+    /**
+     * @brief A place for a new neighbour: a free one, else the one neither up nor greeted heard the
+     *        longest ago
+     */
     [[nodiscard]] NeighbourEntry *place(Neighbour address, time::TimePoint<time::SystemClock> now);
 
     std::uint8_t m_index;
     AbsLink &m_link;
     LinkTiming m_timing;
+    std::size_t m_window;
     std::uint32_t m_ownStart;
     LinkLayerStorage m_storage;
-    std::optional<Neighbour> m_fixedNeighbour;
     AbsLinkLayerListener *m_listener{nullptr};
-    time::TimePoint<time::SystemClock> m_nextHello; ///< When the next HELLO is due, while down
+    time::TimePoint<time::SystemClock> m_nextBeacon; ///< When the next beacon is due
     LinkLayerCounters m_counters{};
 };
 

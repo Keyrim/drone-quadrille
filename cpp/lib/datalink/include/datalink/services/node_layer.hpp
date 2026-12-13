@@ -116,7 +116,7 @@ class NodeLayer final : public AbsLinkLayerListener
     [[nodiscard]] const NodeTable &nodes() const;
 
     /**
-     * @brief Get what the layer dropped
+     * @brief Get what the layer relayed and dropped
      * @return The counts since it was made
      */
     [[nodiscard]] NodeLayerCounters counters() const;
@@ -150,14 +150,16 @@ class NodeLayer final : public AbsLinkLayerListener
     [[nodiscard]] bool onAnnouncement(const Envelope &envelope,
                                       Route from,
                                       time::TimePoint<time::SystemClock> now);
-    /** @brief Relays a message for another node to the route of its destination */
+    /** @brief Relays a message for another node to the route of its destination, counted in
+     *         relayed */
     void relayToNode(NodeId destination,
                      std::uint8_t link,
                      Delivery delivery,
                      std::span<const std::uint8_t> envelope,
                      time::TimePoint<time::SystemClock> now);
     /**
-     * @brief Relays a message for a type to the routes of its nodes on the other links
+     * @brief Relays a message for a type to the routes of its nodes on the other links, each
+     *        route counted in relayed
      * @param forSelf The type is the type of this node: a type with no other node is not counted
      */
     void relayToType(NodeType type,

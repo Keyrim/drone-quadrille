@@ -416,6 +416,7 @@ void NodeLayer::relayToNode(NodeId destination,
         ++m_counters.noRoute;
         return;
     }
+    ++m_counters.relayed;
     sendTo(entry->route, delivery, envelope, now);
 }
 
@@ -429,6 +430,7 @@ void NodeLayer::relayToType(NodeType type,
     bool relayed = false;
     forEachRouteTo(m_table, type, link, [&](Route route) {
         relayed = true;
+        ++m_counters.relayed;
         sendTo(route, delivery, envelope, now);
     });
     if (!relayed && !forSelf)

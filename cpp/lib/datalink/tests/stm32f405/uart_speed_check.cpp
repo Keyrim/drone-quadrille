@@ -1,12 +1,15 @@
-// The speed test of the UART link on the flight controller board: LinkSpeedTest over Usart1Link,
-// with its FreeRtosDatalinkDriver, against the gateway of the Wi-Fi module, its identity and its
-// start number drawn from the RNG of the STM32.
+// The speed test on the flight controller board: LinkSpeedTest over Usart1Link, with its
+// FreeRtosDatalinkDriver, against the other end of the path of speed_test_settings.hpp, the gateway
+// of the Wi-Fi module on UART, the ground behind it on CHAIN, its identity and its start number
+// drawn from the RNG of the STM32.
 
 #include "uart_speed_check.hpp"
 
 #include "link_speed_test.hpp"
 #include "speed_test_settings.hpp"
 
+#include "datalink/constants/datalink_constants.hpp"
+#include "datalink/constants/link_timings.hpp"
 #include "datalink/models/node_identity.hpp"
 #include "datalink/stm32f405/freertos_datalink_driver.hpp"
 #include "datalink/stm32f405/usart1_link.hpp"
@@ -49,8 +52,9 @@ namespace
     // the test is over. The link and the driver are made before the scheduler starts.
     Usart1Link link{SPEED_TEST_BAUD};
     FreeRtosDatalinkDriver driver;
-    /** @brief Made by runUartSpeedTest(), once the identity is drawn */
-    std::optional<LinkSpeedTest> speedTest;
+    /** @brief Made by runUartSpeedTest(), once the identity is drawn; a UART never runs a window
+     *         larger than the default, so it holds no more */
+    std::optional<BasicLinkSpeedTest<MAX_IN_FLIGHT_PER_NEIGHBOUR>> speedTest;
     // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
     /** @brief Why drawWord() or drawIdentity() failed */
@@ -160,6 +164,15 @@ namespace
 bool runUartSpeedTest(time::TimeManager &time, diag::DiagManager &diag)
 {
     const diag::Logger &logger = diag.rootLogger();
+    const std::optional<NodeType> peer =
+        speedTestPeer(NodeType::FLIGHT_CONTROLLER, SPEED_TEST_PATH);
+    if (!peer.has_value())
+    {
+        logger.info() << "speed test: the flight controller board is not on the path "
+                      << speedTestPathName(SPEED_TEST_PATH) << ", nothing to test: skipped";
+        sleepMs(LINE_PAUSE_MS);
+        return true;
+    }
     NodeIdentity self{.id = 0, .type = NodeType::FLIGHT_CONTROLLER, .start = 0};
     if (drawIdentity(self) != DrawResult::OK)
     {
@@ -168,11 +181,16 @@ bool runUartSpeedTest(time::TimeManager &time, diag::DiagManager &diag)
     }
     const LinkSpeedTestOptions options{
         .self = self,
-        .peer = NodeType::GATEWAY,
+        .peer = *peer,
         .sends = speedTestSends(NodeType::FLIGHT_CONTROLLER),
-        .peerSends = speedTestSends(NodeType::GATEWAY),
+        .peerSends = speedTestSends(*peer),
+        .path = SPEED_TEST_PATH,
+        .timing = UART_TIMING,
+        // The UART of the board is on the path, its narrowest hop.
         .baud = SPEED_TEST_BAUD,
-        .peerWaitMs = 0, // for ever: the module may start long after the board
+        .peerWaitMs = 0, // for ever: the peer may start long after the board
+        .window = MAX_IN_FLIGHT_PER_NEIGHBOUR,
+        .datagramSize = 0, // a UART
     };
     const LinkSpeedTestResult result =
         speedTest.emplace(time, diag, driver, link, options).run(&sleepMs);

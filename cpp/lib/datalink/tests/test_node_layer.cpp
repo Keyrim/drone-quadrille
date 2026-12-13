@@ -46,6 +46,8 @@ namespace
     constexpr NodeId D2_ID = 0xD2;
     constexpr NodeId STRANGER_ID = 0x99;
     constexpr Neighbour STRANGER = 0x99;
+    /** @brief The start number of a node that starts again: held by no node of the rig */
+    constexpr std::uint32_t NEW_START = 0x100;
     constexpr std::uint32_t TEST_NO_ACK_ID = FIRST_TEST_MESSAGE_ID;
     constexpr std::uint32_t TEST_ACKED_ID = FIRST_TEST_MESSAGE_ID + 1;
     constexpr SysTime T0 = LayerRig::T0;
@@ -205,14 +207,14 @@ namespace
         nodes.rig.advance(ANNOUNCE_PERIOD);
         nodes.b.listener.clear();
 
-        nodes.rig.restart(nodes.a, 2);
+        nodes.rig.restart(nodes.a, NEW_START);
         nodes.rig.advance(ANNOUNCE_PERIOD);
 
         EXPECT_EQ(nodes.b.listener.kindsAbout(A_ID),
                   (std::vector<Kind>{Kind::LOST, Kind::APPEARED}));
         const NodeEntry *entry = nodes.b.layer().nodes().find(A_ID);
         ASSERT_NE(entry, nullptr);
-        EXPECT_EQ(entry->start, 2U);
+        EXPECT_EQ(entry->start, NEW_START);
         EXPECT_FALSE(entry->lost);
     }
 
@@ -224,7 +226,7 @@ namespace
         const SysTime restart = nodes.rig.now();
 
         // The link of B stays up: only its announcement tells B that A started again.
-        nodes.rig.restart(nodes.a, 2);
+        nodes.rig.restart(nodes.a, NEW_START);
         nodes.rig.advance(ANNOUNCE_PERIOD);
 
         EXPECT_EQ(nodes.b.listener.kindsAbout(A_ID),
@@ -234,7 +236,7 @@ namespace
         EXPECT_LE(lost[0].time, restart + ANNOUNCE_PERIOD); // not by silence: LOST_AFTER is 1 s
         const NodeEntry *entry = nodes.b.layer().nodes().find(A_ID);
         ASSERT_NE(entry, nullptr);
-        EXPECT_EQ(entry->start, 2U);
+        EXPECT_EQ(entry->start, NEW_START);
         EXPECT_FALSE(entry->lost);
     }
 
@@ -424,6 +426,51 @@ namespace
         EXPECT_GT(announcementsFrom(nodes.a.link(0), B_ID), 0U);
         EXPECT_EQ(announcementsFrom(nodes.a.link(0), A_ID), 0U);
         EXPECT_EQ(announcementsFrom(nodes.b.link(0), B_ID), 0U);
+    }
+
+    TEST(NodeLayer, ARelayedMessageIsCounted)
+    {
+        ThreeNodes nodes;
+        nodes.rig.advance(4 * ANNOUNCE_PERIOD);
+        // The announcements the relay forwards are not messages.
+        EXPECT_EQ(nodes.g.layer().counters().relayed, 0U);
+
+        EXPECT_EQ(nodes.a.layer().send(Destination::ToNode(B_ID),
+                                       TEST_ACKED_ID,
+                                       Delivery::ACKED,
+                                       PAYLOAD,
+                                       nodes.rig.now()),
+                  SendResult::OK);
+        nodes.rig.pump();
+        EXPECT_EQ(nodes.g.layer().counters().relayed, 1U);
+
+        EXPECT_EQ(nodes.b.layer().send(Destination::EveryNodeOf(NodeType::FLIGHT_CONTROLLER),
+                                       TEST_NO_ACK_ID,
+                                       Delivery::NO_ACK,
+                                       PAYLOAD,
+                                       nodes.rig.now()),
+                  SendResult::OK);
+        nodes.rig.pump();
+        EXPECT_EQ(nodes.g.layer().counters().relayed, 2U);
+
+        // A message for the relay itself, to its node or to its type, goes no further.
+        EXPECT_EQ(nodes.a.layer().send(Destination::ToNode(G_ID),
+                                       TEST_ACKED_ID,
+                                       Delivery::ACKED,
+                                       PAYLOAD,
+                                       nodes.rig.now()),
+                  SendResult::OK);
+        EXPECT_EQ(nodes.a.layer().send(Destination::EveryNodeOf(NodeType::GATEWAY),
+                                       TEST_ACKED_ID,
+                                       Delivery::ACKED,
+                                       PAYLOAD,
+                                       nodes.rig.now()),
+                  SendResult::OK);
+        nodes.rig.pump();
+        EXPECT_EQ(nodes.g.listener.about(Kind::MESSAGE, A_ID).size(), 2U);
+        EXPECT_EQ(nodes.g.layer().counters().relayed, 2U);
+        EXPECT_EQ(nodes.a.layer().counters().relayed, 0U);
+        EXPECT_EQ(nodes.b.layer().counters().relayed, 0U);
     }
 
     TEST(NodeLayer, AMessageWithNoRouteIsDroppedAndCounted)

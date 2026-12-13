@@ -103,6 +103,7 @@ endfunction()
 # The libraries of cpp/, built on every node.
 add_subdirectory(lib/time)
 add_subdirectory(lib/diag)
+add_subdirectory(lib/wifi)
 add_subdirectory(lib/datalink)
 
 # The libraries of cpp/ for the laptop only.
@@ -113,6 +114,8 @@ endif()
 if(QUADRILLE_NODE STREQUAL "linux")
     add_subdirectory(app/flight-controller/sim)
     add_subdirectory(app/backend)
+    # The test programs of the laptop, built with every target: the CI compiles them.
+    add_subdirectory(check/linux)
 elseif(QUADRILLE_NODE STREQUAL "stm32f405")
     add_subdirectory(app/flight-controller/board)
     # The test program of the board, built with every target: the CI compiles it.

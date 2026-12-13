@@ -1,10 +1,13 @@
+#include "link_relay_node.hpp"
 #include "link_speed_test.hpp"
 #include "memory_link.hpp"
 #include "speed_math.hpp"
 #include "speed_test_settings.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
+#include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/thread_datalink_driver.hpp"
+#include "datalink/models/link_config.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
@@ -44,10 +47,17 @@ namespace
 
     constexpr NodeId FLIGHT_CONTROLLER_ID = 0xF1;
     constexpr NodeId GATEWAY_ID = 0xC1;
+    constexpr NodeId GROUND_ID = 0xB1;
     constexpr std::uint32_t FLIGHT_CONTROLLER_START = 0x9E37'79B9;
     constexpr std::uint32_t GATEWAY_START = 0x7F4A'7C15;
+    constexpr std::uint32_t GROUND_START = 0x3C6E'F372;
     constexpr Neighbour FLIGHT_CONTROLLER_ADDRESS = 1;
+    /** @brief The end of the gateway towards the flight controller: its only end, but in a
+     *         relay */
     constexpr Neighbour GATEWAY_ADDRESS = 2;
+    /** @brief The end of the gateway of a relay towards the ground */
+    constexpr Neighbour GATEWAY_GROUND_SIDE = 3;
+    constexpr Neighbour GROUND_ADDRESS = 4;
     /** @brief Each end damages one frame in this many, as the board scenario does */
     constexpr std::size_t DAMAGE_ONE_FRAME_IN = 10;
     /** @brief The wait for the peer of a pair: it appears within a few announcements */
@@ -95,8 +105,8 @@ namespace
     };
 
     /**
-     * @brief An end of a MemoryLink that tells once it is started: the end that greets is started
-     *        only then, so that its thread never reads the listener of this end while it is set
+     * @brief An end of a MemoryLink that tells once it is started: the other end is started only
+     *        then, so that its first beacon reaches this end
      */
     class StartedLink final : public AbsLink
     {
@@ -123,9 +133,14 @@ namespace
             return m_link.send(to, block);
         }
 
-        [[nodiscard]] std::optional<Neighbour> fixedNeighbour() const override
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
         {
-            return m_link.fixedNeighbour();
+            return m_link.broadcast(block);
+        }
+
+        [[nodiscard]] std::size_t flush() override
+        {
+            return m_link.flush();
         }
 
         [[nodiscard]] TransportCounters counters() const override
@@ -145,6 +160,7 @@ namespace
     };
 
     /** @brief One node of the speed test: its logs, its thread and its test */
+    template <class TTest = LinkSpeedTest>
     struct Node
     {
         Node(time::TimeManager &time, AbsLink &link, const LinkSpeedTestOptions &options)
@@ -156,11 +172,36 @@ namespace
         LinesSink sink;              ///< The lines of the node, its report among them
         diag::DiagManager diag;      ///< The logs of the node
         ThreadDatalinkDriver driver; ///< The thread of its datalink
-        LinkSpeedTest test;          ///< The test, made last: stopped first
+        TTest test;                  ///< The test, made last: stopped first
+    };
+
+    /** @brief The relay of the module, on the threads of the laptop: its logs, its thread and its
+     *         node, over a link timed as a UART towards the flight controller and one timed as UDP
+     *         towards the ground */
+    struct Relay
+    {
+        Relay(time::TimeManager &time,
+              MemoryLink &towardsFlightController,
+              MemoryLink &towardsGround)
+            : diag(time, sink),
+              node(time,
+                   diag,
+                   driver,
+                   {{{.link = &towardsFlightController, .timing = UART_TIMING},
+                     {.link = &towardsGround, .timing = UDP_TIMING}}},
+                   {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = GATEWAY_START},
+                   PAIR_PEER_WAIT_MS)
+        {
+        }
+
+        LinesSink sink;              ///< The lines of the relay, its report among them
+        diag::DiagManager diag;      ///< The logs of the relay
+        ThreadDatalinkDriver driver; ///< The thread of its datalink
+        LinkRelayNode node;          ///< The relay, made last: stopped first
     };
 
     /**
-     * @brief The options of a node of the unit tests
+     * @brief The options of a node of the unit tests, on the path UART
      * @param type The flight controller, or the gateway
      * @param flightControllerSends Whether the flight controller sends
      * @param gatewaySends Whether the gateway sends
@@ -179,9 +220,47 @@ namespace
             .peer = flightController ? NodeType::GATEWAY : NodeType::FLIGHT_CONTROLLER,
             .sends = flightController ? flightControllerSends : gatewaySends,
             .peerSends = flightController ? gatewaySends : flightControllerSends,
+            .path = SpeedTestPath::UART,
+            .timing = UART_TIMING,
             .baud = SPEED_TEST_BAUD,
             .peerWaitMs = peerWaitMs,
         };
+    }
+
+    /**
+     * @brief The options of an end of the path CHAIN, both ways
+     * @param type The flight controller, over a link timed as a UART, or the ground, over a link
+     *             timed as UDP
+     */
+    LinkSpeedTestOptions chainOptionsOf(NodeType type)
+    {
+        const bool flightController = type == NodeType::FLIGHT_CONTROLLER;
+        return LinkSpeedTestOptions{
+            .self = {.id = flightController ? FLIGHT_CONTROLLER_ID : GROUND_ID,
+                     .type = type,
+                     .start = flightController ? FLIGHT_CONTROLLER_START : GROUND_START},
+            .peer = flightController ? NodeType::BACKEND : NodeType::FLIGHT_CONTROLLER,
+            .sends = true,
+            .peerSends = true,
+            .path = SpeedTestPath::CHAIN,
+            .timing = flightController ? UART_TIMING : UDP_TIMING,
+            .baud = SPEED_TEST_BAUD,
+            .peerWaitMs = PAIR_PEER_WAIT_MS,
+        };
+    }
+
+    /**
+     * @brief The options of a node of the pair standing for an end of WIFI, both ways: timed by
+     *        UDP_TIMING, no UART on the path
+     * @param type The flight controller, or the gateway
+     */
+    LinkSpeedTestOptions wifiOptionsOf(NodeType type)
+    {
+        LinkSpeedTestOptions options = optionsOf(type, true, true, PAIR_PEER_WAIT_MS);
+        options.path = SpeedTestPath::WIFI;
+        options.timing = UDP_TIMING;
+        options.baud = 0;
+        return options;
     }
 
     /** @brief What a run of a node gave */
@@ -225,6 +304,25 @@ namespace
         });
     }
 
+    /**
+     * @brief Get the number that ends a line of a node
+     * @param lines The lines of the node
+     * @param name The text of the line before the number
+     * @return The number of the first line that holds the name, 0 when there is none
+     */
+    std::uint64_t valueOfLine(const std::vector<std::string> &lines, std::string_view name)
+    {
+        for (const std::string &line : lines)
+        {
+            const std::size_t at = line.find(name);
+            if (at != std::string::npos)
+            {
+                return std::stoull(line.substr(at + name.size()));
+            }
+        }
+        return 0;
+    }
+
     /** @brief Expect a node that sends and receives to pass: every record sent, and every record
      *         of its peer taken once */
     void expectSentAndReceivedOnce(const NodeRun &node)
@@ -235,6 +333,85 @@ namespace
         EXPECT_EQ(node.result.received, LinkSpeedTest::RECORDS);
         EXPECT_EQ(node.result.duplicates, 0U);
         EXPECT_TRUE(endsWith(node.lines, "speed test: done"));
+    }
+
+    /** @brief Expect the report of a node of WIFI: its path, and no theoretical throughput */
+    void expectWifiReport(const NodeRun &node)
+    {
+        EXPECT_TRUE(hasLine(node.lines, "settings: path WIFI"));
+        EXPECT_TRUE(hasLine(node.lines, "theoretical: none"));
+        EXPECT_FALSE(hasLine(node.lines, "share of the theoretical"));
+        EXPECT_FALSE(hasLine(node.lines, "theoretical: bytes"));
+    }
+
+    /** @brief What a run of the path CHAIN gave */
+    struct ChainRun
+    {
+        NodeRun flightController;            ///< The end on the flight controller board
+        NodeRun ground;                      ///< The end on the ground
+        LinkRelayResult relay{};             ///< What run() of the relay returned
+        std::vector<std::string> relayLines; ///< The lines of the relay
+    };
+
+    /**
+     * @brief Run the path CHAIN on the threads of the laptop: the flight controller - the relay
+     *        over a pair framed as on a UART, one frame in ten damaged on each end; the relay - the
+     *        ground over a pair as over UDP; each node in its own ThreadDatalinkDriver and run() in
+     *        a thread of its own, both ends sending
+     * @param run Where what each node gave is written
+     */
+    void runChain(ChainRun &run)
+    {
+        time::SteadyClockDriver system;
+        time::SteadyClockDriver logical;
+        time::TimeManager time{system, logical};
+        ASSERT_TRUE(time.init());
+        MemoryLink flightControllerEnd{FLIGHT_CONTROLLER_ADDRESS};
+        MemoryLink relayUartEnd{GATEWAY_ADDRESS};
+        MemoryLink relayUdpEnd{GATEWAY_GROUND_SIDE};
+        MemoryLink groundEnd{GROUND_ADDRESS};
+        MemoryLink::Connect(flightControllerEnd, relayUartEnd);
+        MemoryLink::Connect(relayUdpEnd, groundEnd);
+        for (MemoryLink *end : {&flightControllerEnd, &relayUartEnd})
+        {
+            end->setFramed(true);
+            end->flipBitEvery(DAMAGE_ONE_FRAME_IN);
+        }
+        // On the heap: the memory of three nodes is large for the stack of a test.
+        const auto relay = std::make_unique<Relay>(time, relayUartEnd, relayUdpEnd);
+        const auto flightController =
+            std::make_unique<Node<>>(time,
+                                     flightControllerEnd,
+                                     chainOptionsOf(NodeType::FLIGHT_CONTROLLER));
+        const auto ground =
+            std::make_unique<Node<>>(time, groundEnd, chainOptionsOf(NodeType::BACKEND));
+        ASSERT_TRUE(relay->diag.init());
+        ASSERT_TRUE(flightController->diag.init());
+        ASSERT_TRUE(ground->diag.init());
+
+        // Each end meets the other through the relay, whatever starts first: the beacons come
+        // again.
+        std::thread relayThread([&] { run.relay = relay->node.run(&sleepMs); });
+        std::thread flightControllerThread(
+            [&] { run.flightController.result = flightController->test.run(&sleepMs); });
+        std::thread groundThread([&] { run.ground.result = ground->test.run(&sleepMs); });
+        flightControllerThread.join();
+        groundThread.join();
+        relayThread.join();
+        // The threads first, so that none sends to an end while its listener is taken away.
+        flightController->driver.stop();
+        ground->driver.stop();
+        relay->driver.stop();
+        flightController->test.stop();
+        ground->test.stop();
+        relay->node.stop();
+
+        run.flightController.lines = flightController->sink.lines();
+        run.ground.lines = ground->sink.lines();
+        run.relayLines = relay->sink.lines();
+        print("flight controller", run.flightController.lines);
+        print("relay", run.relayLines);
+        print("ground", run.ground.lines);
     }
 
     /**
@@ -256,8 +433,18 @@ namespace
             }
         }
 
+        /** @brief Give each block as over UDP, a datagram: neither framed nor damaged */
+        void setAsOverUdp()
+        {
+            for (MemoryLink *end : {&m_flightControllerEnd, &m_gatewayEnd})
+            {
+                end->setFramed(false);
+                end->flipBitEvery(0);
+            }
+        }
+
         /**
-         * @brief Run both nodes, the gateway, which answers, started first, with the same ways
+         * @brief Run both nodes, the gateway started first, with the same ways
          * @param flightControllerSends Whether the flight controller sends
          * @param gatewaySends Whether the gateway sends
          */
@@ -274,17 +461,20 @@ namespace
         }
 
         /**
-         * @brief Run both nodes, the gateway, which answers, started first
+         * @brief Run both nodes, the gateway started first
          * @param flightControllerOptions The options of the flight controller
          * @param gatewayOptions The options of the gateway
          */
+        template <class TTest = LinkSpeedTest>
         void runPair(const LinkSpeedTestOptions &flightControllerOptions,
                      const LinkSpeedTestOptions &gatewayOptions)
         {
             // On the heap: the memory of two nodes is large for the stack of a test.
-            const auto gateway = std::make_unique<Node>(m_time, m_gatewayLink, gatewayOptions);
-            const auto flightController =
-                std::make_unique<Node>(m_time, m_flightControllerEnd, flightControllerOptions);
+            const auto gateway =
+                std::make_unique<Node<TTest>>(m_time, m_gatewayLink, gatewayOptions);
+            const auto flightController = std::make_unique<Node<TTest>>(m_time,
+                                                                        m_flightControllerEnd,
+                                                                        flightControllerOptions);
             ASSERT_TRUE(gateway->diag.init());
             ASSERT_TRUE(flightController->diag.init());
 
@@ -295,7 +485,8 @@ namespace
                 m_gateway.endMs = msSince(start);
                 gatewayReturned.store(true);
             });
-            // The flight controller greets the gateway: started once the end of the gateway is.
+            // The flight controller is started once the end of the gateway is: its first beacon
+            // reaches the gateway.
             while (!m_gatewayLink.started() && !gatewayReturned.load())
             {
                 sleepMs(1);
@@ -322,8 +513,8 @@ namespace
         time::SteadyClockDriver m_system;
         time::SteadyClockDriver m_logical;
         time::TimeManager m_time{m_system, m_logical};
-        MemoryLink m_flightControllerEnd{FLIGHT_CONTROLLER_ADDRESS, GATEWAY_ADDRESS};
-        MemoryLink m_gatewayEnd{GATEWAY_ADDRESS, std::nullopt};
+        MemoryLink m_flightControllerEnd{FLIGHT_CONTROLLER_ADDRESS};
+        MemoryLink m_gatewayEnd{GATEWAY_ADDRESS};
         StartedLink m_gatewayLink{m_gatewayEnd};
         NodeRun m_flightController;
         NodeRun m_gateway;
@@ -352,6 +543,28 @@ namespace
         EXPECT_EQ(speed::shareTenths(4'000'000'000U, 70'000), 57'142'857U); // no wrap
     }
 
+    TEST(SpeedTestSettings, ThePeersOfEachPath)
+    {
+        EXPECT_EQ(speedTestPeer(NodeType::FLIGHT_CONTROLLER, SpeedTestPath::UART),
+                  NodeType::GATEWAY);
+        EXPECT_EQ(speedTestPeer(NodeType::GATEWAY, SpeedTestPath::UART),
+                  NodeType::FLIGHT_CONTROLLER);
+        EXPECT_FALSE(speedTestPeer(NodeType::BACKEND, SpeedTestPath::UART).has_value());
+
+        EXPECT_EQ(speedTestPeer(NodeType::GATEWAY, SpeedTestPath::WIFI), NodeType::BACKEND);
+        EXPECT_EQ(speedTestPeer(NodeType::BACKEND, SpeedTestPath::WIFI), NodeType::GATEWAY);
+        EXPECT_FALSE(speedTestPeer(NodeType::FLIGHT_CONTROLLER, SpeedTestPath::WIFI).has_value());
+
+        EXPECT_EQ(speedTestPeer(NodeType::FLIGHT_CONTROLLER, SpeedTestPath::CHAIN),
+                  NodeType::BACKEND);
+        EXPECT_EQ(speedTestPeer(NodeType::BACKEND, SpeedTestPath::CHAIN),
+                  NodeType::FLIGHT_CONTROLLER);
+        // The module relays: not an end.
+        EXPECT_FALSE(speedTestPeer(NodeType::GATEWAY, SpeedTestPath::CHAIN).has_value());
+
+        EXPECT_EQ(speedTestSends(NodeType::BACKEND), GROUND_SENDS);
+    }
+
     TEST_F(LinkSpeedTestPair, BothWays)
     {
         runPair(true, true);
@@ -376,6 +589,39 @@ namespace
         EXPECT_LT(m_gateway.endMs, LinkSpeedTest::RUN_BOUND_MS / 4);
     }
 
+    TEST_F(LinkSpeedTestPair, OneWayWithTheLargestWindow)
+    {
+        // The test of the unit instantiated at the largest window, as the programs do not: they
+        // keep the default, for the RAM of the boards.
+        using LargestWindowTest = BasicLinkSpeedTest<MAX_WINDOW>;
+        LinkSpeedTestOptions flightController =
+            optionsOf(NodeType::FLIGHT_CONTROLLER, true, false, PAIR_PEER_WAIT_MS);
+        LinkSpeedTestOptions gateway = optionsOf(NodeType::GATEWAY, true, false, PAIR_PEER_WAIT_MS);
+        flightController.window = MAX_WINDOW;
+        gateway.window = MAX_WINDOW;
+        runPair<LargestWindowTest>(flightController, gateway);
+
+        EXPECT_TRUE(m_flightController.result.passed);
+        EXPECT_EQ(m_flightController.result.taken, LargestWindowTest::RECORDS);
+        EXPECT_TRUE(m_gateway.result.passed);
+        EXPECT_EQ(m_gateway.result.received, LargestWindowTest::RECORDS);
+        EXPECT_TRUE(hasLine(m_flightController.lines, "settings: window 63"));
+        EXPECT_TRUE(hasLine(m_flightController.lines, "settings: datagram size none"));
+        EXPECT_GT(valueOfLine(m_flightController.lines, "link layer: roundTrips "), 0U);
+    }
+
+    TEST_F(LinkSpeedTestPair, OverUdpTiming)
+    {
+        setAsOverUdp();
+        // The two nodes stand for the ends of WIFI: their types do not matter to the link.
+        runPair(wifiOptionsOf(NodeType::FLIGHT_CONTROLLER), wifiOptionsOf(NodeType::GATEWAY));
+
+        expectSentAndReceivedOnce(m_flightController);
+        expectSentAndReceivedOnce(m_gateway);
+        expectWifiReport(m_flightController);
+        expectWifiReport(m_gateway);
+    }
+
     TEST_F(LinkSpeedTestPair, PeerMetButItsRecordsNeverCome)
     {
         // The flight controller waits for the records of a gateway that, by its own options, sends
@@ -398,15 +644,15 @@ namespace
         time::SteadyClockDriver logical;
         time::TimeManager time{system, logical};
         ASSERT_TRUE(time.init());
-        // An end joined to nothing: the greetings of the node go nowhere.
-        MemoryLink alone{FLIGHT_CONTROLLER_ADDRESS, GATEWAY_ADDRESS};
+        // An end joined to nothing: the beacons of the node go nowhere.
+        MemoryLink alone{FLIGHT_CONTROLLER_ADDRESS};
         const auto node =
-            std::make_unique<Node>(time,
-                                   alone,
-                                   optionsOf(NodeType::FLIGHT_CONTROLLER,
-                                             speedTestSends(NodeType::FLIGHT_CONTROLLER),
-                                             speedTestSends(NodeType::GATEWAY),
-                                             ALONE_PEER_WAIT_MS));
+            std::make_unique<Node<>>(time,
+                                     alone,
+                                     optionsOf(NodeType::FLIGHT_CONTROLLER,
+                                               speedTestSends(NodeType::FLIGHT_CONTROLLER),
+                                               speedTestSends(NodeType::GATEWAY),
+                                               ALONE_PEER_WAIT_MS));
         ASSERT_TRUE(node->diag.init());
 
         const Clock::time_point start = Clock::now();
@@ -421,6 +667,19 @@ namespace
         EXPECT_TRUE(endsWith(lines, "speed test: no peer"));
         EXPECT_TRUE(hasLine(lines, "transport: droppedCrc")); // the counters print all the same
         print("alone", lines);
+    }
+
+    TEST(LinkSpeedTest, ThroughARelay)
+    {
+        ChainRun run;
+        runChain(run);
+
+        expectSentAndReceivedOnce(run.flightController);
+        expectSentAndReceivedOnce(run.ground);
+        EXPECT_TRUE(run.relay.endsMet);
+        EXPECT_GT(run.relay.relayed, 0U);
+        EXPECT_TRUE(endsWith(run.relayLines, "relay: done"));
+        EXPECT_TRUE(hasLine(run.ground.lines, "settings: path CHAIN"));
     }
 
 } // namespace
