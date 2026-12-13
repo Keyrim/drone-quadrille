@@ -18,3 +18,13 @@ if(QUADRILLE_NODE STREQUAL "linux")
         LIBS quadrille-i2c
     )
 endif()
+
+if(QUADRILLE_NODE STREQUAL "stm32f405")
+    # The bus of the flight controller board: I2C1, on DMA 1. FreeRTOS for its configuration only:
+    # the priority of the interrupts.
+    add_library(quadrille-i2c-stm32f405 STATIC src/stm32f405/i2c1_bus.cpp)
+    target_link_libraries(quadrille-i2c-stm32f405
+        PUBLIC quadrille-i2c
+        PRIVATE stm32f405-device freertos_kernel quadrille-warnings
+    )
+endif()
