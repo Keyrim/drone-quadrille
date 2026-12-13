@@ -56,9 +56,17 @@ namespace
     [[nodiscard]] bool drawIdentity(NodeIdentity &identity)
     {
         const std::optional<std::uint32_t> high = drawRandomWord();
+        if (!high.has_value())
+        {
+            return false;
+        }
         const std::optional<std::uint32_t> low = drawRandomWord();
+        if (!low.has_value())
+        {
+            return false;
+        }
         const std::optional<std::uint32_t> start = drawRandomWord();
-        if (!high.has_value() || !low.has_value() || !start.has_value())
+        if (!start.has_value())
         {
             return false;
         }

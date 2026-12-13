@@ -42,7 +42,8 @@ namespace
     std::array<std::uint32_t, UNIQUE_ID_WORDS> uniqueId()
     {
         const std::span<const volatile std::uint32_t, UNIQUE_ID_WORDS> words{
-            reinterpret_cast<const volatile std::uint32_t *>(UID_BASE), UNIQUE_ID_WORDS};
+            reinterpret_cast<const volatile std::uint32_t *>(UID_BASE),
+            UNIQUE_ID_WORDS};
         return {words[0], words[1], words[2]};
     }
 
