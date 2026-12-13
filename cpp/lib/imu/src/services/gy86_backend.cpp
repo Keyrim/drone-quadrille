@@ -252,7 +252,8 @@ void Gy86Backend::finish(StepResult result)
 
 void Gy86Backend::onTransferDone(i2c::TransferResult result)
 {
-    switch (m_step)
+    const Step step = m_step.load();
+    switch (step)
     {
         case Step::PROBE:
             if (result != i2c::TransferResult::OK)
