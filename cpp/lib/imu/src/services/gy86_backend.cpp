@@ -67,10 +67,10 @@ namespace
          .reg = 0x6A,
          .value = 0x00,
          .isIdentity = false}, // USER_CTRL: its I2C master off, for the bypass
-        {.address = MPU_ADDRESS,
-         .reg = 0x37,
-         .value = 0x02,
-         .isIdentity = false}, // INT_PIN_CFG: INT active high, a pulse; bypass
+        // INT_PIN_CFG: INT active high, push-pull, a pulse; INT_RD_CLEAR, so that the read of the
+        // data clears INT_STATUS, which nothing reads: a status never cleared might hold the next
+        // pulse back; the bypass, for the HMC5883L.
+        {.address = MPU_ADDRESS, .reg = 0x37, .value = 0x12, .isIdentity = false},
         {.address = COMPASS_ADDRESS,
          .reg = COMPASS_IDENTITY,
          .value = 0,
@@ -370,7 +370,11 @@ void Gy86Backend::startCompass()
     };
     if (m_bus.start(transfer, *this) != i2c::AbsI2cBus::StartResult::OK)
     {
-        finish(StepResult::BUS_ERROR);
+        // A failure of the compass, not of the step: the sample of the MPU-6050 already read is
+        // kept.
+        m_compassResult = StepResult::BUS_ERROR;
+        m_compassValid = false;
+        finish(StepResult::OK);
     }
 }
 

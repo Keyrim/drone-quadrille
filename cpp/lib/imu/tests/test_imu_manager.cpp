@@ -21,6 +21,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -454,6 +455,22 @@ namespace
         EXPECT_EQ(linesWith({"DEBUG", "read"}), 0U);
     }
 
+    TEST_F(ImuManagerTest, FailedReadsInARowLoseIt)
+    {
+        measuring();
+
+        // The reads before the last fail for another reason than the last.
+        for (std::uint32_t i = 0; i + 1 < READ_FAILURES; ++i)
+        {
+            sample(StepResult::NO_ANSWER);
+        }
+        sample(StepResult::BUS_ERROR);
+
+        EXPECT_EQ(linesWith({"WARN", "lost: 3 reads failed in a row", "the last: bus error"}), 1U);
+        EXPECT_EQ(linesWith({"WARN", "lost"}), 1U);
+        EXPECT_EQ(m_listener.data.back().state, ImuState::LOST);
+    }
+
     TEST_F(ImuManagerTest, ACompassFailureIsLoggedOnce)
     {
         measuring();
@@ -467,8 +484,33 @@ namespace
         sample(StepResult::OK);
 
         EXPECT_EQ(linesWith({"WARN", "compass"}), 1U);
+        EXPECT_EQ(linesWith({"WARN",
+                             "compass failed: no answer",
+                             "the field stays empty until a read of the compass ends OK"}),
+                  1U);
         EXPECT_EQ(linesWith({"DEBUG", "compass"}), 0U);
-        EXPECT_EQ(linesWith({"INFO", "compass", "5 reads"}), 1U);
+        EXPECT_EQ(linesWith({"INFO", "compass back after 5 reads without it"}), 1U);
+    }
+
+    TEST_F(ImuManagerTest, ACompassBackAtAConfigureCountsNoRead)
+    {
+        // The compass fails at the configure of the start, and no data ready comes: lost, with no
+        // read.
+        ASSERT_TRUE(m_manager.init());
+        pump();
+        m_backend.compassValue = StepResult::NO_ANSWER;
+        configuredWithoutDataReady();
+        ASSERT_EQ(m_listener.data.back().state, ImuState::LOST);
+
+        // The configure of the next retry finds it.
+        m_backend.compassValue = StepResult::OK;
+        m_system.advance(RETRY_DELAY);
+        pump();
+        configured();
+
+        EXPECT_EQ(linesWith({"WARN", "compass failed: no answer"}), 1U);
+        EXPECT_EQ(linesWith({"INFO", "compass back"}), 1U);
+        EXPECT_EQ(linesWith({"reads without it"}), 0U);
     }
 
 } // namespace

@@ -366,18 +366,29 @@ void ImuManager::logCompass(ImuStep step)
     {
         if (m_readsWithoutCompass.has_value())
         {
-            m_logger.info() << "compass back after " << *m_readsWithoutCompass
-                            << " reads without it";
+            // Back at a configure, the compass may have missed no read: the count is then left
+            // out.
+            if (*m_readsWithoutCompass == 0)
+            {
+                m_logger.info() << "compass back";
+            }
+            else
+            {
+                m_logger.info() << "compass back after " << *m_readsWithoutCompass
+                                << " reads without it";
+            }
             m_readsWithoutCompass.reset();
         }
         return;
     }
     // Checked at each read, at the rate of the samples: the run is logged at its start and at its
-    // end only, as a line per read would flood the link of the logs.
+    // end only, as a line per read would flood the link of the logs. A compass that failed at a
+    // configure is read again only after the next one, a compass that failed at a read at its
+    // next turn: either way, the field is empty until a read of the compass ends OK.
     if (!m_readsWithoutCompass.has_value())
     {
         m_logger.warning() << "compass failed: " << stepResultName(result)
-                           << "; the field stays empty until it answers";
+                           << "; the field stays empty until a read of the compass ends OK";
         m_readsWithoutCompass = 0;
     }
     if (step == ImuStep::READ)

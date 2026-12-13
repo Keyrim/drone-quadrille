@@ -39,7 +39,7 @@ namespace
         {MPU, 0x1B, 0x18},
         {MPU, 0x1C, 0x18},
         {MPU, 0x6A, 0x00},
-        {MPU, 0x37, 0x02},
+        {MPU, 0x37, 0x12},
         {COMPASS, 0x00, 0x18},
         {COMPASS, 0x01, 0x20},
         {COMPASS, 0x02, 0x00},
@@ -357,16 +357,24 @@ namespace
         EXPECT_EQ(m_listener.results.size(), ended);
     }
 
-    TEST_F(Gy86BackendTest, ABusyBusFailsAChainedTransferThroughTheListener)
+    TEST_F(Gy86BackendTest, ABusyBusFailsAChainedCompassReadOnly)
     {
         configure();
+        for (int i = 0; i < 13; ++i)
+        {
+            read(); // the compass at the 1st
+        }
+        ASSERT_TRUE(m_backend.measures().magneticField.has_value());
+        putInt16(m_bus.mpu(), 0x43, 164);  // angular rate X
         m_bus.busyFrom = m_bus.starts + 1; // the read of the MPU-6050 starts, its compass does not
-        const std::size_t ended = m_listener.results.size();
 
-        run(m_backend.read());
+        // The 14th: a failure of the compass, so the step ends OK, with the sample of the MPU-6050.
+        read();
 
-        ASSERT_EQ(m_listener.results.size(), ended + 1);
-        EXPECT_EQ(m_listener.results.back(), StepResult::BUS_ERROR);
+        EXPECT_EQ(m_backend.compassResult(), StepResult::BUS_ERROR);
+        EXPECT_FALSE(m_backend.measures().magneticField.has_value());
+        ASSERT_TRUE(m_backend.measures().angularRate.has_value());
+        EXPECT_NEAR(valueOf(m_backend.measures().angularRate).x, 0.174533, NEAR);
     }
 
     TEST_F(Gy86BackendTest, ABusyBusFailsAChainedWriteOfTheConfigure)

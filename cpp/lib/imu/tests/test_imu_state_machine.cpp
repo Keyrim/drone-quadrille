@@ -176,6 +176,15 @@ namespace
         EXPECT_EQ(probe.newState, ImuState::LOST);
         EXPECT_FALSE(probing.stepRunning());
 
+        ImuStateMachine configuring;
+        (void)configuring.start();
+        (void)configuring.onStepDone(StepResult::OK);
+        const Actions configure = configuring.onStepDeadline();
+        EXPECT_TRUE(configure.abortStep);
+        EXPECT_EQ(configure.newState, ImuState::LOST);
+        EXPECT_TRUE(configure.startRetry);
+        EXPECT_FALSE(configuring.stepRunning());
+
         ImuStateMachine reading;
         measuring(reading);
         (void)reading.onDataReady();
@@ -228,6 +237,33 @@ namespace
         EXPECT_EQ(machine.publicState(), ImuState::LOST);
         const Actions first = machine.onDataReady();
         EXPECT_EQ(first.newState, ImuState::MEASURING);
+        EXPECT_EQ(machine.publicState(), ImuState::MEASURING);
+    }
+
+    TEST(ImuStateMachine, TheFailedReadsAreForgottenOnTheWayBack)
+    {
+        ImuStateMachine machine;
+        measuring(machine);
+        // One failed read short of the loss, then the loss by the watchdog.
+        for (std::uint32_t i = 0; i + 1 < READ_FAILURES; ++i)
+        {
+            (void)machine.onDataReady();
+            (void)machine.onStepDone(StepResult::NO_ANSWER);
+        }
+        const Actions lost = machine.onWatchdog();
+        ASSERT_EQ(lost.newState, ImuState::LOST);
+
+        (void)machine.onRetryDue();
+        (void)machine.onStepDone(StepResult::OK);
+        (void)machine.onStepDone(StepResult::OK);
+        const Actions back = machine.onDataReady();
+        ASSERT_EQ(back.newState, ImuState::MEASURING);
+
+        // The first failed read after the way back counts from zero: a sample, not the loss.
+        const Actions failed = machine.onStepDone(StepResult::NO_ANSWER);
+        EXPECT_EQ(failed.sample, Sample::WITHOUT_VALUES);
+        EXPECT_FALSE(failed.newState);
+        EXPECT_EQ(machine.state(), State::MEASURING);
         EXPECT_EQ(machine.publicState(), ImuState::MEASURING);
     }
 
