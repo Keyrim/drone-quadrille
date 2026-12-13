@@ -298,6 +298,19 @@ namespace
     }
 
     /**
+     * @brief Clear the error flags of I2C1 that are set
+     * @return The errors that were set
+     */
+    std::uint32_t clearErrors()
+    {
+        const std::uint32_t errors = i2c1()->SR1 & ERRORS;
+        // An error flag is cleared by a 0 written, and left by a 1; the other bits of SR1 are read
+        // only (RM0090, 27.6.6).
+        i2c1()->SR1 = ERRORS & ~errors;
+        return errors;
+    }
+
+    /**
      * @brief Reset I2C1, and set it up again: a master at 400 kHz, enabled, its interrupts and its
      *        DMA off
      * @param timing The registers of the fast mode
@@ -466,6 +479,9 @@ AbsI2cBus::StartResult I2c1Bus::start(const I2cTransfer &transfer, AbsI2cListene
         transfer.write.empty() && !transfer.read.empty() ? Phase::READ_START : Phase::WRITE_START;
     // A read of 2 bytes leaves POS set. CR1 may be written: the STOP before is on the bus.
     LL_I2C_DisableBitPOS(i2c1());
+    // An error left in SR1 since the last transfer, as a bus error during its STOP or a glitch on
+    // the idle bus, would raise the error interrupt at ITERREN, and fail this transfer.
+    static_cast<void>(clearErrors());
     i2c1()->CR2 = i2c1()->CR2 | I2C_CR2_ITEVTEN | I2C_CR2_ITERREN;
     LL_I2C_GenerateStartCondition(i2c1());
     unmaskInterrupts(mask);
@@ -483,6 +499,8 @@ void I2c1Bus::abort()
 
 AbsI2cBus::RecoverResult I2c1Bus::recover()
 {
+    // Started again before the timed spins: a debugger that stopped the counter would stall them.
+    startCycleCounter();
     if (hold() != Phase::IDLE)
     {
         abandonTransfer(m_timing);
@@ -555,10 +573,7 @@ void I2c1Bus::onEventInterrupt()
 
 void I2c1Bus::onErrorInterrupt()
 {
-    const std::uint32_t errors = i2c1()->SR1 & ERRORS;
-    // An error flag is cleared by a 0 written, and left by a 1; the other bits of SR1 are read
-    // only (RM0090, 27.6.6).
-    i2c1()->SR1 = ERRORS & ~errors;
+    const std::uint32_t errors = clearErrors();
     if (errors == 0U || m_phase == Phase::IDLE || m_phase == Phase::HELD)
     {
         return;

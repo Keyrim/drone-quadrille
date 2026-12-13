@@ -71,7 +71,8 @@ class I2c1Bus final : public AbsI2cBus
      * @brief Start a transfer: its START, and the rest from the interrupts
      * @param transfer A 7-bit address; when write is empty, the read starts at once, and when
      *        both are empty, the address alone is sent; a read of at most 65535 bytes, what DMA 1
-     *        moves at once. The spans live until the end is told.
+     *        moves at once, in a memory that DMA 1 reaches: not the CCM RAM, unused today. The
+     *        spans live until the end is told.
      * @param listener Called once when the transfer ends, from an interrupt of the bus
      * @return OK if the transfer runs; BUSY while another one runs, or while abort() or
      *         recover() works on I2C1
@@ -93,8 +94,9 @@ class I2c1Bus final : public AbsI2cBus
      * @brief Free a bus that a device holds: when SDA reads low or I2C1 reads busy, I2C1 off,
      *        up to 9 pulses on SCL until SDA reads high, a STOP by hand, then I2C1 reset
      * @note From the task that owns the bus, never while a transfer runs: one that runs is ended
-     *       first, as abort() does, its listener never called. Spins about 100 us, on the cycle
-     *       counter of the DWT; nothing when the bus is free.
+     *       first, as abort() does, its listener never called. Starts the cycle counter of the DWT
+     *       again, in case a debugger stopped it, then spins on it about 100 us; nothing more
+     *       when the bus is free.
      * @return OK if SDA reads high; STUCK if it still reads low
      */
     [[nodiscard]] RecoverResult recover() override;

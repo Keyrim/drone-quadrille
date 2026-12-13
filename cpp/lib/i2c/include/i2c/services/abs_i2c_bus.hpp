@@ -38,6 +38,8 @@ class AbsI2cBus
      * @param listener Called once when the transfer ends, never from within start()
      * @return OK if the transfer runs, BUSY while another one runs
      * @note Never waits; from a task or an interrupt.
+     * @note The end may come, from an interrupt, before start() returns to its caller: the caller
+     *       sets everything the end reads before it calls start().
      */
     [[nodiscard]] virtual StartResult start(const I2cTransfer &transfer,
                                             AbsI2cListener &listener) = 0;
