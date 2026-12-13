@@ -40,9 +40,9 @@ which receives one model, `ImuData`
 The axes are those of the MPU-6050, as printed on the GY-86 board; the
 compass is given in the same axes.
 
-The listener is called from the task of `imu`, never from an interrupt: at
-each sample while `MEASURING`, the failed reads included, and once at each
-change of the public state. A call is short: it runs in the beat.
+When the listener is called, and why a call is short, is the contract of
+`AbsImuListener`, in
+[abs_imu_listener.hpp](../../../cpp/lib/imu/include/imu/services/abs_imu_listener.hpp).
 
 `ImuManager::init()` returns `true` once its task and its data ready are set
 up, whatever the chips answer. An IMU missing at power-up is `LOST`, then
@@ -122,9 +122,10 @@ PROBING ──OK──> CONFIGURING ──OK──> MEASURING
   the MPU-6050 answers and is the one expected.
 - **CONFIGURING**: the backend sets the chips up. A compass that fails here
   does not fail the step ([the compass](#the-compass)).
-- **MEASURING**: each data ready makes a read. A read that fails gives the
-  listener a sample with no values; `READ_FAILURES` in a row, or no data
-  ready for `WATCHDOG`, and the IMU is lost.
+- **MEASURING**: each data ready makes a read. `READ_FAILURES` reads failed
+  in a row, or no data ready for `WATCHDOG`, and the IMU is lost. What the
+  listener gets of each read is in
+  [abs_imu_listener.hpp](../../../cpp/lib/imu/include/imu/services/abs_imu_listener.hpp).
 - **LOST**: nothing is asked of the backend; after `RETRY_DELAY`, PROBING
   again.
 
@@ -155,9 +156,8 @@ drawing above: that is internal.
 A good configure enters the internal `MEASURING` and starts the watchdog,
 but `MEASURING` is told only at the first data ready. A retry whose
 configure ends OK but whose data ready never comes, as when INTA is loose
-or not wired, is a failed retry of the run: the IMU stays `LOST`. A loose
-INTA wire therefore looks like a lost IMU, and the [logs](#the-logs) tell
-them apart: no data ready, rather than no answer.
+or not wired, is a failed retry of the run: the IMU stays `LOST`
+([risks](#risks)).
 
 Why the IMU was lost is in the logs, not in the data.
 
@@ -176,18 +176,20 @@ What is proper to one IMU hides in its steps. For `Gy86Backend`
 
 - probe frees the bus, then reads `WHO_AM_I`, which must be the one of the
   MPU-6050;
-- configure writes every register, whatever the chips hold: a GY-86 that was
-  unplugged lost its power, so it is plugged back asleep, its registers at
-  their defaults and its I2C bypass off. The registers and their values are
-  in
+- configure writes every register, whatever the chips hold, as a GY-86
+  plugged back needs ([hardware](../../hardware/hardware.md#gy-86-board)).
+  The registers and their values are in
   [gy86_backend.cpp](../../../cpp/lib/imu/src/services/gy86_backend.cpp);
 - read gets the 14 bytes of the MPU-6050, then the compass when it is due.
   The raw bytes are kept by the interrupt of the end of each transfer; the
   values are converted in the task, by `measures()`.
 
 A bus that answers `BUSY` to the start of a transfer fails the step with
-`BUS_ERROR`. The step of the backend is set before the transfer starts: the
-bus may tell its end before `start()` returns to its caller.
+`BUS_ERROR`, but for the read of the compass chained after a read: that is a
+failure of the compass, and the sample of the MPU-6050 is kept. The step of
+the backend is set before the transfer starts, as the contract of the bus
+asks
+([abs_i2c_bus.hpp](../../../cpp/lib/i2c/include/i2c/services/abs_i2c_bus.hpp)).
 
 The sample rate, the ranges and the filter of the MPU-6050 are chosen in
 the backend, as constants for now, until `params` exists. The sample rate
@@ -206,16 +208,16 @@ of the MPU-6050; the data holds the last field read in between.
   goes on to `MEASURING` without it, its field empty, and the compass is
   not read until the next configure, which comes only after a loss.
 - It is read only when its part of the last configure ended OK. A read of
-  the compass that fails after a good configure empties the field of that
-  sample, keeps the IMU `MEASURING`, and is retried at its cadence.
+  the compass that fails after a good configure empties the field until the
+  next read of the compass that ends OK, keeps the IMU `MEASURING`, and is
+  retried at its cadence.
 
 ### The task
 
 `imu` has a task of its own, `FreeRtosImuDriver`
 ([freertos_imu_driver.hpp](../../../cpp/lib/imu/include/imu/stm32f405/freertos_imu_driver.hpp)),
-woken by a task notification. The active object is not chosen yet
-([technology](../technology.md#choices)), so `imu` writes its own task for
-now, as `datalink` does. Its priority is the highest below the clocks,
+woken by a task notification, written by hand until the active object is
+chosen ([debt](#debt)). Its priority is the highest below the clocks,
 shared with the receive task of the UART of `datalink`; which of the two
 goes first is decided with the control loop, when `imu` joins the program
 `flight-controller`.
@@ -235,27 +237,31 @@ user of a line from 10 to 14 must share it.
 
 The reads and the compass are checked at the rate of the samples, and the
 board logs at debug by default: a line per failure would flood the link of
-the logs. A run of the same failure is logged once as a warning, its next
-ones in debug, and its end at info with how many failed
-([CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected)).
+the logs. A run of the same failure is not logged line by line
+([CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected)):
+the failed reads and the compass log the first failure of a run as a
+warning and nothing in between, the compass its end at info; the failed
+retries log each one in debug, and their end at info with how many failed.
 As built, in
 [imu_manager.cpp](../../../cpp/lib/imu/src/services/imu_manager.cpp):
 
-| What                                | Logged                                                                                                       |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| The IMU is lost                     | One warning, with why: the step that failed and how, the failed reads in a row, or no data ready.            |
-| A retry fails                       | In debug, with the number of the retry. A configure that ends OK but gets no data ready is one.              |
-| `MEASURING` again after a loss      | One info, with the number of failed retries.                                                                 |
-| A read fails without losing the IMU | A warning for the first one since `MEASURING` was told, nothing for the next ones.                           |
-| The compass fails                   | A warning at the first failure, nothing while it lasts, an info at its return with the reads it was missing. |
+| What                                | Logged                                                                                                           |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| The IMU is lost                     | One warning, with why: the step that failed and how, the failed reads in a row, or no data ready.                |
+| A retry fails                       | In debug, with the number of the retry. A configure that ends OK but gets no data ready is one.                  |
+| `MEASURING` again after a loss      | One info, with the number of failed retries.                                                                     |
+| A read fails without losing the IMU | A warning for the first one since `MEASURING` was told, nothing for the next ones.                               |
+| The compass fails                   | A warning at the first failure, nothing while it lasts, an info at its return, with the reads it missed, if any. |
 
-Each failed read still reaches the listener, as a sample with no values.
+The failed reads that are not logged still reach the listener
+([abs_imu_listener.hpp](../../../cpp/lib/imu/include/imu/services/abs_imu_listener.hpp)).
 What failed is named by `imuStepName()` and `stepResultName()`, and the state
 by `imuStateName()`.
 
 A loose or unwired INTA shows as `LOST` with the warning "no data ready",
 then debug lines of failed retries that say the same, and never `MEASURING`.
-An IMU that does not answer shows a probe that failed with its reason.
+An IMU that does not answer shows a probe that failed with its reason. A
+flapping IMU logs at each of its cycles ([risks](#risks)).
 
 ## Debt
 
@@ -269,6 +275,11 @@ An IMU that does not answer shows a probe that failed with its reason.
   [logical components](../logical-components.md#components).
 - The barometer on the same bus: the bus serves one transfer at a time, and
   its sharing is designed with `baro`.
+- The task is written for the board, in `imu` as in `datalink` and `time`,
+  rather than on the active object that
+  [technology](../technology.md#choices) leaves TBD
+  ([ADR-0002](../../decisions/0002-freertos-on-the-flight-controller.md)).
+  It moves to it once it is made, which is the owner's choice.
 
 ## Rules not followed
 
@@ -280,7 +291,13 @@ An IMU that does not answer shows a probe that failed with its reason.
 ## Risks
 
 - A loose INTA wire looks like a lost IMU. The reason logged, no data ready
-  rather than no answer, tells them apart.
+  rather than no answer, tells them apart ([the logs](#the-logs)).
+- A flapping IMU, through an INTA wire that comes and goes or reads that
+  fail after a good configure, cycles between `MEASURING` and `LOST` at the
+  pace of `RETRY_DELAY`, and logs at least a warning and an info line at each
+  cycle. Accepted: TBD whether a run is kept open across a short
+  `MEASURING`; blocked by the bench, which shows whether flaps happen, and
+  how long they last.
 - A read takes about 40 % of the bus at 1 kHz: the barometer fits, but its
   transfers, and the compass, may delay a read of the MPU-6050. To measure
   once `baro` shares the bus.
