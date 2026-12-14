@@ -24,7 +24,9 @@ class AbsImuDriverListener;
 class FreeRtosImuDriver final : public AbsImuDriver
 {
   public:
-    /** @brief The depth of the stack of the task, in words: 4 KB */
+    /** @brief The depth of the stack of the task, in words: 4 KB. At most 344 words used on the
+     *         bench, with the listener of imu-board-check formatting its values in this task; kept
+     *         at 1024 because the listener of the flight runs in this task too */
     static constexpr std::size_t STACK_DEPTH = 1024;
 
   public:

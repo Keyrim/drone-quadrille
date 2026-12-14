@@ -103,8 +103,8 @@ void writeWithNorm(TStream &stream,
 
 /**
  * @brief The listener of the IMU: logs, in the task of imu, the changes of state, the values
- *        every VALUES_EVERY samples and the rate of the samples every RATE_EVERY, both counted
- *        from the last MEASURING
+ *        every VALUES_EVERY samples and the counts line every RATE_EVERY, both counted from the
+ *        last MEASURING
  */
 class CheckListener final : public quadrille::imu::AbsImuListener
 {
@@ -142,10 +142,11 @@ class CheckListener final : public quadrille::imu::AbsImuListener
             m_logger.info() << "imu: " << quadrille::imu::imuStateName(data.state);
             if (data.state == ImuState::MEASURING)
             {
-                // The rate and the samples without values are counted from here: not from the
-                // start of the program, nor across the time the IMU was lost.
+                // The counts are made from here: not from the start of the program, nor across
+                // the time the IMU was lost.
                 m_samples = 0;
                 m_withoutValues = 0;
+                m_missedAtLastLine = m_manager != nullptr ? m_manager->missedSamples() : 0U;
                 m_rateTime = m_time.now<quadrille::time::SystemClock>();
             }
             return;
@@ -182,11 +183,12 @@ class CheckListener final : public quadrille::imu::AbsImuListener
     }
 
   private:
-    /** @brief Log the samples a second since the last such line, the samples without values since
-     *         the last MEASURING, the samples missed since the start and the stack left free in
-     *         the task of imu */
+    /** @brief Log, over the same span (since the last such line, or since MEASURING for the first
+     *         one after it), the samples a second, the samples without values and the samples
+     *         missed; then the stack left free in the task of imu. Starts the next span. */
     void logRate()
     {
+        const std::uint32_t missed = m_manager != nullptr ? m_manager->missedSamples() : 0U;
         const auto now = m_time.now<quadrille::time::SystemClock>();
         const std::chrono::duration<float> elapsed =
             std::chrono::duration_cast<std::chrono::duration<float>>(now - m_rateTime);
@@ -195,9 +197,10 @@ class CheckListener final : public quadrille::imu::AbsImuListener
             elapsed.count() > 0.0F ? static_cast<float>(RATE_EVERY) / elapsed.count() : 0.0F;
         m_logger.info() << "imu: " << rate << " samples/s, " << m_withoutValues
                         << " samples without values, "
-                        << (m_manager != nullptr ? m_manager->missedSamples() : 0U)
-                        << " samples missed, " << m_driver.minimumFreeStackWords()
-                        << " words of stack free";
+                        << missed - m_missedAtLastLine << " samples missed, "
+                        << m_driver.minimumFreeStackWords() << " words of stack free";
+        m_withoutValues = 0;
+        m_missedAtLastLine = missed;
     }
 
     const quadrille::time::TimeManager &m_time;
@@ -207,6 +210,7 @@ class CheckListener final : public quadrille::imu::AbsImuListener
     std::optional<ImuState> m_state;
     std::uint32_t m_samples{0};
     std::uint32_t m_withoutValues{0};
+    std::uint32_t m_missedAtLastLine{0};
     quadrille::time::TimePoint<quadrille::time::SystemClock> m_rateTime;
 };
 

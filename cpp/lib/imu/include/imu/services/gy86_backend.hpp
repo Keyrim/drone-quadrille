@@ -102,7 +102,8 @@ class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private A
     /** @brief Start the transfer of an entry of the configure, a failure ends the step */
     void startEntry(std::size_t index);
 
-    /** @brief Start the read of the compass, a failure ends the step */
+    /** @brief Start the read of the compass; a bus that refuses it fails the compass, not the step:
+     *         the step ends OK, with the sample of the MPU-6050 kept */
     void startCompass();
 
     /** @brief End the step that runs */
