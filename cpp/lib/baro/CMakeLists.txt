@@ -4,6 +4,7 @@
 # quadrille-baro is the same on every node.
 
 add_library(quadrille-baro STATIC
+    src/services/baro_manager.cpp
     src/services/baro_state_machine.cpp
     src/types/baro_state.cpp
     src/types/baro_step.cpp
@@ -18,6 +19,7 @@ target_link_libraries(quadrille-baro
 if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(baro-tests
         SOURCES
+            tests/test_baro_manager.cpp
             tests/test_baro_state_machine.cpp
         LIBS quadrille-baro quadrille-time-linux quadrille-diag-linux
     )
