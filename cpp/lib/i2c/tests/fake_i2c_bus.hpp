@@ -32,7 +32,8 @@ class FakeI2cBus : public AbsI2cBus
     };
 
   public:
-    explicit FakeI2cBus(const FakeBusGuard &guard) : m_guard(guard)
+    explicit FakeI2cBus(const FakeBusGuard &guard)
+        : m_guard(guard)
     {
     }
 

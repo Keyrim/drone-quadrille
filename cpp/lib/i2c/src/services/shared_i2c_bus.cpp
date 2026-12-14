@@ -7,12 +7,15 @@
 #include "i2c/types/transfer_result.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 namespace quadrille::i2c
 {
 
-SharedI2cBus::SharedI2cBus(AbsI2cBus &bus, AbsBusGuard &guard) : m_bus(bus), m_guard(guard)
+SharedI2cBus::SharedI2cBus(AbsI2cBus &bus, AbsBusGuard &guard)
+    : m_bus(bus),
+      m_guard(guard)
 {
 }
 
@@ -29,17 +32,19 @@ std::optional<std::size_t> SharedI2cBus::attach()
     return index;
 }
 
-AbsI2cBus::StartResult SharedI2cBus::start(std::size_t port, const I2cTransfer &transfer,
+AbsI2cBus::StartResult SharedI2cBus::start(std::size_t port,
+                                           const I2cTransfer &transfer,
                                            AbsI2cListener &listener)
 {
-    std::uint32_t previous = m_guard.enter();
+    const std::uint32_t previous = m_guard.enter();
     const bool held = m_holder != Holder::NONE && m_holderPort == port;
     if (held || m_slots[port].waits)
     {
         m_guard.exit(previous);
         return AbsI2cBus::StartResult::BUSY;
     }
-    m_slots[port] = Slot{transfer, &listener, m_holder != Holder::NONE};
+    m_slots[port] =
+        Slot{.transfer = transfer, .listener = &listener, .waits = m_holder != Holder::NONE};
     if (m_holder != Holder::NONE)
     {
         m_guard.exit(previous);
@@ -62,7 +67,7 @@ AbsI2cBus::StartResult SharedI2cBus::start(std::size_t port, const I2cTransfer &
 
 void SharedI2cBus::onTransferDone(TransferResult result)
 {
-    std::uint32_t previous = m_guard.enter();
+    const std::uint32_t previous = m_guard.enter();
     if (m_holder != Holder::TRANSFER)
     {
         // The end of a transfer that is being aborted.
@@ -81,7 +86,7 @@ void SharedI2cBus::startWaiting()
 {
     while (true)
     {
-        std::uint32_t previous = m_guard.enter();
+        const std::uint32_t previous = m_guard.enter();
         if (m_holder != Holder::NONE)
         {
             m_guard.exit(previous);

@@ -8,7 +8,9 @@
 namespace quadrille::i2c
 {
 
-I2cBusPort::I2cBusPort(SharedI2cBus &shared) : m_shared(shared), m_index(shared.attach())
+I2cBusPort::I2cBusPort(SharedI2cBus &shared)
+    : m_shared(shared),
+      m_index(shared.attach())
 {
 }
 

@@ -15,7 +15,7 @@ namespace quadrille::i2c
 {
 
 /** @brief A listener for the tests: records each result; may start a transfer at its first end */
-class RecordingI2cListener : public AbsI2cListener
+class RecordingI2cListener final : public AbsI2cListener
 {
   public:
     /** @brief A transfer to start at the first end, and on which bus */
@@ -26,7 +26,8 @@ class RecordingI2cListener : public AbsI2cListener
     };
 
   public:
-    explicit RecordingI2cListener(const FakeBusGuard &guard) : m_guard(guard)
+    explicit RecordingI2cListener(const FakeBusGuard &guard)
+        : m_guard(guard)
     {
     }
 
