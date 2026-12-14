@@ -29,7 +29,8 @@ struct RegisterWrite
  * @note A transfer is held until completeAll(), which performs it as the chip does: the first byte
  *       written is the register, the next one is the value written to it; a read reads from the
  *       register, which moves on at each byte. The chip holds the chip id, the status and the six
- *       bytes of the data, and answers at chipAddress only.
+ *       bytes of the data, and answers at chipAddress only. A soft reset written to it sets its
+ *       status to statusAfterReset, as the chip of the bench, whose NVM is ready once reset.
  */
 class FakeBmp581Bus : public i2c::AbsI2cBus
 {
@@ -37,6 +38,8 @@ class FakeBmp581Bus : public i2c::AbsI2cBus
     static constexpr std::uint8_t CHIP_ID_REGISTER = 0x01;
     static constexpr std::uint8_t DATA_REGISTER = 0x1D;
     static constexpr std::uint8_t STATUS_REGISTER = 0x28;
+    static constexpr std::uint8_t CMD_REGISTER = 0x7E;
+    static constexpr std::uint8_t SOFT_RESET = 0xB6; ///< Written to CMD_REGISTER
     /** @brief The bytes from DATA_REGISTER: 3 of temperature, 3 of pressure */
     static constexpr std::size_t DATA_SIZE = 6;
 
@@ -91,6 +94,7 @@ class FakeBmp581Bus : public i2c::AbsI2cBus
     std::optional<std::uint8_t> chipAddress{0x47};  ///< Where the chip answers; empty: nowhere
     std::uint8_t chipId{0x50};                      ///< CHIP_ID
     std::uint8_t status{0x02};                      ///< STATUS: NVM ready, no error
+    std::uint8_t statusAfterReset{0x02};            ///< STATUS once a soft reset is written
     std::array<std::uint8_t, DATA_SIZE> data{};     ///< From DATA_REGISTER: temperature, pressure
     RecoverResult recoverResult{RecoverResult::OK}; ///< What recover() returns
     std::optional<i2c::TransferResult> failNext;    ///< The result of the next transfer, if set
@@ -127,6 +131,10 @@ class FakeBmp581Bus : public i2c::AbsI2cBus
         if (transfer.write.size() > 1)
         {
             writes.push_back({transfer.address, reg, transfer.write[1]});
+            if (reg == CMD_REGISTER && transfer.write[1] == SOFT_RESET)
+            {
+                status = statusAfterReset;
+            }
         }
         for (std::uint8_t &byte : transfer.read)
         {

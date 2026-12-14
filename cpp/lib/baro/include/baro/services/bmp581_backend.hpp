@@ -45,7 +45,10 @@ class Bmp581Backend : public AbsBaroBackend, private i2c::AbsI2cListener
     /** @copydoc AbsBaroBackend::probe
      *  @note The bus is recovered first, then CHIP_ID is read at 0x47, then at 0x46 when nothing
      *        answers at 0x47; it must be 0x50 or 0x51. Then STATUS must show the NVM ready and
-     *        without error. A failure to recover is BUS_STUCK, at once. */
+     *        without error. A failure to recover is BUS_STUCK, at once.
+     *  @note A chip whose STATUS fails is sent a soft reset, then the probe ends NOT_READY: a chip
+     *        just powered shows its NVM not ready until a reset, after which the next probe finds
+     *        it ready. */
     [[nodiscard]] StepResult probe() override;
 
     /** @copydoc AbsBaroBackend::configure
@@ -80,6 +83,7 @@ class Bmp581Backend : public AbsBaroBackend, private i2c::AbsI2cListener
         NONE,         ///< None
         PROBE_ID,     ///< The read of CHIP_ID, at an address to try
         PROBE_STATUS, ///< The read of STATUS, at the address where the chip answered
+        PROBE_RESET,  ///< The write of a soft reset, to a chip not ready
         CONFIGURE,    ///< The writes of the registers, one transfer each
         READ          ///< The read of the sample
     };
@@ -92,6 +96,9 @@ class Bmp581Backend : public AbsBaroBackend, private i2c::AbsI2cListener
 
     /** @brief Go on with the probe after the read of STATUS */
     void probeStatusDone(i2c::TransferResult result);
+
+    /** @brief End the probe after the write of the soft reset */
+    void probeResetDone(i2c::TransferResult result);
 
     /** @brief Go on with the configure after the transfer that ended */
     void configureDone(i2c::TransferResult result);

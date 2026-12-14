@@ -172,8 +172,12 @@ For `Bmp581Backend`
   address of the breakout as delivered, then at `0x46`, its address with the
   jumper closed, when `0x47` does not answer. `0x50` or `0x51` is the chip,
   another value is a wrong device. Then it reads `STATUS`: the NVM must be
-  ready and without error. The address that answered is kept for the steps
-  that follow, and `address()` gives it, so that the program can log it;
+  ready and without error. When it is not, the probe writes a soft reset to
+  the chip and ends `NOT_READY`: the chip of the bench, just powered, reads
+  `STATUS` `0x01`, its NVM not ready, until a reset, and the next probe,
+  `RETRY_DELAY` later, finds it ready. The address that answered is kept for
+  the steps that follow, and `address()` gives it, so that the program can
+  log it;
 - configure writes every register, whatever the chip holds, as
   [imu](imu.md#the-backend) does for the GY-86: one transfer per register,
   with no wait between the standby and the normal mode. The registers and
@@ -227,6 +231,8 @@ The failed reads that are not logged still reach the listener. What failed is
 named by `baroStepName()` and `stepResultName()`, and the state by
 `baroStateName()`.
 
+At each start of the board, `baro` is lost once, its probe failed with
+`not ready`, then `MEASURING` at the first retry: the reset of the probe above.
 A barometer that does not answer shows as a probe that failed with its reason;
 one that is unplugged shows as reads that end `no answer` (or `bus error`),
 and is lost within `READ_FAILURES` reads. Once it is plugged back, a retry's
@@ -260,10 +266,10 @@ after a configure, or after a reset quicker than `READ_FAILURES` reads.
 
 ## Risks
 
-- The settings of the BMP581 come from ArduPilot and from the Bosch API, not
-  from its datasheet, which could not be read: the oversampling at 50 Hz, the
-  absence of a wait after the standby, the values of `CHIP_ID`. The bench
-  confirms them.
+- The settings of the BMP581 come from ArduPilot, Zephyr and the Bosch API,
+  not from its datasheet, which could not be read: the oversampling at 50 Hz,
+  the absence of a wait after the standby, the values of `CHIP_ID`, the soft
+  reset of a chip not ready. The bench confirms them for the chip it has.
 - A read every `READ_PERIOD` of a chip that measures at the same rate, with no
   data ready: a sample is sometimes read twice, or skipped.
 - The first sample after a configure may take up to a period: that is why

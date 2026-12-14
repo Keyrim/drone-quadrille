@@ -120,12 +120,14 @@ Anti-goals:
   ArduPilot and of Zephyr, and the guide of Adafruit; its datasheet could
   not be read:
   - address `0x47` as the breakout is delivered, `0x46` with its `addr`
-    jumper closed; the TBD of [hardware](../../hardware/hardware.md#barometer)
-    stays until the bench shows it;
+    jumper closed; the bench showed `0x47`
+    ([hardware](../../hardware/hardware.md#barometer));
   - `CHIP_ID` (`0x01`) is `0x50` for the BMP581, as ArduPilot checks it;
     `0x51` is the other value of the family in the Bosch API;
   - `STATUS` (`0x28`): `NVM_RDY` (`0x02`) set and `NVM_ERR` (`0x04`) clear
-    once the chip is ready, as ArduPilot and Zephyr check it;
+    once the chip is ready, as ArduPilot and Zephyr check it. On the bench,
+    the chip just powered reads `0x01` until a soft reset, `CMD` (`0x7E`)
+    written `0xB6`, which Zephyr writes before it checks;
   - the temperature then the pressure, 6 bytes from `0x1D`: the temperature
     a signed 24-bit value in 1/65536 °C, the pressure an unsigned one in
     1/64 Pa; bytes `0x7F 0x7F 0x7F` are a value not measured, which
@@ -265,7 +267,8 @@ which time the bus, are on the system clock.
 - **probe**: the bus recovered if it needs it; then `CHIP_ID` read at
   `0x47`, and at `0x46` when `0x47` does not answer. `0x50` or `0x51` is the
   chip, another value is a wrong device. Then `STATUS`: the NVM ready and
-  without error, else the chip is not ready. The address that answered is
+  without error, else the chip is not ready, and the probe writes it a soft
+  reset, so that the next probe finds it ready. The address that answered is
   kept for the steps that follow, and the program can read it.
 - **configure**: every register written, whatever the chip holds, as the
   backend of the GY-86 does: `ODR_CONFIG` to standby, deep standby off;
