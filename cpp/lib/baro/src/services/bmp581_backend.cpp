@@ -28,7 +28,9 @@ namespace
     constexpr std::uint8_t STATUS = 0x28;
     constexpr std::uint8_t STATUS_NVM_READY = 0x02; // Must be set
     constexpr std::uint8_t STATUS_NVM_ERROR = 0x04; // Must be clear
-    constexpr std::uint8_t TEMP_DATA_XLSB = 0x1D;   // Then its LSB and MSB, then the pressure's
+    constexpr std::uint8_t CMD = 0x7E;
+    constexpr std::uint8_t CMD_SOFT_RESET = 0xB6; // Written to CMD: the chip resets, in 2 ms
+    constexpr std::uint8_t TEMP_DATA_XLSB = 0x1D; // Then its LSB and MSB, then the pressure's
 
     /** @brief A register written by a configure */
     struct Entry
@@ -198,6 +200,9 @@ void Bmp581Backend::onTransferDone(i2c::TransferResult result)
         case Step::PROBE_STATUS:
             probeStatusDone(result);
             break;
+        case Step::PROBE_RESET:
+            probeResetDone(result);
+            break;
         case Step::CONFIGURE:
             configureDone(result);
             break;
@@ -256,11 +261,28 @@ void Bmp581Backend::probeStatusDone(i2c::TransferResult result)
     }
     if ((m_statusRx & STATUS_NVM_READY) == 0 || (m_statusRx & STATUS_NVM_ERROR) != 0)
     {
-        finish(StepResult::NOT_READY);
+        // A chip just powered shows its NVM not ready until a soft reset: the next probe, after
+        // RETRY_DELAY, finds it ready.
+        m_step = Step::PROBE_RESET;
+        m_command = {CMD, CMD_SOFT_RESET};
+        const i2c::I2cTransfer transfer{
+            .address = m_candidate,
+            .write = std::span<const std::uint8_t>(m_command.data(), 2),
+            .read = {},
+        };
+        if (m_bus.start(transfer, *this) != i2c::AbsI2cBus::StartResult::OK)
+        {
+            finish(StepResult::BUS_ERROR);
+        }
         return;
     }
     m_address = m_candidate;
     finish(StepResult::OK);
+}
+
+void Bmp581Backend::probeResetDone(i2c::TransferResult result)
+{
+    finish(result == i2c::TransferResult::OK ? StepResult::NOT_READY : toStepResult(result));
 }
 
 void Bmp581Backend::configureDone(i2c::TransferResult result)

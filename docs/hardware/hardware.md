@@ -118,8 +118,8 @@ Sources: the
 page of Bosch, and the [breakout](https://www.adafruit.com/product/6407) of
 Adafruit.
 
-I2C address: TBD, `0x46` or `0x47` by the strap of the breakout, which is
-as delivered; blocked by a scan of the bus.
+I2C address: `0x47`, the strap of the breakout as delivered, seen on the
+bench by `baro-board-check`; `0x46` with the strap closed.
 
 ## GPS
 

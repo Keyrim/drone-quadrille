@@ -147,6 +147,46 @@ namespace
         EXPECT_FALSE(m_backend.address().has_value());
     }
 
+    TEST_F(Bmp581BackendTest, AChipNotReadyIsResetAtItsAddress)
+    {
+        m_bus.status = 0x01; // As read on the bench, the chip just powered: NVM not ready
+
+        run(m_backend.probe());
+
+        EXPECT_EQ(m_listener.results, std::vector<StepResult>{StepResult::NOT_READY});
+        EXPECT_EQ(m_bus.writes, (std::vector<RegisterWrite>{{0x47, 0x7E, 0xB6}}));
+        EXPECT_FALSE(m_backend.address().has_value());
+    }
+
+    TEST_F(Bmp581BackendTest, TheProbeAfterAResetFindsTheChip)
+    {
+        m_bus.status = 0x01;
+        run(m_backend.probe());
+
+        probe();
+
+        EXPECT_EQ(m_backend.address(), std::optional<std::uint8_t>(0x47));
+        EXPECT_EQ(m_bus.writes.size(), 1U); // The chip ready: no second reset
+    }
+
+    TEST_F(Bmp581BackendTest, AChipReadyIsNotReset)
+    {
+        probe();
+
+        EXPECT_TRUE(m_bus.writes.empty());
+    }
+
+    TEST_F(Bmp581BackendTest, ARefusedResetIsABusError)
+    {
+        m_bus.status = 0x01;
+        m_bus.busyFrom = 2; // CHIP_ID and STATUS start, the reset does not
+
+        run(m_backend.probe());
+
+        EXPECT_EQ(m_listener.results, std::vector<StepResult>{StepResult::BUS_ERROR});
+        EXPECT_TRUE(m_bus.writes.empty());
+    }
+
     TEST_F(Bmp581BackendTest, ConfigureWritesEveryRegisterInOrder)
     {
         probe();
