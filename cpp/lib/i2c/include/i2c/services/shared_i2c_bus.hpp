@@ -113,8 +113,14 @@ class SharedI2cBus final : private AbsI2cListener
      */
     void onTransferDone(TransferResult result) override;
 
-    /** @brief Start the first transfer that waits, while the bus is free and one waits; one that
-     *         the bus refuses ends with BUS_ERROR */
+    /**
+     * @brief Start the first transfer that waits, while the bus is free and one waits; one that
+     *        the bus refuses ends with BUS_ERROR
+     * @note A start that the bus refuses on a free bus answers BUSY. A waiting transfer that the
+     *       bus refuses at its turn ends with BUS_ERROR without running, told from the context
+     *       that freed the bus: an interrupt, or a task (abort(), recover() or start()). Neither
+     *       happens over I2c1Bus, which never refuses a start on a free bus.
+     */
     void startWaiting();
 
   private:

@@ -45,6 +45,10 @@ class I2cBusPort final : public AbsI2cBus
      * @return OK if the transfer runs or waits for its turn; BUSY while the transfer of this port
      *         runs or waits, or for a port past the maximum
      * @note Never waits; from a task or an interrupt, as the bus below it.
+     * @note A start that the bus refuses on a free bus answers BUSY. A waiting transfer that the
+     *       bus refuses at its turn ends with BUS_ERROR without running, told from the context
+     *       that freed the bus: an interrupt, or a task (abort(), recover() or start()). Neither
+     *       happens over I2c1Bus, which never refuses a start on a free bus.
      */
     [[nodiscard]] StartResult start(const I2cTransfer &transfer, AbsI2cListener &listener) override;
 
