@@ -32,8 +32,8 @@ which receives one model, `BaroData`
 ([baro_data.hpp](../../../cpp/lib/baro/include/baro/models/baro_data.hpp)):
 
 - the [public state](#the-public-state);
-- the logical time of the sample: the one of the [beat](#the-beat) that
-  asked its read;
+- the logical time of the sample: the one when the task of `baro` takes the
+  read due, after the [beat](#the-beat) asked it;
 - the pressure in Pa and the temperature in °C, each a `float` in a
   `std::optional`, empty when it was not measured: the barometer is not
   `MEASURING`, or its read failed.
@@ -70,7 +70,9 @@ barometer can change with nothing above it changing:
 | TBD             | The virtual backend, which plays the errors of the real one in simulation; blocked by the model of a drone for Gazebo, which does not exist yet. |
 
 On the flight controller board, the program gives `Bmp581Backend` a port of
-the shared bus, `I2cBusPort`, and the manager a `FreeRtosBaroDriver`.
+the shared bus, `I2cBusPort`, and the manager a `FreeRtosBaroDriver`. In
+`baro-board-check` the port of [imu](imu.md) is made first, so that it goes
+first when both wait ([i2c](i2c.md#the-shared-bus)).
 `FreeRtosBaroDriver` is the code of the board, in `stm32f405/`; the rest
 builds on every node and is tested on the laptop. The program makes the
 shared bus and its ports before `baro`, and does not start without it
@@ -182,9 +184,9 @@ For `Bmp581Backend`
 - read gets 6 bytes, the temperature then the pressure. The raw bytes are kept
   by the interrupt of the end of the transfer; `measures()` converts them in
   the task. A temperature or a pressure of three bytes `0x7F` is a chip that
-  was reset, or has not measured yet: the read fails with `NO_DATA`. A
-  barometer unplugged then plugged back is seen so, and configured again
-  after its loss.
+  was reset, or has not measured yet: the read fails with `NO_DATA`. That
+  shows for the first reads after a configure, or after a reset quicker than
+  `READ_FAILURES` reads.
 
 The step of the backend is set before its transfer starts, as the contract of
 the bus asks
@@ -226,8 +228,10 @@ named by `baroStepName()` and `stepResultName()`, and the state by
 `baroStateName()`.
 
 A barometer that does not answer shows as a probe that failed with its reason;
-one that is plugged back after being unplugged shows as `no data` reads, then
-a loss, then a new configure.
+one that is unplugged shows as reads that end `no answer` (or `bus error`),
+and is lost within `READ_FAILURES` reads. Once it is plugged back, a retry's
+probe finds it and configures it. `no data` shows only for the first reads
+after a configure, or after a reset quicker than `READ_FAILURES` reads.
 
 ## Debt
 
@@ -242,7 +246,8 @@ a loss, then a new configure.
 - The guard that keeps a read of `baro` from the moment just before a read of
   the MPU-6050 (`baro` would read only just after a read of the IMU, and
   alone when the IMU is lost). TBD; blocked by the measure of the delay that
-  the sharing costs `imu`, which `baro-board-check` gives on the bench.
+  the sharing costs `imu` ([imu](imu.md#risks)), which `baro-board-check` gives
+  on the bench.
 - The task is written for the board rather than on the active object, as for
   [imu](imu.md#debt).
 
@@ -268,7 +273,6 @@ a loss, then a new configure.
   as [imu](imu.md#risks).
 - A device that holds the bus fails both sensors, `imu` and `baro`
   ([i2c](i2c.md#risks)).
-- A read of `baro` delays a read of the MPU-6050 by up to about 0.2 ms, and a
-  configure of `baro` by a little more, at its start and after its losses
-  ([i2c](i2c.md#the-shared-bus)).
+- A read of `baro` delays a read of the MPU-6050: the cost is in the risks of
+  [imu](imu.md#risks).
 - The task of `baro` adds its stack to the RAM of the board.
