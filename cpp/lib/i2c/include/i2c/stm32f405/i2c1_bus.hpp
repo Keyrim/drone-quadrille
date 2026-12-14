@@ -178,6 +178,10 @@ class I2c1Bus final : public AbsI2cBus
     /** @brief The bytes of m_transfer.write in DR so far; guarded as m_phase */
     std::size_t m_written{0};
 
+    /** @brief Whether the transfer that runs has asked its STOP, which its end then only waits
+     *         for; guarded as m_phase */
+    bool m_stopAsked{false};
+
     /** @brief Where the transfer is: changed by start(), hold() and release() with the
      *         interrupts masked, and by the interrupts of the bus */
     Phase m_phase{Phase::IDLE};
