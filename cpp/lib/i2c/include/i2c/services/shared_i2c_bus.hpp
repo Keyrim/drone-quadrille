@@ -27,7 +27,8 @@ class I2cBusPort;
  * before those that wait.
  * @note The state is changed inside the critical section only. The bus is started inside it, so
  *       that the abort of a port never comes between the hold of the bus and the start of its
- *       transfer; abort() and recover() of the bus, and every listener, are called outside it. Made at start-up, never destroyed; the bus and the guard outlive it.
+ *       transfer; abort() and recover() of the bus, and every listener, are called outside it.
+ *       Made at start-up, never destroyed; the bus and the guard outlive it.
  */
 class SharedI2cBus final : private AbsI2cListener
 {
@@ -87,7 +88,8 @@ class SharedI2cBus final : private AbsI2cListener
      * @return OK if it runs or waits; BUSY if the port has a transfer already, or when the bus
      *         refused it with nothing running
      */
-    [[nodiscard]] AbsI2cBus::StartResult start(std::size_t port, const I2cTransfer &transfer,
+    [[nodiscard]] AbsI2cBus::StartResult start(std::size_t port,
+                                               const I2cTransfer &transfer,
                                                AbsI2cListener &listener);
 
     /**

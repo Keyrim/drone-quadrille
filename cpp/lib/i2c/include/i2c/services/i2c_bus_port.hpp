@@ -2,6 +2,7 @@
 
 #include "i2c/models/i2c_transfer.hpp"
 #include "i2c/services/abs_i2c_bus.hpp"
+#include "i2c/services/shared_i2c_bus.hpp"
 
 #include <cstddef>
 #include <optional>
@@ -10,7 +11,6 @@ namespace quadrille::i2c
 {
 
 class AbsI2cListener;
-class SharedI2cBus;
 
 /**
  * @brief A bus of its own for one user of a shared bus: what it starts goes through the arbiter
