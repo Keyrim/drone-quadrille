@@ -196,9 +196,9 @@ class CheckListener final : public quadrille::imu::AbsImuListener
         const float rate =
             elapsed.count() > 0.0F ? static_cast<float>(RATE_EVERY) / elapsed.count() : 0.0F;
         m_logger.info() << "imu: " << rate << " samples/s, " << m_withoutValues
-                        << " samples without values, "
-                        << missed - m_missedAtLastLine << " samples missed, "
-                        << m_driver.minimumFreeStackWords() << " words of stack free";
+                        << " samples without values, " << missed - m_missedAtLastLine
+                        << " samples missed, " << m_driver.minimumFreeStackWords()
+                        << " words of stack free";
         m_withoutValues = 0;
         m_missedAtLastLine = missed;
     }
