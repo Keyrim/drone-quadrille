@@ -209,7 +209,9 @@ void Bmp581Backend::onTransferDone(i2c::TransferResult result)
     }
 }
 
-void Bmp581Backend::startProbeRead(std::uint8_t address, std::uint8_t reg, std::uint8_t &destination)
+void Bmp581Backend::startProbeRead(std::uint8_t address,
+                                   std::uint8_t reg,
+                                   std::uint8_t &destination)
 {
     m_candidate = address;
     m_command[0] = reg;
@@ -316,7 +318,7 @@ BaroMeasures Bmp581Backend::measures() const
         return measures;
     }
     // The temperature is a signed 24-bit value, the pressure an unsigned one.
-    std::uint32_t rawTemperature = uint24At(m_raw, TEMPERATURE_OFFSET);
+    const std::uint32_t rawTemperature = uint24At(m_raw, TEMPERATURE_OFFSET);
     float temperature = 0.0F;
     if ((rawTemperature & SIGN_BIT) != 0)
     {

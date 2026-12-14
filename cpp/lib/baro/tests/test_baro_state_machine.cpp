@@ -46,6 +46,33 @@ namespace
         return machine.onStepDone(result);
     }
 
+    /** @brief Fail the reads that come short of the loss; whether each gave a sample without values
+     */
+    bool failedReadsGiveNoValues(BaroStateMachine &machine)
+    {
+        for (std::uint32_t i = 0; i + 1 < READ_FAILURES; ++i)
+        {
+            if (read(machine, StepResult::BUS_ERROR).sample != Sample::WITHOUT_VALUES)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** @brief Fail the reads that come short of the loss; whether each one asked nothing */
+    bool failedReadsAskNothing(BaroStateMachine &machine)
+    {
+        for (std::uint32_t i = 0; i + 1 < READ_FAILURES; ++i)
+        {
+            if (!isEmpty(read(machine, StepResult::NO_DATA)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     TEST(BaroStateMachine, StartProbesAndTellsStarting)
     {
         BaroStateMachine machine;
@@ -152,10 +179,7 @@ namespace
         BaroStateMachine machine;
         measuring(machine);
         (void)read(machine, StepResult::OK);
-        for (std::uint32_t i = 0; i + 1 < READ_FAILURES; ++i)
-        {
-            EXPECT_EQ(read(machine, StepResult::BUS_ERROR).sample, Sample::WITHOUT_VALUES);
-        }
+        EXPECT_TRUE(failedReadsGiveNoValues(machine));
         const Actions actions = read(machine, StepResult::BUS_ERROR);
         EXPECT_EQ(actions.newState, BaroState::LOST);
         EXPECT_EQ(actions.sample, Sample::NONE);
@@ -186,10 +210,7 @@ namespace
     {
         BaroStateMachine machine;
         measuring(machine);
-        for (std::uint32_t i = 0; i + 1 < READ_FAILURES; ++i)
-        {
-            EXPECT_TRUE(isEmpty(read(machine, StepResult::NO_DATA)));
-        }
+        EXPECT_TRUE(failedReadsAskNothing(machine));
         EXPECT_EQ(machine.publicState(), BaroState::STARTING);
         const Actions actions = read(machine, StepResult::NO_DATA);
         EXPECT_EQ(actions.newState, BaroState::LOST);

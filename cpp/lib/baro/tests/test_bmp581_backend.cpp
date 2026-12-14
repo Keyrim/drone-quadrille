@@ -4,6 +4,7 @@
 #include "baro/services/abs_baro_backend_listener.hpp"
 #include "baro/services/bmp581_backend.hpp"
 #include "baro/types/step_result.hpp"
+#include "i2c/services/abs_i2c_bus.hpp"
 #include "i2c/types/transfer_result.hpp"
 
 #include <gtest/gtest.h>
@@ -154,8 +155,10 @@ namespace
 
         EXPECT_EQ(m_listener.results.back(), StepResult::OK);
         EXPECT_EQ(m_bus.writes,
-                  (std::vector<RegisterWrite>{
-                      {0x47, 0x37, 0x80}, {0x47, 0x31, 0x00}, {0x47, 0x36, 0x72}, {0x47, 0x37, 0xBD}}));
+                  (std::vector<RegisterWrite>{{0x47, 0x37, 0x80},
+                                              {0x47, 0x31, 0x00},
+                                              {0x47, 0x36, 0x72},
+                                              {0x47, 0x37, 0xBD}}));
     }
 
     TEST_F(Bmp581BackendTest, ConfigureWritesAt0x46WhenTheProbeFoundItThere)
@@ -166,8 +169,10 @@ namespace
         run(m_backend.configure());
 
         EXPECT_EQ(m_bus.writes,
-                  (std::vector<RegisterWrite>{
-                      {0x46, 0x37, 0x80}, {0x46, 0x31, 0x00}, {0x46, 0x36, 0x72}, {0x46, 0x37, 0xBD}}));
+                  (std::vector<RegisterWrite>{{0x46, 0x37, 0x80},
+                                              {0x46, 0x31, 0x00},
+                                              {0x46, 0x36, 0x72},
+                                              {0x46, 0x37, 0xBD}}));
     }
 
     TEST_F(Bmp581BackendTest, APowerCycledChipIsConfiguredInFull)

@@ -38,6 +38,7 @@
 #include <projdefs.h>
 #include <task.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -69,6 +70,8 @@ constexpr std::uint32_t BARO_VALUES_EVERY = 50;
 
 /** @brief The digits of a hexadecimal number */
 constexpr std::string_view HEX_DIGITS = "0123456789ABCDEF";
+/** @brief The bits of a hexadecimal digit */
+constexpr std::uint32_t NIBBLE_MASK = 0x0FU;
 
 /**
  * @brief The data ready of imu, with the system time of its last edge
@@ -119,7 +122,7 @@ class TimedDataReady final : public quadrille::imu::AbsDataReadyPin,
     /** @brief Store the system time, then pass the data ready on; called from the interrupt */
     void onDataReady() override
     {
-        m_last.store(microseconds(m_time));
+        m_last.store(Microseconds(m_time));
         if (m_listener != nullptr)
         {
             m_listener->onDataReady();
@@ -131,7 +134,7 @@ class TimedDataReady final : public quadrille::imu::AbsDataReadyPin,
      * @brief Get the system time, in microseconds cut to 32 bits
      * @param time The time
      */
-    [[nodiscard]] static std::uint32_t microseconds(const quadrille::time::TimeManager &time)
+    [[nodiscard]] static std::uint32_t Microseconds(const quadrille::time::TimeManager &time)
     {
         const auto now = time.now<quadrille::time::SystemClock>().time_since_epoch();
         return static_cast<std::uint32_t>(
@@ -210,11 +213,8 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
         }
         // The system time of the call, never the logical time of the sample (CPP-22).
         const std::uint32_t delay =
-            TimedDataReady::microseconds(m_time) - m_dataReady.lastMicroseconds();
-        if (delay > m_longestDelay)
-        {
-            m_longestDelay = delay;
-        }
+            TimedDataReady::Microseconds(m_time) - m_dataReady.lastMicroseconds();
+        m_longestDelay = std::max(delay, m_longestDelay);
         if (m_samples % IMU_RATE_EVERY == 0)
         {
             logRate();
@@ -330,7 +330,8 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
             line << "no address"; // not expected: the probe that found the chip set it
             return;
         }
-        line << "0x" << HEX_DIGITS[(*address >> 4U) & 0x0FU] << HEX_DIGITS[*address & 0x0FU];
+        line << "0x" << HEX_DIGITS[(*address >> 4U) & NIBBLE_MASK]
+             << HEX_DIGITS[*address & NIBBLE_MASK];
     }
 
     /** @brief Log the values of a sample, the samples without values since the last MEASURING,
@@ -397,7 +398,8 @@ quadrille::imu::ImuManager imuManager{timeManager, diagManager, imuDriver, gy86,
 quadrille::baro::Bmp581Backend bmp581{baroPort};
 quadrille::baro::FreeRtosBaroDriver baroDriver;
 BaroCheckListener baroListener{diagManager, baroDriver, bmp581};
-quadrille::baro::BaroManager baroManager{timeManager, diagManager, baroDriver, bmp581, baroListener};
+quadrille::baro::BaroManager baroManager{
+    timeManager, diagManager, baroDriver, bmp581, baroListener};
 std::array<StackType_t, START_STACK_DEPTH> startStack{};
 StaticTask_t startTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)

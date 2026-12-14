@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -36,6 +37,16 @@ namespace
 
     /** @brief The measures the backend gives */
     constexpr BaroMeasures MEASURES{.pressure = 101325.0F, .temperature = 21.5F};
+
+    /** @brief Check a measure against the one expected */
+    void expectValue(const std::optional<float> &actual, const std::optional<float> &expected)
+    {
+        ASSERT_EQ(actual.has_value(), expected.has_value());
+        if (actual.has_value() && expected.has_value())
+        {
+            EXPECT_FLOAT_EQ(*actual, *expected);
+        }
+    }
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class BaroManagerTest : public ::testing::Test
@@ -197,10 +208,8 @@ namespace
         const BaroData &data = m_listener.data[2];
         EXPECT_EQ(data.state, BaroState::MEASURING);
         EXPECT_EQ(data.time, time::TimePoint<time::LogicalClock>{READ_PERIOD + milliseconds{1}});
-        ASSERT_TRUE(data.measures.pressure.has_value());
-        ASSERT_TRUE(data.measures.temperature.has_value());
-        EXPECT_FLOAT_EQ(*data.measures.pressure, *MEASURES.pressure);
-        EXPECT_FLOAT_EQ(*data.measures.temperature, *MEASURES.temperature);
+        expectValue(data.measures.pressure, MEASURES.pressure);
+        expectValue(data.measures.temperature, MEASURES.temperature);
 
         // The next beat reads again.
         m_logical.advance(READ_PERIOD);
