@@ -1,7 +1,7 @@
 // imu-board-check: the IMU of the flight controller board, read through the GY-86 on I2C1 and its
 // data ready on PA15, and watched on RTT. It logs each change of the state of the IMU, the values
-// every 100 samples and the rate of the samples every 1000. Unplug the GY-86 and plug it back to
-// see the IMU lost, then recovered.
+// every 100 samples and a counts line every 1000 (rate, samples without values, samples missed,
+// stack free). Unplug the GY-86 and plug it back to see the IMU lost, then recovered.
 
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
