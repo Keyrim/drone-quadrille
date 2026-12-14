@@ -137,7 +137,7 @@ The pitfalls of the I2C of the STM32F4, as found:
 - A GY-86 pulled out in the middle of a read can end that read `OK` with
   bytes `0xFF`: one wrong sample before the next reads fail.
 - Every timed spin uses the cycle counter of the DWT: a debugger that stops
-  it would stall them. `recover()` starts it again before its own.
+  it would stall them. `abort()` and `recover()` start it again before their own.
 - The end of a transfer may come before `start()` returns to its caller:
   what that asks of a caller is in the contract of
   [abs_i2c_bus.hpp](../../../cpp/lib/i2c/include/i2c/services/abs_i2c_bus.hpp).

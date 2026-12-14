@@ -85,8 +85,9 @@ class I2c1Bus final : public AbsI2cBus
      * @brief End the transfer that runs: its interrupts off first, the DMA off, a STOP, then
      *        I2C1 reset, so that nothing of it reaches the next
      * @note Once it returns, the listener is not called for that transfer. From the task that
-     *       owns the bus; spins at most 100 us, for the START and the STOP on the bus. Nothing
-     *       when no transfer runs.
+     *       owns the bus; starts the cycle counter of the DWT again, in case a debugger stopped
+     *       it, then spins on it at most 100 us, for the START and the STOP on the bus. Nothing
+     *       more when no transfer runs.
      */
     void abort() override;
 
