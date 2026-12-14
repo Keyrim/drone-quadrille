@@ -222,9 +222,10 @@ arbiter and its ports, and gives a port to each backend.
 
 - **The beat** is a periodic call of `time`, `READ_PERIOD`, on the logical
   clock, as the beat of the flight it is: no INT is wired. At each call, the
-  task of `baro` reads, if the machine is measuring. The logical time of the
-  call is the time of the sample. A call that comes while the read still
-  runs makes no second read: the sample is counted as missed.
+  task of `baro` reads, if the machine is measuring. The logical time when
+  the task of `baro` takes the read due is the time of the sample. A call
+  that comes while the read still runs makes no second read: the sample is
+  counted as missed.
 - **No watchdog**: the timer is the beat. A barometer that stops answering
   shows as failed reads.
 - **The states**: as those of `imu`: PROBING, CONFIGURING, MEASURING,
@@ -277,8 +278,11 @@ which time the bus, are on the system clock.
   the values it holds, and one that was reset starts in standby.
 - **read**: the 6 bytes from `0x1D`; the conversion in the task. A
   temperature or a pressure that reads `0x7F 0x7F 0x7F` fails the read: the
-  chip was reset, or has not measured yet. A barometer unplugged then
-  plugged back is so seen, and configured again after its loss.
+  chip was reset, or has not measured yet. That shows for the
+  first reads after a configure, or after a reset quicker than
+  `READ_FAILURES` reads. A barometer unplugged ends its reads `NO_ANSWER` (or
+  `BUS_ERROR`) and is lost within `READ_FAILURES` reads; plugged back, a
+  retry's probe finds it and configures it.
 
 The results of a step are those of `imu`, plus two: the chip is not ready,
 its NVM; the chip holds no measurement.
@@ -289,7 +293,7 @@ What the rest of the system sees of `baro`, through its manager: one
 model, the data of the barometer, given to one listener.
 
 - the public state;
-- the logical time of the sample, at the call that asked its read;
+- the logical time of the sample: when the task of `baro` takes the read due;
 - the pressure in Pa and the temperature in °C, each a `float` in a
   `std::optional`, empty when not measured: the barometer not `MEASURING`,
   or its read failed.

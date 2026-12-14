@@ -24,7 +24,7 @@ drivers. It is a library of drivers, not a component: it has no
 responsibility of its own in the drone, so it has no manager and no line in
 the [logical components](../logical-components.md#components). It is a library
 of its own, rather than a part of [imu](imu.md), because the bus is shared by
-design: [baro](baro.md) uses it too.
+design.
 
 The program makes the bus, starts it, and gives it to the code that uses
 it, by reference. `AbsI2cBus`
@@ -48,7 +48,7 @@ The bus serves one transfer at a time. Several users share it through
 
 ## Variants
 
-One driver per node, in its own target, which the program links:
+The code of each node, in its own target, which the program links:
 
 | Driver            | Target                    | Bus                                                                |
 | ----------------- | ------------------------- | ------------------------------------------------------------------ |
@@ -119,9 +119,8 @@ task, never while a transfer runs; one that runs is ended first, as
 
 `SharedI2cBus`
 ([shared_i2c_bus.hpp](../../../cpp/lib/i2c/include/i2c/services/shared_i2c_bus.hpp))
-is the arbiter of a bus that several users share, [imu](imu.md) and
-[baro](baro.md) on I2C1. It is portable code, tested on the laptop over a
-fake bus. The program makes it over the bus and a critical section, and makes
+is the arbiter of a bus that several users share. It is portable code, tested
+on the laptop over a fake bus. The program makes it over the bus and a critical section, and makes
 one port of it for each user, `I2cBusPort`
 ([i2c_bus_port.hpp](../../../cpp/lib/i2c/include/i2c/services/i2c_bus_port.hpp)):
 an `AbsI2cBus` of its own, which the user is given as it would be given the
@@ -130,22 +129,21 @@ in those two headers; what they do not say is below.
 
 - A transfer that finds the bus taken waits for its turn instead of
   failing: `start()` answers `OK`, and the transfer starts once the bus is
-  free, from the interrupt of the end of the one before. A port has one
-  transfer at a time: a second answers `BUSY`, as the contract of the bus
-  says.
+  free: from the interrupt of the end of the one before, or from the task that
+  ends an abort or a recovery. A port has one transfer at a time: a second
+  answers `BUSY`, as the contract of the bus says.
 - The end of a transfer is told to its listener first, so that a step that
   chains its transfers keeps the bus; then a transfer that waits starts. When
-  several wait, the first port made goes first: the program makes the port of
-  `imu` first.
+  several wait, the first port made goes first.
 - `abort()` through a port touches only the transfer of that port: one that
   waits is dropped, one that runs is aborted on the bus, and a transfer of
   another port is never touched. An end that comes during an abort is
   dropped.
-- `recover()` through a port ends the transfer of that port first. When no
-  transfer of another port runs or waits, it holds the bus, the transfers
-  started meanwhile waiting, and recovers it. When the bus serves another
-  port, it does nothing and answers `OK`: the transfer that runs ends in a
-  failure if a device holds the bus, and the next probe recovers it.
+- `recover()` through a port ends the transfer of that port first. When the
+  bus serves no other port, it holds the bus, the transfers started meanwhile
+  waiting, and recovers it. When the bus serves another port, it does nothing
+  and answers `OK`: the transfer that runs ends in a failure if a device holds
+  the bus, and the next probe recovers it.
 - The state of the arbiter is shared by the tasks of the users and by the
   interrupts of the bus, so a critical section guards it, `AbsBusGuard`
   ([abs_bus_guard.hpp](../../../cpp/lib/i2c/include/i2c/services/abs_bus_guard.hpp)),
@@ -157,13 +155,6 @@ in those two headers; what they do not say is below.
   inside it, as they spin up to about 100 µs; it calls `start()` of the bus
   inside it, so that no task slips between the choice of a transfer and its
   start.
-
-What the sharing costs `imu`: when INTA rises during a read of `baro`, the
-read of the MPU-6050 starts at most about 0.2 ms late, once in 20 samples.
-No sample is lost: that read, 0.2 ms, then the one of the MPU-6050, 0.4 ms,
-and the compass, 0.2 ms, make 0.8 ms, less than the millisecond between two
-samples. The time of a sample does not change, as it is read at INTA.
-`baro-board-check` measures the delay.
 
 ## Rules not followed
 
@@ -189,13 +180,10 @@ The pitfalls of the I2C of the STM32F4, as found:
   bytes `0xFF`: one wrong sample before the next reads fail.
 - Every timed spin uses the cycle counter of the DWT: a debugger that stops
   it would stall them. `abort()` and `recover()` start it again before their own.
-- A device that holds the bus fails both sensors: both are lost, both
-  probe, and a probe recovers the bus once the other sensor does not use it.
+- A device that holds the bus fails every user of it: all are lost, all
+  probe, and a probe recovers the bus once no other user's transfer runs.
 - The arbiter is code shared by tasks and by interrupts. Its unit tests check
   its rules, not the timing of the interrupts: the bench does.
-- A read of `baro` delays a read of the MPU-6050 by up to about 0.2 ms, and a
-  configure of `baro` by a little more, at its start and after its losses
-  ([the shared bus](#the-shared-bus)).
 - The end of a transfer may come before `start()` returns to its caller:
   what that asks of a caller is in the contract of
   [abs_i2c_bus.hpp](../../../cpp/lib/i2c/include/i2c/services/abs_i2c_bus.hpp).
