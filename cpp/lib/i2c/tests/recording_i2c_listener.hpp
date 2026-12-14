@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fake_bus_guard.hpp"
 #include "i2c/models/i2c_transfer.hpp"
 #include "i2c/services/abs_i2c_bus.hpp"
 #include "i2c/services/abs_i2c_listener.hpp"
@@ -25,8 +26,13 @@ class RecordingI2cListener : public AbsI2cListener
     };
 
   public:
+    explicit RecordingI2cListener(const FakeBusGuard &guard) : m_guard(guard)
+    {
+    }
+
     void onTransferDone(TransferResult result) override
     {
+        EXPECT_FALSE(m_guard.held());
         m_results.push_back(result);
         if (chain)
         {
@@ -47,6 +53,7 @@ class RecordingI2cListener : public AbsI2cListener
     std::optional<Chain> chain;
 
   private:
+    const FakeBusGuard &m_guard;
     std::vector<TransferResult> m_results;
 };
 

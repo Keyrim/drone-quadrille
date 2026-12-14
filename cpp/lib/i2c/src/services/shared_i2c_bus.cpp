@@ -47,13 +47,13 @@ AbsI2cBus::StartResult SharedI2cBus::start(std::size_t port, const I2cTransfer &
     }
     m_holder = Holder::TRANSFER;
     m_holderPort = port;
-    m_guard.exit(previous);
-    // The end may come before start() returns: the state is set.
+    // Started inside the section, so that no abort() of this port comes between the hold and the
+    // start. The end may come before start() returns: the state is set.
     if (m_bus.start(transfer, *this) == AbsI2cBus::StartResult::OK)
     {
+        m_guard.exit(previous);
         return AbsI2cBus::StartResult::OK;
     }
-    previous = m_guard.enter();
     m_holder = Holder::NONE;
     m_guard.exit(previous);
     startWaiting();
@@ -105,12 +105,12 @@ void SharedI2cBus::startWaiting()
         m_holder = Holder::TRANSFER;
         m_holderPort = next;
         const Slot slot = m_slots[next];
-        m_guard.exit(previous);
+        // Started inside the section, as in start().
         if (m_bus.start(slot.transfer, *this) == AbsI2cBus::StartResult::OK)
         {
+            m_guard.exit(previous);
             return;
         }
-        previous = m_guard.enter();
         m_holder = Holder::NONE;
         m_guard.exit(previous);
         slot.listener->onTransferDone(TransferResult::BUS_ERROR);

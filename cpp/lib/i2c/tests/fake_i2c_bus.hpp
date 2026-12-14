@@ -38,7 +38,11 @@ class FakeI2cBus : public AbsI2cBus
 
     [[nodiscard]] StartResult start(const I2cTransfer &transfer, AbsI2cListener &listener) override
     {
-        EXPECT_FALSE(m_guard.held());
+        // The arbiter starts the bus inside its critical section.
+        if (duringStart)
+        {
+            duringStart(m_guard.held());
+        }
         if (refuseNextStart)
         {
             refuseNextStart = false;
@@ -103,6 +107,9 @@ class FakeI2cBus : public AbsI2cBus
 
     /** @brief An end told from within abort(), as an interrupt that came during it */
     std::optional<TransferResult> endDuringAbort;
+
+    /** @brief Run at the head of start(), told whether the guard is held */
+    std::function<void(bool)> duringStart;
 
     /** @brief Run from within recover() */
     std::function<void()> duringRecover;

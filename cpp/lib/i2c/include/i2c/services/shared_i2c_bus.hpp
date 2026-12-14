@@ -25,8 +25,9 @@ class I2cBusPort;
  * of another port. A port has one transfer at a time, running or waiting. When the transfer that
  * runs ends, its listener runs first, and may start the next transfer of its port, which then goes
  * before those that wait.
- * @note The state is changed inside the critical section only, which is never held while the bus or
- *       a listener is called. Made at start-up, never destroyed; the bus and the guard outlive it.
+ * @note The state is changed inside the critical section only. The bus is started inside it, so
+ *       that the abort of a port never comes between the hold of the bus and the start of its
+ *       transfer; abort() and recover() of the bus, and every listener, are called outside it. Made at start-up, never destroyed; the bus and the guard outlive it.
  */
 class SharedI2cBus final : private AbsI2cListener
 {

@@ -54,9 +54,9 @@ namespace
         I2cBusPort port0{shared};
         I2cBusPort port1{shared};
         I2cBusPort port2{shared};
-        RecordingI2cListener l0;
-        RecordingI2cListener l1;
-        RecordingI2cListener l2;
+        RecordingI2cListener l0{guard};
+        RecordingI2cListener l1{guard};
+        RecordingI2cListener l2{guard};
     };
 
     TEST_F(SharedI2cBusTest, AFreeBusStartsATransferAtOnce)
@@ -215,7 +215,54 @@ namespace
         bus.refuseNextStart = true;
 
         bus.endTransfer(OK);
+        EXPECT_EQ(l0.results(), Results{OK});
         EXPECT_EQ(l1.results(), Results{BUS_ERROR});
+        // The bus is free: a transfer starts at once.
+        EXPECT_EQ(port0.start(to(C), l0), START_OK);
+        EXPECT_EQ(bus.starts().size(), 2U);
+    }
+
+    TEST_F(SharedI2cBusTest, ARefusedStartOnAFreeBusIsBusyAndLeavesItFree)
+    {
+        bus.refuseNextStart = true;
+        EXPECT_EQ(port0.start(to(A), l0), START_BUSY);
+        EXPECT_TRUE(bus.starts().empty());
+        EXPECT_TRUE(l0.results().empty());
+
+        EXPECT_EQ(port0.start(to(A), l0), START_OK);
+        EXPECT_EQ(bus.starts().size(), 1U);
+    }
+
+    TEST_F(SharedI2cBusTest, AfterARefusalTheNextWaitingPortStarts)
+    {
+        EXPECT_EQ(port0.start(to(A), l0), START_OK);
+        EXPECT_EQ(port1.start(to(B), l1), START_OK);
+        EXPECT_EQ(port2.start(to(C), l2), START_OK);
+        bus.refuseNextStart = true;
+
+        bus.endTransfer(OK);
+        EXPECT_EQ(l1.results(), Results{BUS_ERROR});
+        ASSERT_EQ(bus.starts().size(), 2U);
+        EXPECT_EQ(addressOfStart(1), C);
+        EXPECT_TRUE(l2.results().empty());
+    }
+
+    TEST_F(SharedI2cBusTest, TheBusIsStartedInsideTheCriticalSection)
+    {
+        // What closes the window between the hold of the bus and its start, in which the abort of
+        // the same port would come: the abort of the port that waits runs in the interrupts and
+        // tasks the section holds off.
+        std::vector<bool> held;
+        bus.duringStart = [&held](bool inside) { held.push_back(inside); };
+
+        EXPECT_EQ(port0.start(to(A), l0), START_OK);
+        EXPECT_EQ(port1.start(to(B), l1), START_OK);
+        bus.endTransfer(OK); // the start of port 1 from the end of port 0
+        port1.abort();
+        EXPECT_EQ(bus.aborts(), 1U);
+        EXPECT_TRUE(l1.results().empty());
+
+        EXPECT_EQ(held, (std::vector<bool>{true, true}));
     }
 
     TEST_F(SharedI2cBusTest, APortPastTheMaximumIsAlwaysBusy)
