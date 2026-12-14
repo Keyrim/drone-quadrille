@@ -241,11 +241,9 @@ The reads and the compass are checked at the rate of the samples, and the
 board logs at debug by default: a line per failure would flood the link of
 the logs. A run of the same failure is not logged line by line
 ([CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected)):
-the failed reads log the first one since `MEASURING` was told as a warning,
-the compass the first failure of a run, nothing in between for either, the
-compass its end at info; the failed
-retries log each one in debug, and their end at info with how many failed.
-As built, in
+a failure that repeats is logged at its first occurrence only, and its end
+at info; the retries of a lost IMU are the exception, each one in debug. What
+each case logs, as built, in
 [imu_manager.cpp](../../../cpp/lib/imu/src/services/imu_manager.cpp):
 
 | What                                | Logged                                                                                                           |
@@ -279,7 +277,9 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
 - The axes of the compass, checked against the north, and its calibration
   (its offset). TBD; blocked by a check away from the metal of the bench. The
   one measure of the bench, with the X arrow of the GY-86 to the north: X
-  +19 µT, the largest component, but Y −16 µT where about 0 was expected.
+  +19 µT, the largest horizontal component, but Y −16 µT where about 0 was
+  expected. The one evidence for an axis: flat, the field Z is negative with
+  the acceleration Z positive (+9.4 m/s²), so the Z axes agree.
 - The barometer on the same bus: the bus serves one transfer at a time, and
   its sharing is designed with `baro`.
 - The task is written for the board, in `imu` as in `datalink` and `time`,
@@ -302,9 +302,9 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
 - A flapping IMU, through an INTA wire that comes and goes or reads that
   fail after a good configure, cycles between `MEASURING` and `LOST` at the
   pace of `RETRY_DELAY`, and logs at least a warning and an info line at each
-  cycle. Accepted: TBD whether a run is kept open across a short
-  `MEASURING`; blocked by the bench, which shows whether flaps happen, and
-  how long they last.
+  cycle. The bench saw one bounce in nine unplugs: lost, back, lost again
+  140 ms later, four log lines. Accepted: TBD whether a run is kept open
+  across a short `MEASURING`, the owner's choice.
 - A read takes about 40 % of the bus at 1 kHz: the barometer fits, but its
   transfers, and the compass, may delay a read of the MPU-6050. To measure
   once `baro` shares the bus.
