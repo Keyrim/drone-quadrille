@@ -1,11 +1,12 @@
 // baro-board-check: imu and baro of the flight controller board, run together on the I2C1 bus they
 // share through an arbiter, and watched on RTT. imu is read through the GY-86 and its data ready on
-// PA15, baro through the BMP581 on a timer. It logs each change of state, one line of imu every
-// 1000 samples, with the longest delay from the data ready to the read of the sample, and one line
-// of baro every 50. Unplug a sensor and plug it back to see it lost, then recovered, while the
-// other goes on. The longest delay is measured from the last data ready edge, so it cannot show
-// much more than one period (about 1 ms): a later listener reads small, and a read that overran the
-// next edge shows as a missed sample.
+// PA15, baro through the BMP581 on a timer. It logs each change of state, a counts line of imu
+// every 1000 samples (rate, samples without values, samples missed, longest delay from the data
+// ready to the read of the sample, stack free), and a line of baro every 50 (values, then the same
+// counts), each line over the span since the one before. Unplug a sensor and plug it back to see it
+// lost, then recovered, while the other goes on. The longest delay is measured from the last data
+// ready edge, so it cannot show much more than one period (about 1 ms): a later listener reads
+// small, and a read that overran the next edge shows as a missed sample.
 
 #include "baro/models/baro_data.hpp"
 #include "baro/services/abs_baro_listener.hpp"
@@ -152,8 +153,8 @@ class TimedDataReady final : public quadrille::imu::AbsDataReadyPin,
 
 /**
  * @brief The listener of imu: logs, in the task of imu, the changes of state, and every
- *        IMU_RATE_EVERY samples its rate, what it missed, and the longest delay from the data
- *        ready to the sample, counted from the last MEASURING
+ *        IMU_RATE_EVERY samples the counts line: its rate, what it missed, and the longest delay
+ *        from the data ready to the sample, counted from the last MEASURING
  */
 class ImuCheckListener final : public quadrille::imu::AbsImuListener
 {
@@ -200,6 +201,7 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
                 m_samples = 0;
                 m_withoutValues = 0;
                 m_longestDelay = 0;
+                m_missedAtLastLine = m_manager != nullptr ? m_manager->missedSamples() : 0U;
                 m_rateTime = m_time.now<quadrille::time::SystemClock>();
             }
             return;
@@ -224,11 +226,13 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
     }
 
   private:
-    /** @brief Log the samples a second since the last such line, the samples without values since
-     *         the last MEASURING, the samples missed since the start, the longest delay since the
-     *         last such line and the stack left free in the task of imu */
+    /** @brief Log, over the same span (since the last such line, or since MEASURING for the first
+     *         one after it), the samples a second, the samples without values, the samples missed
+     *         and the longest delay; then the stack left free in the task of imu. Starts the next
+     *         span. */
     void logRate()
     {
+        const std::uint32_t missed = m_manager != nullptr ? m_manager->missedSamples() : 0U;
         const auto now = m_time.now<quadrille::time::SystemClock>();
         const std::chrono::duration<float> elapsed =
             std::chrono::duration_cast<std::chrono::duration<float>>(now - m_rateTime);
@@ -236,10 +240,11 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
         const float rate =
             elapsed.count() > 0.0F ? static_cast<float>(IMU_RATE_EVERY) / elapsed.count() : 0.0F;
         m_logger.info() << "imu: " << rate << " samples/s, " << m_withoutValues
-                        << " without values, "
-                        << (m_manager != nullptr ? m_manager->missedSamples() : 0U) << " missed, "
+                        << " without values, " << missed - m_missedAtLastLine << " missed, "
                         << "longest delay " << m_longestDelay << " us, "
                         << m_driver.minimumFreeStackWords() << " words of stack free";
+        m_withoutValues = 0;
+        m_missedAtLastLine = missed;
         m_longestDelay = 0;
     }
 
@@ -251,6 +256,7 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
     std::optional<ImuState> m_state;
     std::uint32_t m_samples{0};
     std::uint32_t m_withoutValues{0};
+    std::uint32_t m_missedAtLastLine{0};
     std::uint32_t m_longestDelay{0}; ///< In microseconds
     quadrille::time::TimePoint<quadrille::time::SystemClock> m_rateTime;
 };
@@ -258,7 +264,7 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
 /**
  * @brief The listener of baro: logs, in the task of baro, the changes of state, with the address
  *        of the chip at MEASURING, and every BARO_VALUES_EVERY samples the values, what it missed
- *        and the stack left free
+ *        and the stack left free, counted from the last MEASURING
  */
 class BaroCheckListener final : public quadrille::baro::AbsBaroListener
 {
@@ -296,9 +302,10 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
             if (data.state == BaroState::MEASURING)
             {
                 logMeasuring();
-                // The count is made from here: not across the time the barometer was lost.
+                // The counts are made from here: not across the time the barometer was lost.
                 m_samples = 0;
                 m_withoutValues = 0;
+                m_missedAtLastLine = m_manager != nullptr ? m_manager->missedSamples() : 0U;
             }
             else
             {
@@ -337,10 +344,13 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
              << HEX_DIGITS[*address & NIBBLE_MASK];
     }
 
-    /** @brief Log the values of a sample, the samples without values since the last MEASURING,
-     *         the samples missed since the start and the stack left free in the task of baro */
+    /** @brief Log the values of a sample; then, over the same span (since the last such line, or
+     *         since MEASURING for the first one after it), the samples without values and the
+     *         samples missed; then the stack left free in the task of baro. Starts the next span.
+     */
     void logValues(const BaroData &data)
     {
+        const std::uint32_t missed = m_manager != nullptr ? m_manager->missedSamples() : 0U;
         auto line = m_logger.info();
         line << "baro: ";
         if (data.measures.pressure.has_value())
@@ -359,9 +369,10 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
         {
             line << "none C, ";
         }
-        line << m_withoutValues << " without values, "
-             << (m_manager != nullptr ? m_manager->missedSamples() : 0U) << " missed, "
+        line << m_withoutValues << " without values, " << missed - m_missedAtLastLine << " missed, "
              << m_driver.minimumFreeStackWords() << " words of stack free";
+        m_withoutValues = 0;
+        m_missedAtLastLine = missed;
     }
 
     quadrille::diag::Logger m_logger;
@@ -371,6 +382,7 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
     std::optional<BaroState> m_state;
     std::uint32_t m_samples{0};
     std::uint32_t m_withoutValues{0};
+    std::uint32_t m_missedAtLastLine{0};
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
