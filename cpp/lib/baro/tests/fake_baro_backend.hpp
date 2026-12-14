@@ -61,14 +61,14 @@ class FakeBaroBackend : public AbsBaroBackend
         m_listener->onStepDone(result);
     }
 
-    StepResult immediate{StepResult::OK};       ///< What each step returns when it is started
-    bool finishDuringAbort{false}; ///< Whether abort() ends the step OK before it returns
-    BaroMeasures measuresValue;    ///< What measures() returns
-    std::size_t starts{0};         ///< How many times start() was called
-    std::size_t probes{0};         ///< How many times probe() was called
-    std::size_t configures{0};     ///< How many times configure() was called
-    std::size_t reads{0};          ///< How many times read() was called
-    std::size_t aborts{0};         ///< How many times abort() was called
+    StepResult immediate{StepResult::OK}; ///< What each step returns when it is started
+    bool finishDuringAbort{false};        ///< Whether abort() ends the step OK before it returns
+    BaroMeasures measuresValue;           ///< What measures() returns
+    std::size_t starts{0};                ///< How many times start() was called
+    std::size_t probes{0};                ///< How many times probe() was called
+    std::size_t configures{0};            ///< How many times configure() was called
+    std::size_t reads{0};                 ///< How many times read() was called
+    std::size_t aborts{0};                ///< How many times abort() was called
 
   private:
     AbsBaroBackendListener *m_listener{nullptr};

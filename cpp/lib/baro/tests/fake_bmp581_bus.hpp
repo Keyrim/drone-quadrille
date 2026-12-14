@@ -37,6 +37,8 @@ class FakeBmp581Bus : public i2c::AbsI2cBus
     static constexpr std::uint8_t CHIP_ID_REGISTER = 0x01;
     static constexpr std::uint8_t DATA_REGISTER = 0x1D;
     static constexpr std::uint8_t STATUS_REGISTER = 0x28;
+    /** @brief The bytes from DATA_REGISTER: 3 of temperature, 3 of pressure */
+    static constexpr std::size_t DATA_SIZE = 6;
 
     [[nodiscard]] StartResult start(const i2c::I2cTransfer &transfer,
                                     i2c::AbsI2cListener &listener) override
@@ -86,19 +88,19 @@ class FakeBmp581Bus : public i2c::AbsI2cBus
         return m_pending.has_value();
     }
 
-    std::optional<std::uint8_t> chipAddress{0x47}; ///< Where the chip answers; empty: nowhere
-    std::uint8_t chipId{0x50};                     ///< CHIP_ID
-    std::uint8_t status{0x02};                     ///< STATUS: NVM ready, no error
-    std::array<std::uint8_t, 6> data{};            ///< From DATA_REGISTER: temperature, pressure
-    RecoverResult recoverResult{RecoverResult::OK};   ///< What recover() returns
-    std::optional<i2c::TransferResult> failNext;      ///< The result of the next transfer, if set
-    std::optional<int> busyFrom;                      ///< start() is BUSY once this many started
-    bool endBeforeStartReturns{false};                ///< The end is told inside start()
-    std::vector<RegisterWrite> writes;                ///< The registers written, in order
-    std::vector<std::uint8_t> addressesTried;         ///< The address of each transfer, in order
-    int starts{0};                                    ///< How many transfers were started
-    int recovers{0};                                  ///< How many times recover() was called
-    int aborts{0};                                    ///< How many times abort() was called
+    std::optional<std::uint8_t> chipAddress{0x47};  ///< Where the chip answers; empty: nowhere
+    std::uint8_t chipId{0x50};                      ///< CHIP_ID
+    std::uint8_t status{0x02};                      ///< STATUS: NVM ready, no error
+    std::array<std::uint8_t, DATA_SIZE> data{};     ///< From DATA_REGISTER: temperature, pressure
+    RecoverResult recoverResult{RecoverResult::OK}; ///< What recover() returns
+    std::optional<i2c::TransferResult> failNext;    ///< The result of the next transfer, if set
+    std::optional<int> busyFrom;                    ///< start() is BUSY once this many started
+    bool endBeforeStartReturns{false};              ///< The end is told inside start()
+    std::vector<RegisterWrite> writes;              ///< The registers written, in order
+    std::vector<std::uint8_t> addressesTried;       ///< The address of each transfer, in order
+    int starts{0};                                  ///< How many transfers were started
+    int recovers{0};                                ///< How many times recover() was called
+    int aborts{0};                                  ///< How many times abort() was called
 
   private:
     struct Pending
