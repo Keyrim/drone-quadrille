@@ -429,6 +429,19 @@ namespace
         EXPECT_EQ(linesWith({"DEBUG", "read"}), 0U);
     }
 
+    TEST_F(BaroManagerTest, AReadWithNoDataBeforeMeasuringIsNotLogged)
+    {
+        ASSERT_TRUE(m_manager.init());
+        pump();
+        configured();
+        // The barometer has not measured yet: it has no data, which is not a failure to report.
+        sample(StepResult::NO_DATA);
+        sample(StepResult::OK);
+
+        EXPECT_EQ(m_listener.data.back().state, BaroState::MEASURING);
+        EXPECT_EQ(linesWith({"WARN"}), 0U);
+    }
+
     TEST_F(BaroManagerTest, FailedReadsInARowLoseIt)
     {
         measuring();

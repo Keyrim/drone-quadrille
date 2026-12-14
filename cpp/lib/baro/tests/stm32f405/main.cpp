@@ -302,6 +302,7 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
             {
                 m_logger.info() << "baro: " << quadrille::baro::baroStateName(data.state);
             }
+            return;
         }
         if (data.state != BaroState::MEASURING)
         {
