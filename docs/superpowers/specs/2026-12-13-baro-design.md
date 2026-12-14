@@ -202,8 +202,10 @@ arbiter and its ports, and gives a port to each backend.
   interrupts of the bus: a critical section guards it, given to the
   arbiter, so that it stays portable. On the board, it masks the interrupts
   up to the priority of FreeRTOS, `BASEPRI`, as `I2c1Bus` does; in the unit
-  tests, a fake. The arbiter never calls the bus inside its critical
-  section: `abort()` and `recover()` of the bus spin up to about 100 µs.
+  tests, a fake. The arbiter never calls `abort()` or `recover()` of the
+  bus inside its critical section, as they spin up to about 100 µs; it
+  calls `start()` of the bus inside it, so that no task slips between the
+  choice of a transfer and its start.
 - What a transfer that waits costs `imu`: when INTA rises during a read of
   `baro`, the read of the MPU-6050 starts at most about 0.2 ms late, once
   in 20 samples. No sample is lost: 0.2 + 0.4 + 0.2 ms for the compass,
