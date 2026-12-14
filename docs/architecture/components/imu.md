@@ -38,7 +38,9 @@ which receives one model, `ImuData`
   when it was not measured: the IMU is not `MEASURING`, or its read failed.
 
 The axes are those of the MPU-6050, as printed on the GY-86 board; the
-compass is given in the same axes.
+compass is turned into them by a fixed matrix in `Gy86Backend`
+([gy86_backend.cpp](../../../cpp/lib/imu/src/services/gy86_backend.cpp)), the
+identity today: its axes are not checked ([Debt](#debt)).
 
 When the listener is called, and why a call is short, is the contract of
 `AbsImuListener`, in
@@ -239,8 +241,9 @@ The reads and the compass are checked at the rate of the samples, and the
 board logs at debug by default: a line per failure would flood the link of
 the logs. A run of the same failure is not logged line by line
 ([CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected)):
-the failed reads and the compass log the first failure of a run as a
-warning and nothing in between, the compass its end at info; the failed
+the failed reads log the first one since `MEASURING` was told as a warning,
+the compass the first failure of a run, nothing in between for either, the
+compass its end at info; the failed
 retries log each one in debug, and their end at info with how many failed.
 As built, in
 [imu_manager.cpp](../../../cpp/lib/imu/src/services/imu_manager.cpp):
@@ -273,6 +276,10 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   TBD; blocked by the mounting of the GY-86 on the drone and by the
   calibration, itself a TBD of
   [logical components](../logical-components.md#components).
+- The axes of the compass, checked against the north, and its calibration
+  (its offset). TBD; blocked by a check away from the metal of the bench. The
+  one measure of the bench, with the X arrow of the GY-86 to the north: X
+  +19 µT, the largest component, but Y −16 µT where about 0 was expected.
 - The barometer on the same bus: the bus serves one transfer at a time, and
   its sharing is designed with `baro`.
 - The task is written for the board, in `imu` as in `datalink` and `time`,
