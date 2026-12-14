@@ -27,3 +27,26 @@ if(QUADRILLE_NODE STREQUAL "linux")
     )
     target_include_directories(baro-tests PRIVATE tests ../time/tests ../diag/tests)
 endif()
+
+if(QUADRILLE_NODE STREQUAL "stm32f405")
+    # The task of baro on the flight controller board.
+    add_library(quadrille-baro-stm32f405 STATIC
+        src/stm32f405/freertos_baro_driver.cpp
+    )
+    target_link_libraries(quadrille-baro-stm32f405
+        PUBLIC quadrille-baro freertos_kernel
+        PRIVATE stm32f405-device quadrille-warnings
+    )
+
+    # The test program of the board: imu and baro together on the shared I2C1 bus, on RTT.
+    quadrille_stm32f405_executable(baro-board-check tests/stm32f405/main.cpp)
+    target_link_libraries(baro-board-check
+        PRIVATE
+            quadrille-baro-stm32f405
+            quadrille-imu-stm32f405
+            quadrille-i2c-stm32f405
+            quadrille-time-stm32f405
+            quadrille-diag-stm32f405
+            stm32f405-device
+    )
+endif()
