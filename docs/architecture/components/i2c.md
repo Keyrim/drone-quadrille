@@ -86,12 +86,8 @@ most urgent that may call FreeRTOS.
 
 The end is told from the interrupt that sees it, once the STOP is on the
 bus, which the interrupt waits for. A STOP the transfer asked is only
-waited for: told again from the flags of I2C1, a STOP that ends between the
-read of `MSL` and the read of `STOP` would be asked a second time, I2C1 no
-longer master, and that one never comes. On the bench, one read in about
-2000 failed so, until the driver remembered its STOP. After any failure,
-I2C1 is reset
-(`SWRST`), so that nothing left over reaches the next transfer; an error
+waited for, never asked again. After any failure, I2C1 is reset (`SWRST`),
+so that nothing left over reaches the next transfer; an error
 raised after the end, as a bus error during the STOP or a glitch on the idle
 bus, is cleared by the next `start()`. The end is never told from within
 `start()`, as the contract says: the listener may start the next transfer.
@@ -134,6 +130,9 @@ The pitfalls of the I2C of the STM32F4, as found:
   failed-read limit of [imu](imu.md#the-state-machine) absorbs it.
 - Each transfer waits for its STOP in the interrupt: about 2.5 µs, up to
   about 100 µs on a held bus, at the priority of the interrupts of the bus.
+- A STOP asked a second time, once I2C1 is no longer master, never comes. On
+  the bench it failed one read in about 2000, at a fixed phase of the FreeRTOS
+  tick, until a STOP the transfer asked was only waited for.
 - A GY-86 pulled out in the middle of a read can end that read `OK` with
   bytes `0xFF`: one wrong sample before the next reads fail.
 - Every timed spin uses the cycle counter of the DWT: a debugger that stops
