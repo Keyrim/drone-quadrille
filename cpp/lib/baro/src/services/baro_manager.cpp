@@ -289,10 +289,11 @@ void BaroManager::logFailure(BaroStep step, std::string_view why, const Actions 
         m_logger.debug() << "retry " << m_failedRetries << ": " << baroStepName(step)
                          << " failed: " << why;
     }
-    else if (!m_readFailureLogged)
+    else if (m_state == BaroState::MEASURING && !m_readFailureLogged)
     {
         // At the rate of the samples, a flaky bus would flood the link of the logs: only the first
-        // failed read since MEASURING is logged; each one still reaches the listener.
+        // failed read since MEASURING is logged; each one still reaches the listener. Before
+        // MEASURING (a chip that has not measured yet) a failed read is expected, and not logged.
         m_readFailureLogged = true;
         m_logger.warning() << baroStepName(step) << " failed: " << why
                            << "; the next ones are not logged";
