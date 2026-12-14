@@ -140,7 +140,7 @@ class BaroManager : public act::foundation::AbsManager,
     /**
      * @brief Call a step of the backend
      * @param step The step
-     * @return OK if it started, or for a configuration, was done; else how it failed at once
+     * @return OK if it started, else how it failed at once
      */
     [[nodiscard]] StepResult callStep(BaroStep step);
 

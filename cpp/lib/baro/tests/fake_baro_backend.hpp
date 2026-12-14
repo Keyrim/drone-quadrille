@@ -13,7 +13,6 @@ namespace quadrille::baro
 /**
  * @brief A backend of a barometer for the tests: counts each call, and lets the test play the
  *        chip through the listener, in the thread of the test
- * @note configure() ends at once, as the real one: the test never finishes it.
  */
 class FakeBaroBackend : public AbsBaroBackend
 {
@@ -33,7 +32,7 @@ class FakeBaroBackend : public AbsBaroBackend
     [[nodiscard]] StepResult configure() override
     {
         ++configures;
-        return configureResult;
+        return immediate;
     }
 
     [[nodiscard]] StepResult read() override
@@ -62,8 +61,7 @@ class FakeBaroBackend : public AbsBaroBackend
         m_listener->onStepDone(result);
     }
 
-    StepResult immediate{StepResult::OK};       ///< What a probe or a read returns when started
-    StepResult configureResult{StepResult::OK}; ///< What configure() returns
+    StepResult immediate{StepResult::OK};       ///< What each step returns when it is started
     bool finishDuringAbort{false}; ///< Whether abort() ends the step OK before it returns
     BaroMeasures measuresValue;    ///< What measures() returns
     std::size_t starts{0};         ///< How many times start() was called

@@ -183,7 +183,7 @@ BaroManager::Actions BaroManager::endStep(StepResult result)
 
 void BaroManager::apply(Actions actions)
 {
-    // A loop, not a call of itself: a step that ends at once is fed back to the machine, whose
+    // A loop, not a call of itself: a step that fails at once is fed back to the machine, whose
     // actions are applied in turn.
     for (;;)
     {
@@ -200,15 +200,12 @@ void BaroManager::apply(Actions actions)
         {
             return;
         }
-        const BaroStep step = *actions.startStep;
-        const StepResult result = callStep(step);
-        if (result == StepResult::OK && step != BaroStep::CONFIGURE)
+        const StepResult result = callStep(*actions.startStep);
+        if (result == StepResult::OK)
         {
             m_stepDeadline.start(STEP_DEADLINE);
             return;
         }
-        // A configuration is done at once, whatever its result, and a step that failed at once
-        // never ends later: either way its end is fed back now.
         actions = endStep(result);
     }
 }

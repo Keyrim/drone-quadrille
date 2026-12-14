@@ -36,9 +36,9 @@ class AbsBaroBackend
     [[nodiscard]] virtual StepResult probe() = 0;
 
     /**
-     * @brief Do the configuration: the registers of the chip written
-     * @return OK when the configuration is done, at once: onStepDone() is not called; else how
-     *         it failed
+     * @brief Start the configuration: the registers of the chip written
+     * @return OK when the step started, its end told by onStepDone(); else the step failed at
+     *         once, and onStepDone() is not called
      */
     [[nodiscard]] virtual StepResult configure() = 0;
 
