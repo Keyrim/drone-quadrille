@@ -85,7 +85,12 @@ most urgent that may call FreeRTOS.
 ### Its end
 
 The end is told from the interrupt that sees it, once the STOP is on the
-bus, which the interrupt waits for. After any failure, I2C1 is reset
+bus, which the interrupt waits for. A STOP the transfer asked is only
+waited for: told again from the flags of I2C1, a STOP that ends between the
+read of `MSL` and the read of `STOP` would be asked a second time, I2C1 no
+longer master, and that one never comes. On the bench, one read in about
+2000 failed so, until the driver remembered its STOP. After any failure,
+I2C1 is reset
 (`SWRST`), so that nothing left over reaches the next transfer; an error
 raised after the end, as a bus error during the STOP or a glitch on the idle
 bus, is cleared by the next `start()`. The end is never told from within

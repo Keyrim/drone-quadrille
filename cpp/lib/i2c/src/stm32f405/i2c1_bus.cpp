@@ -333,11 +333,15 @@ namespace
     }
 
     /**
-     * @brief Put a STOP on the bus, unless I2C1 is not its master, and wait until it is there
+     * @brief Put a STOP on the bus, unless the transfer asked it already or I2C1 is not its
+     *        master, and wait until it is there
+     * @param stopAsked Whether the transfer asked its STOP: it is then only waited for. Told from
+     *        MSL and STOP read one after the other, a STOP asked that ends between both reads
+     *        would be asked again, I2C1 no longer master: that second one never comes.
      * @return true once no START nor STOP is pending; false if one still is after STOP_TIMEOUT_US,
      *         the bus held
      */
-    bool stopTheBus()
+    bool stopTheBus(bool stopAsked)
     {
         // No write of CR1 while a START or a STOP is pending: it could ask a second one
         // (RM0090, 27.6.1).
@@ -345,7 +349,7 @@ namespace
         {
             return false;
         }
-        if (LL_I2C_IsActiveFlag_MSL(i2c1()) != 0U && !stopPending())
+        if (!stopAsked && LL_I2C_IsActiveFlag_MSL(i2c1()) != 0U)
         {
             // A byte being read is NACKed, so that the device lets SDA go for the STOP.
             LL_I2C_AcknowledgeNextData(i2c1(), LL_I2C_NACK);
@@ -360,24 +364,26 @@ namespace
 
     /**
      * @brief Turn the interrupts and the DMA of a transfer off, and put its STOP on the bus
+     * @param stopAsked Whether the transfer asked its STOP, as stopTheBus()
      * @return true once the STOP is on the bus, as stopTheBus()
      */
-    bool endOnTheBus()
+    bool endOnTheBus(bool stopAsked)
     {
         i2c1()->CR2 = i2c1()->CR2 & ~(TRANSFER_INTERRUPTS | I2C_CR2_DMAEN | I2C_CR2_LAST);
         stopReceiveStream();
-        return stopTheBus();
+        return stopTheBus(stopAsked);
     }
 
     /**
      * @brief End a transfer that runs, from a task, its interrupts off: a STOP, then I2C1 reset
      * @param timing The registers of the fast mode
+     * @param stopAsked Whether the transfer asked its STOP, as stopTheBus()
      * @note A STOP not on the bus in time is left to I2c1Bus::recover(): SDA or SCL then held low,
      *       I2C1 reads busy.
      */
-    void abandonTransfer(const FastModeTiming &timing)
+    void abandonTransfer(const FastModeTiming &timing, bool stopAsked)
     {
-        static_cast<void>(endOnTheBus());
+        static_cast<void>(endOnTheBus(stopAsked));
         setUpI2c(timing);
     }
 
@@ -474,6 +480,7 @@ AbsI2cBus::StartResult I2c1Bus::start(const I2cTransfer &transfer, AbsI2cListene
     m_transfer = transfer;
     m_listener = &listener;
     m_written = 0;
+    m_stopAsked = false;
     // With nothing to write, the read starts at once.
     m_phase =
         transfer.write.empty() && !transfer.read.empty() ? Phase::READ_START : Phase::WRITE_START;
@@ -492,7 +499,7 @@ void I2c1Bus::abort()
 {
     if (hold() != Phase::IDLE)
     {
-        abandonTransfer(m_timing);
+        abandonTransfer(m_timing, m_stopAsked);
     }
     release();
 }
@@ -503,7 +510,7 @@ AbsI2cBus::RecoverResult I2c1Bus::recover()
     startCycleCounter();
     if (hold() != Phase::IDLE)
     {
-        abandonTransfer(m_timing);
+        abandonTransfer(m_timing, m_stopAsked);
     }
     const RecoverResult result = busIsFree() ? RecoverResult::OK : freeBus(m_timing);
     release();
@@ -599,6 +606,7 @@ void I2c1Bus::onReceiveDmaInterrupt()
     // LAST made I2C1 NACK the last byte; the STOP is asked at the transfer complete of the DMA
     // (RM0090, 27.3.7).
     LL_I2C_GenerateStopCondition(i2c1());
+    m_stopAsked = true;
     end(TransferResult::OK);
 }
 
@@ -618,6 +626,7 @@ void I2c1Bus::onWriteAddressSent()
     {
         // The address alone, with nothing to read either: the STOP, then ADDR cleared.
         LL_I2C_GenerateStopCondition(i2c1());
+        m_stopAsked = true;
         LL_I2C_ClearFlag_ADDR(i2c1());
         end(TransferResult::OK);
         return;
@@ -642,6 +651,7 @@ void I2c1Bus::onByteWritten()
     if (m_transfer.read.empty())
     {
         LL_I2C_GenerateStopCondition(i2c1());
+        m_stopAsked = true;
         end(TransferResult::OK);
         return;
     }
@@ -665,6 +675,7 @@ void I2c1Bus::onReadAddressSent()
         LL_I2C_ClearFlag_ADDR(i2c1());
         LL_I2C_GenerateStopCondition(i2c1());
         __set_PRIMASK(primask);
+        m_stopAsked = true;
         LL_I2C_EnableIT_BUF(i2c1());
         m_phase = Phase::READING_ONE;
         return;
@@ -699,6 +710,7 @@ void I2c1Bus::onTwoBytesRead()
     // The first byte in DR, the second in the shift register, SCL held low: the STOP before the
     // reads, which let the bus go (RM0090, 27.3.3).
     LL_I2C_GenerateStopCondition(i2c1());
+    m_stopAsked = true;
     m_transfer.read[0] = LL_I2C_ReceiveData8(i2c1());
     m_transfer.read[1] = LL_I2C_ReceiveData8(i2c1());
     end(TransferResult::OK);
@@ -706,7 +718,7 @@ void I2c1Bus::onTwoBytesRead()
 
 void I2c1Bus::end(TransferResult result)
 {
-    const TransferResult told = endOnTheBus() ? result : TransferResult::BUS_ERROR;
+    const TransferResult told = endOnTheBus(m_stopAsked) ? result : TransferResult::BUS_ERROR;
     if (told != TransferResult::OK)
     {
         setUpI2c(m_timing);
