@@ -69,9 +69,11 @@ namespace
             return count;
         }
 
-        /** @brief End the probe OK: the configuration is done at once */
+        /** @brief End the probe, then the configuration, both OK */
         void configured()
         {
+            m_backend.finish(StepResult::OK);
+            pump();
             m_backend.finish(StepResult::OK);
             pump();
         }
@@ -252,6 +254,26 @@ namespace
         EXPECT_EQ(m_backend.aborts, 1U);
         EXPECT_EQ(m_listener.data.back().state, BaroState::LOST);
         EXPECT_EQ(linesWith({"WARN", "lost", "deadline passed"}), 1U);
+    }
+
+    TEST_F(BaroManagerTest, AConfigurePastItsDeadlineIsAborted)
+    {
+        ASSERT_TRUE(m_manager.init());
+        pump();
+        m_backend.finish(StepResult::OK);
+        pump();
+        ASSERT_EQ(m_backend.configures, 1U);
+
+        m_system.advance(STEP_DEADLINE - milliseconds{1});
+        pump();
+        EXPECT_EQ(m_backend.aborts, 0U);
+
+        m_system.advance(milliseconds{1});
+        pump();
+
+        EXPECT_EQ(m_backend.aborts, 1U);
+        EXPECT_EQ(m_listener.data.back().state, BaroState::LOST);
+        EXPECT_EQ(linesWith({"WARN", "lost", "configure failed", "deadline passed"}), 1U);
     }
 
     TEST_F(BaroManagerTest, StepDoneBeforeTheDeadlineWins)
