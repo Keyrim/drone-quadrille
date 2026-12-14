@@ -497,6 +497,8 @@ AbsI2cBus::StartResult I2c1Bus::start(const I2cTransfer &transfer, AbsI2cListene
 
 void I2c1Bus::abort()
 {
+    // Started again before the timed spins: a debugger that stopped the counter would stall them.
+    startCycleCounter();
     if (hold() != Phase::IDLE)
     {
         abandonTransfer(m_timing, m_stopAsked);
