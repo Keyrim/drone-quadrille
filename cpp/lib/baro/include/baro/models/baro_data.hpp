@@ -11,7 +11,10 @@ namespace quadrille::baro
 struct BaroData
 {
     BaroState state{BaroState::STARTING}; ///< The state of the barometer
-    /** @brief A sample: the time of its beat; a change of state: the time of the change */
+    /**
+     * @brief A sample: the logical time when the task of baro takes its read due; a change of
+     *        state: the time of the change
+     */
     time::TimePoint<time::LogicalClock> time;
     /** @brief The values; each empty when not measured: not MEASURING, or the read failed */
     BaroMeasures measures;

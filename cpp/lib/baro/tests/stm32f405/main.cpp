@@ -3,7 +3,9 @@
 // PA15, baro through the BMP581 on a timer. It logs each change of state, one line of imu every
 // 1000 samples, with the longest delay from the data ready to the read of the sample, and one line
 // of baro every 50. Unplug a sensor and plug it back to see it lost, then recovered, while the
-// other goes on.
+// other goes on. The longest delay is measured from the last data ready edge, so it cannot show
+// much more than one period (about 1 ms): a later listener reads small, and a read that overran the
+// next edge shows as a missed sample.
 
 #include "baro/models/baro_data.hpp"
 #include "baro/services/abs_baro_listener.hpp"
