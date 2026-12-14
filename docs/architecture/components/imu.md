@@ -303,8 +303,9 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   fail after a good configure, cycles between `MEASURING` and `LOST` at the
   pace of `RETRY_DELAY`, and logs at least a warning and an info line at each
   cycle. The bench saw one bounce in nine unplugs: lost, back, lost again
-  140 ms later, four log lines. Accepted: TBD whether a run is kept open
-  across a short `MEASURING`, the owner's choice.
+  140 ms later, four log lines. Accepted by the owner: a flap needs a faulty
+  wire, which these lines show. Keeping a run open across a short
+  `MEASURING` is for when such a wire shows up.
 - A read takes about 40 % of the bus at 1 kHz: the barometer fits, but its
   transfers, and the compass, may delay a read of the MPU-6050. To measure
   once `baro` shares the bus.
