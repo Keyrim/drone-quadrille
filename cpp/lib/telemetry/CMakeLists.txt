@@ -35,24 +35,34 @@ if(QUADRILLE_NODE STREQUAL "linux")
         PRIVATE quadrille-warnings
     )
 
-    # The configuration of the ground: the YAML file and what sends it to the drones.
+    # The ground: the configuration, its YAML file and what sends it to the drones; the receiver of
+    # the records, and the CSV file.
     add_library(quadrille-telemetry-ground STATIC
+        src/linux/config_parts.cpp
+        src/linux/csv_telemetry_writer.cpp
+        src/linux/csv_writer_factory.cpp
+        src/linux/row_reorder.cpp
+        src/linux/start_stream.cpp
         src/linux/telemetry_config_file.cpp
         src/linux/telemetry_config_store.cpp
-        src/linux/config_parts.cpp
+        src/linux/telemetry_receiver.cpp
         src/linux/telemetry_yaml.cpp
     )
     target_link_libraries(quadrille-telemetry-ground
         PUBLIC quadrille-telemetry
-        PRIVATE yaml-cpp::yaml-cpp quadrille-warnings
+        PRIVATE yaml-cpp::yaml-cpp act_text quadrille-warnings
     )
 
     quadrille_unit_test(telemetry-tests
         SOURCES
+            tests/test_csv_telemetry_writer.cpp
             tests/test_datalink_telemetry.cpp
             tests/test_ground_config.cpp
+            tests/test_row_reorder.cpp
             tests/test_samples_packer.cpp
+            tests/test_start_stream.cpp
             tests/test_telemetry_manager.cpp
+            tests/test_telemetry_path.cpp
             tests/test_telemetry_tree.cpp
         LIBS quadrille-telemetry quadrille-telemetry-ground quadrille-telemetry-linux quadrille-time-linux quadrille-diag-linux datalink-test-support
     )

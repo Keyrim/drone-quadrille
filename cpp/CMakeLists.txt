@@ -35,6 +35,15 @@ include(node/${QUADRILLE_NODE}/node.cmake)
 # The libraries of ACT-Cpp-Packages the code of cpp/ links, each built with its own flags.
 add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_foundation libs/act_foundation)
 
+# The CSV of telemetry on the laptop: act_text, which needs act_files (each includes the other).
+if(QUADRILLE_NODE STREQUAL "linux")
+    # Stands for act_logger, which the CMake of act_text and act_files links but their code does not
+    # use, until ACT-Cpp-Packages drops it. Empty, never built.
+    add_library(act_logger INTERFACE)
+    add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_files libs/act_files)
+    add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_text libs/act_text)
+endif()
+
 # The unit tests run on the laptop only: GoogleTest, one test program per library of cpp/,
 # discovered by CTest (docs/process/build.md).
 if(QUADRILLE_NODE STREQUAL "linux")
