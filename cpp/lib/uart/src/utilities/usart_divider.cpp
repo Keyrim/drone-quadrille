@@ -1,8 +1,8 @@
-#include "datalink/utilities/usart_divider.hpp"
+#include "uart/utilities/usart_divider.hpp"
 
 #include <cstdint>
 
-namespace quadrille::datalink::usart
+namespace quadrille::uart::usart
 {
 
 std::uint32_t divider(std::uint32_t clockHz, std::uint32_t baud)
@@ -15,4 +15,4 @@ std::uint32_t actualBaud(std::uint32_t clockHz, std::uint32_t divider)
     return clockHz / divider;
 }
 
-} // namespace quadrille::datalink::usart
+} // namespace quadrille::uart::usart

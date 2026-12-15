@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <span>
 
-namespace quadrille::datalink::ring
+namespace quadrille::uart::ring
 {
 
 /** @brief Bytes of a circular buffer, in order: the second piece is empty unless they wrap */
@@ -24,4 +24,4 @@ struct Pieces
  */
 [[nodiscard]] Pieces received(std::span<const std::uint8_t> ring, std::size_t from, std::size_t to);
 
-} // namespace quadrille::datalink::ring
+} // namespace quadrille::uart::ring

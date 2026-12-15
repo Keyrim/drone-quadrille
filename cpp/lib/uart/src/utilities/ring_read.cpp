@@ -1,10 +1,10 @@
-#include "datalink/utilities/ring_read.hpp"
+#include "uart/utilities/ring_read.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
 
-namespace quadrille::datalink::ring
+namespace quadrille::uart::ring
 {
 
 Pieces received(std::span<const std::uint8_t> ring, std::size_t from, std::size_t to)
@@ -16,4 +16,4 @@ Pieces received(std::span<const std::uint8_t> ring, std::size_t from, std::size_
     return {.first = ring.subspan(from), .second = ring.first(to)};
 }
 
-} // namespace quadrille::datalink::ring
+} // namespace quadrille::uart::ring

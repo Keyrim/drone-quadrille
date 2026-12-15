@@ -9,7 +9,6 @@
 add_library(quadrille-datalink STATIC
     src/models/destination.cpp
     src/services/datalink_manager.cpp
-    src/services/byte_ring.cpp
     src/services/datagram_packer.cpp
     src/services/frame_queue.cpp
     src/services/framing_decoder.cpp
@@ -27,9 +26,7 @@ add_library(quadrille-datalink STATIC
     src/utilities/crc16.cpp
     src/utilities/envelope_codec.cpp
     src/utilities/hardware_identity.cpp
-    src/utilities/ring_read.cpp
     src/utilities/stream_frame.cpp
-    src/utilities/usart_divider.cpp
 )
 quadrille_nanopb(quadrille-datalink PROTOS proto/datalink.proto)
 target_include_directories(quadrille-datalink PUBLIC include)
@@ -65,7 +62,6 @@ if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(datalink-tests
         SOURCES
             tests/test_board_scenario.cpp
-            tests/test_byte_ring.cpp
             tests/test_crc16.cpp
             tests/test_datagram_frame.cpp
             tests/test_datalink_manager.cpp
@@ -85,12 +81,10 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_reliable_receiver.cpp
             tests/test_reliable_sender.cpp
             tests/test_reliable_stream.cpp
-            tests/test_ring_read.cpp
             tests/test_service_list.cpp
             tests/test_thread_datalink_driver.cpp
             tests/test_type_senders.cpp
             tests/test_udp_link.cpp
-            tests/test_usart_divider.cpp
         LIBS datalink-test-support quadrille-datalink-linux quadrille-time-linux
             quadrille-diag-linux
     )
@@ -116,7 +110,7 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
         src/stm32f405/usart1_link.cpp
     )
     target_link_libraries(quadrille-datalink-stm32f405
-        PUBLIC quadrille-datalink freertos_kernel
+        PUBLIC quadrille-datalink quadrille-uart freertos_kernel
         PRIVATE stm32f405-device quadrille-warnings
     )
 

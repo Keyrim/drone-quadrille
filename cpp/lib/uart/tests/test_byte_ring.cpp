@@ -1,4 +1,4 @@
-#include "datalink/services/byte_ring.hpp"
+#include "uart/services/byte_ring.hpp"
 
 #include <gtest/gtest.h>
 
@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace quadrille::datalink
+namespace quadrille::uart
 {
 namespace
 {
@@ -98,4 +98,4 @@ namespace
     }
 
 } // namespace
-} // namespace quadrille::datalink
+} // namespace quadrille::uart

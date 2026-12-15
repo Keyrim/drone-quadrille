@@ -1,11 +1,11 @@
-#include "datalink/services/byte_ring.hpp"
+#include "uart/services/byte_ring.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 
-namespace quadrille::datalink
+namespace quadrille::uart
 {
 
 ByteRing::ByteRing(std::span<std::uint8_t> buffer)
@@ -50,4 +50,4 @@ std::size_t ByteRing::room() const
     return m_buffer.size() - m_count;
 }
 
-} // namespace quadrille::datalink
+} // namespace quadrille::uart
