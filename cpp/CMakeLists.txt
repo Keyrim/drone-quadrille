@@ -71,6 +71,10 @@ add_custom_target(quadrille-nanopb)
 # protobuf: the Python of ESP-IDF, first on the path on esp32c3, has not. --cpp-descriptors adds
 # the nanopb::MessageDescriptor of each message. A .options file next to the .proto, of the same
 # name, is read by the generator. The target quadrille-nanopb makes them too.
+#
+# NANOPB_PB2_TEMP_DIR: the generator first makes a Python module of its own, nanopb_pb2.py. Without
+# it, every generator writes that module at the same place in libs/nanopb, and one of those that
+# ninja runs at once may read it half written. With it, each makes its own, in a folder it removes.
 function(quadrille_nanopb target)
     cmake_parse_arguments(arg "" "" "PROTOS" ${ARGN})
     set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/${target}-nanopb)
@@ -86,7 +90,8 @@ function(quadrille_nanopb target)
         endif()
         add_custom_command(
             OUTPUT ${out_dir}/${name}.pb.c ${out_dir}/${name}.pb.h
-            COMMAND /usr/bin/python3 ${nanopb_dir}/generator/nanopb_generator.py --cpp-descriptors
+            COMMAND ${CMAKE_COMMAND} -E env NANOPB_PB2_TEMP_DIR=${CMAKE_BINARY_DIR}
+                /usr/bin/python3 ${nanopb_dir}/generator/nanopb_generator.py --cpp-descriptors
                 -I ${proto_dir} -D ${out_dir} ${proto_path}
             DEPENDS ${depends} ${nanopb_dir}/generator/nanopb_generator.py
             COMMENT "nanopb: ${name}.proto"
