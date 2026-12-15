@@ -28,20 +28,6 @@ namespace
     /** @brief How a step that passed its deadline failed, in the logs */
     constexpr std::string_view DEADLINE_PASSED = "deadline passed";
 
-    /**
-     * @brief Take the event of a countdown
-     * @note A countdown stopped or started again may still make the call it had begun
-     *       (docs/architecture/components/time.md#risks): an event posted while the countdown
-     *       runs again is from a start before, and is ignored.
-     * @param due The event, cleared
-     * @param countdown Its countdown
-     * @return Whether the event was posted, and by the countdown that ran last
-     */
-    bool takeCountdown(std::atomic<bool> &due, const time::Timeout &countdown)
-    {
-        return due.exchange(false, std::memory_order_acquire) && !countdown.isRunning();
-    }
-
 } // namespace
 
 BaroManager::BaroManager(time::TimeManager &time,
@@ -133,7 +119,7 @@ void BaroManager::takeStepDone()
 
 void BaroManager::takeStepDeadline()
 {
-    if (!takeCountdown(m_stepDeadlineDue, m_stepDeadline))
+    if (!time::takeCountdown(m_stepDeadlineDue, m_stepDeadline))
     {
         return;
     }
@@ -164,7 +150,7 @@ void BaroManager::takeReadDue()
 
 void BaroManager::takeRetry()
 {
-    if (takeCountdown(m_retryDue, m_retry))
+    if (time::takeCountdown(m_retryDue, m_retry))
     {
         apply(m_machine.onRetryDue());
     }
