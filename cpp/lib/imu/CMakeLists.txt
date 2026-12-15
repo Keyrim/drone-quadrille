@@ -1,0 +1,52 @@
+# imu: the inertial sensors, read at each data ready through a state machine that starts them,
+# watches them and recovers them (docs/superpowers/specs/2026-12-13-imu-design.md).
+#
+# quadrille-imu is the same on every node.
+
+add_library(quadrille-imu STATIC
+    src/services/gy86_backend.cpp
+    src/services/imu_manager.cpp
+    src/services/imu_state_machine.cpp
+    src/types/imu_state.cpp
+    src/types/imu_step.cpp
+    src/types/step_result.cpp
+)
+target_include_directories(quadrille-imu PUBLIC include)
+target_link_libraries(quadrille-imu
+    PUBLIC quadrille-time quadrille-diag quadrille-i2c
+    PRIVATE quadrille-warnings
+)
+
+if(QUADRILLE_NODE STREQUAL "linux")
+    quadrille_unit_test(imu-tests
+        SOURCES
+            tests/test_gy86_backend.cpp
+            tests/test_imu_manager.cpp
+            tests/test_imu_state_machine.cpp
+        LIBS quadrille-imu quadrille-time-linux quadrille-diag-linux
+    )
+    target_include_directories(imu-tests PRIVATE tests ../time/tests ../diag/tests)
+endif()
+
+if(QUADRILLE_NODE STREQUAL "stm32f405")
+    # The task of imu and the data ready of the flight controller board: PA15 on EXTI15.
+    add_library(quadrille-imu-stm32f405 STATIC
+        src/stm32f405/freertos_imu_driver.cpp
+        src/stm32f405/pa15_data_ready.cpp
+    )
+    target_link_libraries(quadrille-imu-stm32f405
+        PUBLIC quadrille-imu freertos_kernel
+        PRIVATE stm32f405-device quadrille-warnings
+    )
+
+    # The test program of the board: the values, the loss and the recovery of the IMU on RTT.
+    quadrille_stm32f405_executable(imu-board-check tests/stm32f405/main.cpp)
+    target_link_libraries(imu-board-check
+        PRIVATE
+            quadrille-imu-stm32f405
+            quadrille-i2c-stm32f405
+            quadrille-time-stm32f405
+            quadrille-diag-stm32f405
+            stm32f405-device
+    )
+endif()

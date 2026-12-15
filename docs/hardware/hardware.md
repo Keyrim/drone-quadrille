@@ -103,6 +103,12 @@ its current all the time. Its driver is `EspWifiDriver`, of
 The HMC5883L is behind the MPU-6050: it is visible on the bus only once the
 I2C bypass of the MPU-6050 is enabled.
 
+INTA, the INT pin of the MPU-6050, is used: it says when a sample is ready,
+and paces [imu](../architecture/components/imu.md#the-beat). It is wired as
+the [wiring](#wiring) says. Unplugged, the board loses its power: plugged
+back, the MPU-6050 is asleep, its registers at their defaults and its bypass
+off.
+
 ## Barometer
 
 Replaces the MS5611 of the GY-86 board, on the same I2C bus.
@@ -157,6 +163,7 @@ each connector are in the description of its schematic.
 | ESC, motor signals | `esc`, the four timer outputs                            |
 | ESC, telemetry     | `esc`, the UART input                                    |
 | GY-86 board        | `sensor_board`, its I2C pins                             |
+| GY-86 board, INTA  | `sensor_board`, pin 2, `MPU_CS`, PA15                    |
 | Barometer          | `sensor_board`, its I2C pins                             |
 | GPS                | `GPS?`                                                   |
 | Wi-Fi module       | `uart1`, USART1, crossed with `UART_NUM_1` of the module |
