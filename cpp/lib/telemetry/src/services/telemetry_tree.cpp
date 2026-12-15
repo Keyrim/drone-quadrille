@@ -95,18 +95,42 @@ void TelemetryTree::removeGroup(std::uint8_t index)
 
 TelemetryTree::ApplyOutcome TelemetryTree::applyRates(std::span<const RateEntry> entries)
 {
+    RatePlan plan;
+    planRates(entries, plan);
+    m_driver.lock();
+    commitRates(plan);
+    m_driver.unlock();
+    return plan.outcome;
+}
+
+void TelemetryTree::commitRates(const RatePlan &plan)
+{
+    for (std::size_t index = 0; index < plan.count; ++index)
+    {
+        TelemetryGroup *group = m_groups[index];
+        if (group != nullptr)
+        {
+            group->setAppliedHz(plan.hz[index]);
+        }
+    }
+}
+
+void TelemetryTree::planRates(std::span<const RateEntry> entries, RatePlan &plan)
+{
     // Once closed, the groups are never added: the count and the array are read without the lock.
     m_driver.lock();
     m_closed = true;
     const std::size_t count = m_count;
     m_driver.unlock();
 
-    ApplyOutcome outcome;
+    plan = RatePlan{};
+    plan.count = count;
+    ApplyOutcome &outcome = plan.outcome;
     std::array<char, PATH_SIZE + 1> buffer{};
 
     for (std::size_t index = 0; index < count; ++index)
     {
-        TelemetryGroup *group = m_groups[index];
+        const TelemetryGroup *group = m_groups[index];
         if (group == nullptr)
         {
             continue;
@@ -124,10 +148,10 @@ TelemetryTree::ApplyOutcome TelemetryTree::applyRates(std::span<const RateEntry>
         const std::uint32_t wanted = deepest == nullptr ? 0U : deepest->hz;
         const auto applied =
             static_cast<std::uint16_t>(std::min<std::uint32_t>(wanted, group->naturalHz()));
+        plan.hz[index] = applied;
         if (applied != group->appliedHz())
         {
             outcome.changed = true;
-            group->setAppliedHz(applied);
         }
     }
 
@@ -146,7 +170,6 @@ TelemetryTree::ApplyOutcome TelemetryTree::applyRates(std::span<const RateEntry>
             outcome.unknown |= std::uint32_t{1} << entry;
         }
     }
-    return outcome;
 }
 
 } // namespace quadrille::telemetry

@@ -105,6 +105,14 @@ class TelemetryGroup
     void setAppliedHz(std::uint16_t hz);
 
     /**
+     * @brief Keep or drop a sample by the rate, and push it
+     * @param time The time of the sample
+     * @param values One value per channel
+     * @note The lock of the driver is held by the caller.
+     */
+    void publishLocked(time::TimePoint<time::LogicalClock> time, std::span<const float> values);
+
+    /**
      * @brief Find why the group is refused, and log it
      * @return True if it holds
      */

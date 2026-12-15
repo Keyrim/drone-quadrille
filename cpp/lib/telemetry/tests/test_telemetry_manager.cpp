@@ -11,6 +11,7 @@
 #include "telemetry/models/rate_entry.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/config_assembler.hpp"
+#include "telemetry/services/samples_reader.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
 #include "telemetry/services/telemetry_node.hpp"
@@ -30,6 +31,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace quadrille::telemetry
 {
@@ -315,7 +317,7 @@ namespace
         EXPECT_EQ(m_manager.stats().samplesLost, 2U);
     }
 
-    TEST_F(TelemetryManagerTest, AQueueFullLosesTheSample)
+    TEST_F(TelemetryManagerTest, AQueueFullIsCountedLost)
     {
         apply(1, {entry("imu", 1000)});
         Publish(m_gyro, 0, SAMPLE_QUEUE + 1);
@@ -401,6 +403,97 @@ namespace
         m_manager.takeConfigPart(part(1, 0, 1, {entry("imu", 500)}));
         EXPECT_FALSE(m_driver.runPending());
         EXPECT_EQ(m_gyro.appliedHz(), 0);
+    }
+
+    /** @brief The times of the rows of a record of samples of two groups of two channels */
+    std::vector<std::int64_t> timesOf(const telemetry_Samples &record)
+    {
+        static constexpr std::array<std::uint8_t, 2> CHANNELS{2, 2};
+        SamplesReader reader{record, CHANNELS};
+        std::vector<std::int64_t> times;
+        DecodedRow row;
+        while (reader.next(row) == SamplesReader::ReadResult::OK)
+        {
+            times.push_back(row.timeUs);
+        }
+        return times;
+    }
+
+    TEST_F(TelemetryManagerTest, APartAfterWholeDoesNotEmptyTheConfig)
+    {
+        m_manager.takeConfigPart(part(1, 0, 2, {entry("imu.gyro", 500)}));
+        m_manager.takeConfigPart(part(1, 1, 2, {entry("imu.accel", 250)}));
+        m_manager.takeConfigPart(part(2, 0, 2, {entry("imu.gyro", 100)}));
+
+        m_driver.runPending();
+
+        EXPECT_EQ(m_gyro.appliedHz(), 500);
+        EXPECT_EQ(m_accel.appliedHz(), 250);
+        EXPECT_EQ(m_manager.stats().config, 1U);
+    }
+
+    TEST_F(TelemetryManagerTest, AResendAppliesOnceAndDescribesOnce)
+    {
+        m_manager.takeConfigPart(part(1, 0, 2, {entry("imu.gyro", 500)}));
+        m_manager.takeConfigPart(part(1, 1, 2, {entry("imu.accel", 250)}));
+        m_driver.runPending();
+        ASSERT_EQ(m_uplink.descriptions.size(), 2U);
+
+        m_manager.takeConfigPart(part(1, 0, 2, {entry("imu.gyro", 500)}));
+        EXPECT_FALSE(m_driver.isPending());
+        m_manager.takeConfigPart(part(1, 1, 2, {entry("imu.accel", 250)}));
+        m_driver.runPending();
+
+        EXPECT_EQ(m_uplink.descriptions.size(), 4U);
+        EXPECT_EQ(m_manager.stats().config, 1U);
+        EXPECT_EQ(m_gyro.appliedHz(), 500);
+        EXPECT_EQ(m_accel.appliedHz(), 250);
+    }
+
+    TEST_F(TelemetryManagerTest, AFirstConfigWithNothingOnIsOne)
+    {
+        apply(5, {entry("nowhere", 100)});
+
+        EXPECT_EQ(m_manager.stats().config, 1U);
+        ASSERT_EQ(m_uplink.descriptions.size(), 2U);
+        EXPECT_EQ(m_uplink.descriptions[0].config, 1U);
+
+        apply(6, {entry("imu", 500)});
+        EXPECT_EQ(m_manager.stats().config, 2U);
+    }
+
+    TEST_F(TelemetryManagerTest, SamplesKeptBeforeAConfigKeepTheirNumber)
+    {
+        apply(1, {entry("imu.gyro", 100)});
+        Publish(m_gyro, 0, 40);
+        m_manager.takeConfigPart(part(2, 0, 1, {entry("imu.gyro", 500)}));
+        Publish(m_gyro, 40, 4);
+        m_driver.runPending();
+        Publish(m_gyro, 100, 10);
+        pass();
+        passAfter(FLUSH_PERIOD);
+
+        ASSERT_EQ(m_uplink.samples.size(), 2U);
+        EXPECT_EQ(m_uplink.samples[0].config, 1U);
+        EXPECT_EQ(timesOf(m_uplink.samples[0]),
+                  (std::vector<std::int64_t>{0, 10 * MS, 20 * MS, 30 * MS, 40 * MS}));
+        EXPECT_EQ(m_uplink.samples[1].config, 2U);
+        EXPECT_EQ(timesOf(m_uplink.samples[1]),
+                  (std::vector<std::int64_t>{100 * MS, 102 * MS, 104 * MS, 106 * MS, 108 * MS}));
+    }
+
+    TEST(ConfigAssembler, APartAfterTheWholeStartsANewAssembly)
+    {
+        ConfigAssembler assembler;
+        EXPECT_EQ(assembler.take(part(1, 0, 2, {entry("a", 1)})), ConfigAssembler::TakeResult::OK);
+        EXPECT_EQ(assembler.take(part(1, 1, 2, {entry("b", 2)})),
+                  ConfigAssembler::TakeResult::WHOLE);
+
+        EXPECT_EQ(assembler.take(part(1, 0, 2, {entry("c", 3)})), ConfigAssembler::TakeResult::OK);
+
+        ASSERT_EQ(assembler.entries().size(), 2U);
+        EXPECT_EQ(assembler.entries()[0].path, "a");
+        EXPECT_EQ(assembler.entries()[1].path, "b");
     }
 
     TEST(SecondsHeld, ThreeGroupsOfThreeChannels)

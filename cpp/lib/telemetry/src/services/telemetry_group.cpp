@@ -5,6 +5,7 @@
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/models/queued_sample.hpp"
 #include "telemetry/services/abs_sample_sink.hpp"
+#include "telemetry/services/abs_telemetry_driver.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/services/telemetry_tree.hpp"
 #include "telemetry/utilities/counts.hpp"
@@ -154,10 +155,20 @@ bool TelemetryGroup::check() const
 void TelemetryGroup::publish(time::TimePoint<time::LogicalClock> time,
                              std::span<const float> values)
 {
-    if (!m_valid)
+    if (!m_valid || m_appliedHz.load(std::memory_order_relaxed) == 0)
     {
         return;
     }
+    // The sample is decided and queued under one hold of the lock: a configuration is set under
+    // the lock too, so that the sample is kept by the rates of the configuration it is queued in.
+    m_tree.m_driver.lock();
+    publishLocked(time, values);
+    m_tree.m_driver.unlock();
+}
+
+void TelemetryGroup::publishLocked(time::TimePoint<time::LogicalClock> time,
+                                   std::span<const float> values)
+{
     if (!m_gate.keep(time, m_appliedHz.load(std::memory_order_relaxed), m_naturalHz))
     {
         return;

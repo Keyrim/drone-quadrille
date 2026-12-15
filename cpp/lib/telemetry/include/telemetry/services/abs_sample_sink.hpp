@@ -7,14 +7,18 @@
 namespace quadrille::telemetry
 {
 
-/** @brief Where the groups push the samples they keep */
+/**
+ * @brief Where the groups push the samples they keep
+ * @note Both methods are called with the lock of the driver held, by the group that decided the
+ *       sample under that same hold: they take no lock.
+ */
 class AbsSampleSink
 {
   public:
     /**
      * @brief Keep a sample for the thread of telemetry
      * @param sample The sample; copied
-     * @note Never waits for datalink.
+     * @note Never waits for datalink. A sample that finds no place is counted lost.
      */
     virtual void push(const QueuedSample &sample) = 0;
 

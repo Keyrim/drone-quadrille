@@ -37,6 +37,15 @@ class TelemetryTree
         std::uint32_t unknown{}; ///< Bit i: entry i names no node
     };
 
+    /** @brief The rates a configuration gives, worked out by planRates() and set by commitRates()
+     */
+    struct RatePlan
+    {
+        std::array<std::uint16_t, MAX_GROUPS> hz{}; ///< The rate of each group, by index
+        std::size_t count{};                        ///< The groups the plan holds
+        ApplyOutcome outcome;                       ///< What the plan changes, and finds
+    };
+
   public:
     /**
      * @brief Constructor: make the root
@@ -79,10 +88,28 @@ class TelemetryTree
      *        none, at most its natural rate; for two entries of one path, the later
      * @param entries The entries of the configuration
      * @return Whether a rate changed, and the entries that name no node (the first 32)
-     * @note In the thread of telemetry. The first call closes the tree: a group made after it
+     * @note In the thread of telemetry, without the lock of the driver held: planRates(), then
+     *       commitRates() under the lock. The first call closes the tree: a group made after it
      *       is refused.
      */
     [[nodiscard]] ApplyOutcome applyRates(std::span<const RateEntry> entries);
+
+    /**
+     * @brief Work out the rates of a configuration, as applyRates() gives them, without setting
+     *        them; the first call closes the tree
+     * @param entries The entries of the configuration
+     * @param plan Receives the rates and the outcome
+     * @note In the thread of telemetry, without the lock of the driver held: it takes it.
+     */
+    void planRates(std::span<const RateEntry> entries, RatePlan &plan);
+
+    /**
+     * @brief Set the rates of a plan
+     * @param plan The plan, made by planRates() with no other plan set since
+     * @note The lock of the driver must be held by the caller: the groups read their rate under
+     *       it, so that a sample is kept by one configuration only.
+     */
+    void commitRates(const RatePlan &plan);
 
   private:
     friend class TelemetryNode;

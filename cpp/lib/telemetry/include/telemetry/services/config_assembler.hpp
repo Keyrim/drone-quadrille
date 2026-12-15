@@ -44,8 +44,11 @@ class ConfigAssembler
     /**
      * @brief Take a part
      * @param part The part; one of another number, or of another count of parts, than the parts
-     *             held starts again from it; one already held replaces it
-     * @return OK, WHOLE or MALFORMED. A part is malformed when its count of parts is 0 or above
+     *             held starts again from it; one already held replaces it. Once the
+     *             configuration is whole the parts are forgotten: a later part, of any number,
+     *             starts a new assembly, and does not touch the whole.
+     * @return OK, WHOLE or MALFORMED (the parts held are dropped, the last whole is kept). A part
+     *         is malformed when its count of parts is 0 or above
      *         MAX_PARTS, its index is not below it, or the entries of the whole are more than
      *         MAX_CONFIG_ENTRIES.
      */
@@ -59,8 +62,8 @@ class ConfigAssembler
 
     /**
      * @brief Get the entries of the configuration
-     * @return The entries of the parts in order, valid once take() answered WHOLE and until the
-     *         next take()
+     * @return The entries of the last whole configuration, in order of its parts; valid until the
+     *         next WHOLE
      */
     [[nodiscard]] std::span<const RateEntry> entries() const;
 
@@ -68,7 +71,7 @@ class ConfigAssembler
     /** @brief Forget the parts held */
     void reset();
 
-    /** @brief Make the entries of the parts held @return False when they are too many */
+    /** @brief Set aside the entries of the parts held @return False when they are too many */
     [[nodiscard]] bool assemble();
 
   private:
@@ -76,7 +79,8 @@ class ConfigAssembler
     std::uint8_t m_parts{};
     std::uint32_t m_received{}; ///< Bit i: the part i is held
     std::array<telemetry_Config, MAX_PARTS> m_held{};
-    std::array<RateEntry, MAX_CONFIG_ENTRIES> m_entries{};
+    std::array<std::array<char, PATH_SIZE + 1>, MAX_CONFIG_ENTRIES> m_paths{}; ///< Of the whole
+    std::array<RateEntry, MAX_CONFIG_ENTRIES> m_entries{};                     ///< Of the whole
     std::size_t m_count{};
 };
 

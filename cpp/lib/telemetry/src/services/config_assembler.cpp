@@ -34,12 +34,9 @@ ConfigAssembler::TakeResult ConfigAssembler::take(const telemetry_Config &part)
     {
         return TakeResult::OK;
     }
-    if (!assemble())
-    {
-        reset();
-        return TakeResult::MALFORMED;
-    }
-    return TakeResult::WHOLE;
+    const bool whole = assemble();
+    reset();
+    return whole ? TakeResult::WHOLE : TakeResult::MALFORMED;
 }
 
 std::uint32_t ConfigAssembler::number() const
@@ -56,28 +53,31 @@ void ConfigAssembler::reset()
 {
     m_received = 0;
     m_parts = 0;
-    m_count = 0;
 }
 
 bool ConfigAssembler::assemble()
 {
-    m_count = 0;
+    std::size_t count = 0;
     for (std::size_t index = 0; index < m_parts; ++index)
     {
         const telemetry_Config &part = m_held.at(index);
         for (const telemetry_ConfigEntry &held : std::span{part.entries}.first(part.entries_count))
         {
-            if (m_count >= MAX_CONFIG_ENTRIES)
+            if (count >= MAX_CONFIG_ENTRIES)
             {
                 return false;
             }
             const auto *end = std::ranges::find(held.path, '\0');
-            m_entries.at(m_count) = RateEntry{
-                .path = std::string_view{held.path, static_cast<std::size_t>(end - held.path)},
-                .hz = held.rate_hz};
-            ++m_count;
+            const std::size_t size = std::min(static_cast<std::size_t>(end - held.path), PATH_SIZE);
+            std::array<char, PATH_SIZE + 1> &path = m_paths.at(count);
+            std::copy_n(static_cast<const char *>(held.path), size, path.begin());
+            path.at(size) = '\0';
+            m_entries.at(count) =
+                RateEntry{.path = std::string_view{path.data(), size}, .hz = held.rate_hz};
+            ++count;
         }
     }
+    m_count = count;
     return true;
 }
 

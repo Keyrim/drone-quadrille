@@ -125,13 +125,20 @@ class TelemetryManager : public act::foundation::AbsManager,
         std::size_t count{};
     };
 
+    /** @brief A queue of samples; the thread empties it after packing it */
+    struct SampleQueue
+    {
+        std::array<QueuedSample, SAMPLE_QUEUE> samples{};
+        std::size_t count{};
+    };
+
     /** @brief Called by the timer, in the context of the clock: only wakes the thread */
     void onTick();
 
     /** @brief The pass of the thread */
     void onWakeUp() override;
 
-    /** @brief Keep a sample in the queue, or count it lost when it is full */
+    /** @brief Keep a sample in the queue being filled, or count it lost when it is full */
     void push(const QueuedSample &sample) override;
 
     /** @brief Count samples lost before they were pushed */
@@ -140,20 +147,17 @@ class TelemetryManager : public act::foundation::AbsManager,
     /** @brief Take a whole configuration out of the assembler, if there is one @return Whether */
     [[nodiscard]] bool takeWholeConfig();
 
-    /** @brief Apply the configuration taken, and log it */
-    void applyConfig();
+    /** @brief Number the configuration just set, and describe the groups again */
+    void startConfig();
 
     /** @brief Log the groups on, and the time of a cut they hold */
     void logConfig();
 
-    /** @brief Take the queued samples and the losses, and pack the samples */
-    void drainQueue();
+    /** @brief Pack the samples of a queue, then empty it */
+    void packQueue(std::size_t queue);
 
     /** @brief Pack a sample, sending the record when it is full */
     void pack(const QueuedSample &sample);
-
-    /** @brief Take a sample out of the queue @return Whether there was one */
-    [[nodiscard]] bool pop(QueuedSample &sample);
 
     /** @brief Send the record being made, and begin another */
     void sendRecord();
@@ -179,9 +183,8 @@ class TelemetryManager : public act::foundation::AbsManager,
     bool m_started{false};
 
     // Guarded by the lock of the driver
-    std::array<QueuedSample, SAMPLE_QUEUE> m_queue{};
-    std::size_t m_head{0};
-    std::size_t m_queued{0};
+    std::array<SampleQueue, 2> m_queues{}; ///< One fills while the thread packs the other
+    std::size_t m_filling{0};              ///< The queue the groups push to
     std::uint32_t m_pendingLost{0};
     ConfigAssembler m_assembler;
     bool m_configWhole{false};
@@ -189,6 +192,7 @@ class TelemetryManager : public act::foundation::AbsManager,
 
     // Of the thread only
     Applying m_applying;
+    TelemetryTree::RatePlan m_plan;
     SamplesPacker m_packer;
     std::optional<time::TimePoint<time::SystemClock>> m_firstSampleAt;
     std::uint32_t m_lostCarry{0};

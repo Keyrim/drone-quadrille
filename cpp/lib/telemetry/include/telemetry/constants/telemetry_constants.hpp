@@ -41,8 +41,8 @@ constexpr std::size_t CONFIG_ENTRIES_PER_PART = 5;
 /** @brief The size of the rows in a record, in bytes */
 constexpr std::size_t ROWS_SIZE = 160;
 
-/** @brief The samples the queue of the drone holds */
-constexpr std::size_t SAMPLE_QUEUE = 64;
+/** @brief The samples each of the two queues of the drone holds */
+constexpr std::size_t SAMPLE_QUEUE = 48;
 
 /** @brief The highest rate of a group, in Hz */
 constexpr std::uint32_t MAX_RATE_HZ = 65'535;

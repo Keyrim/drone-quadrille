@@ -169,36 +169,22 @@ void TelemetryManager::onTick()
 
 void TelemetryManager::push(const QueuedSample &sample)
 {
-    const DriverLock lock{m_driver};
-    if (m_queued >= SAMPLE_QUEUE)
+    SampleQueue &queue = m_queues.at(m_filling);
+    if (queue.count >= SAMPLE_QUEUE)
     {
         ++m_stats.queueDropped;
         ++m_stats.samplesLost;
         ++m_pendingLost;
         return;
     }
-    m_queue.at((m_head + m_queued) % SAMPLE_QUEUE) = sample;
-    ++m_queued;
+    queue.samples.at(queue.count) = sample;
+    ++queue.count;
 }
 
 void TelemetryManager::countLost(std::uint32_t samples)
 {
-    const DriverLock lock{m_driver};
     m_stats.samplesLost += samples;
     m_pendingLost += samples;
-}
-
-bool TelemetryManager::pop(QueuedSample &sample)
-{
-    const DriverLock lock{m_driver};
-    if (m_queued == 0)
-    {
-        return false;
-    }
-    sample = m_queue.at(m_head);
-    m_head = (m_head + 1) % SAMPLE_QUEUE;
-    --m_queued;
-    return true;
 }
 
 bool TelemetryManager::takeWholeConfig()
@@ -224,13 +210,38 @@ bool TelemetryManager::takeWholeConfig()
 
 void TelemetryManager::onWakeUp()
 {
-    if (takeWholeConfig())
+    const bool hasConfig = takeWholeConfig();
+    if (hasConfig)
     {
-        applyConfig();
+        m_tree.planRates({m_applying.entries.data(), m_applying.count}, m_plan);
     }
-    drainQueue();
-    if (!m_packer.empty() && m_firstSampleAt.has_value() &&
-        m_time.now<time::SystemClock>() - *m_firstSampleAt >= FLUSH_PERIOD)
+    // The new rates and the swap of the queues are one hold of the lock: each sample queued is
+    // in the queue of the configuration whose rates kept it.
+    std::size_t packing = 0;
+    {
+        const DriverLock lock{m_driver};
+        if (hasConfig)
+        {
+            m_tree.commitRates(m_plan);
+        }
+        packing = m_filling;
+        m_filling = 1 - m_filling;
+        m_lostCarry += m_pendingLost;
+        m_lostUnreported += m_pendingLost;
+        m_pendingLost = 0;
+    }
+    packQueue(packing);
+    if (hasConfig)
+    {
+        // A record never mixes two configurations: the rows of the old one go first
+        if (!m_packer.empty())
+        {
+            sendRecord();
+        }
+        startConfig();
+    }
+    else if (!m_packer.empty() && m_firstSampleAt.has_value() &&
+             m_time.now<time::SystemClock>() - *m_firstSampleAt >= FLUSH_PERIOD)
     {
         sendRecord();
     }
@@ -241,30 +252,29 @@ void TelemetryManager::onWakeUp()
     reportLost();
 }
 
-void TelemetryManager::applyConfig()
+void TelemetryManager::startConfig()
 {
-    const TelemetryTree::ApplyOutcome outcome =
-        m_tree.applyRates({m_applying.entries.data(), m_applying.count});
-    // A record never mixes two configurations: the rows of the old one go first
-    if (!m_packer.empty())
+    // The first configuration is number 1, whatever it turns on; then one more for each that
+    // changes a rate
+    if (!m_configured)
     {
-        sendRecord();
+        m_config = 1;
     }
-    if (outcome.changed)
+    else if (m_plan.outcome.changed)
     {
         ++m_config;
-        {
-            const DriverLock lock{m_driver};
-            m_stats.config = m_config;
-        }
-        m_packer.begin(m_start, m_config);
     }
     m_configured = true;
+    {
+        const DriverLock lock{m_driver};
+        m_stats.config = m_config;
+    }
+    m_packer.begin(m_start, m_config);
     m_describeNext = 0;
     logConfig();
     for (std::size_t entry = 0; entry < m_applying.count; ++entry)
     {
-        if (entry < MAX_CONFIG_ENTRIES && ((outcome.unknown >> entry) & 1U) != 0)
+        if (entry < MAX_CONFIG_ENTRIES && ((m_plan.outcome.unknown >> entry) & 1U) != 0)
         {
             m_logger.warning() << m_applying.entries.at(entry).path << " names no node, ignored";
         }
@@ -275,8 +285,6 @@ void TelemetryManager::logConfig()
 {
     std::array<GroupLoad, MAX_GROUPS> loads{};
     std::size_t on = 0;
-    auto line = m_logger.info();
-    line << "config " << m_config << ":";
     const std::size_t count = m_tree.groupCount();
     for (std::size_t index = 0; index < count; ++index)
     {
@@ -286,38 +294,31 @@ void TelemetryManager::logConfig()
             continue;
         }
         std::array<char, PATH_SIZE + 1> buffer{};
-        line << ' ' << group->node().path(buffer) << ' ' << group->appliedHz() << " Hz,";
+        m_logger.info() << "config " << m_config << ": " << group->node().path(buffer) << ' '
+                        << group->appliedHz() << " Hz";
         loads.at(on) = GroupLoad{.hz = group->appliedHz(),
                                  .channels = static_cast<std::uint8_t>(group->channels().size())};
         ++on;
-    }
-    if (on == 0)
-    {
-        line << " no group on";
-        return;
     }
     const std::optional<float> held = estimateSecondsHeld({loads.data(), on}, m_sampleSlots);
     if (held.has_value())
     {
         m_logger.info() << "config " << m_config << " holds about " << *held << " s of a cut";
     }
+    else
+    {
+        m_logger.info() << "config " << m_config << ": no group on";
+    }
 }
 
-void TelemetryManager::drainQueue()
+void TelemetryManager::packQueue(std::size_t queue)
 {
-    std::size_t queued = 0;
+    SampleQueue &packing = m_queues.at(queue);
+    for (std::size_t i = 0; i < packing.count; ++i)
     {
-        const DriverLock lock{m_driver};
-        queued = m_queued;
-        m_lostCarry += m_pendingLost;
-        m_lostUnreported += m_pendingLost;
-        m_pendingLost = 0;
+        pack(packing.samples.at(i));
     }
-    QueuedSample sample;
-    for (std::size_t i = 0; i < queued && pop(sample); ++i)
-    {
-        pack(sample);
-    }
+    packing.count = 0;
 }
 
 void TelemetryManager::pack(const QueuedSample &sample)
