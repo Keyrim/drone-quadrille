@@ -10,6 +10,7 @@
 #include "telemetry/linux/abs_telemetry_writer_factory.hpp"
 #include "telemetry/linux/start_stream.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -51,11 +52,20 @@ void TelemetryReceiver::flush()
     }
 }
 
+std::uint32_t TelemetryReceiver::recordsOfClosedStartsDropped() const
+{
+    const std::scoped_lock guard{m_mutex};
+    return m_closedDropped;
+}
+
 datalink::TakeResult TelemetryReceiver::onDescription(datalink::NodeId source,
                                                       const telemetry_Description &description)
 {
     const std::scoped_lock guard{m_mutex};
-    streamOf(source, description.start).takeDescription(description);
+    if (StartStream *stream = streamOf(source, description.start); stream != nullptr)
+    {
+        stream->takeDescription(description);
+    }
     return datalink::TakeResult::OK;
 }
 
@@ -63,7 +73,10 @@ datalink::TakeResult TelemetryReceiver::onSamples(datalink::NodeId source,
                                                   const telemetry_Samples &samples)
 {
     const std::scoped_lock guard{m_mutex};
-    streamOf(source, samples.start).takeSamples(samples);
+    if (StartStream *stream = streamOf(source, samples.start); stream != nullptr)
+    {
+        stream->takeSamples(samples);
+    }
     return datalink::TakeResult::OK;
 }
 
@@ -82,9 +95,21 @@ void TelemetryReceiver::onDroneLost(datalink::NodeId node)
     }
 }
 
-StartStream &TelemetryReceiver::streamOf(datalink::NodeId drone, std::uint32_t start)
+StartStream *TelemetryReceiver::streamOf(datalink::NodeId drone, std::uint32_t start)
 {
     Drone &kept = m_drones[drone];
+    const auto closed = std::ranges::find(kept.closed, start, &ClosedStart::start);
+    if (closed != kept.closed.end())
+    {
+        ++m_closedDropped;
+        if (!closed->logged)
+        {
+            closed->logged = true;
+            m_logger.warning() << "node " << drone << ": record of closed start " << start
+                               << " dropped";
+        }
+        return nullptr;
+    }
     if (kept.stream == nullptr || kept.start != start)
     {
         if (kept.stream != nullptr)
@@ -92,6 +117,11 @@ StartStream &TelemetryReceiver::streamOf(datalink::NodeId drone, std::uint32_t s
             m_logger.info() << "node " << drone << " started again: start " << kept.start
                             << " closed, start " << start << " opens";
             kept.stream->flush();
+            kept.closed.push_back(ClosedStart{.start = kept.start});
+            if (kept.closed.size() > CLOSED_STARTS_KEPT)
+            {
+                kept.closed.pop_front();
+            }
         }
         // The stream refers to its writer: the old stream goes before the old writer
         kept.stream.reset();
@@ -99,7 +129,7 @@ StartStream &TelemetryReceiver::streamOf(datalink::NodeId drone, std::uint32_t s
         kept.stream = std::make_unique<StartStream>(m_logger, *kept.writer, drone, start);
         kept.start = start;
     }
-    return *kept.stream;
+    return kept.stream.get();
 }
 
 } // namespace quadrille::telemetry

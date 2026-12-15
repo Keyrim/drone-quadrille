@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <memory>
 #include <numeric>
+#include <string>
 #include <vector>
 
 namespace quadrille::telemetry
@@ -184,6 +185,15 @@ namespace
             advance(datalink::ANNOUNCE_PERIOD);
         }
 
+        /** @brief Send a record of samples of a start, with no row, and let it reach the ground */
+        void sendRecordOf(std::uint32_t start)
+        {
+            telemetry_Samples record = telemetry_Samples_init_zero;
+            record.start = start;
+            ASSERT_EQ(m_uplink.sendSamples(record), AbsTelemetryUplink::SendResult::OK);
+            idle(*m_first, milliseconds{100});
+        }
+
         datalink::ReliableReceiverBuffers<NODES> m_configStreams;
         datalink::ReliableSenderBuffers<1, SLOTS> m_sampleSlots;
         datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> m_descriptionSlots;
@@ -291,6 +301,48 @@ namespace
         m_receiver.flush();
         EXPECT_EQ(checkedRows(m_factory.writers.at(1)).size(), 125U);
         EXPECT_EQ(m_factory.writers.at(1).closes, 1);
+    }
+
+    TEST_F(TelemetryPathTest, ARecordOfAClosedStartIsDropped)
+    {
+        startDrone(1);
+        sendRecordOf(1);
+        sendRecordOf(2);
+        ASSERT_EQ(m_factory.writers.size(), 2U);
+
+        // Stray records of the start 1, which the start 2 closed
+        sendRecordOf(1);
+        sendRecordOf(1);
+
+        EXPECT_EQ(m_factory.writers.size(), 2U);
+        EXPECT_EQ(m_factory.writers.at(1).closes, 0);
+        EXPECT_EQ(m_receiver.recordsOfClosedStartsDropped(), 2U);
+        // Logged once for the start
+        const auto &lines = m_ground.sink.lines;
+        EXPECT_EQ(std::count_if(lines.begin(),
+                                lines.end(),
+                                [](const std::string &line) {
+                                    return line.find("closed start 1") != std::string::npos;
+                                }),
+                  1);
+    }
+
+    TEST_F(TelemetryPathTest, AFifthStartForgetsTheOldest)
+    {
+        startDrone(1);
+        for (std::uint32_t start = 1; start <= 6; ++start)
+        {
+            sendRecordOf(start);
+        }
+        ASSERT_EQ(m_factory.writers.size(), 6U);
+
+        // The starts 2 to 5 are remembered as closed, the start 1 is not
+        sendRecordOf(2);
+        EXPECT_EQ(m_factory.writers.size(), 6U);
+        EXPECT_EQ(m_receiver.recordsOfClosedStartsDropped(), 1U);
+        sendRecordOf(1);
+        EXPECT_EQ(m_factory.writers.size(), 7U);
+        EXPECT_EQ(m_receiver.recordsOfClosedStartsDropped(), 1U);
     }
 
     TEST_F(TelemetryPathTest, ALostDroneKeepsItsFile)
