@@ -1,6 +1,7 @@
 #include "datalink/stm32f405/usart1_link.hpp"
 
 #include "chip/stm32f405/apb_clocks.hpp"
+#include "chip/stm32f405/dma_address.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
@@ -86,14 +87,6 @@ namespace
     }
 
     // NOLINTEND(*-pro-type-cstyle-cast,*-pro-type-reinterpret-cast,performance-no-int-to-ptr)
-
-    /** @brief Get the address of bytes, as the registers of the DMA take it */
-    std::uint32_t addressOf(const std::uint8_t *bytes)
-    {
-        // An address is 32 bits on the STM32.
-        // NOLINTNEXTLINE(*-pro-type-reinterpret-cast): the DMA takes an address as a number
-        return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(bytes));
-    }
 
     /** @brief Disable a stream of DMA 2, and wait until it is off */
     void disableStream(std::uint32_t stream)
@@ -191,7 +184,7 @@ namespace
                     LL_DMA_MODE_CIRCULAR,
                     LL_DMA_PRIORITY_VERYHIGH);
         clearReceiveStreamFlags();
-        LL_DMA_SetMemoryAddress(dma2(), RECEIVE_STREAM, addressOf(ring.data()));
+        LL_DMA_SetMemoryAddress(dma2(), RECEIVE_STREAM, chip::dmaAddressOf(ring.data()));
         LL_DMA_SetDataLength(dma2(), RECEIVE_STREAM, ring.size());
         LL_DMA_EnableIT_HT(dma2(), RECEIVE_STREAM);
         LL_DMA_EnableIT_TC(dma2(), RECEIVE_STREAM);
@@ -489,7 +482,7 @@ void Usart1Link::startSendRun()
         return;
     }
     clearSendStreamFlags();
-    LL_DMA_SetMemoryAddress(dma2(), SEND_STREAM, addressOf(run.data()));
+    LL_DMA_SetMemoryAddress(dma2(), SEND_STREAM, chip::dmaAddressOf(run.data()));
     LL_DMA_SetDataLength(dma2(), SEND_STREAM, run.size());
     // The bytes of the run are in memory before the DMA reads them.
     __DMB();

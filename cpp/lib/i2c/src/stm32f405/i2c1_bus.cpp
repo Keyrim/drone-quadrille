@@ -1,6 +1,7 @@
 #include "i2c/stm32f405/i2c1_bus.hpp"
 
 #include "chip/stm32f405/apb_clocks.hpp"
+#include "chip/stm32f405/dma_address.hpp"
 #include "i2c/models/fast_mode_timing.hpp"
 #include "i2c/models/i2c_transfer.hpp"
 #include "i2c/services/abs_i2c_bus.hpp"
@@ -176,14 +177,6 @@ namespace
         }
     }
 
-    /** @brief Get the address of bytes, as the registers of the DMA take it */
-    std::uint32_t addressOf(const std::uint8_t *bytes)
-    {
-        // An address is 32 bits on the STM32.
-        // NOLINTNEXTLINE(*-pro-type-reinterpret-cast): the DMA takes an address as a number
-        return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(bytes));
-    }
-
     /** @brief Disable the receive stream, and wait until it is off */
     void disableReceiveStream()
     {
@@ -229,7 +222,7 @@ namespace
     void startReceiveStream(std::span<std::uint8_t> bytes)
     {
         clearReceiveStreamFlags();
-        LL_DMA_SetMemoryAddress(dma1(), RECEIVE_STREAM, addressOf(bytes.data()));
+        LL_DMA_SetMemoryAddress(dma1(), RECEIVE_STREAM, chip::dmaAddressOf(bytes.data()));
         LL_DMA_SetDataLength(dma1(), RECEIVE_STREAM, bytes.size());
         LL_DMA_EnableStream(dma1(), RECEIVE_STREAM);
     }
