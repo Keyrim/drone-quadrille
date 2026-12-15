@@ -247,6 +247,8 @@ jobs:
           path: cpp/build/ccache
           key: ccache-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ccache-${{ matrix.preset }}-
+      # The statistics are in the cache too: from zero, those shown below are of this run alone.
+      - run: ccache --zero-stats
       # The environment of ESP-IDF is loaded for every preset: it only adds to the PATH.
       - shell: bash
         working-directory: cpp
