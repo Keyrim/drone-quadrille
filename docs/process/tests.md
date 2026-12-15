@@ -196,8 +196,15 @@ reached UART4.
 | The receiver unplugged, then plugged back | `rc: lost`, no valid frame for 200 ms, then `rc: receiving`; no byte skipped.                                                                                                                                                                                                                                                                                                                                           |
 | Stack of the task of `rc`                 | See `RC_STACK_DEPTH` in [rc_task.hpp](../../cpp/lib/rc/include/rc/stm32f405/rc_task.hpp).                                                                                                                                                                                                                                                                                                                               |
 
-TBD: what the bench measures of `datalink`, `imu` and `baro` once on
+What the bench measured of `datalink`, `imu` and `baro` on 2026-12-15, once on
 [uart](../architecture/components/uart.md) and
-[worker](../architecture/components/worker.md), run again as "The speed
-test of the UART link", "IMU lost and back" and "Barometer and shared bus"
-say, with the stacks of their tasks. Blocked by a run of the bench.
+[worker](../architecture/components/worker.md):
+
+| Step                                             | Measured                                                                                                                                                                                                                                            |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Speed test of the UART link, both ways at once   | Passed on both ends: 2000 records each way, none missing, no byte lost, no line error. 56 KB/s from the board to the module, 40 KB/s from the module to the board.                                                                                  |
+| Speed test of the UART link, from the board only | Passed on both ends, with no byte lost and no line error: 71 KB/s, 94 % of the theoretical. The module alone sending: not run.                                                                                                                      |
+| Stacks, in the speed test                        | Free, at least: 420 words of 512 for the receive task of `Usart1Link`, 469 of 1024 for the task of `datalink`.                                                                                                                                      |
+| IMU and barometer at rest, 44 s                  | `imu`: 1000.3 to 1000.8 samples a second, none missed, none without values, a longest delay of 653 to 850 µs. `baro`: 102049 to 102050 Pa, none missed, none without values; lost once at the start, `not ready`, as before.                        |
+| Unplug and plug back the cable, 3 times          | Both lost each time, `imu` within about 10 ms, `baro` within about 100 ms, and both back within 10 ms of each other, after 1 to 2 s; none missed after. The first retry of `imu` after the first unplug found the bus stuck, the next ones did not. |
+| Stacks of the tasks of `imu` and `baro`          | Free, at least: 678 words for `imu`, 666 for `baro`, after the unplugs.                                                                                                                                                                             |
