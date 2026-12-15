@@ -13,6 +13,7 @@ approval.
   - [Its end](#its-end)
   - [abort()](#abort)
   - [recover()](#recover)
+  - [The shared bus](#the-shared-bus)
 - [Rules not followed](#rules-not-followed)
 - [Risks](#risks)
 
@@ -23,7 +24,7 @@ drivers. It is a library of drivers, not a component: it has no
 responsibility of its own in the drone, so it has no manager and no line in
 the [logical components](../logical-components.md#components). It is a library
 of its own, rather than a part of [imu](imu.md), because the bus is shared by
-design: the barometer will use it.
+design.
 
 The program makes the bus, starts it, and gives it to the code that uses
 it, by reference. `AbsI2cBus`
@@ -42,16 +43,17 @@ is that interface:
 - `abort()` ends the transfer that runs.
 - `recover()` frees a bus that a device holds.
 
-The bus serves one transfer at a time. How to share it between several users
-is designed with `baro`.
+The bus serves one transfer at a time. Several users share it through
+[the shared bus](#the-shared-bus).
 
 ## Variants
 
-One driver per node, in its own target, which the program links:
+The code of each node, in its own target, which the program links:
 
-| Driver    | Target                    | Bus                                                    |
-| --------- | ------------------------- | ------------------------------------------------------ |
-| `I2c1Bus` | `quadrille-i2c-stm32f405` | I2C1 of the flight controller board: PB8 SCL, PB9 SDA. |
+| Driver            | Target                    | Bus                                                                |
+| ----------------- | ------------------------- | ------------------------------------------------------------------ |
+| `I2c1Bus`         | `quadrille-i2c-stm32f405` | I2C1 of the flight controller board: PB8 SCL, PB9 SDA.             |
+| `BasepriBusGuard` | `quadrille-i2c-stm32f405` | The critical section of the shared bus of the board, by `BASEPRI`. |
 
 The timing of the fast mode, 400 kHz, is computed from the clock of APB1 by
 `i2c::timing::fastMode()`
@@ -113,6 +115,47 @@ of FreeRTOS, so it does not wait on the scheduler. It is called from a
 task, never while a transfer runs; one that runs is ended first, as
 `abort()` does.
 
+### The shared bus
+
+`SharedI2cBus`
+([shared_i2c_bus.hpp](../../../cpp/lib/i2c/include/i2c/services/shared_i2c_bus.hpp))
+is the arbiter of a bus that several users share. It is portable code, tested
+on the laptop over a fake bus. The program makes it over the bus and a critical section, and makes
+one port of it for each user, `I2cBusPort`
+([i2c_bus_port.hpp](../../../cpp/lib/i2c/include/i2c/services/i2c_bus_port.hpp)):
+an `AbsI2cBus` of its own, which the user is given as it would be given the
+bus. Neither `I2c1Bus` nor the backends change. The contract of each call is
+in those two headers; what they do not say is below.
+
+- A transfer that finds the bus taken waits for its turn instead of
+  failing: `start()` answers `OK`, and the transfer starts once the bus is
+  free: from the interrupt of the end of the one before, or from the task that
+  ends an abort or a recovery. A port has one transfer at a time: a second
+  answers `BUSY`, as the contract of the bus says.
+- The end of a transfer is told to its listener first, so that a step that
+  chains its transfers keeps the bus; then a transfer that waits starts. When
+  several wait, the first port made goes first.
+- `abort()` through a port touches only the transfer of that port: one that
+  waits is dropped, one that runs is aborted on the bus, and a transfer of
+  another port is never touched. An end that comes during an abort is
+  dropped.
+- `recover()` through a port ends the transfer of that port first. When the
+  bus serves no other port, it holds the bus, the transfers started meanwhile
+  waiting, and recovers it. When the bus serves another port, it does nothing
+  and answers `OK`: the transfer that runs ends in a failure if a device holds
+  the bus, and the next probe recovers it.
+- The state of the arbiter is shared by the tasks of the users and by the
+  interrupts of the bus, so a critical section guards it, `AbsBusGuard`
+  ([abs_bus_guard.hpp](../../../cpp/lib/i2c/include/i2c/services/abs_bus_guard.hpp)),
+  given to it so that it stays portable. On the board it is
+  `BasepriBusGuard`
+  ([basepri_bus_guard.hpp](../../../cpp/lib/i2c/include/i2c/stm32f405/basepri_bus_guard.hpp)):
+  the interrupts masked up to the priority of FreeRTOS, as `I2c1Bus` does for
+  its own state. The arbiter never calls `abort()` or `recover()` of the bus
+  inside it, as they spin up to about 100 µs; it calls `start()` of the bus
+  inside it, so that no task slips between the choice of a transfer and its
+  start.
+
 ## Rules not followed
 
 - [CPP-19](../../../rules/coding-rules/cpp.md#cpp-19-one-manager-per-component):
@@ -137,6 +180,10 @@ The pitfalls of the I2C of the STM32F4, as found:
   bytes `0xFF`: one wrong sample before the next reads fail.
 - Every timed spin uses the cycle counter of the DWT: a debugger that stops
   it would stall them. `abort()` and `recover()` start it again before their own.
+- A device that holds the bus fails every user of it: all are lost, all
+  probe, and a probe recovers the bus once no other user's transfer runs.
+- The arbiter is code shared by tasks and by interrupts. Its unit tests check
+  its rules, not the timing of the interrupts: the bench does.
 - The end of a transfer may come before `start()` returns to its caller:
   what that asks of a caller is in the contract of
   [abs_i2c_bus.hpp](../../../cpp/lib/i2c/include/i2c/services/abs_i2c_bus.hpp).

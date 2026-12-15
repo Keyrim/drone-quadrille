@@ -280,8 +280,6 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   +19 µT, the largest horizontal component, but Y −16 µT where about 0 was
   expected. The one evidence for an axis: flat, the field Z is negative with
   the acceleration Z positive (+9.4 m/s²), so the Z axes agree.
-- The barometer on the same bus: the bus serves one transfer at a time, and
-  its sharing is designed with `baro`.
 - The task is written for the board, in `imu` as in `datalink` and `time`,
   rather than on the active object that
   [technology](../technology.md#choices) leaves TBD
@@ -307,8 +305,12 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   wire, which these lines show. Keeping a run open across a short
   `MEASURING` is for when such a wire shows up.
 - A read takes about 40 % of the bus at 1 kHz: the barometer fits, but its
-  transfers, and the compass, may delay a read of the MPU-6050. To measure
-  once `baro` shares the bus.
+  transfers, and the compass, may delay a read of the MPU-6050 by up to about
+  0.2 ms ([i2c](i2c.md#the-shared-bus)), once in 20 samples, when INTA rises
+  during a read of `baro`. No sample is lost: that read, 0.2 ms, then the one
+  of the MPU-6050, 0.4 ms, and the compass, 0.2 ms, make 0.8 ms, less than the
+  millisecond between two samples. The time of a sample does not change, as it
+  is read at INTA. `baro-board-check` measures the delay.
 - The task of `imu` will run the control loop: its time budget is not known
   yet.
 - PA15 used as a data ready forbids JTAG, which the board does not use.
