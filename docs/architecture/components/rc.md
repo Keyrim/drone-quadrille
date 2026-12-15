@@ -83,15 +83,15 @@ until `params` exists ([debt](#debt)):
 | Constant                                                           | Value                         | Why                                                                                      |
 | ------------------------------------------------------------------ | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `ROLL_CHANNEL`, `PITCH_CHANNEL`, `THROTTLE_CHANNEL`, `YAW_CHANNEL` | 1, 2, 3, 4                    | The order of FlySky by default.                                                          |
-| `ARM_CHANNEL`                                                      | 5                             | The arm switch, as the owner recalls it on the radio.                                    |
+| `ARM_CHANNEL`                                                      | 5                             | The arm switch, switch A of the radio.                                                   |
 | `CHANNEL_MIN_US`, `CHANNEL_CENTER_US`, `CHANNEL_MAX_US`            | 1000, 1500, 2000 µs           | The ends of the sticks of the radio, as set.                                             |
 | `ARM_THRESHOLD_US`                                                 | 1500 µs, armed strictly above | The center: a switch in the center is not armed.                                         |
 | `LOSS_TIMEOUT`                                                     | 200 ms, on the system clock   | The loss timeout of the [failsafe](../../specs/scenarios/failsafe.md#prerequisite-lost). |
 
 The order of the sticks, their signs and the channel of the arm switch are
-checked on the bench ([risks](#risks)). A stick that goes the wrong way is
-reversed on the radio, as FPV radios are set, not in `rc`: the settings of
-the radio that `rc` expects are in
+checked on the bench ([tests](../../process/tests.md#manual-tests)). A
+stick that goes the wrong way is reversed on the radio, as FPV radios are
+set, not in `rc`: the settings of the radio that `rc` expects are in
 [hardware](../../hardware/hardware.md#rc-receiver-and-fpv-radio).
 
 ## Variants
@@ -229,9 +229,8 @@ board, its priority and its stack in
 priority is the one of the task of [baro](baro.md#the-task), just below the
 one of [imu](imu.md#the-task): its work is short, a frame every 7 ms.
 Which of `rc` and the control loop goes first is decided with the control
-loop, when `rc` joins `flight-controller`. Its stack, 1024 words, is set
-before any measure: TBD, the stack from what `rc-board-check` measures;
-blocked by the bench.
+loop, when `rc` joins `flight-controller`. Its stack was measured on the
+bench.
 
 ### The logs
 
@@ -282,13 +281,11 @@ once too, as a noisy line at power-up is a failure. The state is named by
   its own design.
 - iBUS comes from the decoders of Betaflight and ArduPilot, not from a
   specification: the 12 low bits of a channel, the frame every 7 ms.
-- Whether the FS-A8S falls silent when the radio is off, with its failsafe
-  off, is TBD; blocked by the bench, by `rc-board-check`. If it goes on
-  sending, its last values or values set on the radio, its frames never
-  stop and `rc` never loses the link: a detection of those values is then
-  added on top of the silence, a step that comes back to the owner.
-- The order of the sticks, their signs, and the channel of the arm switch
-  are TBD; blocked by the bench, by `rc-board-check`.
+- The loss of the link rests on the silence of the FS-A8S when the radio is
+  off, measured on the bench
+  ([tests](../../process/tests.md#manual-tests)). A failsafe set on a
+  channel of the radio could make the receiver go on sending: its frames
+  would never stop, and `rc` would never lose the link.
 - Bytes that the DMA writes over before the task takes them are not
   counted ([uart](uart.md#risks)): they show as frames dropped or missing.
 - The task of `rc` adds its stack to the RAM of the board.
