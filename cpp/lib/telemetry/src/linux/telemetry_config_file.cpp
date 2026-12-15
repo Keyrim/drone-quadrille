@@ -6,11 +6,12 @@
 #include "telemetry/linux/telemetry_config_store.hpp"
 #include "telemetry/linux/telemetry_yaml.hpp"
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -43,7 +44,10 @@ void TelemetryConfigFile::start()
         const std::scoped_lock guard{m_mutex};
         m_stopping = false;
     }
-    poll();
+    const std::optional<std::string> content = read();
+    handle(content);
+    m_previous = content;
+    m_hasPrevious = true;
     // std::thread throws when the OS cannot make a thread (CPP-5): logged, the file is read once.
     try
     {
@@ -70,6 +74,18 @@ void TelemetryConfigFile::stop()
     m_thread.join();
 }
 
+void TelemetryConfigFile::pollOnce()
+{
+    const std::optional<std::string> content = read();
+    const bool stable = m_hasPrevious && content == m_previous;
+    m_previous = content;
+    m_hasPrevious = true;
+    if (stable && (!m_hasHandled || content != m_handled))
+    {
+        handle(content);
+    }
+}
+
 void TelemetryConfigFile::run()
 {
     std::unique_lock lock{m_mutex};
@@ -77,53 +93,39 @@ void TelemetryConfigFile::run()
     while (!m_wakeUp.wait_for(lock, CONFIG_POLL_PERIOD, [this] { return m_stopping; }))
     {
         lock.unlock();
-        poll();
+        pollOnce();
         lock.lock();
     }
 }
 
-void TelemetryConfigFile::poll()
+std::optional<std::string> TelemetryConfigFile::read() const
 {
-    std::error_code error;
-    const std::filesystem::file_time_type modified =
-        std::filesystem::last_write_time(m_path, error);
-    if (error)
-    {
-        if (!m_missing)
-        {
-            m_missing = true;
-            m_logger.warning() << "the configuration file " << m_path.string()
-                               << " is missing: every group is off";
-            m_seen = {};
-            // An empty configuration is always valid: the store takes it.
-            [[maybe_unused]] const auto result = m_store.set({});
-        }
-        return;
-    }
-    if (!m_missing && modified == m_seen)
-    {
-        return;
-    }
-    m_missing = false;
-    m_seen = modified;
-
-    std::string text;
     // The stream throws only if asked to: a failed read leaves the text short, and the parse
     // says so.
+    const std::ifstream file{m_path, std::ios::binary};
+    if (!file)
     {
-        const std::ifstream file{m_path, std::ios::binary};
-        if (!file)
-        {
-            m_logger.error() << "the configuration file " << m_path.string()
-                             << " cannot be opened, the configuration is kept";
-            return;
-        }
-        text.assign(std::istreambuf_iterator<char>{file.rdbuf()}, std::istreambuf_iterator<char>{});
+        return std::nullopt;
     }
+    return std::string{std::istreambuf_iterator<char>{file.rdbuf()},
+                       std::istreambuf_iterator<char>{}};
+}
 
+void TelemetryConfigFile::handle(const std::optional<std::string> &content)
+{
+    m_handled = content;
+    m_hasHandled = true;
+    if (!content.has_value())
+    {
+        m_logger.warning() << "the configuration file " << m_path.string()
+                           << " is missing: every group is off";
+        // An empty configuration is always valid: the store takes it.
+        [[maybe_unused]] const auto result = m_store.set({});
+        return;
+    }
     GroundConfig config;
     std::string why;
-    if (parseTelemetryYaml(text, config, why) != YamlResult::OK)
+    if (parseTelemetryYaml(*content, config, why) != YamlResult::OK)
     {
         m_logger.error() << "the configuration file " << m_path.string() << " is refused, "
                          << "the configuration is kept: " << why;

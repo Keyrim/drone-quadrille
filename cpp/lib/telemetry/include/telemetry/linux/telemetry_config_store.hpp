@@ -8,8 +8,12 @@
 #include "telemetry.pb.h"
 #include "telemetry/linux/ground_config.hpp"
 
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace quadrille::datalink
@@ -24,6 +28,10 @@ class DiagManager;
 
 namespace quadrille::telemetry
 {
+
+/** @brief The time between two retries of the drones that could not take the whole
+ *         configuration; real time of the laptop */
+inline constexpr std::chrono::seconds CONFIG_RETRY_PERIOD{1};
 
 /**
  * @brief The configuration of telemetry on the ground, behind a single entry point: checks it,
@@ -48,13 +56,16 @@ class TelemetryConfigStore
      * @param datalink The datalink that tells the drones and sends them; must outlive the store
      * @param diag The logs, which gives the logger `telemetry`; must outlive the store
      * @param storage The streams and the places of the records of the sender, one stream per
-     *                drone at once (see ReliableSenderBuffers); must outlive the store
+     *                drone at once (see ReliableSenderBuffers); must outlive the store. The
+     *                backend gives it 16 places per drone: a configuration of
+     *                MAX_CONFIG_ENTRIES entries is 7 parts.
      */
     TelemetryConfigStore(datalink::DatalinkManager &datalink,
                          diag::DiagManager &diag,
                          datalink::ReliableSenderStorage storage);
 
-    ~TelemetryConfigStore() = default;
+    /** @brief Stop the thread that retries */
+    ~TelemetryConfigStore();
 
     TelemetryConfigStore(const TelemetryConfigStore &) = delete;
     TelemetryConfigStore(TelemetryConfigStore &&) = delete;
@@ -66,11 +77,19 @@ class TelemetryConfigStore
      * @brief Set the configuration
      * @note From any thread but the thread of datalink. A refused configuration is logged and
      *       changes nothing: the number does not move and nothing is sent. Kept, it takes the
-     *       next number, from 1, and goes to every flight controller that appeared.
+     *       next number, from 1, and goes to every flight controller that appeared and is not
+     *       lost. A drone that has no place for it is retried by retryPending().
      * @param config The configuration
      * @return OK, or why it is refused
      */
     [[nodiscard]] SetResult set(GroundConfig config);
+
+    /**
+     * @brief Send again to the drones that had no place for the whole configuration, the parts
+     *        they have not taken
+     * @note Called by the thread of the store every CONFIG_RETRY_PERIOD, from any thread.
+     */
+    void retryPending();
 
     /**
      * @brief Get the configuration kept
@@ -83,22 +102,40 @@ class TelemetryConfigStore
      *         datalink */
     void onDroneAppeared(datalink::NodeId node);
 
-    /** @brief A drone lost: nothing, it keeps what it was sent and gets the current one when it
+    /** @brief Mark a drone lost, in the thread of datalink: it is sent nothing until it
      *         appears again */
     void onDroneLost(datalink::NodeId node);
 
-    /** @brief Send the parts of the current configuration to a drone; the lock held. A drone
-     *         the datalink has forgotten is dropped from the drones known. */
-    void sendTo(datalink::NodeId node);
+    /** @brief The loop of the thread: retries the drones pending, every CONFIG_RETRY_PERIOD */
+    void run();
+
+    /** @brief A drone that appeared */
+    struct Drone
+    {
+        datalink::NodeId id{};   ///< Its identity
+        bool lost{false};        ///< Lost: sent nothing
+        bool pending{false};     ///< A part was refused for want of a place
+        std::size_t nextPart{0}; ///< The first part of the current configuration not taken
+    };
+
+    /**
+     * @brief Send the current configuration to a drone; the lock held
+     * @param node The drone
+     * @param resume True to go on with the parts the drone has not taken, False to send all
+     */
+    void sendTo(datalink::NodeId node, bool resume);
 
   private:
     diag::Logger m_logger;
     datalink::ReliableSender<telemetry_Config> m_sender;
-    mutable std::mutex m_mutex;             ///< Guards what follows
-    GroundConfig m_config;                  ///< The configuration kept
-    std::uint32_t m_number{0};              ///< Its number; 0 before the first set()
-    std::vector<datalink::NodeId> m_drones; ///< The drones that appeared, and are not forgotten
-    datalink::NodeWatch m_watch;            ///< Last: it calls the methods above
+    mutable std::mutex m_mutex;       ///< Guards what follows
+    GroundConfig m_config;            ///< The configuration kept
+    std::uint32_t m_number{0};        ///< Its number; 0 before the first set()
+    std::vector<Drone> m_drones;      ///< The drones that appeared, and are not forgotten
+    std::condition_variable m_wakeUp; ///< Wakes the thread to stop
+    bool m_stopping{false};           ///< Guarded by m_mutex
+    std::thread m_thread;             ///< Retries the drones pending
+    datalink::NodeWatch m_watch;      ///< Last: it calls the methods above
 };
 
 } // namespace quadrille::telemetry

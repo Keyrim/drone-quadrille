@@ -10,9 +10,11 @@
 #include <charconv>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace quadrille::telemetry
 {
@@ -24,7 +26,7 @@ namespace
     bool parseRate(const std::string &text, std::uint16_t &hz)
     {
         std::uint32_t value = 0;
-        const char *const end = text.data() + text.size();
+        const char *const end = std::to_address(text.end());
         const std::from_chars_result result = std::from_chars(text.data(), end, value);
         if (text.empty() || result.ec != std::errc{} || result.ptr != end || text.front() == '-' ||
             text.front() == '+' || value > MAX_RATE_HZ)

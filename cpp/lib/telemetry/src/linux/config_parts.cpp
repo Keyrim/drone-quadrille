@@ -4,6 +4,8 @@
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/linux/ground_config.hpp"
 
+#include <pb.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>

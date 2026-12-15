@@ -8,10 +8,10 @@
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/services/reliable_receiver.hpp"
 #include "datalink/types/node_id.hpp"
+#include "datalink/types/node_type.hpp"
 #include "datalink/types/take_result.hpp"
 #include "telemetry.pb.h"
 #include "telemetry/constants/telemetry_constants.hpp"
-#include "telemetry/constants/telemetry_timings.hpp"
 #include "telemetry/linux/config_parts.hpp"
 #include "telemetry/linux/ground_config.hpp"
 #include "telemetry/linux/telemetry_config_file.hpp"
@@ -28,10 +28,13 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <ios>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace quadrille::telemetry
@@ -214,25 +217,42 @@ namespace
         EXPECT_EQ(config.entries.at(0).path, "old");
     }
 
+    /** @brief The path and the rate of each entry of a part */
+    std::vector<std::pair<std::string, std::uint32_t>> entriesAsPairs(const telemetry_Config &part)
+    {
+        std::vector<std::pair<std::string, std::uint32_t>> pairs;
+        for (const telemetry_ConfigEntry &entry : entriesOf(part))
+        {
+            pairs.emplace_back(entry.path, entry.rate_hz);
+        }
+        return pairs;
+    }
+
+    /** @brief Expect a part of makeConfig(): its place, and `count` entries from `first` */
+    void expectPart(const telemetry_Config &part,
+                    std::size_t index,
+                    std::size_t first,
+                    std::size_t count)
+    {
+        EXPECT_EQ(part.number, 4U);
+        EXPECT_EQ(part.part, index);
+        EXPECT_EQ(part.parts, 3U);
+        std::vector<std::pair<std::string, std::uint32_t>> expected;
+        for (std::size_t j = first; j < first + count; ++j)
+        {
+            expected.emplace_back("g" + std::to_string(j), j + 1);
+        }
+        EXPECT_EQ(entriesAsPairs(part), expected);
+    }
+
     TEST(GroundConfigParts, AConfigIsSplitInParts)
     {
         const std::vector<telemetry_Config> parts = splitConfig(makeConfig(11), 4);
 
         ASSERT_EQ(parts.size(), 3U);
-        const std::array<std::size_t, 3> sizes{5, 5, 1};
-        std::size_t entry = 0;
-        for (std::size_t i = 0; i < parts.size(); ++i)
-        {
-            EXPECT_EQ(parts.at(i).number, 4U);
-            EXPECT_EQ(parts.at(i).part, i);
-            EXPECT_EQ(parts.at(i).parts, 3U);
-            ASSERT_EQ(parts.at(i).entries_count, sizes.at(i));
-            for (std::size_t j = 0; j < sizes.at(i); ++j, ++entry)
-            {
-                EXPECT_EQ(std::string{entriesOf(parts.at(i))[j].path}, "g" + std::to_string(entry));
-                EXPECT_EQ(entriesOf(parts.at(i))[j].rate_hz, entry + 1);
-            }
-        }
+        expectPart(parts.at(0), 0, 0, 5);
+        expectPart(parts.at(1), 1, 5, 5);
+        expectPart(parts.at(2), 2, 10, 1);
     }
 
     TEST(GroundConfigParts, AConfigOfWholePartsHasNoEmptyOne)
@@ -290,12 +310,22 @@ namespace
         datalink::ReliableReceiver receiver; ///< The receiver of the Config
     };
 
-    /** @brief Three drones that take the configuration, and a store on the ground */
-    class GroundConfigStoreTest : public MultiDroneFixture
+    /** @brief Expect a drone to have taken makeConfig(7), the number 1, in two parts */
+    void expectSevenInTwoParts(const DroneConfigs &drone)
+    {
+        ASSERT_EQ(drone.parts.size(), 2U);
+        EXPECT_EQ(drone.parts.at(0).part, 0U);
+        EXPECT_EQ(drone.parts.at(1).part, 1U);
+        EXPECT_EQ(drone.numbers(), std::vector<std::uint32_t>{1});
+        EXPECT_EQ(entriesOf(drone.parts.at(0)).size() + entriesOf(drone.parts.at(1)).size(), 7U);
+    }
+
+    /** @brief Three drones that take the configuration */
+    class GroundConfigDrones : public MultiDroneFixture
     {
       protected:
         /** @brief Get the paths of the entries of the parts of a drone, in order */
-        static std::vector<std::string> pathsOf(const DroneConfigs &drone)
+        static std::vector<std::string> PathsOf(const DroneConfigs &drone)
         {
             std::vector<std::string> paths;
             for (const telemetry_Config &part : drone.parts)
@@ -312,7 +342,22 @@ namespace
         DroneConfigs m_first{drone(0).manager, m_receiverBuffers.at(0).streams()};
         DroneConfigs m_second{drone(1).manager, m_receiverBuffers.at(1).streams()};
         DroneConfigs m_third{drone(2).manager, m_receiverBuffers.at(2).streams()};
+    };
+
+    /** @brief The drones, and a store on the ground that holds SLOTS records for each */
+    class GroundConfigStoreTest : public GroundConfigDrones
+    {
+      protected:
         datalink::ReliableSenderBuffers<DRONES, SLOTS> m_senderBuffers;
+        TelemetryConfigStore m_store{m_ground.manager, m_ground.diag, m_senderBuffers.storage()};
+    };
+
+    /** @brief The drones, and a store whose drones hold a few records only */
+    class GroundConfigFewSlotsTest : public GroundConfigDrones
+    {
+      protected:
+        static constexpr std::size_t FEW_SLOTS = 2;
+        datalink::ReliableSenderBuffers<DRONES, FEW_SLOTS> m_senderBuffers;
         TelemetryConfigStore m_store{m_ground.manager, m_ground.diag, m_senderBuffers.storage()};
     };
 
@@ -323,14 +368,9 @@ namespace
         ASSERT_EQ(m_store.set(makeConfig(7)), SetResult::OK);
         advance(datalink::RELIABLE_RETRY);
 
-        for (const DroneConfigs *drone : {&m_first, &m_second, &m_third})
-        {
-            ASSERT_EQ(drone->parts.size(), 2U);
-            EXPECT_EQ(drone->parts.at(0).part, 0U);
-            EXPECT_EQ(drone->parts.at(1).part, 1U);
-            EXPECT_EQ(drone->numbers(), std::vector<std::uint32_t>{1});
-            EXPECT_EQ(pathsOf(*drone).size(), 7U);
-        }
+        expectSevenInTwoParts(m_first);
+        expectSevenInTwoParts(m_second);
+        expectSevenInTwoParts(m_third);
         EXPECT_EQ(m_store.current().entries.size(), 7U);
     }
 
@@ -380,10 +420,9 @@ namespace
         EXPECT_EQ(m_store.set(twice), SetResult::TWICE);
         advance(datalink::RELIABLE_RETRY);
 
-        for (const DroneConfigs *drone : {&m_first, &m_second, &m_third})
-        {
-            EXPECT_EQ(drone->parts.size(), 1U);
-        }
+        EXPECT_EQ(m_first.parts.size(), 1U);
+        EXPECT_EQ(m_second.parts.size(), 1U);
+        EXPECT_EQ(m_third.parts.size(), 1U);
         EXPECT_EQ(m_store.current().entries.size(), 2U);
     }
 
@@ -413,6 +452,94 @@ namespace
         EXPECT_EQ(m_first.parts.back().entries_count, 0U);
     }
 
+    TEST_F(GroundConfigStoreTest, ALostDroneIsNotSentTo)
+    {
+        advance(datalink::ANNOUNCE_PERIOD);
+        cut(2, true);
+        advance(datalink::LOST_AFTER + datalink::ANNOUNCE_PERIOD);
+        ASSERT_EQ(m_ground.manager.typeOf(MultiDroneFixture::THIRD_DRONE_ID),
+                  datalink::NodeType::FLIGHT_CONTROLLER);
+
+        ASSERT_EQ(m_store.set(makeConfig(3)), SetResult::OK);
+        advance(datalink::RELIABLE_RETRY);
+        EXPECT_EQ(m_first.parts.size(), 1U);
+        EXPECT_TRUE(m_third.parts.empty());
+
+        cut(2, false);
+        advance(2 * datalink::ANNOUNCE_PERIOD + datalink::RELIABLE_RETRY);
+
+        // Once, when it appears: nothing was held for it meanwhile.
+        ASSERT_EQ(m_third.parts.size(), 1U);
+        EXPECT_EQ(m_third.parts.at(0).number, 1U);
+    }
+
+    TEST_F(GroundConfigStoreTest, ADroneBackAfterManySavesGetsTheLatest)
+    {
+        advance(datalink::ANNOUNCE_PERIOD);
+        cut(2, true);
+        advance(datalink::LOST_AFTER + datalink::ANNOUNCE_PERIOD);
+
+        // More parts than a drone has places: a drone sent to while lost would be full.
+        for (std::size_t i = 1; i <= 3; ++i)
+        {
+            ASSERT_EQ(m_store.set(makeConfig(10 + i)), SetResult::OK);
+            advance(datalink::RELIABLE_RETRY);
+        }
+        cut(2, false);
+        advance(2 * datalink::ANNOUNCE_PERIOD + datalink::RELIABLE_RETRY);
+
+        EXPECT_EQ(m_third.numbers(), std::vector<std::uint32_t>{3});
+        EXPECT_EQ(PathsOf(m_third).size(), 13U);
+        EXPECT_EQ(m_first.numbers(), (std::vector<std::uint32_t>{1, 2, 3}));
+    }
+
+    TEST_F(GroundConfigFewSlotsTest, AFullDroneIsRetried)
+    {
+        advance(datalink::ANNOUNCE_PERIOD);
+
+        // The drone takes nothing and acknowledges nothing, but is not yet lost.
+        drone(0).link().setDown(true);
+        ASSERT_EQ(m_store.set(makeConfig(11)), SetResult::OK); // 3 parts, 2 places
+        EXPECT_TRUE(m_first.parts.empty());
+        drone(0).link().setDown(false);
+        advance(datalink::RELIABLE_RETRY);
+        EXPECT_EQ(m_first.parts.size(), 2U);
+
+        // The places are free again: the third part goes at the retry, and only it.
+        m_store.retryPending();
+        advance(datalink::RELIABLE_RETRY);
+
+        ASSERT_EQ(m_first.parts.size(), 3U);
+        EXPECT_EQ(m_first.parts.at(2).part, 2U);
+        EXPECT_EQ(m_first.numbers(), std::vector<std::uint32_t>{1});
+        EXPECT_EQ(m_second.parts.size(), 3U);
+
+        // Nothing is pending now.
+        m_store.retryPending();
+        advance(datalink::RELIABLE_RETRY);
+        EXPECT_EQ(m_first.parts.size(), 3U);
+    }
+
+    TEST_F(GroundConfigFewSlotsTest, AFullDroneEndsOnTheCurrentConfig)
+    {
+        advance(datalink::ANNOUNCE_PERIOD);
+        drone(0).link().setDown(true);
+        ASSERT_EQ(m_store.set(makeConfig(11)), SetResult::OK);
+        ASSERT_EQ(m_store.set(makeConfig(4)), SetResult::OK);
+        drone(0).link().setDown(false);
+        advance(datalink::RELIABLE_RETRY);
+        m_store.retryPending();
+        advance(datalink::RELIABLE_RETRY);
+        m_store.retryPending();
+        advance(datalink::RELIABLE_RETRY);
+
+        // Whatever was held, the last part it takes is of the current configuration, whole.
+        ASSERT_FALSE(m_first.parts.empty());
+        EXPECT_EQ(m_first.parts.back().number, 2U);
+        EXPECT_EQ(m_first.parts.back().parts, 1U);
+        EXPECT_EQ(m_first.parts.back().entries_count, 4U);
+    }
+
     /** @brief A folder under the temporary directory, removed with the test */
     class GroundConfigFileTest : public datalink::DatalinkFixture
     {
@@ -433,20 +560,22 @@ namespace
             std::filesystem::remove_all(m_folder, ignored);
         }
 
-        /** @brief Write the file, and move its time of modification: a save is taken at once, as
-         *         the clock of the files may not move between two quick saves */
-        void save(std::string_view text)
+        /** @brief Write the file in place, as an editor that truncates does */
+        void save(std::string_view text) const
         {
-            {
-                std::ofstream file{m_path, std::ios::trunc};
-                file << text;
-            }
-            m_saves += std::chrono::seconds{1};
-            std::filesystem::last_write_time(m_path, m_saves);
+            std::ofstream file{m_path, std::ios::trunc};
+            file << text;
+        }
+
+        /** @brief Read the file twice, as the thread does: a content that stays is taken */
+        void pollTwice()
+        {
+            m_file.pollOnce();
+            m_file.pollOnce();
         }
 
         /** @brief Wait for a condition, at most WAIT_AT_MOST */
-        static bool waitFor(const std::function<bool()> &condition)
+        static bool WaitFor(const std::function<bool()> &condition)
         {
             const auto end = std::chrono::steady_clock::now() + WAIT_AT_MOST;
             while (!condition())
@@ -470,16 +599,15 @@ namespace
         }
 
         /** @brief Get a folder of its own under the temporary directory; not made yet */
-        static std::filesystem::path uniqueFolder()
+        static std::filesystem::path UniqueFolder()
         {
             return std::filesystem::temp_directory_path() /
                    ("telemetry-ground-config-" +
                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         }
 
-        std::filesystem::path m_folder{uniqueFolder()};
+        std::filesystem::path m_folder{UniqueFolder()};
         std::filesystem::path m_path{m_folder / "telemetry.yaml"};
-        std::filesystem::file_time_type m_saves{std::filesystem::file_time_type::clock::now()};
         datalink::ReliableSenderBuffers<1, SLOTS> m_senderBuffers;
         TelemetryConfigStore m_store{m_ground.manager, m_ground.diag, m_senderBuffers.storage()};
         TelemetryConfigFile m_file{m_ground.diag, m_store, m_path};
@@ -504,37 +632,98 @@ namespace
 
         save("imu: 10\nbaro: 20\n");
 
-        EXPECT_TRUE(waitFor([this] { return m_store.current().entries.size() == 2; }));
+        EXPECT_TRUE(WaitFor([this] { return m_store.current().entries.size() == 2; }));
         m_file.stop();
         EXPECT_EQ(m_store.current().entries.at(1).path, "baro");
         EXPECT_EQ(m_store.current().entries.at(1).hz, 20);
     }
 
+    TEST_F(GroundConfigFileTest, AStableSaveIsTakenAtTheSecondPoll)
+    {
+        save("imu: 10\n");
+        pollTwice();
+        ASSERT_EQ(m_store.current().entries.size(), 1U);
+
+        save("imu: 10\nbaro: 20\n");
+        m_file.pollOnce();
+        EXPECT_EQ(m_store.current().entries.size(), 1U);
+        m_file.pollOnce();
+
+        ASSERT_EQ(m_store.current().entries.size(), 2U);
+        EXPECT_EQ(m_store.current().entries.at(1).hz, 20);
+    }
+
+    TEST_F(GroundConfigFileTest, AHalfWrittenSaveIsNotTaken)
+    {
+        save("imu: 10\n");
+        pollTwice();
+
+        // Read by one poll, then written whole: only the whole one is applied, and logged of
+        // nothing: the half was never a content to refuse.
+        save("imu: 10\nba");
+        m_file.pollOnce();
+        save("imu: 10\nbaro: 20\n");
+        m_file.pollOnce();
+        EXPECT_EQ(m_store.current().entries.size(), 1U);
+        m_file.pollOnce();
+
+        ASSERT_EQ(m_store.current().entries.size(), 2U);
+        EXPECT_EQ(m_store.current().entries.at(1).path, "baro");
+        EXPECT_EQ(logged("refused"), 0U);
+    }
+
+    TEST_F(GroundConfigFileTest, AnEmptyFileReadOnceIsNotTaken)
+    {
+        save("imu: 10\n");
+        pollTwice();
+
+        // The truncation of a save in place: empty is valid YAML, but only for one poll.
+        save("");
+        m_file.pollOnce();
+        EXPECT_EQ(m_store.current().entries.size(), 1U);
+        save("imu: 10\nbaro: 20\n");
+        pollTwice();
+
+        EXPECT_EQ(m_store.current().entries.size(), 2U);
+    }
+
+    TEST_F(GroundConfigFileTest, AnEmptyFileThatStaysIsTaken)
+    {
+        save("imu: 10\n");
+        pollTwice();
+
+        save("");
+        pollTwice();
+
+        EXPECT_TRUE(m_store.current().entries.empty());
+    }
+
     TEST_F(GroundConfigFileTest, ABrokenSaveKeepsTheConfig)
     {
         save("imu: 10\n");
-        m_file.start();
+        pollTwice();
         ASSERT_EQ(m_store.current().entries.size(), 1U);
 
         save("imu: [1\n");
-        std::this_thread::sleep_for(2 * CONFIG_POLL_PERIOD);
+        pollTwice();
+        m_file.pollOnce();
         save("imu: 99999\n");
-        std::this_thread::sleep_for(2 * CONFIG_POLL_PERIOD);
-        m_file.stop();
+        pollTwice();
+        m_file.pollOnce();
 
         ASSERT_EQ(m_store.current().entries.size(), 1U);
         EXPECT_EQ(m_store.current().entries.at(0).hz, 10);
-        // At least once each: a poll between the write and the move of the time reads a save twice.
-        EXPECT_GE(logged("refused"), 2U);
+        // Each broken content is refused and logged once, not at each poll.
+        EXPECT_EQ(logged("refused"), 2U);
     }
 
     TEST_F(GroundConfigFileTest, AMissingFileIsEverythingOff)
     {
         ASSERT_EQ(m_store.set(makeConfig(2)), SetResult::OK);
 
-        m_file.start();
-        std::this_thread::sleep_for(2 * CONFIG_POLL_PERIOD);
-        m_file.stop();
+        pollTwice();
+        m_file.pollOnce();
+        m_file.pollOnce();
 
         EXPECT_TRUE(m_store.current().entries.empty());
         // Logged once, not at each poll.
@@ -543,12 +732,13 @@ namespace
 
     TEST_F(GroundConfigFileTest, AFileThatAppearsIsTaken)
     {
-        m_file.start();
+        pollTwice();
         ASSERT_TRUE(m_store.current().entries.empty());
 
         save("baro: 5\n");
+        pollTwice();
 
-        EXPECT_TRUE(waitFor([this] { return m_store.current().entries.size() == 1; }));
+        EXPECT_EQ(m_store.current().entries.size(), 1U);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
