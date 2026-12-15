@@ -20,6 +20,9 @@
 #include "time/services/time_manager.hpp"
 #include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
+#include "uart/stm32f405/usart_id.hpp"
+#include "uart/stm32f405/usart_port.hpp"
+#include "worker/stm32f405/freertos_worker.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -28,6 +31,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 namespace
@@ -64,7 +68,14 @@ quadrille::time::FreeRtosClockDriver logicalClockDriver{timeCounter,
 quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
 quadrille::diag::RttLogSink logSink;
 quadrille::diag::DiagManager diagManager{timeManager, logSink};
-quadrille::datalink::Usart1Link uartLink{QUADRILLE_DATALINK_UART_BAUD};
+std::array<std::uint8_t, quadrille::datalink::Usart1Link::RECEIVE_RING_SIZE> uartReceiveRing{};
+std::array<std::uint8_t, quadrille::datalink::Usart1Link::SEND_RING_SIZE> uartSendRing{};
+quadrille::uart::UsartPort uartPort{
+    quadrille::uart::UsartId::USART_1, QUADRILLE_DATALINK_UART_BAUD, uartReceiveRing, uartSendRing};
+std::array<StackType_t, quadrille::datalink::Usart1Link::STACK_DEPTH> uartStack{};
+quadrille::worker::FreeRtosWorker uartWorker{
+    "usart1", quadrille::datalink::Usart1Link::TASK_PRIORITY, uartStack};
+quadrille::datalink::Usart1Link uartLink{uartPort, uartWorker};
 quadrille::datalink::FreeRtosDatalinkDriver driver;
 quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
 /** @brief Made by the start-up task, once the identity is read */

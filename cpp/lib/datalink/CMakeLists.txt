@@ -110,7 +110,7 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
         src/stm32f405/usart1_link.cpp
     )
     target_link_libraries(quadrille-datalink-stm32f405
-        PUBLIC quadrille-datalink quadrille-uart freertos_kernel
+        PUBLIC quadrille-datalink quadrille-uart quadrille-worker freertos_kernel
         PRIVATE stm32f405-device quadrille-warnings
     )
 
@@ -129,7 +129,7 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
 
     # The speed test of the UART link on the board, run by the test program of the board,
     # stm32f405-board-check. It generates the test messages itself and takes the speed test from
-    # tests/.
+    # tests/. It makes the port of USART1 and the worker of the link.
     add_library(datalink-stm32f405-check STATIC tests/stm32f405/uart_speed_check.cpp)
     quadrille_nanopb(datalink-stm32f405-check PROTOS tests/proto/test_messages.proto)
     target_include_directories(datalink-stm32f405-check
@@ -138,7 +138,11 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     )
     target_link_libraries(datalink-stm32f405-check
         PUBLIC quadrille-datalink-stm32f405
-        PRIVATE stm32f405-device quadrille-warnings
+        PRIVATE
+            quadrille-uart-stm32f405
+            quadrille-worker-stm32f405
+            stm32f405-device
+            quadrille-warnings
     )
 endif()
 
