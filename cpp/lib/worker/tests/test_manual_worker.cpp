@@ -15,7 +15,8 @@ namespace
     class CountingListener final : public AbsWorkerListener
     {
       public:
-        explicit CountingListener(AbsWorker &worker) : m_worker(worker)
+        explicit CountingListener(AbsWorker &worker)
+            : m_worker(worker)
         {
         }
 
@@ -67,7 +68,7 @@ TEST(ManualWorkerTest, AWakeUpDuringACallMakesOneMore)
 TEST(ManualWorkerTest, NothingRunsBeforeStart)
 {
     ManualWorker worker;
-    CountingListener listener(worker);
+    const CountingListener listener(worker);
 
     worker.wakeUp();
     worker.runPending();
