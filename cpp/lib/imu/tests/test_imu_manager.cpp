@@ -22,10 +22,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <optional>
-#include <string>
-#include <string_view>
 
 namespace quadrille::imu
 {
@@ -71,22 +68,6 @@ namespace
         void pump()
         {
             m_worker.runPending();
-        }
-
-        /** @brief Count the lines of the log that hold every text given */
-        [[nodiscard]] std::size_t linesWith(std::initializer_list<std::string_view> texts) const
-        {
-            std::size_t count = 0;
-            for (const std::string &line : m_sink.lines)
-            {
-                bool all = true;
-                for (const std::string_view text : texts)
-                {
-                    all = all && line.find(text) != std::string::npos;
-                }
-                count += all ? 1 : 0;
-            }
-            return count;
         }
 
         /** @brief End the probe, then the configuration, both OK */
@@ -188,7 +169,7 @@ namespace
         EXPECT_EQ(m_backend.starts, 0U);
         EXPECT_EQ(m_backend.probes, 0U);
         EXPECT_TRUE(m_listener.data.empty());
-        EXPECT_EQ(linesWith({"ERROR", "task"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"ERROR", "task"}), 1U);
     }
 
     TEST_F(ImuManagerTest, InitFailsWithoutADataReady)
@@ -200,7 +181,7 @@ namespace
 
         EXPECT_EQ(m_backend.probes, 0U);
         EXPECT_TRUE(m_listener.data.empty());
-        EXPECT_EQ(linesWith({"ERROR", "data ready"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"ERROR", "data ready"}), 1U);
     }
 
     TEST_F(ImuManagerTest, ReachesMeasuringAndGivesSamples)
@@ -262,7 +243,7 @@ namespace
 
         EXPECT_EQ(m_backend.aborts, 1U);
         EXPECT_EQ(m_listener.data.back().state, ImuState::LOST);
-        EXPECT_EQ(linesWith({"WARN", "lost"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost"}), 1U);
     }
 
     TEST_F(ImuManagerTest, StepDoneBeforeTheDeadlineWins)
@@ -330,7 +311,7 @@ namespace
         pump();
 
         EXPECT_EQ(m_listener.data.back().state, ImuState::LOST);
-        EXPECT_EQ(linesWith({"WARN", "lost", "no data ready"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "no data ready"}), 1U);
     }
 
     TEST_F(ImuManagerTest, TheRetryIsOnTheSystemClock)
@@ -366,7 +347,7 @@ namespace
         EXPECT_EQ(m_listener.data[0].state, ImuState::STARTING);
         EXPECT_EQ(m_listener.data[1].state, ImuState::LOST);
         EXPECT_EQ(m_listener.data[2].state, ImuState::MEASURING);
-        EXPECT_EQ(linesWith({"INFO", "back"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "back"}), 1U);
     }
 
     TEST_F(ImuManagerTest, RetriesDoNotFloodTheLog)
@@ -387,8 +368,8 @@ namespace
         }
 
         EXPECT_EQ(m_backend.probes, 1U + RETRIES);
-        EXPECT_EQ(linesWith({"WARN"}), 1U);
-        EXPECT_EQ(linesWith({"DEBUG"}), static_cast<std::size_t>(RETRIES));
+        EXPECT_EQ(m_sink.linesWith({"WARN"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG"}), static_cast<std::size_t>(RETRIES));
 
         // The end of the run, with how many failed.
         m_backend.immediate = StepResult::OK;
@@ -398,7 +379,7 @@ namespace
         m_backend.fireDataReady();
         pump();
         EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
-        EXPECT_EQ(linesWith({"INFO", "back", "10"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "back", "10"}), 1U);
     }
 
     TEST_F(ImuManagerTest, AMissingDataReadyDoesNotFloodTheLog)
@@ -415,10 +396,10 @@ namespace
         }
 
         EXPECT_EQ(m_backend.configures, 1U + RETRIES);
-        EXPECT_EQ(linesWith({"WARN"}), 1U);
-        EXPECT_EQ(linesWith({"WARN", "lost", "no data ready"}), 1U);
-        EXPECT_EQ(linesWith({"DEBUG"}), static_cast<std::size_t>(RETRIES));
-        EXPECT_EQ(linesWith({"DEBUG", "no data ready"}), static_cast<std::size_t>(RETRIES));
+        EXPECT_EQ(m_sink.linesWith({"WARN"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "no data ready"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG"}), static_cast<std::size_t>(RETRIES));
+        EXPECT_EQ(m_sink.linesWith({"DEBUG", "no data ready"}), static_cast<std::size_t>(RETRIES));
         ASSERT_EQ(m_listener.data.size(), 2U);
         EXPECT_EQ(m_listener.data[0].state, ImuState::STARTING);
         EXPECT_EQ(m_listener.data[1].state, ImuState::LOST);
@@ -430,7 +411,7 @@ namespace
         m_backend.fireDataReady();
         pump();
         EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
-        EXPECT_EQ(linesWith({"INFO", "back", "10"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "back", "10"}), 1U);
     }
 
     TEST_F(ImuManagerTest, FailedReadsDoNotFloodTheLog)
@@ -443,16 +424,16 @@ namespace
             sample(StepResult::OK);
         }
 
-        EXPECT_EQ(linesWith({"WARN", "read failed: no answer"}), 1U);
-        EXPECT_EQ(linesWith({"DEBUG", "read"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "read failed: no answer"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG", "read"}), 0U);
         EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
 
         // Lost, then MEASURING again: the first failed read is logged again.
         lostAndBack();
         sample(StepResult::NO_ANSWER);
 
-        EXPECT_EQ(linesWith({"WARN", "read failed: no answer"}), 2U);
-        EXPECT_EQ(linesWith({"DEBUG", "read"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "read failed: no answer"}), 2U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG", "read"}), 0U);
     }
 
     TEST_F(ImuManagerTest, FailedReadsInARowLoseIt)
@@ -466,8 +447,10 @@ namespace
         }
         sample(StepResult::BUS_ERROR);
 
-        EXPECT_EQ(linesWith({"WARN", "lost: 3 reads failed in a row", "the last: bus error"}), 1U);
-        EXPECT_EQ(linesWith({"WARN", "lost"}), 1U);
+        EXPECT_EQ(
+            m_sink.linesWith({"WARN", "lost: 3 reads failed in a row", "the last: bus error"}),
+            1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost"}), 1U);
         EXPECT_EQ(m_listener.data.back().state, ImuState::LOST);
     }
 
@@ -483,13 +466,13 @@ namespace
         m_backend.compassValue = StepResult::OK;
         sample(StepResult::OK);
 
-        EXPECT_EQ(linesWith({"WARN", "compass"}), 1U);
-        EXPECT_EQ(linesWith({"WARN",
-                             "compass failed: no answer",
-                             "the field stays empty until a read of the compass ends OK"}),
+        EXPECT_EQ(m_sink.linesWith({"WARN", "compass"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN",
+                                    "compass failed: no answer",
+                                    "the field stays empty until a read of the compass ends OK"}),
                   1U);
-        EXPECT_EQ(linesWith({"DEBUG", "compass"}), 0U);
-        EXPECT_EQ(linesWith({"INFO", "compass back after 5 reads without it"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG", "compass"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "compass back after 5 reads without it"}), 1U);
     }
 
     TEST_F(ImuManagerTest, ACompassBackAtAConfigureCountsNoRead)
@@ -508,9 +491,9 @@ namespace
         pump();
         configured();
 
-        EXPECT_EQ(linesWith({"WARN", "compass failed: no answer"}), 1U);
-        EXPECT_EQ(linesWith({"INFO", "compass back"}), 1U);
-        EXPECT_EQ(linesWith({"reads without it"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "compass failed: no answer"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "compass back"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"reads without it"}), 0U);
     }
 
 } // namespace
