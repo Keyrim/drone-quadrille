@@ -59,13 +59,11 @@ void IbusBackend::feed(std::span<const std::uint8_t> bytes)
 {
     m_decoder.feed(
         bytes,
-        [this](const RcChannels &channels)
-        {
+        [this](const RcChannels &channels) {
             ++m_validFrames;
             m_listener->onFrame(channels);
         },
-        [this]()
-        {
+        [this]() {
             ++m_droppedFrames;
             m_listener->onFrameDropped();
         });
