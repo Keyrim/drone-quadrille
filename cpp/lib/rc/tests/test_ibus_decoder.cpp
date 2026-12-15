@@ -134,6 +134,25 @@ TEST(IbusDecoder, AFalseHeaderDoesNotHideTheNextFrame)
     EXPECT_EQ(outcome.dropped, 1);
     ASSERT_EQ(outcome.frames.size(), 1U);
     EXPECT_EQ(outcome.frames.at(0), channels);
+    EXPECT_EQ(decoder.skippedBytes(), 0U);
+}
+
+TEST(IbusDecoder, TheBytesOfADroppedFrameAreNotSkipped)
+{
+    IbusDecoder decoder;
+    const RcChannels channels = sampleChannels(1500);
+    std::vector<std::uint8_t> bytes{0x01, 0x02, 0x03};
+    auto bad = tests::frameOf(sampleChannels(1000));
+    bad.at(31) = static_cast<std::uint8_t>(bad.at(31) ^ 0x01);
+    bytes.insert(bytes.end(), bad.begin(), bad.end());
+    bytes.insert(bytes.end(), {0x04, 0x05, 0x06, 0x07});
+    const auto good = tests::frameOf(channels);
+    bytes.insert(bytes.end(), good.begin(), good.end());
+    const Outcome outcome = feedAll(decoder, bytes);
+    EXPECT_EQ(outcome.dropped, 1);
+    ASSERT_EQ(outcome.frames.size(), 1U);
+    EXPECT_EQ(outcome.frames.at(0), channels);
+    EXPECT_EQ(decoder.skippedBytes(), 7U);
 }
 
 TEST(IbusDecoder, TheHighFourBitsAreIgnored)

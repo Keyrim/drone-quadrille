@@ -53,7 +53,10 @@ class IbusDecoder
         }
     }
 
-    /** @brief The bytes dropped for not being before a header or in a frame */
+    /**
+     * @brief The bytes skipped while looking for a header, outside any frame
+     * @details The bytes of a dropped frame are counted by the dropped frames only.
+     */
     [[nodiscard]] std::uint32_t skippedBytes() const;
 
   private:
@@ -76,6 +79,8 @@ class IbusDecoder
     std::array<std::uint8_t, FRAME_SIZE> m_frame{};
     std::size_t m_size{0};
     std::uint32_t m_skipped{0};
+    std::size_t m_covered{
+        0}; ///< The first bytes held that are of a dropped frame, not to be counted
     RcChannels m_channels{};
     bool m_hasFrame{false};
 };
