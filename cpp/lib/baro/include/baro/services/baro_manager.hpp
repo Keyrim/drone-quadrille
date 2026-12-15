@@ -1,7 +1,6 @@
 #pragma once
 
 #include "baro/services/abs_baro_backend_listener.hpp"
-#include "baro/services/abs_baro_driver_listener.hpp"
 #include "baro/services/baro_state_machine.hpp"
 #include "baro/types/baro_state.hpp"
 #include "baro/types/baro_step.hpp"
@@ -10,6 +9,7 @@
 #include "time/services/timeout.hpp"
 #include "time/services/timer.hpp"
 #include "time/types/clocks.hpp"
+#include "worker/services/abs_worker_listener.hpp"
 
 #include <act_foundation/services/abs_manager.hpp>
 
@@ -27,23 +27,27 @@ namespace quadrille::diag
 class DiagManager;
 } // namespace quadrille::diag
 
+namespace quadrille::worker
+{
+class AbsWorker;
+} // namespace quadrille::worker
+
 namespace quadrille::baro
 {
 
 class AbsBaroBackend;
-class AbsBaroDriver;
 class AbsBaroListener;
 
 /**
  * @brief The barometer: started, read at each beat of a periodic call, and recovered once lost,
  *        through BaroStateMachine over a backend; its data told to one listener
  * @note The calls of the backend, of the countdowns and of the periodic call only post their
- *       event and wake the task of the driver up; the task feeds the events to the machine and
+ *       event and wake the task of its worker up; the task feeds the events to the machine and
  *       applies its actions. The listener is called from that task only.
  */
 class BaroManager : public act::foundation::AbsManager,
                     private AbsBaroBackendListener,
-                    private AbsBaroDriverListener
+                    private worker::AbsWorkerListener
 {
   public:
     /**
@@ -51,13 +55,13 @@ class BaroManager : public act::foundation::AbsManager,
      * @param time The time: its logical clock times the reads and the samples, its system clock
      *        the steps and the retries; must outlive the manager
      * @param diag The logs; must outlive the manager
-     * @param driver The task that runs the barometer; must outlive the manager
+     * @param worker The task that runs the barometer; must outlive the manager
      * @param backend The chip of the barometer; must outlive the manager
      * @param listener Told each sample and each change of state; must outlive the manager
      */
     BaroManager(time::TimeManager &time,
                 diag::DiagManager &diag,
-                AbsBaroDriver &driver,
+                worker::AbsWorker &worker,
                 AbsBaroBackend &backend,
                 AbsBaroListener &listener);
 
@@ -66,17 +70,17 @@ class BaroManager : public act::foundation::AbsManager,
 
   public:
     /**
-     * @brief Start the driver, then the backend and the periodic call of the reads; the barometer
+     * @brief Start the worker, then the backend and the periodic call of the reads; the barometer
      *        then starts in the task, by a probe
      * @note Called once. Whatever the chip answers, the barometer is started: one missing is
      *       LOST, and probed again until it answers.
-     * @return false when the driver did not start, the reason logged; else true
+     * @return false when the worker did not start, the reason logged; else true
      */
     bool init() override;
 
     /**
      * @brief Get how many reads were due while a read still ran
-     * @note From the task of the driver: from a call of the listener.
+     * @note From the task of its worker: from a call of the listener.
      * @return The samples missed since the start
      */
     [[nodiscard]] std::uint32_t missedSamples() const;
@@ -162,7 +166,7 @@ class BaroManager : public act::foundation::AbsManager,
   private:
     const time::TimeManager &m_time;
     diag::Logger m_logger;
-    AbsBaroDriver &m_driver;
+    worker::AbsWorker &m_worker;
     AbsBaroBackend &m_backend;
     AbsBaroListener &m_listener;
     BaroStateMachine m_machine;
