@@ -2,7 +2,8 @@
 # of bytes, the cut of a ring the DMA wrote, the divider of the baud, and the interfaces of a port
 # (docs/superpowers/specs/2026-12-15-rc-design.md).
 #
-# quadrille-uart is the same on every node.
+# quadrille-uart is the same on every node. The port of a board is one target per node, which the
+# program links with it (rules/coding-rules/cpp.md, CPP-10).
 
 add_library(quadrille-uart STATIC
     src/services/byte_ring.cpp
@@ -22,4 +23,18 @@ if(QUADRILLE_NODE STREQUAL "linux")
         LIBS quadrille-uart
     )
     target_include_directories(uart-tests PRIVATE tests)
+endif()
+
+if(QUADRILLE_NODE STREQUAL "stm32f405")
+    # The USARTs of the flight controller board, through the DMA, and their interrupt handlers,
+    # which a program that makes a port links with it. FreeRTOS for its critical sections and the
+    # priority of the interrupts.
+    add_library(quadrille-uart-stm32f405 STATIC
+        src/stm32f405/usart_port.cpp
+        src/stm32f405/usart_resources.cpp
+    )
+    target_link_libraries(quadrille-uart-stm32f405
+        PUBLIC quadrille-uart
+        PRIVATE stm32f405-device freertos_kernel quadrille-warnings
+    )
 endif()

@@ -28,7 +28,7 @@ class AbsUartPort
         FAILED ///< Not started, no send ring, or no room
     };
 
-    /** @brief Not destroyed through this interface */
+    /** @brief Destroyed through this interface by its owner */
     virtual ~AbsUartPort() = default;
 
     /**
