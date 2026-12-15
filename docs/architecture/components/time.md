@@ -40,7 +40,8 @@ stop any countdown, its own included.
 
 On the board, TIM5, a 32-bit timer at 1 MHz, is the time of both clocks,
 extended to 64 bits by counting its overflows; each clock has its own
-compare channel and its own task.
+compare channel and its own task. Its 1 MHz is divided from the clock of the
+timers of APB1, read by [chip](chip.md).
 
 On the Wi-Fi module, esp_timer is the time of both clocks, in 64-bit
 microseconds; each clock has its own one-shot esp_timer and its own task.

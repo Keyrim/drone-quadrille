@@ -55,8 +55,8 @@ The code of each node, in its own target, which the program links:
 | `I2c1Bus`         | `quadrille-i2c-stm32f405` | I2C1 of the flight controller board: PB8 SCL, PB9 SDA.             |
 | `BasepriBusGuard` | `quadrille-i2c-stm32f405` | The critical section of the shared bus of the board, by `BASEPRI`. |
 
-The timing of the fast mode, 400 kHz, is computed from the clock of APB1 by
-`i2c::timing::fastMode()`
+The timing of the fast mode, 400 kHz, is computed from the clock of APB1,
+read by [chip](chip.md), by `i2c::timing::fastMode()`
 ([fast_mode.hpp](../../../cpp/lib/i2c/include/i2c/utilities/fast_mode.hpp)),
 portable and unit tested on the laptop. `I2c1Bus::init()` fails if that clock
 does not allow the fast mode; a program whose bus does not start stops.
