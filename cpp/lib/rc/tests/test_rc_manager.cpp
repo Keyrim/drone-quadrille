@@ -7,6 +7,7 @@
 #include "diag/services/diag_manager.hpp"
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
+#include "rc/models/rc_data.hpp"
 #include "rc/services/abs_rc_listener.hpp"
 #include "rc/services/rc_manager.hpp"
 #include "rc/types/rc_state.hpp"
@@ -23,6 +24,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace quadrille::rc
 {
@@ -44,6 +47,25 @@ namespace
     /** @brief Some channels, none at the ends, so that the commands tell them apart */
     constexpr RcChannels CHANNELS{
         1500, 1250, 1750, 1500, 2000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000};
+
+    /** @brief A listener that writes what it is told, with itself, to a journal shared by several
+     */
+    class JournalListener final : public AbsRcListener
+    {
+      public:
+        explicit JournalListener(std::vector<std::pair<const AbsRcListener *, RcData>> &journal)
+            : m_journal(journal)
+        {
+        }
+
+        void onRcData(const RcData &data) override
+        {
+            m_journal.emplace_back(this, data);
+        }
+
+      private:
+        std::vector<std::pair<const AbsRcListener *, RcData>> &m_journal;
+    };
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class RcManagerTest : public ::testing::Test
@@ -196,13 +218,26 @@ namespace
 
     TEST_F(RcManagerTest, EveryListenerIsCalledInOrder)
     {
-        receiving();
+        // Two listeners that write to one journal, to see the order across both.
+        std::vector<std::pair<const AbsRcListener *, RcData>> journal;
+        JournalListener first{journal};
+        JournalListener second{journal};
+        std::array<AbsRcListener *, 2> listeners{&first, &second};
+        RcManager manager{m_time, m_diag, m_worker, m_backend, listeners};
+        ASSERT_TRUE(manager.init());
 
-        EXPECT_EQ(m_second.data.size(), m_first.data.size());
         frame();
-        ASSERT_EQ(m_first.data.size(), 3U);
-        ASSERT_EQ(m_second.data.size(), 3U);
-        EXPECT_EQ(m_second.data[2].channels, m_first.data[2].channels);
+
+        // The change to every listener, then the frame to every listener.
+        ASSERT_EQ(journal.size(), 4U);
+        EXPECT_EQ(journal[0].first, &first);
+        EXPECT_FALSE(journal[0].second.commands.has_value());
+        EXPECT_EQ(journal[1].first, &second);
+        EXPECT_FALSE(journal[1].second.commands.has_value());
+        EXPECT_EQ(journal[2].first, &first);
+        EXPECT_TRUE(journal[2].second.commands.has_value());
+        EXPECT_EQ(journal[3].first, &second);
+        EXPECT_TRUE(journal[3].second.commands.has_value());
     }
 
     TEST_F(RcManagerTest, LostAfterTheTimeoutAndNotBefore)
