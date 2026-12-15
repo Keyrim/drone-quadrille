@@ -7,8 +7,8 @@
 namespace quadrille::rc
 {
 
-// NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): microseconds and
-// bytes of the frames, written as the radio and the iBUS protocol give them
+// NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the microseconds
+// of the channels as the radio gives them, their indexes, and the commands they scale to
 
 namespace
 {

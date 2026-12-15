@@ -36,16 +36,6 @@ namespace
         return outcome;
     }
 
-    RcChannels sampleChannels(std::uint16_t first)
-    {
-        RcChannels channels{};
-        for (std::size_t i = 0; i < channels.size(); ++i)
-        {
-            channels.at(i) = static_cast<std::uint16_t>(first + (7 * i));
-        }
-        return channels;
-    }
-
     /** Filler with no 0x20 and no 0x40 */
     constexpr std::array<std::uint8_t, 10> FILLER{
         0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A};
@@ -55,7 +45,7 @@ namespace
 TEST(IbusDecoder, AValidFrameIsFound)
 {
     IbusDecoder decoder;
-    const RcChannels channels = sampleChannels(1000);
+    const RcChannels channels = tests::sampleChannels(1000);
     const auto frame = tests::frameOf(channels);
     const Outcome outcome = feedAll(decoder, frame);
     ASSERT_EQ(outcome.frames.size(), 1U);
@@ -67,7 +57,7 @@ TEST(IbusDecoder, AValidFrameIsFound)
 TEST(IbusDecoder, AWrongChecksumIsDropped)
 {
     IbusDecoder decoder;
-    auto frame = tests::frameOf(sampleChannels(1000));
+    auto frame = tests::frameOf(tests::sampleChannels(1000));
     frame.at(31) = static_cast<std::uint8_t>(frame.at(31) ^ 0x01);
     const Outcome outcome = feedAll(decoder, frame);
     EXPECT_TRUE(outcome.frames.empty());
@@ -77,7 +67,7 @@ TEST(IbusDecoder, AWrongChecksumIsDropped)
 TEST(IbusDecoder, GarbageBeforeAFrameIsSkipped)
 {
     IbusDecoder decoder;
-    const RcChannels channels = sampleChannels(1100);
+    const RcChannels channels = tests::sampleChannels(1100);
     std::vector<std::uint8_t> bytes{0x01, 0x02, 0x03, 0x04, 0x05};
     const auto frame = tests::frameOf(channels);
     bytes.insert(bytes.end(), frame.begin(), frame.end());
@@ -89,7 +79,7 @@ TEST(IbusDecoder, GarbageBeforeAFrameIsSkipped)
 
 TEST(IbusDecoder, AFrameSplitInTwoFeedsIsFound)
 {
-    const RcChannels channels = sampleChannels(1200);
+    const RcChannels channels = tests::sampleChannels(1200);
     const auto frame = tests::frameOf(channels);
     for (std::size_t cut = 1; cut < frame.size(); ++cut)
     {
@@ -107,8 +97,8 @@ TEST(IbusDecoder, AFrameSplitInTwoFeedsIsFound)
 TEST(IbusDecoder, TwoFramesInOneFeedAreBothFound)
 {
     IbusDecoder decoder;
-    const RcChannels first = sampleChannels(1000);
-    const RcChannels second = sampleChannels(1300);
+    const RcChannels first = tests::sampleChannels(1000);
+    const RcChannels second = tests::sampleChannels(1300);
     std::vector<std::uint8_t> bytes;
     for (const auto &channels : {first, second})
     {
@@ -125,7 +115,7 @@ TEST(IbusDecoder, TwoFramesInOneFeedAreBothFound)
 TEST(IbusDecoder, AFalseHeaderDoesNotHideTheNextFrame)
 {
     IbusDecoder decoder;
-    const RcChannels channels = sampleChannels(1400);
+    const RcChannels channels = tests::sampleChannels(1400);
     std::vector<std::uint8_t> bytes{0x20, 0x40};
     bytes.insert(bytes.end(), FILLER.begin(), FILLER.end());
     const auto frame = tests::frameOf(channels);
@@ -140,9 +130,9 @@ TEST(IbusDecoder, AFalseHeaderDoesNotHideTheNextFrame)
 TEST(IbusDecoder, TheBytesOfADroppedFrameAreNotSkipped)
 {
     IbusDecoder decoder;
-    const RcChannels channels = sampleChannels(1500);
+    const RcChannels channels = tests::sampleChannels(1500);
     std::vector<std::uint8_t> bytes{0x01, 0x02, 0x03};
-    auto bad = tests::frameOf(sampleChannels(1000));
+    auto bad = tests::frameOf(tests::sampleChannels(1000));
     bad.at(31) = static_cast<std::uint8_t>(bad.at(31) ^ 0x01);
     bytes.insert(bytes.end(), bad.begin(), bad.end());
     bytes.insert(bytes.end(), {0x04, 0x05, 0x06, 0x07});
@@ -158,7 +148,7 @@ TEST(IbusDecoder, TheBytesOfADroppedFrameAreNotSkipped)
 TEST(IbusDecoder, TheHighFourBitsAreIgnored)
 {
     IbusDecoder decoder;
-    const RcChannels channels = sampleChannels(1000);
+    const RcChannels channels = tests::sampleChannels(1000);
     RcChannels sent = channels;
     for (std::size_t i = 0; i < sent.size(); ++i)
     {

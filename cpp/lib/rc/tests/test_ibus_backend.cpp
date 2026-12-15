@@ -9,7 +9,6 @@
 #include <gtest/gtest.h>
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -46,17 +45,6 @@ namespace
         std::vector<RcChannels> frames;
     };
 
-    RcChannels sampleChannels(std::uint16_t first)
-    {
-        RcChannels channels{};
-        for (std::size_t i = 0; i < channels.size(); ++i)
-        {
-            channels.at(i) = static_cast<std::uint16_t>(first + i);
-        }
-        return channels;
-    }
-
-    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class IbusBackendTest : public ::testing::Test
     {
       protected:
@@ -92,12 +80,12 @@ TEST_F(IbusBackendTest, TheInterruptOfThePortReachesTheListener)
 TEST_F(IbusBackendTest, TakeGivesEachValidFrame)
 {
     ASSERT_EQ(m_backend.start(m_listener), AbsRcBackend::StartResult::OK);
-    m_port.receive(tests::frameOf(sampleChannels(1000)));
-    m_port.receive(tests::frameOf(sampleChannels(1100)));
+    m_port.receive(tests::frameOf(tests::sampleChannels(1000)));
+    m_port.receive(tests::frameOf(tests::sampleChannels(1100)));
     m_backend.take();
     ASSERT_EQ(m_listener.frames.size(), 2U);
-    EXPECT_EQ(m_listener.frames.at(0), sampleChannels(1000));
-    EXPECT_EQ(m_listener.frames.at(1), sampleChannels(1100));
+    EXPECT_EQ(m_listener.frames.at(0), tests::sampleChannels(1000));
+    EXPECT_EQ(m_listener.frames.at(1), tests::sampleChannels(1100));
     EXPECT_EQ(m_backend.counters().validFrames, 2U);
     EXPECT_EQ(m_listener.dropped, 0);
 }
@@ -108,17 +96,17 @@ TEST_F(IbusBackendTest, AFrameAcrossTheEndOfTheRingIsFound)
     // 120 bytes taken: 3 frames, then 24 bytes of noise; the next frame starts at 120
     for (std::uint16_t i = 0; i < 3; ++i)
     {
-        m_port.receive(tests::frameOf(sampleChannels(1000 + i)));
+        m_port.receive(tests::frameOf(tests::sampleChannels(1000 + i)));
     }
     const std::array<std::uint8_t, 24> noise{};
     m_port.receive(noise);
     m_backend.take();
     ASSERT_EQ(m_listener.frames.size(), 3U);
     // the next frame is written across the end of the ring: 8 bytes, then 24 at its start
-    m_port.receive(tests::frameOf(sampleChannels(1500)));
+    m_port.receive(tests::frameOf(tests::sampleChannels(1500)));
     m_backend.take();
     ASSERT_EQ(m_listener.frames.size(), 4U);
-    EXPECT_EQ(m_listener.frames.at(3), sampleChannels(1500));
+    EXPECT_EQ(m_listener.frames.at(3), tests::sampleChannels(1500));
     EXPECT_EQ(m_listener.dropped, 0);
     EXPECT_EQ(m_backend.counters().skippedBytes, 24U);
 }
@@ -128,7 +116,7 @@ TEST_F(IbusBackendTest, EachDroppedFrameIsTold)
     ASSERT_EQ(m_backend.start(m_listener), AbsRcBackend::StartResult::OK);
     for (std::uint16_t i = 0; i < 3; ++i)
     {
-        auto frame = tests::frameOf(sampleChannels(1000 + i));
+        auto frame = tests::frameOf(tests::sampleChannels(1000 + i));
         frame.at(31) = static_cast<std::uint8_t>(frame.at(31) ^ 0xFF);
         m_port.receive(frame);
     }
