@@ -86,7 +86,8 @@ class Usart1Link final : public AbsLink,
     /**
      * @brief Start the worker, if not yet, then the port, and start receiving
      * @note Once the clocks of the chip are set: the port reads them. Started again after stop(),
-     *       the link gives the worker the new listener, and counts from zero.
+     *       the link gives its blocks to the new listener, and counts from zero; its worker,
+     *       started once, keeps the link as its listener.
      * @return OK if the link runs; NO_CONTEXT when the worker could not start, or when the port is
      *         started already, by this link or another
      */
