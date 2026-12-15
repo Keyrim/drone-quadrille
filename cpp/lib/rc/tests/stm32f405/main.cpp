@@ -215,6 +215,10 @@ quadrille::time::FreeRtosClockDriver logicalClockDriver{timeCounter,
 quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
 quadrille::diag::RttLogSink logSink;
 quadrille::diag::DiagManager diagManager{timeManager, logSink};
+static_assert(0 < quadrille::rc::IbusBackend::RECEIVE_RING_SIZE &&
+                  quadrille::rc::IbusBackend::RECEIVE_RING_SIZE <=
+                      quadrille::uart::UsartPort::MAX_RING_SIZE,
+              "the receive ring of a port is not empty, and moved by one transfer of the DMA");
 std::array<std::uint8_t, quadrille::rc::IbusBackend::RECEIVE_RING_SIZE> receiveRing{};
 // An empty send ring: the receiver is only listened to.
 quadrille::uart::UsartPort port{quadrille::uart::UsartId::UART_4,

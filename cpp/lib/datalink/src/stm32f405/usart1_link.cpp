@@ -8,6 +8,7 @@
 #include "datalink/utilities/stream_frame.hpp"
 #include "uart/models/uart_counters.hpp"
 #include "uart/services/abs_uart_port.hpp"
+#include "uart/stm32f405/usart_port.hpp"
 #include "uart/utilities/ring_read.hpp"
 #include "worker/services/abs_worker.hpp"
 
@@ -29,6 +30,12 @@ namespace
 
     /** @brief The one neighbour of the line */
     constexpr Neighbour NEIGHBOUR = 0;
+
+    static_assert(0 < Usart1Link::RECEIVE_RING_SIZE &&
+                      Usart1Link::RECEIVE_RING_SIZE <= uart::UsartPort::MAX_RING_SIZE &&
+                      Usart1Link::SEND_RING_SIZE <= uart::UsartPort::MAX_RING_SIZE,
+                  "the receive ring of a port is not empty, and a ring is moved by one transfer of "
+                  "the DMA");
 
 } // namespace
 
