@@ -14,7 +14,9 @@ namespace quadrille::worker
 {
 
 FreeRtosWorker::FreeRtosWorker(const char *name, UBaseType_t priority, std::span<StackType_t> stack)
-    : m_name(name), m_priority(priority), m_stack(stack)
+    : m_name(name),
+      m_priority(priority),
+      m_stack(stack)
 {
 }
 
