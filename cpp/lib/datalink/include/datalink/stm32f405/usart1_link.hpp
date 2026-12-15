@@ -3,10 +3,10 @@
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
-#include "datalink/services/byte_ring.hpp"
 #include "datalink/services/framing_decoder.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/utilities/stream_frame.hpp"
+#include "uart/services/byte_ring.hpp"
 
 #include <FreeRTOS.h>
 #include <semphr.h>
@@ -161,9 +161,9 @@ class Usart1Link final : public AbsLink
 
     std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> m_frame{}; ///< send(): one caller at once
     std::array<std::uint8_t, SEND_RING_SIZE> m_sendBuffer{};
-    ByteRing m_sendRing{m_sendBuffer}; ///< Guarded by a critical section, as the two below
-    std::size_t m_sendRunSize{0};      ///< The bytes the DMA sends; 0 when it is idle
-    bool m_started{false};             ///< send() takes frames
+    uart::ByteRing m_sendRing{m_sendBuffer}; ///< Guarded by a critical section, as the two below
+    std::size_t m_sendRunSize{0};            ///< The bytes the DMA sends; 0 when it is idle
+    bool m_started{false};                   ///< send() takes frames
 
     /** @brief Guarded by a critical section: lostBytes and lineErrors counted by the interrupt of
      *         USART1, the counts of the decoder copied by the task after each read */

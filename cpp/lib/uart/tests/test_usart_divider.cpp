@@ -1,8 +1,8 @@
-#include "datalink/utilities/usart_divider.hpp"
+#include "uart/utilities/usart_divider.hpp"
 
 #include <gtest/gtest.h>
 
-namespace quadrille::datalink
+namespace quadrille::uart
 {
 namespace
 {
@@ -17,4 +17,4 @@ namespace
     }
 
 } // namespace
-} // namespace quadrille::datalink
+} // namespace quadrille::uart

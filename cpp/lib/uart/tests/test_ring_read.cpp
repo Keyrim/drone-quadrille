@@ -1,4 +1,4 @@
-#include "datalink/utilities/ring_read.hpp"
+#include "uart/utilities/ring_read.hpp"
 
 #include <gtest/gtest.h>
 
@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace quadrille::datalink
+namespace quadrille::uart
 {
 namespace
 {
@@ -60,4 +60,4 @@ namespace
     }
 
 } // namespace
-} // namespace quadrille::datalink
+} // namespace quadrille::uart

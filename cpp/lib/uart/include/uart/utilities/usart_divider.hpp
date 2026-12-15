@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace quadrille::datalink::usart
+namespace quadrille::uart::usart
 {
 
 /**
@@ -22,4 +22,4 @@ namespace quadrille::datalink::usart
  */
 [[nodiscard]] std::uint32_t actualBaud(std::uint32_t clockHz, std::uint32_t divider);
 
-} // namespace quadrille::datalink::usart
+} // namespace quadrille::uart::usart

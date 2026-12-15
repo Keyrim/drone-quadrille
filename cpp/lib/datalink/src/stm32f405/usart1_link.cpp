@@ -5,9 +5,9 @@
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/services/framing_decoder.hpp"
 #include "datalink/types/neighbour.hpp"
-#include "datalink/utilities/ring_read.hpp"
 #include "datalink/utilities/stream_frame.hpp"
-#include "datalink/utilities/usart_divider.hpp"
+#include "uart/utilities/ring_read.hpp"
+#include "uart/utilities/usart_divider.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -165,7 +165,7 @@ namespace
         LL_USART_SetHWFlowCtrl(usart1(), LL_USART_HWCONTROL_NONE);
         LL_USART_SetOverSampling(usart1(), LL_USART_OVERSAMPLING_16);
         LL_USART_SetTransferDirection(usart1(), LL_USART_DIRECTION_TX_RX);
-        usart1()->BRR = usart::divider(apb2ClockHz(), baud);
+        usart1()->BRR = uart::usart::divider(apb2ClockHz(), baud);
         // The flags left by a run before: a read of SR then of DR clears them all (RM0090, 30.6.1).
         LL_USART_ClearFlag_ORE(usart1());
     }
@@ -471,7 +471,7 @@ void Usart1Link::readReceived(AbsLinkListener &listener)
         (RECEIVE_RING_SIZE - LL_DMA_GetDataLength(dma2(), RECEIVE_STREAM)) % RECEIVE_RING_SIZE;
     // The ring is read after the count: neither the compiler nor the core reads it before.
     __DMB();
-    const ring::Pieces pieces = ring::received(m_receiveRing, m_readPosition, position);
+    const uart::ring::Pieces pieces = uart::ring::received(m_receiveRing, m_readPosition, position);
     const auto give = [&listener](std::span<const std::uint8_t> block) {
         listener.onFrame(NEIGHBOUR, block);
     };

@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <span>
 
-namespace quadrille::datalink
+namespace quadrille::uart
 {
 
 /**
@@ -56,4 +56,4 @@ class ByteRing
     std::size_t m_count{0}; ///< Bytes held
 };
 
-} // namespace quadrille::datalink
+} // namespace quadrille::uart
