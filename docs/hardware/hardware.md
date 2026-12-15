@@ -158,8 +158,8 @@ The settings of the radio and of the receiver that `rc` expects:
   ([rc](../architecture/components/rc.md#the-scaling));
 - each stick going the way `rc` expects
   ([rc](../architecture/components/rc.md#what-it-gives)): a stick that goes
-  the wrong way is reversed on the radio, not in the software. The roll and
-  the yaw, channels 1 and 4, are to reverse;
+  the wrong way is reversed on the radio, not in the software. On the
+  FS-i6S, the roll and the yaw, channels 1 and 4, are reversed;
 - the failsafe off on every channel, so that the receiver falls silent when
   the radio is off, which `rc` sees as a loss of the link.
 
