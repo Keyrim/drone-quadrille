@@ -150,13 +150,19 @@ ctest --preset linux
 
 A library with code for the flight controller board may also have a check
 of that code on the board, `<library>-board-check`, built by the
-`stm32f405` preset and run with the J-Link and a debugger: the
-`check.gdb` next to its sources says how. They are `time-board-check` and
-`datalink-board-check`.
+`stm32f405` preset:
+
+- `time-board-check` and `datalink-board-check`, read with the J-Link and
+  a debugger: the `check.gdb` next to their sources says how;
+- `imu-board-check`, `baro-board-check` and `rc-board-check`, test
+  programs that log over RTT, read as the [logs](setup.md#logs) of the
+  board are, and run as their [manual tests](tests.md#manual-tests) say:
+  `imu` on the GY-86; `imu` and `baro` together on the shared I2C1 bus;
+  `rc` alone, on UART4.
 
 Beside them, the flight controller board has a test program,
-`stm32f405-board-check`, for the checks that log their results rather
-than being read with a debugger: the speed test of
+`stm32f405-board-check`, for the checks that log their results and are
+not a program of their own: the speed test of
 [datalink](../architecture/components/datalink.md#variants) over its UART
 link, on the paths that reach the board, `UART` and `CHAIN`. It runs them
 in a task and logs each result over RTT, read as its

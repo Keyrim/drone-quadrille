@@ -180,18 +180,9 @@ with the barometer at `0x47`:
 | Unplug and plug back the barometer | Not checked: the hardware was not at hand.                                                                                                                                                                                                                                  |
 | Unplug and plug back the GY-86     | Not checked: the hardware was not at hand.                                                                                                                                                                                                                                  |
 
-What the bench measured of `rc`, and of `datalink`, `imu` and `baro` once
-on [uart](../architecture/components/uart.md) and
-[worker](../architecture/components/worker.md):
-
-| Step                                                                                                  | Measured     |
-| ----------------------------------------------------------------------------------------------------- | ------------ |
-| `rc-board-check`: the radio off at the start                                                          | Not run yet. |
-| `rc-board-check`: the radio on: the frames a second, the longest gap, the counts                      | Not run yet. |
-| `rc-board-check`: each stick and each switch: its channel, its ends, its sign; the arm switch         | Not run yet. |
-| `rc-board-check`: the radio off, then on again                                                        | Not run yet. |
-| `rc-board-check`: the receiver unplugged, then plugged back                                           | Not run yet. |
-| Stack of the task of `rc`                                                                             | Not run yet. |
-| The speed test of the UART link: the link up, its throughput, the stack of the worker of `Usart1Link` | Not run yet. |
-| IMU lost and back, and the stack of the task of `imu`                                                 | Not run yet. |
-| Barometer and shared bus, and the stacks of the tasks of `imu` and `baro`                             | Not run yet. |
+TBD: what the bench measures of `rc`, run as "Radio link lost and back"
+says, with the stack left free by the task of `rc`; and of `datalink`,
+`imu` and `baro` once on [uart](../architecture/components/uart.md) and
+[worker](../architecture/components/worker.md), run again as "The speed
+test of the UART link", "IMU lost and back" and "Barometer and shared bus"
+say, with the stacks of their tasks. Blocked by a run of the bench.
