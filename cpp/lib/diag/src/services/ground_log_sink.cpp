@@ -1,5 +1,6 @@
 #include "diag/services/ground_log_sink.hpp"
 
+#include "datalink/models/reliable_counters.hpp"
 #include "datalink/models/reliable_sender_storage.hpp"
 #include "datalink/services/reliable_sender_base.hpp"
 #include "datalink/types/node_type.hpp"
@@ -72,6 +73,11 @@ void GroundLogSink::write(std::string_view line)
     {
         m_lost.fetch_add(1);
     }
+}
+
+datalink::ReliableCounters GroundLogSink::counters() const
+{
+    return m_lines.counters();
 }
 
 bool GroundLogSink::send(std::string_view text)
