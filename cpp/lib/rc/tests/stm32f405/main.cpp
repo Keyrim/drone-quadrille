@@ -1,9 +1,12 @@
 // rc-board-check: rc of the flight controller board, run alone on the iBUS receiver of UART4 (PA1
 // RX) and watched on RTT. It logs each change of state of the link (receiving, lost), a values line
-// every 35 frames (about 4 a second: the 14 channels in microseconds, the four sticks, the arm
-// switch), and a counts line every 140 frames (about a second: the frames a second, the counters
-// of the backend since the power-up, the longest gap between two valid frames on the system clock,
-// the stack left free in the task of rc), each counts line over the span since the one before.
+// every 35 valid frames (about 4 a second: the 14 channels in microseconds, the four sticks, the
+// arm switch), and a counts line every second, whatever the state of the link (the valid frames a
+// second, the counters of the backend since the power-up, the longest gap between two valid frames
+// on the system clock, the stack left free in the task of rc), each counts line over the span
+// since the one before. With no valid frame, the counts line still shows what reaches the line: a
+// receiver not set to iBUS, a wire on the wrong pin, or frames that all fail their checksum show as
+// skipped bytes, line errors, overruns or dropped frames.
 // Move the sticks and the arm switch to see the values follow; switch the transmitter off to see
 // the link lost after 200 ms, then on to see it receive again. The frames a second read about 140
 // (one frame every 7 ms) and the longest gap about 7 ms; dropped frames, skipped bytes, overruns
@@ -32,10 +35,11 @@
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
 #include <portmacro.h>
+#include <projdefs.h>
 #include <task.h>
 
-#include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -58,13 +62,16 @@ constexpr UBaseType_t START_PRIORITY = configMAX_PRIORITIES - 4U;
 /** @brief The valid frames between two values lines: about 4 a second */
 constexpr std::uint32_t VALUES_EVERY = 35;
 
-/** @brief The valid frames between two counts lines: about 1 a second */
-constexpr std::uint32_t COUNTS_EVERY = 140;
+/** @brief The time between two counts lines, in milliseconds */
+constexpr std::uint32_t COUNTS_PERIOD_MS = 1000;
 
 /**
- * @brief The listener of rc: logs, in the task of rc, the changes of state, every VALUES_EVERY
- *        frames the values, and every COUNTS_EVERY frames the counts, counted from the last
- *        RECEIVING
+ * @brief The listener of rc, and its counts line
+ *
+ * In the task of rc, onRcData() logs the changes of state and, every VALUES_EVERY valid frames
+ * counted from the last RECEIVING, the values; it counts the valid frames and the longest gap
+ * between two of them. In the start-up task, logCounts() logs the counts line. The two tasks share
+ * the counts of the span through atomics only.
  */
 class RcCheckListener final : public quadrille::rc::AbsRcListener
 {
@@ -95,12 +102,10 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
             m_logger.info() << "rc: " << quadrille::rc::rcStateName(data.state);
             if (data.state == RcState::RECEIVING)
             {
-                // The counts are made from here: not across the time the link was lost.
+                // The values lines are counted from here, and no gap is measured across the time
+                // the link was lost.
                 m_frames = 0;
-                m_framesInSpan = 0;
-                m_longestGap = 0;
                 m_lastFrame.reset();
-                m_spanStart = m_time.now<quadrille::time::SystemClock>();
             }
         }
         if (data.state != RcState::RECEIVING || !data.commands.has_value())
@@ -113,7 +118,7 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
         {
             const auto gap =
                 std::chrono::duration_cast<std::chrono::microseconds>(now - *m_lastFrame);
-            m_longestGap = std::max(m_longestGap, static_cast<std::uint32_t>(gap.count()));
+            keepLongestGap(static_cast<std::uint32_t>(gap.count()));
         }
         m_lastFrame = now;
         ++m_frames;
@@ -122,13 +127,44 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
         {
             logValues(data, *data.commands);
         }
-        if (m_frames % COUNTS_EVERY == 0)
-        {
-            logCounts(now);
-        }
+    }
+
+    /**
+     * @brief Log the counts line, over the span since the last call, and start the next span
+     * @note In the start-up task, while the task of rc runs onRcData().
+     * @param span The time since the last call, or since rc started, on the system clock
+     */
+    void logCounts(std::chrono::duration<float> span)
+    {
+        // Each count of the span is taken on its own: a frame that comes between the two may
+        // count in this span, and its gap in the next.
+        const std::uint32_t frames = m_framesInSpan.exchange(0);
+        const std::uint32_t longestGap = m_longestGap.exchange(0);
+        const float rate = span.count() > 0.0F ? static_cast<float>(frames) / span.count() : 0.0F;
+        // Read from this task, not from the task of rc as AbsRcBackend::counters() asks: a data
+        // race in the terms of C++, accepted in a check. The counters of the port are read under
+        // its critical section; those of the backend and of its decoder are words of 32 bits that
+        // only the task of rc writes, each read whole by the Cortex-M4, and a count one frame
+        // behind another does not matter in a line read by a person.
+        const quadrille::rc::RcBackendCounters counters = m_backend.counters();
+        m_logger.info() << "rc: " << rate << " frames/s, " << counters.validFrames << " valid, "
+                        << counters.droppedFrames << " dropped, " << counters.skippedBytes
+                        << " skipped bytes, " << counters.overruns << " overruns, "
+                        << counters.lineErrors << " line errors, longest gap " << longestGap
+                        << " us, " << m_worker.minimumFreeStackWords() << " words of stack free";
     }
 
   private:
+    /** @brief Keep a gap when it is the longest of the span, in the task of rc */
+    void keepLongestGap(std::uint32_t gap)
+    {
+        // Compared and set at once: the start-up task may start the next span in between.
+        std::uint32_t longest = m_longestGap.load();
+        while (gap > longest && !m_longestGap.compare_exchange_weak(longest, gap))
+        {
+        }
+    }
+
     /** @brief Log the 14 channels of a frame, then its sticks and arm switch (its commands) */
     void logValues(const RcData &data, const quadrille::rc::RcCommands &commands)
     {
@@ -150,37 +186,20 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
              << (commands.armed ? "armed" : "disarmed");
     }
 
-    /** @brief Log, over the span since the last such line (or since RECEIVING), the frames a
-     *         second, the counters of the backend since the power-up and the longest gap between
-     *         two valid frames; then the stack left free in the task of rc. Starts the next span.
-     */
-    void logCounts(quadrille::time::TimePoint<quadrille::time::SystemClock> now)
-    {
-        const std::chrono::duration<float> elapsed =
-            std::chrono::duration_cast<std::chrono::duration<float>>(now - m_spanStart);
-        const float rate =
-            elapsed.count() > 0.0F ? static_cast<float>(m_framesInSpan) / elapsed.count() : 0.0F;
-        const quadrille::rc::RcBackendCounters counters = m_backend.counters();
-        m_logger.info() << "rc: " << rate << " frames/s, " << counters.validFrames << " valid, "
-                        << counters.droppedFrames << " dropped, " << counters.skippedBytes
-                        << " skipped bytes, " << counters.overruns << " overruns, "
-                        << counters.lineErrors << " line errors, longest gap " << m_longestGap
-                        << " us, " << m_worker.minimumFreeStackWords() << " words of stack free";
-        m_spanStart = now;
-        m_framesInSpan = 0;
-        m_longestGap = 0;
-    }
-
     const quadrille::time::TimeManager &m_time;
     quadrille::diag::Logger m_logger;
     const quadrille::worker::FreeRtosWorker &m_worker;
     const quadrille::rc::AbsRcBackend &m_backend;
+
+    // In the task of rc only.
     std::optional<RcState> m_state;
-    std::uint32_t m_frames{0};       ///< The valid frames since RECEIVING
-    std::uint32_t m_framesInSpan{0}; ///< The valid frames since the last counts line
-    std::uint32_t m_longestGap{0};   ///< In microseconds
+    std::uint32_t m_frames{0}; ///< The valid frames since RECEIVING
+    /** @brief The time of the last valid frame since RECEIVING */
     std::optional<quadrille::time::TimePoint<quadrille::time::SystemClock>> m_lastFrame;
-    quadrille::time::TimePoint<quadrille::time::SystemClock> m_spanStart;
+
+    // Shared by the two tasks.
+    std::atomic<std::uint32_t> m_framesInSpan{0}; ///< The valid frames since the last counts line
+    std::atomic<std::uint32_t> m_longestGap{0};   ///< In microseconds, since the last counts line
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
@@ -212,22 +231,31 @@ std::array<StackType_t, START_STACK_DEPTH> startStack{};
 StaticTask_t startTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
-/** @brief Start rc, once the scheduler runs: its task is made, and its backend started */
-void startRc()
+/** @brief Log the counts line every COUNTS_PERIOD_MS, whatever the state of the link; never
+ *         returns */
+[[noreturn]] void logCountsForEver()
 {
-    const quadrille::diag::Logger &logger = diagManager.rootLogger();
-    if (!rcManager.init())
+    auto spanStart = timeManager.now<quadrille::time::SystemClock>();
+    for (;;)
     {
-        logger.error() << "rc-board-check: rc did not start";
-        return;
+        vTaskDelay(pdMS_TO_TICKS(COUNTS_PERIOD_MS));
+        const auto now = timeManager.now<quadrille::time::SystemClock>();
+        rcListener.logCounts(now - spanStart);
+        spanStart = now;
     }
-    logger.info() << "rc-board-check started";
 }
 
-/** @brief The start-up task: starts rc, then blocks for ever, while its task runs */
+/** @brief The start-up task: starts rc, once the scheduler runs, then logs the counts line while
+ *         the task of rc runs; blocks for ever when rc does not start */
 void startTask(void * /*unused*/)
 {
-    startRc();
+    const quadrille::diag::Logger &logger = diagManager.rootLogger();
+    if (rcManager.init())
+    {
+        logger.info() << "rc-board-check started";
+        logCountsForEver();
+    }
+    logger.error() << "rc-board-check: rc did not start";
     for (;;)
     {
         vTaskDelay(portMAX_DELAY);
