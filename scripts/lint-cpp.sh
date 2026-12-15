@@ -26,6 +26,17 @@ fi
 status=0
 step() { printf '\n=== %s\n' "$*"; }
 
+# Runs a command without its standard output, which is shown only when the command fails: ninja
+# writes there the errors of what it runs.
+quiet() {
+    local output code=0
+    output=$("$@") || code=$?
+    if ((code != 0)); then
+        printf '%s\nlint-cpp.sh: exit %s: %s\n' "$output" "$code" "$*" >&2
+    fi
+    return "$code"
+}
+
 # A failure of git stops the script: an empty list would let clang-format pass on nothing.
 list=$(git ls-files -- 'cpp/*.cpp' 'cpp/*.hpp' 'cpp/*.h' 'cpp/*.c')
 if [[ -z $list ]]; then
@@ -61,10 +72,10 @@ fi
 for preset in linux stm32f405; do
     step "clang-tidy, preset $preset"
     build="cpp/build/$preset"
-    cmake --preset "$preset" -S cpp > /dev/null
+    quiet cmake --preset "$preset" -S cpp
     # The headers nanopb makes from the .proto files: the sources include them, and a fresh
     # build folder, as in the CI, has none.
-    cmake --build "$build" --target quadrille-nanopb > /dev/null
+    quiet cmake --build "$build" --target quadrille-nanopb
 
     # clang does not know where the cross compiler keeps its headers: it is told, in the order
     # the compiler searches them.
