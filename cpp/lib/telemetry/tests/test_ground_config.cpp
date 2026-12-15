@@ -29,6 +29,7 @@
 #include <fstream>
 #include <functional>
 #include <ios>
+#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
@@ -107,6 +108,23 @@ namespace
         EXPECT_EQ(config.entries.at(2).hz, 0);
         EXPECT_EQ(config.entries.at(3).path, "baro");
         EXPECT_EQ(config.entries.at(3).hz, 50);
+    }
+
+    TEST(GroundConfigYaml, TheExampleFileParses)
+    {
+        std::ifstream file{QUADRILLE_TELEMETRY_EXAMPLE_YAML};
+        ASSERT_TRUE(file.is_open()) << QUADRILLE_TELEMETRY_EXAMPLE_YAML;
+        const std::string text{std::istreambuf_iterator<char>{file}, {}};
+        GroundConfig config;
+
+        ASSERT_EQ(parse(text, config), YamlResult::OK);
+
+        ASSERT_FALSE(config.entries.empty());
+        for (const GroundConfigEntry &entry : config.entries)
+        {
+            EXPECT_EQ(entry.hz, 0) << entry.path << ": the example sets nothing on";
+        }
+        EXPECT_EQ(config.entries.back().path, "datalink");
     }
 
     TEST(GroundConfigYaml, AnEmptyFileIsNoEntry)

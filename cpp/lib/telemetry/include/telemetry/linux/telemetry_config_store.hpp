@@ -64,7 +64,7 @@ class TelemetryConfigStore
                          diag::DiagManager &diag,
                          datalink::ReliableSenderStorage storage);
 
-    /** @brief Stop the thread that retries */
+    /** @brief Stop the thread that retries, as stop() does */
     ~TelemetryConfigStore();
 
     TelemetryConfigStore(const TelemetryConfigStore &) = delete;
@@ -73,6 +73,13 @@ class TelemetryConfigStore
     TelemetryConfigStore &operator=(TelemetryConfigStore &&) = delete;
 
   public:
+    /**
+     * @brief Stop the thread that retries, once the retry in progress ends, and join it
+     * @note Nothing is retried after; set() and the drones that appear still send. Nothing when
+     *       stopped already.
+     */
+    void stop();
+
     /**
      * @brief Set the configuration
      * @note From any thread but the thread of datalink. A refused configuration is logged and

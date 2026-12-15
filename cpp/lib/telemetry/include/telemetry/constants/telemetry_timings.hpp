@@ -20,6 +20,6 @@ inline constexpr time::Duration LOST_WARNING_PERIOD{std::chrono::seconds{1}};
 inline constexpr time::Duration REORDER_WINDOW{std::chrono::seconds{2}};
 
 /** @brief The time between two reads of the configuration file; real time of the laptop */
-inline constexpr time::Duration CONFIG_POLL_PERIOD{std::chrono::milliseconds{500}};
+inline constexpr time::Duration CONFIG_POLL_PERIOD{std::chrono::milliseconds{400}};
 
 } // namespace quadrille::telemetry

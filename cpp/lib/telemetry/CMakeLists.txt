@@ -66,6 +66,9 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_telemetry_tree.cpp
         LIBS quadrille-telemetry quadrille-telemetry-ground quadrille-telemetry-linux quadrille-time-linux quadrille-diag-linux datalink-test-support
     )
+    # The example of the YAML file, which a test reads.
+    target_compile_definitions(telemetry-tests
+        PRIVATE QUADRILLE_TELEMETRY_EXAMPLE_YAML="${PROJECT_SOURCE_DIR}/config/telemetry.yaml")
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")

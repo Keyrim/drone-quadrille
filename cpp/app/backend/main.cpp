@@ -1,4 +1,8 @@
-// backend: the ground, on the laptop. It gathers the logs of every node in one file.
+// backend: the ground, on the laptop. It gathers the logs of every node in one file, and the
+// telemetry of each drone in one CSV file per start; it sends the drones the rates of its YAML
+// file.
+//
+// Usage: backend [<folder of the logs> [<YAML file of telemetry>]]
 
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
@@ -7,6 +11,7 @@
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
+#include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
@@ -15,6 +20,10 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/ground_log_writer.hpp"
 #include "diag/services/log_receiver.hpp"
+#include "telemetry/linux/csv_writer_factory.hpp"
+#include "telemetry/linux/telemetry_config_file.hpp"
+#include "telemetry/linux/telemetry_config_store.hpp"
+#include "telemetry/linux/telemetry_receiver.hpp"
 #include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
 
@@ -40,6 +49,10 @@ constexpr std::size_t NEIGHBOURS = 128;
 constexpr std::size_t IN_FLIGHT = 256; ///< The DATA in flight, all its neighbours together
 constexpr std::size_t RECEIVED = 64;   ///< The blocks queued, for the backlog of the drones
 constexpr const char *DEFAULT_LOG_FOLDER = "logs";
+constexpr const char *DEFAULT_TELEMETRY_FILE = "telemetry.yaml";
+/** @brief The places of the sender of the configuration, per drone: 7 parts for a configuration
+ *         of MAX_CONFIG_ENTRIES entries, and room for the one before it */
+constexpr std::size_t CONFIG_SLOTS = 16;
 
 /**
  * @brief Block SIGINT and SIGTERM in this thread, and in each thread it makes from now on, so
@@ -135,6 +148,27 @@ int main(int argc, char **argv)
     quadrille::datalink::ReliableReceiverBuffers<NODES> lineStreams;
     const quadrille::diag::LogReceiver receiver{datalink, writer, lineStreams.streams()};
 
+    // The telemetry of the drones: the descriptions and the records of samples come through two
+    // receivers, one stream per node each; the configuration goes out through a sender with
+    // CONFIG_SLOTS places per drone. datalink is stopped before any of them goes, and the file
+    // and the store first, since they send.
+    quadrille::datalink::ReliableReceiverBuffers<NODES> descriptionStreams;
+    quadrille::datalink::ReliableReceiverBuffers<NODES> sampleStreams;
+    quadrille::datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> configSlots;
+    quadrille::telemetry::TelemetryConfigStore store{datalink, diag, configSlots.storage()};
+    quadrille::telemetry::CsvWriterFactory csvFactory{folder};
+    quadrille::telemetry::TelemetryReceiver telemetry{datalink,
+                                                      diag,
+                                                      csvFactory,
+                                                      descriptionStreams.streams(),
+                                                      sampleStreams.streams()};
+    quadrille::telemetry::TelemetryConfigFile configFile{
+        diag,
+        store,
+        args.size() > 2 ? std::filesystem::path{args[2]}
+                        : std::filesystem::path{DEFAULT_TELEMETRY_FILE}};
+    configFile.start();
+
     diag.rootLogger().info() << "backend started, identity "
                              << quadrille::datalink::NodeIdText{id}.text() << ", log file " << path;
 
@@ -142,6 +176,9 @@ int main(int argc, char **argv)
     int signal = 0;
     sigwait(&stopSignals, &signal);
     diag.rootLogger().info() << "backend stopping";
+    configFile.stop();
+    store.stop();
     datalink.stop();
+    telemetry.flush();
     return EXIT_SUCCESS;
 }

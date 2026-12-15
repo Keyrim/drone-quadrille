@@ -49,6 +49,11 @@ TelemetryConfigStore::TelemetryConfigStore(datalink::DatalinkManager &datalink,
 
 TelemetryConfigStore::~TelemetryConfigStore()
 {
+    stop();
+}
+
+void TelemetryConfigStore::stop()
+{
     {
         const std::scoped_lock guard{m_mutex};
         m_stopping = true;

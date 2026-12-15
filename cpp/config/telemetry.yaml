@@ -1,0 +1,14 @@
+# The rates of telemetry, in Hz, per node of the tree; 0 is off.
+# A node absent follows its parent. Every group is off by default.
+# The backend reads this file at its start, and again within a second of each save.
+
+# The root: every group of the drone that no line below names.
+root: 0
+# The node imu, its groups included; 250 would be the natural rate of the IMU.
+imu: 0
+# The group imu.accel alone.
+imu.accel: 0
+# The node baro, its groups included; 50 would be the natural rate of the barometer.
+baro: 0
+# The counters of datalink, at most 10 Hz, its natural rate; 10 gives about 10 rows a second.
+datalink: 0
