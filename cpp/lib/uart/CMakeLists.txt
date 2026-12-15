@@ -35,6 +35,6 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     )
     target_link_libraries(quadrille-uart-stm32f405
         PUBLIC quadrille-uart
-        PRIVATE stm32f405-device freertos_kernel quadrille-warnings
+        PRIVATE quadrille-chip-stm32f405 stm32f405-device freertos_kernel quadrille-warnings
     )
 endif()

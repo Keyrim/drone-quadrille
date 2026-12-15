@@ -1,5 +1,7 @@
 #include "uart/stm32f405/usart_port.hpp"
 
+#include "chip/stm32f405/apb_clocks.hpp"
+#include "chip/stm32f405/dma_address.hpp"
 #include "uart/models/uart_counters.hpp"
 #include "uart/services/abs_uart_listener.hpp"
 #include "uart/services/abs_uart_port.hpp"
@@ -86,14 +88,6 @@ namespace
 
     // NOLINTEND(*-pro-type-reinterpret-cast,performance-no-int-to-ptr)
 
-    /** @brief Get the address of bytes, as the registers of the DMA take it */
-    std::uint32_t addressOf(const std::uint8_t *bytes)
-    {
-        // An address is 32 bits on the STM32.
-        // NOLINTNEXTLINE(*-pro-type-reinterpret-cast): the DMA takes an address as a number
-        return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(bytes));
-    }
-
     /**
      * @brief Get flags of a stream at their place in its flag registers
      * @param stream The stream, LL_DMA_STREAM_0 to LL_DMA_STREAM_7
@@ -149,7 +143,7 @@ namespace
     /** @brief Start the clock of the USART, on its bus */
     void enableUsartClock(const UsartResources &resources)
     {
-        if (resources.bus == ApbBus::APB1)
+        if (resources.bus == chip::ApbBus::APB1)
         {
             LL_APB1_GRP1_EnableClock(resources.usartClock);
         }
@@ -196,7 +190,7 @@ namespace
         LL_USART_SetOverSampling(usartOf(resources), LL_USART_OVERSAMPLING_16);
         LL_USART_SetTransferDirection(usartOf(resources),
                                       sends ? LL_USART_DIRECTION_TX_RX : LL_USART_DIRECTION_RX);
-        usartOf(resources)->BRR = usart::divider(usart::apbClockHz(resources.bus), baud);
+        usartOf(resources)->BRR = usart::divider(chip::apbClockHz(resources.bus), baud);
         // The flags left by a run before: a read of SR then of DR clears them all (RM0090, 30.6.1).
         LL_USART_ClearFlag_ORE(usartOf(resources));
     }
@@ -241,7 +235,7 @@ namespace
                     LL_DMA_MODE_CIRCULAR,
                     LL_DMA_PRIORITY_VERYHIGH);
         clearFlags(dma, resources.receiveStream, ALL_FLAGS);
-        LL_DMA_SetMemoryAddress(dma, resources.receiveStream, addressOf(ring.data()));
+        LL_DMA_SetMemoryAddress(dma, resources.receiveStream, chip::dmaAddressOf(ring.data()));
         LL_DMA_SetDataLength(dma, resources.receiveStream, ring.size());
         LL_DMA_EnableIT_HT(dma, resources.receiveStream);
         LL_DMA_EnableIT_TC(dma, resources.receiveStream);
@@ -505,7 +499,7 @@ void UsartPort::startSendRun()
     }
     DMA_TypeDef *dma = dmaOf(m_resources);
     clearFlags(dma, m_resources.sendStream, ALL_FLAGS);
-    LL_DMA_SetMemoryAddress(dma, m_resources.sendStream, addressOf(run.data()));
+    LL_DMA_SetMemoryAddress(dma, m_resources.sendStream, chip::dmaAddressOf(run.data()));
     LL_DMA_SetDataLength(dma, m_resources.sendStream, run.size());
     // The bytes of the run are in memory before the DMA reads them.
     __DMB();
