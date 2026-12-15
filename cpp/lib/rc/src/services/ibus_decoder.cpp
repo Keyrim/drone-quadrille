@@ -44,6 +44,10 @@ void IbusDecoder::dropFirst()
         m_frame.at(i - 1) = m_frame.at(i);
     }
     --m_size;
+    if (m_covered > 0)
+    {
+        --m_covered;
+    }
 }
 
 bool IbusDecoder::checksumIsRight() const
@@ -63,8 +67,11 @@ bool IbusDecoder::settle()
         if (m_frame.at(0) != HEADER_0 || (m_size >= 2 && m_frame.at(1) != HEADER_1))
         {
             // Not the start of a frame: it is skipped, the next byte may start one.
+            if (m_covered == 0)
+            {
+                ++m_skipped;
+            }
             dropFirst();
-            ++m_skipped;
             continue;
         }
         if (m_size < FRAME_SIZE)
@@ -78,12 +85,14 @@ bool IbusDecoder::settle()
                 m_channels.at(i) = wordAt(m_frame, CHANNELS_OFFSET + (2 * i)) & CHANNEL_MASK;
             }
             m_size = 0;
+            m_covered = 0;
             m_hasFrame = true;
         }
         else
         {
             // A false header: search again after its first byte, a real frame may start inside.
             dropFirst();
+            m_covered = m_size; // the 31 bytes left are of the dropped frame, not skipped bytes
             m_hasFrame = false;
         }
         return true;
