@@ -1,5 +1,7 @@
 #include "i2c/stm32f405/i2c1_bus.hpp"
 
+#include "chip/stm32f405/apb_clocks.hpp"
+#include "chip/stm32f405/dma_address.hpp"
 #include "i2c/models/fast_mode_timing.hpp"
 #include "i2c/models/i2c_transfer.hpp"
 #include "i2c/services/abs_i2c_bus.hpp"
@@ -23,9 +25,6 @@ namespace quadrille::i2c
 
 namespace
 {
-
-    /** @brief The value of PPRE1 from which APB1 is divided: 0b100, divided by 2 */
-    constexpr std::uint32_t PPRE1_FIRST_DIVIDER = 4U;
 
     /** @brief SCL of I2C1, on GPIOB */
     constexpr std::uint32_t SCL_PIN = LL_GPIO_PIN_8;
@@ -112,18 +111,6 @@ namespace
         DWT->CTRL = DWT->CTRL | DWT_CTRL_CYCCNTENA_Msk;
     }
 
-    /** @brief Get the frequency of APB1, the clock of I2C1, from the clocks of the chip */
-    std::uint32_t apb1ClockHz()
-    {
-        const std::uint32_t ppre1 = (RCC->CFGR & RCC_CFGR_PPRE1) >> RCC_CFGR_PPRE1_Pos;
-        if (ppre1 < PPRE1_FIRST_DIVIDER)
-        {
-            return SystemCoreClock;
-        }
-        // AHB, at SystemCoreClock, divided by 2^(ppre1 - 3) (RM0090, 7.3.3).
-        return SystemCoreClock >> (ppre1 - PPRE1_FIRST_DIVIDER + 1U);
-    }
-
     // NOLINTEND(*-pro-type-cstyle-cast,*-pro-type-reinterpret-cast,performance-no-int-to-ptr)
 
     /**
@@ -190,14 +177,6 @@ namespace
         }
     }
 
-    /** @brief Get the address of bytes, as the registers of the DMA take it */
-    std::uint32_t addressOf(const std::uint8_t *bytes)
-    {
-        // An address is 32 bits on the STM32.
-        // NOLINTNEXTLINE(*-pro-type-reinterpret-cast): the DMA takes an address as a number
-        return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(bytes));
-    }
-
     /** @brief Disable the receive stream, and wait until it is off */
     void disableReceiveStream()
     {
@@ -243,7 +222,7 @@ namespace
     void startReceiveStream(std::span<std::uint8_t> bytes)
     {
         clearReceiveStreamFlags();
-        LL_DMA_SetMemoryAddress(dma1(), RECEIVE_STREAM, addressOf(bytes.data()));
+        LL_DMA_SetMemoryAddress(dma1(), RECEIVE_STREAM, chip::dmaAddressOf(bytes.data()));
         LL_DMA_SetDataLength(dma1(), RECEIVE_STREAM, bytes.size());
         LL_DMA_EnableStream(dma1(), RECEIVE_STREAM);
     }
@@ -445,7 +424,7 @@ namespace
 
 I2c1Bus::InitResult I2c1Bus::init()
 {
-    const FastModeTiming fast = timing::fastMode(apb1ClockHz());
+    const FastModeTiming fast = timing::fastMode(chip::apbClockHz(chip::ApbBus::APB1));
     if (fast.result != FastModeTiming::Result::OK)
     {
         return InitResult::BAD_CLOCK;
