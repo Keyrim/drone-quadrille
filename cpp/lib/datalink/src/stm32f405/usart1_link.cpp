@@ -1,5 +1,6 @@
 #include "datalink/stm32f405/usart1_link.hpp"
 
+#include "chip/stm32f405/apb_clocks.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
@@ -38,9 +39,6 @@ namespace
 
     /** @brief The one neighbour of the line */
     constexpr Neighbour NEIGHBOUR = 0;
-
-    /** @brief The value of PPRE2 from which APB2 is divided: 0b100, divided by 2 */
-    constexpr std::uint32_t PPRE2_FIRST_DIVIDER = 4U;
 
     /** @brief The pins of USART1 on GPIOB: TX, then RX */
     constexpr std::array<std::uint32_t, 2> PINS{LL_GPIO_PIN_6, LL_GPIO_PIN_7};
@@ -85,18 +83,6 @@ namespace
     GPIO_TypeDef *gpiob()
     {
         return GPIOB;
-    }
-
-    /** @brief Get the frequency of APB2, the clock of USART1, from the clocks of the chip */
-    std::uint32_t apb2ClockHz()
-    {
-        const std::uint32_t ppre2 = (RCC->CFGR & RCC_CFGR_PPRE2) >> RCC_CFGR_PPRE2_Pos;
-        if (ppre2 < PPRE2_FIRST_DIVIDER)
-        {
-            return SystemCoreClock;
-        }
-        // AHB, at SystemCoreClock, divided by 2^(ppre2 - 3) (RM0090, 7.3.3).
-        return SystemCoreClock >> (ppre2 - PPRE2_FIRST_DIVIDER + 1U);
     }
 
     // NOLINTEND(*-pro-type-cstyle-cast,*-pro-type-reinterpret-cast,performance-no-int-to-ptr)
@@ -165,7 +151,7 @@ namespace
         LL_USART_SetHWFlowCtrl(usart1(), LL_USART_HWCONTROL_NONE);
         LL_USART_SetOverSampling(usart1(), LL_USART_OVERSAMPLING_16);
         LL_USART_SetTransferDirection(usart1(), LL_USART_DIRECTION_TX_RX);
-        usart1()->BRR = usart::divider(apb2ClockHz(), baud);
+        usart1()->BRR = usart::divider(chip::apbClockHz(chip::ApbBus::APB2), baud);
         // The flags left by a run before: a read of SR then of DR clears them all (RM0090, 30.6.1).
         LL_USART_ClearFlag_ORE(usart1());
     }

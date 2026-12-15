@@ -117,7 +117,7 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     )
     target_link_libraries(quadrille-datalink-stm32f405
         PUBLIC quadrille-datalink freertos_kernel
-        PRIVATE stm32f405-device quadrille-warnings
+        PRIVATE quadrille-chip-stm32f405 stm32f405-device quadrille-warnings
     )
 
     # The check of datalink on the board, read with a debugger: tests/stm32f405/check.gdb says how.
