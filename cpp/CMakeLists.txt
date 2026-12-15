@@ -108,6 +108,7 @@ add_subdirectory(lib/baro)
 add_subdirectory(lib/diag)
 add_subdirectory(lib/wifi)
 add_subdirectory(lib/datalink)
+add_subdirectory(lib/telemetry)
 
 # The libraries of cpp/ for the laptop only.
 if(QUADRILLE_NODE STREQUAL "linux")
