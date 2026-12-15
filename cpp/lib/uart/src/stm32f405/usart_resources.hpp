@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chip/stm32f405/apb_clocks.hpp"
 #include "uart/stm32f405/usart_id.hpp"
 
 #include <stm32f4xx.h>
@@ -13,13 +14,6 @@ namespace quadrille::uart
 /** @brief The USARTs that UsartId names: the size of a table indexed by it */
 inline constexpr std::size_t USART_COUNT = 2;
 
-/** @brief The bus whose clock drives a USART */
-enum class ApbBus : std::uint8_t
-{
-    APB1, ///< APB1, the low-speed bus
-    APB2, ///< APB2, the high-speed bus
-};
-
 /**
  * @brief What differs between two USARTs of the board: the registers, the clock bus, the pins and
  *        their alternate function, the DMA, its streams and channel, the interrupts
@@ -28,7 +22,7 @@ enum class ApbBus : std::uint8_t
 struct UsartResources
 {
     std::uintptr_t usart{};        ///< The address of the registers of the USART
-    ApbBus bus{};                  ///< The bus of its clock
+    chip::ApbBus bus{};            ///< The bus of its clock
     std::uint32_t usartClock{};    ///< Its clock in the enable register of its bus, LL_APBx_GRP1_*
     std::uintptr_t gpio{};         ///< The address of the port of its pins
     std::uint32_t gpioClock{};     ///< The clock of that port, LL_AHB1_GRP1_PERIPH_GPIOx
@@ -54,15 +48,6 @@ namespace usart
      * @return Its resources, a constant of the program
      */
     [[nodiscard]] const UsartResources &resourcesOf(UsartId id);
-
-    /**
-     * @brief Get the frequency of an APB bus, from the clocks of the chip
-     * @note Once the clocks of the chip are set: reads SystemCoreClock and the prescaler of the
-     *       bus.
-     * @param bus The bus
-     * @return Its frequency, in Hz
-     */
-    [[nodiscard]] std::uint32_t apbClockHz(ApbBus bus);
 
 } // namespace usart
 

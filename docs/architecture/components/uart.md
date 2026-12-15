@@ -160,19 +160,14 @@ a framing or a noise error, and tells the listener when the line goes idle.
 ### The baud rate
 
 `start()` sets the divider of the baud rate, `usart::divider()`, from the
-clock of the bus of the USART, read by `usart::apbClockHz()`
-([usart_resources.hpp](../../../cpp/lib/uart/src/stm32f405/usart_resources.hpp))
-from `SystemCoreClock` and the prescaler of the bus: the one reading of the
-clocks of APB1 and APB2 in `uart`. So a port starts once the clocks of the
-chip are set, which the reset handler does
+clock of the bus of the USART, read by [chip](chip.md). So a port starts
+once the clocks of the chip are set, which the reset handler does
 ([hardware](../../hardware/hardware.md#flight-controller-board)). The baud
 rate is set as near as that clock allows.
 
 ## Debt
 
-- The clock of APB1 is read again, each in its own copy, by `I2c1Bus` of
-  [i2c](i2c.md) and `Tim5Counter` of [time](time.md). One reading for the
-  board is the owner's choice.
+None.
 
 ## Rules not followed
 
