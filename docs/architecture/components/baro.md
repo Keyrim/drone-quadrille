@@ -60,9 +60,8 @@ barometer can change with nothing above it changing:
 - A backend, behind `AbsBaroBackend`
   ([abs_baro_backend.hpp](../../../cpp/lib/baro/include/baro/services/abs_baro_backend.hpp)):
   the chip of one barometer.
-- A driver, behind `AbsBaroDriver`
-  ([abs_baro_driver.hpp](../../../cpp/lib/baro/include/baro/services/abs_baro_driver.hpp)):
-  the task of `baro`, one per node.
+- The task of `baro`, a [worker](worker.md), behind `AbsWorker`: one per
+  node, given by the program.
 
 | Backend         | What it is                                                                                                                                       |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -70,11 +69,14 @@ barometer can change with nothing above it changing:
 | TBD             | The virtual backend, which plays the errors of the real one in simulation; blocked by the model of a drone for Gazebo, which does not exist yet. |
 
 On the flight controller board, the program gives `Bmp581Backend` a port of
-the shared bus, `I2cBusPort`, and the manager a `FreeRtosBaroDriver`. In
-`baro-board-check` the port of [imu](imu.md) is made first, so that it goes
-first when both wait ([i2c](i2c.md#the-shared-bus)).
-`FreeRtosBaroDriver` is the code of the board, in `stm32f405/`; the rest
-builds on every node and is tested on the laptop. The program makes the
+the shared bus, `I2cBusPort`, and the manager a `FreeRtosWorker` with the
+priority and the stack of
+[baro_task.hpp](../../../cpp/lib/baro/include/baro/stm32f405/baro_task.hpp).
+In `baro-board-check` the port of [imu](imu.md) is made first, so that it
+goes first when both wait ([i2c](i2c.md#the-shared-bus)). That header is
+the code of the board, in `stm32f405/`; the rest builds on every node and
+is tested on the laptop, its task a `ManualWorker` of
+[worker](worker.md#variants). The program makes the
 shared bus and its ports before `baro`, and does not start without it
 ([i2c](i2c.md#the-shared-bus)).
 
@@ -100,7 +102,8 @@ a paused or accelerated simulation paces the reads as it paces the flight.
 
 As for `imu`, the calls of the backend, of the countdowns and of the periodic
 call only post their event and wake the task up; the task feeds the events to
-the state machine and applies the actions it answers.
+the state machine and applies the actions it answers. It takes the end of a
+countdown by `takeCountdown()` of [time](time.md#risks).
 
 A call that comes while a read still runs makes no second read: the sample is
 counted as missed (`missedSamples()` of the manager).
@@ -205,12 +208,13 @@ no data ready, gets a sample sometimes twice, or skips one ([risks](#risks)).
 
 ### The task
 
-`baro` has a task of its own, `FreeRtosBaroDriver`
-([freertos_baro_driver.hpp](../../../cpp/lib/baro/include/baro/stm32f405/freertos_baro_driver.hpp)),
-woken by a task notification, written by hand until the active object is
-chosen ([debt](#debt)), as the one of [imu](imu.md#the-task). Its priority is
-just below the one of the task of `imu`: the reads of the IMU are the ones
-that pace the control loop.
+`baro` has a task of its own, a [worker](worker.md): `FreeRtosWorker` on the
+board, woken by a task notification, until the active object is chosen
+([debt](#debt)), as the one of [imu](imu.md#the-task). Its priority and its
+stack are in
+[baro_task.hpp](../../../cpp/lib/baro/include/baro/stm32f405/baro_task.hpp).
+Its priority is just below the one of the task of `imu`: the reads of the
+IMU are the ones that pace the control loop.
 
 ### The logs
 
@@ -254,7 +258,7 @@ after a configure, or after a reset quicker than `READ_FAILURES` reads.
   alone when the IMU is lost). TBD; blocked by the measure of the delay that
   the sharing costs `imu` ([imu](imu.md#risks)), which `baro-board-check` gives
   on the bench.
-- The task is written for the board rather than on the active object, as for
+- The task is a [worker](worker.md) rather than the active object, as for
   [imu](imu.md#debt).
 
 ## Rules not followed
