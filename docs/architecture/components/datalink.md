@@ -124,12 +124,14 @@ links; the layers, in `quadrille-datalink`, are the same on every node.
 
 Each node has its own code, as in [time](time.md#variants), by the
 owner's choice: the drivers of the two boards share nothing, with each
-other nor with the drivers of `time`. On a board, the receive task of a
-link has the priority below the tasks of the clocks, and the task of
-`datalink` the priority below it: the receive task empties a ring that the
-hardware fills, or the mailbox of a socket that lwIP fills, and is never
-preempted by the work of `datalink`, which never delays a clock; it waits
-at most a turn of `datalink` for its lock, under priority inheritance.
+other nor with the drivers of `time`, but the clocks of the chip, which
+`Usart1Link` reads from [chip](chip.md) for its baud rate. On a board, the
+receive task of a link has the priority below the tasks of the clocks, and
+the task of `datalink` the priority below it: the receive task empties a
+ring that the hardware fills, or the mailbox of a socket that lwIP fills,
+and is never preempted by the work of `datalink`, which never delays a
+clock; it waits at most a turn of `datalink` for its lock, under priority
+inheritance.
 The task of `datalink` has a stack sized so that a quarter of it stays
 free. The check of each board measures it:
 

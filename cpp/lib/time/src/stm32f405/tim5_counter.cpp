@@ -1,5 +1,6 @@
 #include "time/stm32f405/tim5_counter.hpp"
 
+#include "chip/stm32f405/apb_clocks.hpp"
 #include "time/stm32f405/abs_compare_listener.hpp"
 #include "time/types/clocks.hpp"
 
@@ -26,9 +27,6 @@ namespace
     /** @brief Below it, the low 32 bits of the counter have just wrapped */
     constexpr std::uint32_t HALF_RANGE = 0x8000'0000U;
 
-    /** @brief The value of PPRE1 from which APB1 is divided: 0b100, divided by 2 */
-    constexpr std::uint32_t PPRE1_FIRST_DIVIDER = 4U;
-
     /** @brief The counter the interrupt of TIM5 is given to */
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): reached by the interrupt
     Tim5Counter *interruptTarget = nullptr;
@@ -39,20 +37,6 @@ namespace
         // The address of the peripheral, from CMSIS.
         // NOLINTNEXTLINE(*-pro-type-cstyle-cast,*-pro-type-reinterpret-cast,performance-no-int-to-ptr)
         return TIM5;
-    }
-
-    /** @brief Get the frequency of the clock of the timers of APB1, from the clocks of the chip */
-    std::uint32_t apb1TimerClockHz()
-    {
-        // NOLINTNEXTLINE(*-pro-type-cstyle-cast,*-pro-type-reinterpret-cast,performance-no-int-to-ptr)
-        const std::uint32_t ppre1 = (RCC->CFGR & RCC_CFGR_PPRE1) >> RCC_CFGR_PPRE1_Pos;
-        if (ppre1 < PPRE1_FIRST_DIVIDER)
-        {
-            return SystemCoreClock;
-        }
-        // APB1 divided by 2^(ppre1 - 3): its timers run at twice its clock (RM0090, 7.2).
-        const std::uint32_t divider = 1U << (ppre1 - PPRE1_FIRST_DIVIDER + 1U);
-        return SystemCoreClock / divider * 2U;
     }
 
     /** @brief Get the index of a channel */
@@ -78,7 +62,7 @@ void Tim5Counter::start()
 
     LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM5);
     LL_TIM_DisableCounter(tim5());
-    LL_TIM_SetPrescaler(tim5(), (apb1TimerClockHz() / COUNTER_HZ) - 1U);
+    LL_TIM_SetPrescaler(tim5(), (chip::apbTimerClockHz(chip::ApbBus::APB1) / COUNTER_HZ) - 1U);
     LL_TIM_SetAutoReload(tim5(), UINT32_MAX);
     LL_TIM_SetCounter(tim5(), 0U);
     // Only an overflow raises the update flag: not the update generated next, which loads the

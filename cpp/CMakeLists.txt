@@ -101,6 +101,7 @@ function(quadrille_nanopb target)
 endfunction()
 
 # The libraries of cpp/, built on every node.
+add_subdirectory(lib/chip)
 add_subdirectory(lib/time)
 add_subdirectory(lib/i2c)
 add_subdirectory(lib/imu)
