@@ -108,20 +108,21 @@ flowchart LR
     SYS <-->|gz-transport| G[Gazebo]
 ```
 
-| Element       | Link                                     | Contract                                                                    |
-| ------------- | ---------------------------------------- | --------------------------------------------------------------------------- |
-| FPV radio     | USB joystick, on the laptop              | USB HID class                                                               |
-| RC receiver   | UART, iBUS                               | TBD: iBUS has no official specification                                     |
-| IMU           | I2C                                      | Datasheet of the part                                                       |
-| Compass       | I2C                                      | Datasheet of the part                                                       |
-| Barometer     | I2C                                      | Datasheet of the part                                                       |
-| GPS           | UART                                     | Interface description of the part                                           |
-| ESC           | DShot, and the telemetry line of the ESC | TBD: DShot has no official specification                                    |
-| Wi-Fi network | Wi-Fi                                    | None: it carries what the drone and the ground exchange, both in the system |
-| Browser       | The web page                             | Web standards                                                               |
-| Gazebo        | gz-transport, simulation platform only   | Message definitions of Gazebo                                               |
+| Element       | Link                                     | Contract                                                                                                                                                                                                                                                                                         |
+| ------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| FPV radio     | USB joystick, on the laptop              | USB HID class                                                                                                                                                                                                                                                                                    |
+| RC receiver   | UART, iBUS                               | The decoders of Betaflight, [ibus.c](https://github.com/betaflight/betaflight/blob/master/src/main/rx/ibus.c), and of ArduPilot, [AP_RCProtocol_IBUS.cpp](https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_RCProtocol/AP_RCProtocol_IBUS.cpp): iBUS has no official specification |
+| IMU           | I2C                                      | Datasheet of the part                                                                                                                                                                                                                                                                            |
+| Compass       | I2C                                      | Datasheet of the part                                                                                                                                                                                                                                                                            |
+| Barometer     | I2C                                      | Datasheet of the part                                                                                                                                                                                                                                                                            |
+| GPS           | UART                                     | Interface description of the part                                                                                                                                                                                                                                                                |
+| ESC           | DShot, and the telemetry line of the ESC | TBD: DShot has no official specification                                                                                                                                                                                                                                                         |
+| Wi-Fi network | Wi-Fi                                    | None: it carries what the drone and the ground exchange, both in the system                                                                                                                                                                                                                      |
+| Browser       | The web page                             | Web standards                                                                                                                                                                                                                                                                                    |
+| Gazebo        | gz-transport, simulation platform only   | Message definitions of Gazebo                                                                                                                                                                                                                                                                    |
 
-The two TBD contracts are blocked by the choice of a reference to follow.
+The TBD contract of the ESC is blocked by the choice of a reference to
+follow.
 
 ## Quality goals
 
