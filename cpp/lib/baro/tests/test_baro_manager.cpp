@@ -20,10 +20,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <optional>
-#include <string>
-#include <string_view>
 
 namespace quadrille::baro
 {
@@ -62,22 +59,6 @@ namespace
         void pump()
         {
             m_worker.runPending();
-        }
-
-        /** @brief Count the lines of the log that hold every text given */
-        [[nodiscard]] std::size_t linesWith(std::initializer_list<std::string_view> texts) const
-        {
-            std::size_t count = 0;
-            for (const std::string &line : m_sink.lines)
-            {
-                bool all = true;
-                for (const std::string_view text : texts)
-                {
-                    all = all && line.find(text) != std::string::npos;
-                }
-                count += all ? 1 : 0;
-            }
-            return count;
         }
 
         /** @brief End the probe, then the configuration, both OK */
@@ -172,7 +153,7 @@ namespace
         EXPECT_EQ(m_backend.starts, 0U);
         EXPECT_EQ(m_backend.probes, 0U);
         EXPECT_TRUE(m_listener.data.empty());
-        EXPECT_EQ(linesWith({"ERROR", "not started: no task"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"ERROR", "not started: no task"}), 1U);
     }
 
     TEST_F(BaroManagerTest, ReachesMeasuringAndGivesSamples)
@@ -262,7 +243,7 @@ namespace
 
         EXPECT_EQ(m_backend.aborts, 1U);
         EXPECT_EQ(m_listener.data.back().state, BaroState::LOST);
-        EXPECT_EQ(linesWith({"WARN", "lost", "deadline passed"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "deadline passed"}), 1U);
     }
 
     TEST_F(BaroManagerTest, AConfigurePastItsDeadlineIsAborted)
@@ -282,7 +263,7 @@ namespace
 
         EXPECT_EQ(m_backend.aborts, 1U);
         EXPECT_EQ(m_listener.data.back().state, BaroState::LOST);
-        EXPECT_EQ(linesWith({"WARN", "lost", "configure failed", "deadline passed"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "configure failed", "deadline passed"}), 1U);
     }
 
     TEST_F(BaroManagerTest, StepDoneBeforeTheDeadlineWins)
@@ -373,7 +354,7 @@ namespace
         EXPECT_EQ(m_listener.data[1].state, BaroState::LOST);
         EXPECT_EQ(m_listener.data[2].state, BaroState::MEASURING);
         EXPECT_EQ(m_listener.data[3].state, BaroState::MEASURING);
-        EXPECT_EQ(linesWith({"INFO", "back"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "back"}), 1U);
     }
 
     TEST_F(BaroManagerTest, RetriesDoNotFloodTheLog)
@@ -394,8 +375,8 @@ namespace
         }
 
         EXPECT_EQ(m_backend.probes, 1U + RETRIES);
-        EXPECT_EQ(linesWith({"WARN"}), 1U);
-        EXPECT_EQ(linesWith({"DEBUG"}), static_cast<std::size_t>(RETRIES));
+        EXPECT_EQ(m_sink.linesWith({"WARN"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG"}), static_cast<std::size_t>(RETRIES));
 
         // The end of the run, with how many failed.
         m_backend.immediate = StepResult::OK;
@@ -404,7 +385,7 @@ namespace
         configured();
         sample(StepResult::OK);
         EXPECT_EQ(m_listener.data.back().state, BaroState::MEASURING);
-        EXPECT_EQ(linesWith({"INFO", "back", "10"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "back", "10"}), 1U);
     }
 
     TEST_F(BaroManagerTest, FailedReadsDoNotFloodTheLog)
@@ -417,16 +398,16 @@ namespace
             sample(StepResult::OK);
         }
 
-        EXPECT_EQ(linesWith({"WARN", "read failed: no answer"}), 1U);
-        EXPECT_EQ(linesWith({"DEBUG", "read"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "read failed: no answer"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG", "read"}), 0U);
         EXPECT_EQ(m_listener.data.back().state, BaroState::MEASURING);
 
         // Lost, then MEASURING again: the first failed read is logged again.
         lostAndBack();
         sample(StepResult::NO_ANSWER);
 
-        EXPECT_EQ(linesWith({"WARN", "read failed: no answer"}), 2U);
-        EXPECT_EQ(linesWith({"DEBUG", "read"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "read failed: no answer"}), 2U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG", "read"}), 0U);
     }
 
     TEST_F(BaroManagerTest, AReadWithNoDataBeforeMeasuringIsNotLogged)
@@ -439,7 +420,7 @@ namespace
         sample(StepResult::OK);
 
         EXPECT_EQ(m_listener.data.back().state, BaroState::MEASURING);
-        EXPECT_EQ(linesWith({"WARN"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"WARN"}), 0U);
     }
 
     TEST_F(BaroManagerTest, FailedReadsInARowLoseIt)
@@ -453,8 +434,10 @@ namespace
         }
         sample(StepResult::BUS_ERROR);
 
-        EXPECT_EQ(linesWith({"WARN", "lost: 5 reads failed in a row", "the last: bus error"}), 1U);
-        EXPECT_EQ(linesWith({"WARN", "lost"}), 1U);
+        EXPECT_EQ(
+            m_sink.linesWith({"WARN", "lost: 5 reads failed in a row", "the last: bus error"}),
+            1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost"}), 1U);
         EXPECT_EQ(m_listener.data.back().state, BaroState::LOST);
     }
 

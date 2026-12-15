@@ -20,10 +20,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
-#include <initializer_list>
 #include <optional>
-#include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -81,22 +78,6 @@ namespace
         void pump()
         {
             m_worker.runPending();
-        }
-
-        /** @brief Count the lines of the log that hold every text given */
-        [[nodiscard]] std::size_t linesWith(std::initializer_list<std::string_view> texts) const
-        {
-            std::size_t count = 0;
-            for (const std::string &line : m_sink.lines)
-            {
-                bool all = true;
-                for (const std::string_view text : texts)
-                {
-                    all = all && line.find(text) != std::string::npos;
-                }
-                count += all ? 1 : 0;
-            }
-            return count;
         }
 
         /** @brief A valid frame, taken */
@@ -166,7 +147,7 @@ namespace
         EXPECT_FALSE(m_manager.init());
 
         EXPECT_EQ(m_backend.starts, 0U);
-        EXPECT_EQ(linesWith({"ERROR", "not started: no task"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"ERROR", "not started: no task"}), 1U);
     }
 
     TEST_F(RcManagerTest, ABackendThatDoesNotStartFailsInit)
@@ -176,7 +157,7 @@ namespace
         EXPECT_FALSE(m_manager.init());
 
         EXPECT_EQ(m_backend.starts, 1U);
-        EXPECT_EQ(linesWith({"ERROR", "not started: no line"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"ERROR", "not started: no line"}), 1U);
     }
 
     TEST_F(RcManagerTest, NoFrameStaysStartingAndLogsNothing)
@@ -188,7 +169,7 @@ namespace
         EXPECT_TRUE(m_first.data.empty());
         EXPECT_TRUE(m_second.data.empty());
         // Other components log their own start: only the lines of rc count.
-        EXPECT_EQ(linesWith({"rc"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({" rc: "}), 0U);
     }
 
     TEST_F(RcManagerTest, TheFirstFrameIsTheChangeThenTheFrame)
@@ -213,7 +194,7 @@ namespace
         EXPECT_FLOAT_EQ(commands.throttle, expected.throttle);
         EXPECT_EQ(commands.armed, expected.armed);
         EXPECT_EQ(channels, CHANNELS);
-        EXPECT_EQ(linesWith({"INFO", "receiving"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "receiving"}), 1U);
     }
 
     TEST_F(RcManagerTest, EveryListenerIsCalledInOrder)
@@ -247,14 +228,14 @@ namespace
 
         advance(JUST_BEFORE_LOSS);
         EXPECT_EQ(m_first.data.size(), told);
-        EXPECT_EQ(linesWith({"lost"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
 
         advance(ONE_MS);
         ASSERT_EQ(m_first.data.size(), told + 1);
         EXPECT_EQ(m_first.data.back().state, RcState::LOST);
         EXPECT_FALSE(m_first.data.back().commands.has_value());
         EXPECT_FALSE(m_first.data.back().channels.has_value());
-        EXPECT_EQ(linesWith({"WARN", "lost", "200 ms"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "200 ms"}), 1U);
 
         // Lost once: nothing more while the radio stays silent.
         advance(SILENCE);
@@ -272,7 +253,7 @@ namespace
         }
 
         EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
-        EXPECT_EQ(linesWith({"lost"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
     }
 
     TEST_F(RcManagerTest, ReceivingAgainAfterALoss)
@@ -287,12 +268,12 @@ namespace
         EXPECT_EQ(m_first.data[told].state, RcState::RECEIVING);
         EXPECT_FALSE(m_first.data[told].commands.has_value());
         EXPECT_TRUE(m_first.data[told + 1].commands.has_value());
-        EXPECT_EQ(linesWith({"INFO", "receiving again"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "receiving again"}), 1U);
 
         // The countdown runs again: a second loss.
         advance(LOSS);
         EXPECT_EQ(m_first.data.back().state, RcState::LOST);
-        EXPECT_EQ(linesWith({"lost"}), 2U);
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 2U);
     }
 
     TEST_F(RcManagerTest, ALateEndOfTheCountdownIsIgnored)
@@ -309,7 +290,7 @@ namespace
         ASSERT_EQ(m_first.data.size(), told + 1);
         EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
         EXPECT_TRUE(m_first.data.back().commands.has_value());
-        EXPECT_EQ(linesWith({"lost"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
 
         // The countdown runs again from that frame.
         advance(JUST_BEFORE_LOSS);
@@ -329,7 +310,7 @@ namespace
         advance(AFTER_DROPS);
 
         EXPECT_EQ(m_first.data.back().state, RcState::LOST);
-        EXPECT_EQ(linesWith({"WARN", "lost", "200 ms", "3 frames dropped"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "200 ms", "3 frames dropped"}), 1U);
     }
 
     TEST_F(RcManagerTest, TheFirstDroppedFrameSinceReceivingIsLoggedOnce)
@@ -339,12 +320,12 @@ namespace
         dropped();
         dropped();
         dropped();
-        EXPECT_EQ(linesWith({"WARN", "frame dropped"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "frame dropped"}), 1U);
 
         lost();
         frame();
         dropped();
-        EXPECT_EQ(linesWith({"WARN", "frame dropped"}), 2U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "frame dropped"}), 2U);
     }
 
 } // namespace
