@@ -39,12 +39,14 @@ class TelemetryGroup
      *        counts, and push it to the sink
      * @param time The time of the sample
      * @param values One value per channel; a wrong count drops the sample and counts it lost
-     * @note Does nothing for a group refused at its creation.
+     * @return True when the sample passed the gate of the rate, queued or counted lost; false when
+     *         the group is off, refused at its creation, or the gate dropped the sample. Not a
+     *         failure: a caller may ignore it.
      */
-    void publish(time::TimePoint<time::LogicalClock> time, std::span<const float> values);
+    bool publish(time::TimePoint<time::LogicalClock> time, std::span<const float> values);
 
     /** @copydoc publish(time::TimePoint<time::LogicalClock>, std::span<const float>) */
-    void publish(time::TimePoint<time::LogicalClock> time, std::initializer_list<float> values);
+    bool publish(time::TimePoint<time::LogicalClock> time, std::initializer_list<float> values);
 
     /**
      * @brief Test if the group was made
@@ -108,9 +110,10 @@ class TelemetryGroup
      * @brief Keep or drop a sample by the rate, and push it
      * @param time The time of the sample
      * @param values One value per channel
+     * @return True when the sample passed the gate
      * @note The lock of the driver is held by the caller.
      */
-    void publishLocked(time::TimePoint<time::LogicalClock> time, std::span<const float> values);
+    bool publishLocked(time::TimePoint<time::LogicalClock> time, std::span<const float> values);
 
     /**
      * @brief Find why the group is refused, and log it

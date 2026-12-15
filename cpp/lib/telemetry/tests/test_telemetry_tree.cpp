@@ -152,6 +152,24 @@ namespace
         EXPECT_EQ(accel.appliedHz(), 0);
     }
 
+    TEST_F(TelemetryTreeTest, PublishTellsWhetherTheSampleWasKept)
+    {
+        TelemetryGroup group = m_tree.root().createGroup("g", 10, ONE);
+        EXPECT_FALSE(group.publish(at(0), {1.0F}));
+
+        const std::array<RateEntry, 1> natural{{{.path = "root", .hz = 10}}};
+        EXPECT_TRUE(m_tree.applyRates(natural).changed);
+        EXPECT_TRUE(group.publish(at(0), {1.0F}));
+        EXPECT_TRUE(group.publish(at(100 * MS), {1.0F}));
+
+        const std::array<RateEntry, 1> slower{{{.path = "root", .hz = 1}}};
+        EXPECT_TRUE(m_tree.applyRates(slower).changed);
+        EXPECT_TRUE(group.publish(at(1000 * MS), {1.0F}));
+        EXPECT_FALSE(group.publish(at(1100 * MS), {1.0F}));
+        EXPECT_FALSE(group.publish(at(1900 * MS), {1.0F}));
+        EXPECT_TRUE(group.publish(at(2000 * MS), {1.0F}));
+    }
+
     TEST_F(TelemetryTreeTest, TheRootIsOffUnlessSet)
     {
         const TelemetryGroup baro = m_tree.root().createGroup("baro", 100, ONE);

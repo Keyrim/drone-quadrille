@@ -1,20 +1,23 @@
 #include "datalink_fixture.hpp"
 
+#include "capture_log_sink.hpp"
 #include "fake_uplink.hpp"
+#include "manual_clock_driver.hpp"
 #include "manual_telemetry_driver.hpp"
 #include "recording_sample_sink.hpp"
 
+#include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/datalink_counters.hpp"
 #include "datalink/models/reliable_receive_state.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/services/reliable_receiver.hpp"
 #include "datalink/services/reliable_sender.hpp"
+#include "datalink/services/reliable_sender_base.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/take_result.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "telemetry.pb.h"
-#include "telemetry/constants/telemetry_constants.hpp"
-#include "telemetry/constants/telemetry_timings.hpp"
 #include "telemetry/linux/thread_telemetry_driver.hpp"
 #include "telemetry/models/queued_sample.hpp"
 #include "telemetry/models/rate_entry.hpp"
@@ -205,7 +208,7 @@ namespace
     {
       protected:
         /** @brief Counters whose first channel of each group holds a value */
-        static datalink::DatalinkCounters counters(std::uint32_t value)
+        static datalink::DatalinkCounters CountersWith(std::uint32_t value)
         {
             datalink::DatalinkCounters made;
             made.transport.at(0).droppedCobs = value;
@@ -262,14 +265,34 @@ namespace
         switchOn();
         const datalink::ReliableCounters none;
 
-        counts.publish(at(0), counters(5), none, none);
-        counts.publish(at(SECOND_US), counters(7), none, none);
-        counts.publish(at(2 * SECOND_US), counters(7 + BIG_JUMP), none, none);
+        counts.publish(at(0), CountersWith(5), none, none);
+        counts.publish(at(SECOND_US), CountersWith(7), none, none);
+        counts.publish(at(2 * SECOND_US), CountersWith(7 + BIG_JUMP), none, none);
 
         // group 0 is datalink.link0.transport, the first channel droppedCobs
         EXPECT_EQ(countsOf(0, 5), (std::vector<std::int16_t>{5, 2, SATURATED}));
         // group 2 is datalink.node, the first channel noRoute
         EXPECT_EQ(countsOf(2, 5), (std::vector<std::int16_t>{5, 2, SATURATED}));
+    }
+
+    TEST_F(CountersTest, TheCountersCountSinceTheSampleKept)
+    {
+        DatalinkTelemetry counts{m_tree.root(), 1};
+        const std::array<RateEntry, 1> entries{{{.path = "root", .hz = 1}}};
+        EXPECT_TRUE(m_tree.applyRates(entries).changed);
+        const datalink::ReliableCounters none;
+
+        // Every 100 ms, the counter rising by 1: the gate of 1 Hz keeps the first and the one a
+        // second after.
+        for (std::uint32_t step = 0; step <= 10; ++step)
+        {
+            counts.publish(at(static_cast<std::int64_t>(step) * 100'000),
+                           CountersWith(step + 1),
+                           none,
+                           none);
+        }
+
+        EXPECT_EQ(countsOf(0, 5), (std::vector<std::int16_t>{1, 10}));
     }
 
     TEST_F(CountersTest, TheReliableGroupHoldsTheTwoSenders)
@@ -296,7 +319,7 @@ namespace
         switchOn();
         const datalink::ReliableCounters none;
 
-        counts.publish(at(0), counters(5), none, none);
+        counts.publish(at(0), CountersWith(5), none, none);
 
         // link0.transport, link0.layer, link1.transport, link1.layer, node, reliable
         ASSERT_EQ(m_sink.samples.size(), 6U);

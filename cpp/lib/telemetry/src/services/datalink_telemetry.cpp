@@ -2,7 +2,9 @@
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/datalink_counters.hpp"
+#include "datalink/models/link_layer_counters.hpp"
 #include "datalink/models/reliable_counters.hpp"
+#include "datalink/models/transport_counters.hpp"
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
@@ -13,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 
 namespace quadrille::telemetry
@@ -92,38 +95,65 @@ void DatalinkTelemetry::publish(time::TimePoint<time::LogicalClock> time,
                                 const datalink::ReliableCounters &logs,
                                 const datalink::ReliableCounters &samples)
 {
+    if (!m_nodeGroup.has_value() || !m_reliable.has_value())
+    {
+        return;
+    }
+    // The value before of a group moves only when its sample is kept: a delta counts every event
+    // since the sample kept before, whatever the rate of the group.
     for (std::size_t i = 0; i < m_links; ++i)
     {
+        std::optional<Link> &slot = m_link.at(i);
+        if (!slot.has_value())
+        {
+            continue;
+        }
+        Link &link = *slot;
         const datalink::TransportCounters &now = counters.transport.at(i);
-        const datalink::TransportCounters &before = m_previous.transport.at(i);
-        m_link.at(i)->transport.group.publish(time,
-                                              {delta(now.droppedCobs, before.droppedCobs),
-                                               delta(now.droppedCrc, before.droppedCrc),
-                                               delta(now.droppedOversize, before.droppedOversize),
-                                               delta(now.lostBytes, before.lostBytes),
-                                               delta(now.lineErrors, before.lineErrors)});
+        datalink::TransportCounters &before = m_previous.transport.at(i);
+        if (link.transport.group.publish(time,
+                                         {delta(now.droppedCobs, before.droppedCobs),
+                                          delta(now.droppedCrc, before.droppedCrc),
+                                          delta(now.droppedOversize, before.droppedOversize),
+                                          delta(now.lostBytes, before.lostBytes),
+                                          delta(now.lineErrors, before.lineErrors)}))
+        {
+            before = now;
+        }
         const datalink::LinkLayerCounters &layerNow = counters.link.at(i);
-        const datalink::LinkLayerCounters &layerBefore = m_previous.link.at(i);
-        m_link.at(i)->layer.group.publish(
-            time,
-            {delta(layerNow.failedAfterRetries, layerBefore.failedAfterRetries),
-             delta(layerNow.refusedWindowFull, layerBefore.refusedWindowFull),
-             delta(layerNow.refusedNack, layerBefore.refusedNack),
-             delta(layerNow.duplicates, layerBefore.duplicates),
-             delta(counters.receivedQueueFull.at(i), m_previous.receivedQueueFull.at(i))});
+        datalink::LinkLayerCounters &layerBefore = m_previous.link.at(i);
+        std::uint32_t &queueBefore = m_previous.receivedQueueFull.at(i);
+        const std::uint32_t queueNow = counters.receivedQueueFull.at(i);
+        if (link.layer.group.publish(
+                time,
+                {delta(layerNow.failedAfterRetries, layerBefore.failedAfterRetries),
+                 delta(layerNow.refusedWindowFull, layerBefore.refusedWindowFull),
+                 delta(layerNow.refusedNack, layerBefore.refusedNack),
+                 delta(layerNow.duplicates, layerBefore.duplicates),
+                 delta(queueNow, queueBefore)}))
+        {
+            layerBefore = layerNow;
+            queueBefore = queueNow;
+        }
     }
-    m_nodeGroup->group.publish(time,
-                               {delta(counters.node.noRoute, m_previous.node.noRoute),
-                                delta(counters.node.unknownSource, m_previous.node.unknownSource),
-                                delta(counters.node.malformed, m_previous.node.malformed),
-                                delta(counters.node.tableFull, m_previous.node.tableFull),
-                                delta(counters.notTaken, m_previous.notTaken)});
-    m_reliable->group.publish(time,
-                              {delta(logs.refusedFull, m_previousLogs.refusedFull),
-                               delta(samples.refusedFull, m_previousSamples.refusedFull)});
-    m_previous = counters;
-    m_previousLogs = logs;
-    m_previousSamples = samples;
+    if (m_nodeGroup->group.publish(
+            time,
+            {delta(counters.node.noRoute, m_previous.node.noRoute),
+             delta(counters.node.unknownSource, m_previous.node.unknownSource),
+             delta(counters.node.malformed, m_previous.node.malformed),
+             delta(counters.node.tableFull, m_previous.node.tableFull),
+             delta(counters.notTaken, m_previous.notTaken)}))
+    {
+        m_previous.node = counters.node;
+        m_previous.notTaken = counters.notTaken;
+    }
+    if (m_reliable->group.publish(time,
+                                  {delta(logs.refusedFull, m_previousLogs.refusedFull),
+                                   delta(samples.refusedFull, m_previousSamples.refusedFull)}))
+    {
+        m_previousLogs = logs;
+        m_previousSamples = samples;
+    }
 }
 
 } // namespace quadrille::telemetry

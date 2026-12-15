@@ -152,31 +152,32 @@ bool TelemetryGroup::check() const
     return true;
 }
 
-void TelemetryGroup::publish(time::TimePoint<time::LogicalClock> time,
+bool TelemetryGroup::publish(time::TimePoint<time::LogicalClock> time,
                              std::span<const float> values)
 {
     if (!m_valid || m_appliedHz.load(std::memory_order_relaxed) == 0)
     {
-        return;
+        return false;
     }
     // The sample is decided and queued under one hold of the lock: a configuration is set under
     // the lock too, so that the sample is kept by the rates of the configuration it is queued in.
     m_tree.m_driver.lock();
-    publishLocked(time, values);
+    const bool kept = publishLocked(time, values);
     m_tree.m_driver.unlock();
+    return kept;
 }
 
-void TelemetryGroup::publishLocked(time::TimePoint<time::LogicalClock> time,
+bool TelemetryGroup::publishLocked(time::TimePoint<time::LogicalClock> time,
                                    std::span<const float> values)
 {
     if (!m_gate.keep(time, m_appliedHz.load(std::memory_order_relaxed), m_naturalHz))
     {
-        return;
+        return false;
     }
     if (values.size() != m_channels.size())
     {
         m_tree.m_sink.countLost(1);
-        return;
+        return true;
     }
 
     QueuedSample sample;
@@ -188,12 +189,13 @@ void TelemetryGroup::publishLocked(time::TimePoint<time::LogicalClock> time,
         sample.counts[channel] = toCount(values[channel], m_channels[channel].scale);
     }
     m_tree.m_sink.push(sample);
+    return true;
 }
 
-void TelemetryGroup::publish(time::TimePoint<time::LogicalClock> time,
+bool TelemetryGroup::publish(time::TimePoint<time::LogicalClock> time,
                              std::initializer_list<float> values)
 {
-    publish(time, std::span<const float>{values.begin(), values.size()});
+    return publish(time, std::span<const float>{values.begin(), values.size()});
 }
 
 bool TelemetryGroup::isValid() const
