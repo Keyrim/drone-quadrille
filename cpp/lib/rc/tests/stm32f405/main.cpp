@@ -1,12 +1,13 @@
 // rc-board-check: rc of the flight controller board, run alone on the iBUS receiver of UART4 (PA1
-// RX) and watched on RTT. It logs each change of state of the link (receiving, lost), a values line
-// every 35 valid frames (about 4 a second: the 14 channels in microseconds, the four sticks, the
-// arm switch), and a counts line every second, whatever the state of the link (the valid frames a
-// second, the counters of the backend since the power-up, the longest gap between two valid frames
-// on the system clock, the stack left free in the task of rc), each counts line over the span
-// since the one before. With no valid frame, the counts line still shows what reaches the line: a
-// receiver not set to iBUS, a wire on the wrong pin, or frames that all fail their checksum show as
-// skipped bytes, line errors, overruns or dropped frames.
+// RX) and watched on RTT. It logs each change of state of the link (receiving, lost), two values
+// lines every 35 valid frames (about 4 times a second: the 14 channels in microseconds, then the
+// four sticks and the arm switch; one line would be over diag::LINE_SIZE, and cut), and a counts
+// line every second, whatever the state of the link (the valid frames a second, the counters of the
+// backend since the power-up, the longest gap between two valid frames on the system clock, the
+// stack left free in the task of rc), each counts line over the span since the one before. With no
+// valid frame, the counts line still shows what reaches the line: a receiver not set to iBUS, a
+// wire on the wrong pin, or frames that all fail their checksum show as skipped bytes, line errors,
+// overruns or dropped frames.
 // Move the sticks and the arm switch to see the values follow; switch the transmitter off to see
 // the link lost after 200 ms, then on to see it receive again. The frames a second read about 140
 // (one frame every 7 ms) and the longest gap about 7 ms; dropped frames, skipped bytes, overruns
@@ -59,7 +60,7 @@ constexpr std::size_t START_STACK_DEPTH = 1024;
  *         while the task starts it */
 constexpr UBaseType_t START_PRIORITY = configMAX_PRIORITIES - 4U;
 
-/** @brief The valid frames between two values lines: about 4 a second */
+/** @brief The valid frames between two logs of the values: about 4 a second */
 constexpr std::uint32_t VALUES_EVERY = 35;
 
 /** @brief The time between two counts lines, in milliseconds */
@@ -165,25 +166,28 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
         }
     }
 
-    /** @brief Log the 14 channels of a frame, then its sticks and arm switch (its commands) */
+    /** @brief Log the 14 channels of a frame, then, on a line of their own, its sticks and arm
+     *         switch (its commands): together they are over diag::LINE_SIZE */
     void logValues(const RcData &data, const quadrille::rc::RcCommands &commands)
     {
-        auto line = m_logger.info();
-        line << "rc: channels";
-        if (data.channels.has_value())
         {
-            for (const std::uint16_t channel : *data.channels)
+            auto line = m_logger.info();
+            line << "rc: channels";
+            if (data.channels.has_value())
             {
-                line << " " << channel;
+                for (const std::uint16_t channel : *data.channels)
+                {
+                    line << " " << channel;
+                }
             }
-        }
-        else
-        {
-            line << " none"; // not expected: a frame gives its channels with its commands
-        }
-        line << ", roll " << commands.roll << " pitch " << commands.pitch << " yaw " << commands.yaw
-             << " throttle " << commands.throttle << ", "
-             << (commands.armed ? "armed" : "disarmed");
+            else
+            {
+                line << " none"; // not expected: a frame gives its channels with its commands
+            }
+        } // the line is written here
+        m_logger.info() << "rc: roll " << commands.roll << " pitch " << commands.pitch << " yaw "
+                        << commands.yaw << " throttle " << commands.throttle << ", "
+                        << (commands.armed ? "armed" : "disarmed");
     }
 
     const quadrille::time::TimeManager &m_time;
