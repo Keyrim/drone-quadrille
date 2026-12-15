@@ -146,7 +146,8 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
             line << " none"; // not expected: a frame gives its channels with its commands
         }
         line << ", roll " << commands.roll << " pitch " << commands.pitch << " yaw " << commands.yaw
-             << " throttle " << commands.throttle << ", " << (commands.armed ? "armed" : "disarmed");
+             << " throttle " << commands.throttle << ", "
+             << (commands.armed ? "armed" : "disarmed");
     }
 
     /** @brief Log, over the span since the last such line (or since RECEIVING), the frames a
