@@ -33,12 +33,19 @@ class IbusBackend final : public AbsRcBackend, private uart::AbsUartListener
      */
     explicit IbusBackend(uart::AbsUartPort &port);
 
+    /** @copydoc AbsRcBackend::start */
     [[nodiscard]] StartResult start(AbsRcBackendListener &listener) override;
+
+    /** @copydoc AbsRcBackend::take */
     void take() override;
+
+    /** @copydoc AbsRcBackend::counters */
     [[nodiscard]] RcBackendCounters counters() const override;
 
   private:
+    /** @brief Tell the listener, from the interrupt of the port, that bytes came */
     void onReceivedFromInterrupt() override;
+
     /** Decode one piece of the bytes taken */
     void feed(std::span<const std::uint8_t> bytes);
 

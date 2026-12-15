@@ -33,8 +33,8 @@ class AbsRcBackend
 
     /**
      * @brief Decodes the bytes received since the last call
-     * @note Called in the task: onFrame() is called for each valid frame, onFrameDropped() for
-     *       each frame with a wrong checksum.
+     * @note Called in the task, and only once start() returned OK: onFrame() is called for each
+     *       valid frame, onFrameDropped() for each frame with a wrong checksum.
      */
     virtual void take() = 0;
 

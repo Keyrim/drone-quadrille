@@ -24,9 +24,8 @@ approval.
 drivers. It is a library of drivers, not a component: it has no
 responsibility of its own in the drone, so it has no manager and no line in
 the [logical components](../logical-components.md#components), as
-[i2c](i2c.md). It is a library of its own, rather than a part of
-[datalink](datalink.md) where it was first written, so that one code drives
-every USART of the board.
+[i2c](i2c.md). It is a library of its own so that one code drives every
+USART of the board.
 
 It is a low layer, with no task
 ([ADR-0002](../../decisions/0002-freertos-on-the-flight-controller.md)): its
