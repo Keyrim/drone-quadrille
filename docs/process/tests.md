@@ -180,9 +180,22 @@ with the barometer at `0x47`:
 | Unplug and plug back the barometer | Not checked: the hardware was not at hand.                                                                                                                                                                                                                                  |
 | Unplug and plug back the GY-86     | Not checked: the hardware was not at hand.                                                                                                                                                                                                                                  |
 
-TBD: what the bench measures of `rc`, run as "Radio link lost and back"
-says, with the stack left free by the task of `rc`; and of `datalink`,
-`imu` and `baro` once on [uart](../architecture/components/uart.md) and
+What the bench measured of the radio link lost and back, on 2026-12-15, with
+pin 3 of the `uart4` connector soldered again: it made no contact, and no byte
+reached UART4.
+
+| Step                                      | Measured                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The radio off at the start, 24 s          | No byte, no change of state. The radio switched on: `rc: receiving`.                                                                                                                                                                                                                                                                      |
+| The radio on, two runs, 376 s and 341 s   | 142 to 143 frames a second, 7.2 ms at most between two; none dropped, no overrun, no line error, the cable moved by hand. 20 bytes skipped at the start of one run, none after. A gap of about 315 ms at the start of each run: the attach of the debugger, which stops the CPU.                                                          |
+| Sticks                                    | Channels 1 to 4: roll, pitch, throttle, yaw. Pitch and throttle: the right way, 1000 to 1994 and 1000 to 2000 µs. Roll, 1000 to 2000 µs, and yaw, 1000 to 1945 µs: negative with the stick to the right, the two channels not reversed on the radio. The yaw rests between 1477 and 1507 µs. Not checked: the two channels once reversed. |
+| Switches                                  | A moves channel 5, `armed` at 2000 µs, `disarmed` at 1000; B, C and D move channels 6, 7 and 8.                                                                                                                                                                                                                                           |
+| The radio off, then on                    | `rc: lost`, no valid frame for 200 ms: the receiver falls silent. Then `rc: receiving`.                                                                                                                                                                                                                                                   |
+| The receiver unplugged, then plugged back | `rc: lost`, no valid frame for 200 ms, then `rc: receiving`; no byte skipped.                                                                                                                                                                                                                                                             |
+| Stack of the task of `rc`                 | See `RC_STACK_DEPTH` in [rc_task.hpp](../../cpp/lib/rc/include/rc/stm32f405/rc_task.hpp).                                                                                                                                                                                                                                                 |
+
+TBD: what the bench measures of `datalink`, `imu` and `baro` once on
+[uart](../architecture/components/uart.md) and
 [worker](../architecture/components/worker.md), run again as "The speed
 test of the UART link", "IMU lost and back" and "Barometer and shared bus"
 say, with the stacks of their tasks. Blocked by a run of the bench.

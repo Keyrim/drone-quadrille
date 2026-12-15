@@ -154,17 +154,14 @@ The settings of the radio and of the receiver that `rc` expects:
 
 - the receiver bound to the radio, its output set to iBUS;
 - the channels in the order `rc` reads them, the order of FlySky by
-  default, and the arm switch on the channel `rc` reads it
+  default, and the arm switch, switch A, on the channel `rc` reads it
   ([rc](../architecture/components/rc.md#the-scaling));
 - each stick going the way `rc` expects
   ([rc](../architecture/components/rc.md#what-it-gives)): a stick that goes
-  the wrong way is reversed on the radio, not in the software;
+  the wrong way is reversed on the radio, not in the software. The roll and
+  the yaw, channels 1 and 4, are to reverse;
 - the failsafe off on every channel, so that the receiver falls silent when
   the radio is off, which `rc` sees as a loss of the link.
-
-TBD: which sticks are reversed, the channel of the arm switch, and whether
-the receiver falls silent with the radio off; blocked by the bench, by
-`rc-board-check` ([tests](../process/tests.md#manual-tests)).
 
 ## Laptop
 
