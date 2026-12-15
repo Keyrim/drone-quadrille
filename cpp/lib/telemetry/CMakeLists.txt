@@ -26,6 +26,17 @@ target_link_libraries(quadrille-telemetry
     PRIVATE quadrille-warnings
 )
 
+if(QUADRILLE_NODE STREQUAL "linux" OR QUADRILLE_NODE STREQUAL "stm32f405")
+    # The groups the test programs of the drone publish, each channel a known function of the time
+    # of its sample, which the ground checks.
+    add_library(telemetry-check STATIC tests/check/check_groups.cpp)
+    target_include_directories(telemetry-check PUBLIC tests/check)
+    target_link_libraries(telemetry-check
+        PUBLIC quadrille-telemetry
+        PRIVATE quadrille-warnings
+    )
+endif()
+
 if(QUADRILLE_NODE STREQUAL "linux")
     # The laptop: a thread of the OS.
     find_package(Threads REQUIRED)
@@ -53,8 +64,27 @@ if(QUADRILLE_NODE STREQUAL "linux")
         PRIVATE yaml-cpp::yaml-cpp act_text quadrille-warnings
     )
 
+    # The checks of telemetry on the laptop: the phases the ground plays, the verdict on its rows,
+    # the link it cuts, and the two test programs, telemetry-ground-check and telemetry-sim-check.
+    add_library(telemetry-linux-check STATIC
+        tests/linux/check_phases.cpp
+        tests/linux/check_verdict.cpp
+        tests/linux/check_writer.cpp
+        tests/linux/check_writer_factory.cpp
+        tests/linux/cut_link.cpp
+        tests/linux/telemetry_ground_check.cpp
+        tests/linux/telemetry_sim_check.cpp
+    )
+    target_include_directories(telemetry-linux-check PUBLIC tests/linux)
+    target_link_libraries(telemetry-linux-check
+        PUBLIC telemetry-check quadrille-telemetry-ground quadrille-telemetry-linux
+        PRIVATE quadrille-datalink-linux quadrille-time-linux quadrille-diag-linux quadrille-warnings
+    )
+
     quadrille_unit_test(telemetry-tests
         SOURCES
+            tests/test_check_groups.cpp
+            tests/test_check_scenario.cpp
             tests/test_csv_telemetry_writer.cpp
             tests/test_datalink_telemetry.cpp
             tests/test_ground_config.cpp
@@ -65,6 +95,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_telemetry_path.cpp
             tests/test_telemetry_tree.cpp
         LIBS quadrille-telemetry quadrille-telemetry-ground quadrille-telemetry-linux quadrille-time-linux quadrille-diag-linux datalink-test-support
+            telemetry-linux-check
     )
     # The example of the YAML file, which a test reads.
     target_compile_definitions(telemetry-tests
@@ -77,4 +108,19 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
         PUBLIC quadrille-telemetry freertos_kernel
         PRIVATE quadrille-warnings
     )
+
+    # The test program of the board: the flight controller, its groups those of the check,
+    # published each millisecond, towards telemetry-ground-check through the gateway; its counts on
+    # RTT.
+    quadrille_stm32f405_executable(telemetry-board-check tests/stm32f405/main.cpp)
+    target_link_libraries(telemetry-board-check
+        PRIVATE
+            telemetry-check
+            quadrille-telemetry-stm32f405
+            quadrille-datalink-stm32f405
+            quadrille-time-stm32f405
+            quadrille-diag-stm32f405
+    )
+    target_compile_definitions(telemetry-board-check
+        PRIVATE QUADRILLE_DATALINK_UART_BAUD=${QUADRILLE_DATALINK_UART_BAUD})
 endif()

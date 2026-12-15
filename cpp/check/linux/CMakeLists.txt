@@ -13,3 +13,17 @@ quadrille_linux_executable(ground-speed-check ground_speed_check_main.cpp)
 target_link_libraries(ground-speed-check PRIVATE datalink-linux-check)
 target_compile_definitions(ground-speed-check
     PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})
+
+# The ground of the checks of telemetry, against telemetry-sim-check or the board's
+# telemetry-board-check: it sets the configurations, cuts its link, and checks every row.
+quadrille_linux_executable(telemetry-ground-check telemetry_ground_check_main.cpp)
+target_link_libraries(telemetry-ground-check PRIVATE telemetry-linux-check)
+target_compile_definitions(telemetry-ground-check
+    PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})
+
+# The drone of the checks of telemetry on the laptop: the groups of the check, published each
+# millisecond, until a signal.
+quadrille_linux_executable(telemetry-sim-check telemetry_sim_check_main.cpp)
+target_link_libraries(telemetry-sim-check PRIVATE telemetry-linux-check)
+target_compile_definitions(telemetry-sim-check
+    PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})
