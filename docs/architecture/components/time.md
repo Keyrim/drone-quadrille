@@ -59,9 +59,15 @@ microseconds; each clock has its own one-shot esp_timer and its own task.
 
 ## Risks
 
-- A countdown or a periodic call stopped from another thread may still
-  call once, when its call had already started. The method called only
-  posts to its owner, which then ignores an event that came too late.
+- A countdown or a periodic call stopped, or started again, from another
+  thread may still call once, when its call had already started. The
+  method called only posts to its owner, which then ignores an event that
+  came too late. For a countdown whose method sets a flag and wakes the
+  task of its owner, the task takes the flag with `takeCountdown()`
+  ([timeout.hpp](../../../cpp/lib/time/include/time/services/timeout.hpp)),
+  beside `Timeout`, the one rule for it: the flag set, and the countdown not
+  running again. A flag set while the countdown runs again is from a start
+  before, and is ignored.
 - On the laptop, a countdown or a periodic call cannot be destroyed while
   its call may run: `stop()` does not wait for it. The owners on a board
   live as long as the program.
