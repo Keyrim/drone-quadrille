@@ -39,12 +39,12 @@ From a clean machine to a passing build and test:
 The image holds every tool the build, the tests and the linters need. The
 devcontainer adds only what a developer needs on top:
 
-| Tool                                                      | Where it comes from                                                                                                 | Why not in the image                                         |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| The VS Code extensions                                    | [devcontainer.json](../../.devcontainer/devcontainer.json)                                                          | Editor only.                                                 |
-| Claude Code                                               | Installed in each new container, `postCreateCommand`                                                                | It updates itself; a copy in the image is outdated at once.  |
-| SEGGER J-Link                                             | Downloaded once per developer: [J-Link](../../.devcontainer/README.md#j-link)                                       | Its licence forbids redistributing it.                       |
-| The display, the GPU and the sound of the host            | `host.yml`, written at each start: [host](../../.devcontainer/README.md#host-name-display-gpu-and-sound)            | They depend on the host.                                     |
+| Tool                                           | Where it comes from                                                                                      | Why not in the image                                        |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| The VS Code extensions                         | [devcontainer.json](../../.devcontainer/devcontainer.json)                                               | Editor only.                                                |
+| Claude Code                                    | Installed in each new container, `postCreateCommand`                                                     | It updates itself; a copy in the image is outdated at once. |
+| SEGGER J-Link                                  | Downloaded once per developer: [J-Link](../../.devcontainer/README.md#j-link)                            | Its licence forbids redistributing it.                      |
+| The display, the GPU and the sound of the host | `host.yml`, written at each start: [host](../../.devcontainer/README.md#host-name-display-gpu-and-sound) | They depend on the host.                                    |
 
 The container runs on the network of the host: the beacons of the Wi-Fi
 module, broadcast on the local network, must reach the programs of the
@@ -73,12 +73,12 @@ from the compile commands.
 One command each, in the devcontainer, from anywhere in the repository.
 Each builds what it needs first.
 
-| Action | Command                                    | Nodes                                   |
-| ------ | ------------------------------------------ | --------------------------------------- |
-| Build  | `scripts/build.sh <preset> [<target>]`     | Every preset.                           |
-| Test   | `ctest --preset linux`, from `cpp/`        | Laptop.                                 |
-| Flash  | `scripts/flash.sh <preset> <target>`       | Flight controller board, Wi-Fi module.  |
-| Debug  | `scripts/debug.sh <preset> <target>`       | Laptop, flight controller board.        |
+| Action | Command                                | Nodes                                  |
+| ------ | -------------------------------------- | -------------------------------------- |
+| Build  | `scripts/build.sh <preset> [<target>]` | Every preset.                          |
+| Test   | `ctest --preset linux`, from `cpp/`    | Laptop.                                |
+| Flash  | `scripts/flash.sh <preset> <target>`   | Flight controller board, Wi-Fi module. |
+| Debug  | `scripts/debug.sh <preset> <target>`   | Laptop, flight controller board.       |
 
 `scripts/build.sh` runs the [commands](build.md#commands) of the build,
 with the environment of ESP-IDF loaded for `esp32c3`; with `--list`, it
@@ -101,11 +101,11 @@ environment of ESP-IDF, which its tasks load.
 Each program writes its logs to the link of its node to the PC
 ([diag](../architecture/components/diag.md)), where they are read with:
 
-| Node                    | Read with                                                                                                                                                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Laptop                  | The console; in simulation, the logs of every program reach `backend-<Unix seconds>.log`, in the folder given as the first argument of the `backend`, relative to its working directory, `logs` by default. |
-| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line.                                                                                                |
-| Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too.                                                                |
+| Node                    | Read with                                                                                                                                                                                                                                                      |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Laptop                  | The console; in simulation, the logs of every program reach `backend-<Unix seconds>.log`, in the folder given as the first argument of the `backend`, relative to its working directory, `logs` by default. Its telemetry files are in that folder too, below. |
+| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line.                                                                                                                                                   |
+| Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too.                                                                                                                   |
 
 When the `backend` runs on the network of the Wi-Fi module, the lines of
 the flight controller board and of the Wi-Fi module reach the log of the
@@ -115,13 +115,26 @@ node its offset ([diag](../architecture/components/diag.md#the-log-of-the-ground
 A Wi-Fi module with no network in the configuration logs the error on its
 USB port and runs without `datalink`.
 
+The telemetry of each drone is written beside the log of the ground, one CSV
+file per drone and per start of the drone, in the same folder:
+`telemetry-<Unix seconds>-<identity>-<start>.csv`. The first line names the
+columns, the others are rows, a cell empty when its group was not sent in the
+row. Any spreadsheet opens it, and so does `pandas.read_csv` or a plotting
+tool; a file is written as the rows come, so it may be opened while the
+`backend` runs. Which groups are sent, and at what rate, is the YAML file,
+`telemetry.yaml` in the working directory of the `backend`, or the path given as
+its second argument: `cpp/config/telemetry.yaml` is the example, every rate 0.
+Save the file, and the `backend` sends the new rates to every drone within a
+second; its log of the ground says if the file is refused
+([telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file)).
+
 To run the simulation, in the devcontainer, start Gazebo, whose clock the
 simulated drone waits for, then the `backend`, then the drone, each in a
 terminal of its own, from `cpp/build/linux/app/`:
 
 ```sh
 gz sim -s -r shapes.sdf
-backend/backend [<folder of the logs>]
+backend/backend [<folder of the logs> [<YAML file of telemetry>]]
 flight-controller/sim/flight-controller-sim
 ```
 

@@ -79,8 +79,10 @@ between the targets.
   and until the `backend` acknowledges it. The `backend` is named here, by
   the component that wants its lines on the ground, not in `datalink`. A
   line that finds the slots full is counted, and the count is sent before
-  the next line kept, as a warning of `diag`. It is made and added once
-  `datalink` is started.
+  the next line kept, as a warning of `diag`. `counters()` gives, from any
+  thread, what the sink refused or dropped: the program of the drone sends it
+  to the ground as a group of [telemetry](telemetry.md#the-counters-of-datalink).
+  It is made and added once `datalink` is started.
 - On the laptop: a `FileLogSink` opened on the file, and a `GroundLogWriter`,
   which writes the lines of the laptop to the file, and the lines of the
   other nodes to the file and to the console.

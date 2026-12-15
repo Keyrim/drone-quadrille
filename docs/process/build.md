@@ -117,7 +117,7 @@ chooses a container or a variant.
 
 The test programs of the boards are targets of their preset too, beside
 the containers: the board checks of [Commands](#commands). The laptop has
-two, of the `linux` preset, built with every target, run by hand as
+four, of the `linux` preset, built with every target, run by hand as
 [tests](tests.md#manual-tests) says:
 
 - `discovery-check`, a node of
@@ -125,7 +125,19 @@ two, of the `linux` preset, built with every target, run by hand as
   UDP that tells the nodes it finds;
 - `ground-speed-check`, the ground end of the speed test of
   [datalink](../architecture/components/datalink.md#variants), on the path
-  of its settings.
+  of its settings;
+- `telemetry-sim-check`, the drone of the checks of
+  [telemetry](../architecture/components/telemetry.md#the-test-programs),
+  which publishes planned data;
+- `telemetry-ground-check`, the ground of those checks, against
+  `telemetry-sim-check` or the board's `telemetry-board-check`.
+
+`telemetry` is built by its own targets, in
+[CMakeLists.txt](../../cpp/lib/telemetry/CMakeLists.txt): `quadrille-telemetry`
+for every preset, `quadrille-telemetry-linux` and
+`quadrille-telemetry-stm32f405` for its drivers, `quadrille-telemetry-ground`
+for the `backend`, on `linux` only, and `telemetry-board-check`, the check of
+the board, of the `stm32f405` preset.
 
 ## Commands
 
@@ -152,7 +164,8 @@ A library with code for the flight controller board may also have a check
 of that code on the board, `<library>-board-check`, built by the
 `stm32f405` preset and run with the J-Link and a debugger: the
 `check.gdb` next to its sources says how. They are `time-board-check` and
-`datalink-board-check`.
+`datalink-board-check`; `telemetry-board-check` is a program of its own, which
+logs its results, as `telemetry` says.
 
 Beside them, the flight controller board has a test program,
 `stm32f405-board-check`, for the checks that log their results rather
@@ -202,6 +215,16 @@ commit, the C++ libraries the code links against included;
 to the system to be a submodule is in the build image, pinned by the image:
 the toolchains, ESP-IDF, gz-transport, and `protoc` with the Python `protobuf`
 module for nanopb.
+
+yaml-cpp, which parses the YAML file of the rates of
+[telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file),
+is one of those submodules too, built in the `linux` preset only, as a library,
+with its own flags. So are `act_text` and `act_files` of ACT-Cpp-Packages, which
+write the CSV files of `telemetry`, in the same preset. Debt: their CMake links
+`act_logger`, which their code never includes, and `cpp/CMakeLists.txt` stands
+an empty `act_logger` INTERFACE target in for it, never built; it is removed
+when ACT-Cpp-Packages drops the link
+([telemetry](../architecture/components/telemetry.md#debt)).
 
 nanopb, the Protocol Buffers of the messages between the drone and the
 ground, is one of those submodules. Its generator runs in the build with
