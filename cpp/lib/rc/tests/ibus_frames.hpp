@@ -13,7 +13,7 @@ namespace quadrille::rc::tests
 inline constexpr std::size_t FRAME_BYTES{32};
 
 // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the bytes of the
-// iBUS frame, written as the protocol gives them
+// iBUS frame, written as the protocol gives them, and the microseconds of the channels
 
 /**
  * @brief A valid iBUS frame
@@ -38,6 +38,21 @@ inline std::array<std::uint8_t, FRAME_BYTES> frameOf(const RcChannels &channels)
     frame.at(30) = static_cast<std::uint8_t>(sum & 0xFF);
     frame.at(31) = static_cast<std::uint8_t>(sum >> 8);
     return frame;
+}
+
+/**
+ * @brief Channels that differ from each other, and from those of another first value
+ * @param first The first channel, in microseconds
+ * @return first, then each channel 7 microseconds above the one before
+ */
+inline RcChannels sampleChannels(std::uint16_t first)
+{
+    RcChannels channels{};
+    for (std::size_t i = 0; i < channels.size(); ++i)
+    {
+        channels.at(i) = static_cast<std::uint16_t>(first + (7 * i));
+    }
+    return channels;
 }
 
 // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

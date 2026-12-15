@@ -64,7 +64,6 @@ namespace
         std::vector<std::pair<const AbsRcListener *, RcData>> &m_journal;
     };
 
-    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class RcManagerTest : public ::testing::Test
     {
       protected:
@@ -326,6 +325,22 @@ namespace
         frame();
         dropped();
         EXPECT_EQ(m_sink.linesWith({"WARN", "frame dropped"}), 2U);
+    }
+
+    TEST_F(RcManagerTest, AValidFrameBetweenTwoDropsKeepsTheRunAndStartsTheCountAgain)
+    {
+        receiving();
+        dropped();
+        frame();
+        dropped();
+
+        advance(LOSS);
+
+        EXPECT_EQ(m_first.data.back().state, RcState::LOST);
+        // The run of dropped frames lasts from RECEIVING, not from the last valid frame.
+        EXPECT_EQ(m_sink.linesWith({"WARN", "frame dropped"}), 1U);
+        // The lost line counts the frames dropped since the last valid frame only.
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "200 ms, 1 frames dropped"}), 1U);
     }
 
 } // namespace
