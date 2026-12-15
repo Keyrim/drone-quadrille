@@ -137,8 +137,8 @@ elseif(QUADRILLE_NODE STREQUAL "esp32c3")
         include(app/gateway/CMakeLists.txt)
 
         # The board check of the Wi-Fi module: cpp/ configured a second time, in board-check/ of
-        # this build, for the check program. Out of the build of every target, and of the CI: it
-        # builds ESP-IDF a second time (docs/process/build.md).
+        # this build, for the check program. Out of the build of every target: it builds ESP-IDF
+        # a second time. The CI builds it by name (docs/process/build.md).
         include(ExternalProject)
         ExternalProject_Add(esp32c3-board-check
             SOURCE_DIR ${CMAKE_SOURCE_DIR}
