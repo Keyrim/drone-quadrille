@@ -746,20 +746,19 @@ Wi-Fi. The stacks hold it. Measured on the bench, each board reset with the
 `backend` connected, so that `datalink` logged a node lost and appeared
 through the sink:
 
-| Board                   | Task                               | Stack      | Left free, at the least    |
-| ----------------------- | ---------------------------------- | ---------- | -------------------------- |
-| Flight controller board | Start-up task                      | 1024 words | 685 words                  |
-| Flight controller board | Thread of `datalink`               | 1024 words | 470 words                  |
-| Flight controller board | Task of the worker of `Usart1Link` | 512 words  | 418 words, before `worker` |
-| Wi-Fi module            | `app_main()`, which returns        | 3584 bytes | 2240 bytes                 |
-| Wi-Fi module            | Thread of `datalink`               | 3584 bytes | 1192 bytes                 |
-| Wi-Fi module            | Task of `EspUartLink`              | 3584 bytes | 3028 bytes                 |
-| Wi-Fi module            | Task of `EspUdpLink`               | 3584 bytes | 2512 bytes                 |
-| Wi-Fi module            | `sys_evt` of ESP-IDF, "connected"  | 2304 bytes | 1400 bytes                 |
+| Board                   | Task                               | Stack      | Left free, at the least |
+| ----------------------- | ---------------------------------- | ---------- | ----------------------- |
+| Flight controller board | Start-up task                      | 1024 words | 685 words               |
+| Flight controller board | Thread of `datalink`               | 1024 words | 470 words               |
+| Flight controller board | Task of the worker of `Usart1Link` | 512 words  | 420 words, as a worker  |
+| Wi-Fi module            | `app_main()`, which returns        | 3584 bytes | 2240 bytes              |
+| Wi-Fi module            | Thread of `datalink`               | 3584 bytes | 1192 bytes              |
+| Wi-Fi module            | Task of `EspUartLink`              | 3584 bytes | 3028 bytes              |
+| Wi-Fi module            | Task of `EspUdpLink`               | 3584 bytes | 2512 bytes              |
+| Wi-Fi module            | `sys_evt` of ESP-IDF, "connected"  | 2304 bytes | 1400 bytes              |
 
-The task of `Usart1Link` was measured before it became a
-[worker](worker.md). TBD: its stack measured again; blocked by the bench
-([tests](../../process/tests.md#manual-tests)).
+The task of `Usart1Link` was measured in the speed test of the UART, once it
+was a [worker](worker.md) ([tests](../../process/tests.md#manual-tests)).
 
 The path of a line through the sink, estimated rather than measured, takes
 about 750 bytes of stack on top of the `LogStream` of the log: the sink
@@ -962,8 +961,8 @@ layer of the module:
 `CHAIN`, a window of 16 on each hop:
 
 - From the board to the ground: 26 to 31 KB/s, while the UART alone, path
-  `UART`, carries 62 KB/s, 82 % of its theoretical 75 KB/s, and the UDP hop
-  about 190 KB/s. The UDP link of the relay fills its window of 16 during
+  `UART`, carries 62 to 71 KB/s, 82 to 94 % of its theoretical 75 KB/s, and
+  the UDP hop about 190 KB/s. The UDP link of the relay fills its window of 16 during
   the peaks of its round trip, up to about 105 ms, and the relay drops the
   record, about 80 a run: each one holds its stream until
   `RELIABLE_RETRY`, 1 s later ([Risks](#risks)). With a window of 63 on
