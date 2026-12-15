@@ -13,6 +13,7 @@ after the owner's approval.
 - [Message ids](#message-ids)
 - [Targets](#targets)
 - [Commands](#commands)
+- [Compiler cache](#compiler-cache)
 - [Third-party dependencies](#third-party-dependencies)
 - [Artefacts](#artefacts)
 - [Secrets](#secrets)
@@ -148,6 +149,11 @@ and run with:
 ctest --preset linux
 ```
 
+The preset runs several tests at once, as many as
+[CMakePresets.json](../../cpp/CMakePresets.json) says: the longest ones
+wait on real time more than they compute. A test shares nothing with the
+others, neither a port nor a file.
+
 A library with code for the flight controller board may also have a check
 of that code on the board, `<library>-board-check`, built by the
 `stm32f405` preset:
@@ -196,9 +202,19 @@ image of one program per build, the `gateway`: this target configures
 `cpp/` a second time, in a folder of `build/esp32c3/board-check/`, where
 ESP-IDF makes the check program instead
 ([CMakeLists.txt](../../cpp/CMakeLists.txt)). It is left
-out of the build of every target, and out of the CI: it doubles the time
-of the `esp32c3` build. The check of each library is a library of the
-`esp32c3` preset, built with every target: the CI still compiles it.
+out of the build of every target, whose time it doubles; the CI builds it
+by its name, after every target, and the cache of the compiler
+([below](#compiler-cache)) makes it cheap. The check of each library is a
+library of the `esp32c3` preset, built with every target.
+
+## Compiler cache
+
+The CI compiles through ccache, which is in the image, and keeps its cache
+from run to run: a fresh checkout compiles only what changed. CMake takes
+it from the environment, `CMAKE_C_COMPILER_LAUNCHER` and
+`CMAKE_CXX_COMPILER_LAUNCHER`, set by
+[ci.yml](../../.github/workflows/ci.yml): no preset sets it, so a build by
+hand compiles without it unless the shell sets them.
 
 ## Third-party dependencies
 
