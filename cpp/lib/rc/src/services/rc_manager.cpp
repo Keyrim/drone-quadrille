@@ -20,11 +20,6 @@
 namespace quadrille::rc
 {
 
-namespace
-{
-
-} // namespace
-
 RcManager::RcManager(time::TimeManager &time,
                      diag::DiagManager &diag,
                      worker::AbsWorker &worker,
@@ -125,9 +120,12 @@ void RcManager::onFrameDropped()
     if (!m_dropLogged)
     {
         // At the rate of the frames, a noisy line would flood the link of the logs: only the
-        // first frame dropped since RECEIVING is logged; the others are counted by the backend.
+        // first frame dropped since the start, or since the link last came up, is logged; the
+        // others are counted by the backend.
         m_dropLogged = true;
-        m_logger.warning() << "frame dropped: wrong checksum; the next ones are not logged";
+        m_logger.warning()
+            << "frame dropped: wrong checksum; the next ones are counted, not logged, until the "
+               "link next comes up";
     }
 }
 
