@@ -41,6 +41,14 @@ if(QUADRILLE_NODE STREQUAL "linux")
     set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
     add_subdirectory(../libs/googletest libs/googletest EXCLUDE_FROM_ALL)
     include(GoogleTest)
+
+    # yaml-cpp: the YAML file of the configuration of telemetry, read on the laptop. Third-party
+    # code built with its own flags (rules/coding-rules/cpp.md, CPP-4), library only.
+    set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    set(YAML_CPP_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+    set(YAML_CPP_INSTALL OFF CACHE BOOL "" FORCE)
+    add_subdirectory(../libs/yaml-cpp libs/yaml-cpp EXCLUDE_FROM_ALL SYSTEM)
     enable_testing()
 
     # Makes the test program <target> of a library, from its test_*.cpp files.
