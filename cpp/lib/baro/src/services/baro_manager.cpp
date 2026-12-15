@@ -3,7 +3,6 @@
 #include "baro/constants/baro_timings.hpp"
 #include "baro/models/baro_data.hpp"
 #include "baro/services/abs_baro_backend.hpp"
-#include "baro/services/abs_baro_driver.hpp"
 #include "baro/services/abs_baro_listener.hpp"
 #include "baro/services/baro_state_machine.hpp"
 #include "baro/types/baro_state.hpp"
@@ -13,6 +12,7 @@
 #include "time/services/time_manager.hpp"
 #include "time/services/timeout.hpp"
 #include "time/types/clocks.hpp"
+#include "worker/services/abs_worker.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -28,30 +28,16 @@ namespace
     /** @brief How a step that passed its deadline failed, in the logs */
     constexpr std::string_view DEADLINE_PASSED = "deadline passed";
 
-    /**
-     * @brief Take the event of a countdown
-     * @note A countdown stopped or started again may still make the call it had begun
-     *       (docs/architecture/components/time.md#risks): an event posted while the countdown
-     *       runs again is from a start before, and is ignored.
-     * @param due The event, cleared
-     * @param countdown Its countdown
-     * @return Whether the event was posted, and by the countdown that ran last
-     */
-    bool takeCountdown(std::atomic<bool> &due, const time::Timeout &countdown)
-    {
-        return due.exchange(false, std::memory_order_acquire) && !countdown.isRunning();
-    }
-
 } // namespace
 
 BaroManager::BaroManager(time::TimeManager &time,
                          diag::DiagManager &diag,
-                         AbsBaroDriver &driver,
+                         worker::AbsWorker &worker,
                          AbsBaroBackend &backend,
                          AbsBaroListener &listener)
     : m_time(time),
       m_logger(diag.createLogger("baro")),
-      m_driver(driver),
+      m_worker(worker),
       m_backend(backend),
       m_listener(listener),
       m_stepDeadline(time.createTimeout<time::SystemClock, &BaroManager::postStepDeadline>(*this)),
@@ -62,7 +48,7 @@ BaroManager::BaroManager(time::TimeManager &time,
 
 bool BaroManager::init()
 {
-    if (m_driver.start(*this) != AbsBaroDriver::StartResult::OK)
+    if (m_worker.start(*this) != worker::AbsWorker::StartResult::OK)
     {
         m_logger.error() << "not started: no task";
         return false;
@@ -70,7 +56,7 @@ bool BaroManager::init()
     m_backend.start(*this);
     m_readTimer.start(READ_PERIOD);
     m_startDue.store(true, std::memory_order_release);
-    m_driver.wakeUp();
+    m_worker.wakeUp();
     return true;
 }
 
@@ -82,7 +68,7 @@ std::uint32_t BaroManager::missedSamples() const
 void BaroManager::onStepDone(StepResult result)
 {
     m_stepDone.store(static_cast<std::uint8_t>(result), std::memory_order_release);
-    m_driver.wakeUpFromInterrupt();
+    m_worker.wakeUpFromInterrupt();
 }
 
 void BaroManager::onWakeUp()
@@ -97,19 +83,19 @@ void BaroManager::onWakeUp()
 void BaroManager::postStepDeadline()
 {
     m_stepDeadlineDue.store(true, std::memory_order_release);
-    m_driver.wakeUp();
+    m_worker.wakeUp();
 }
 
 void BaroManager::postReadDue()
 {
     m_readDue.store(true, std::memory_order_release);
-    m_driver.wakeUp();
+    m_worker.wakeUp();
 }
 
 void BaroManager::postRetry()
 {
     m_retryDue.store(true, std::memory_order_release);
-    m_driver.wakeUp();
+    m_worker.wakeUp();
 }
 
 void BaroManager::takeStart()
@@ -133,7 +119,7 @@ void BaroManager::takeStepDone()
 
 void BaroManager::takeStepDeadline()
 {
-    if (!takeCountdown(m_stepDeadlineDue, m_stepDeadline))
+    if (!time::takeCountdown(m_stepDeadlineDue, m_stepDeadline))
     {
         return;
     }
@@ -164,7 +150,7 @@ void BaroManager::takeReadDue()
 
 void BaroManager::takeRetry()
 {
-    if (takeCountdown(m_retryDue, m_retry))
+    if (time::takeCountdown(m_retryDue, m_retry))
     {
         apply(m_machine.onRetryDue());
     }

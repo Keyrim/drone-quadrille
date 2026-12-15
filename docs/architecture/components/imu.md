@@ -61,9 +61,8 @@ it changing:
 - A backend, behind `AbsImuBackend`
   ([abs_imu_backend.hpp](../../../cpp/lib/imu/include/imu/services/abs_imu_backend.hpp)):
   the chips of one IMU.
-- A driver, behind `AbsImuDriver`
-  ([abs_imu_driver.hpp](../../../cpp/lib/imu/include/imu/services/abs_imu_driver.hpp)):
-  the task of `imu`, one per node.
+- The task of `imu`, a [worker](worker.md), behind `AbsWorker`: one per
+  node, given by the program.
 
 | Backend       | What it is                                                                                                                                          |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,9 +70,12 @@ it changing:
 | TBD           | The virtual backend, which plays the errors of the real one in simulation; blocked by the model of a drone for Gazebo, which does not exist yet.    |
 
 On the flight controller board, the program gives `Gy86Backend` an
-`I2c1Bus` and a `Pa15DataReady`, and the manager a `FreeRtosImuDriver`.
-`Pa15DataReady` and `FreeRtosImuDriver` are the code of the board, in
-`stm32f405/`; the rest builds on every node and is tested on the laptop.
+`I2c1Bus` and a `Pa15DataReady`, and the manager a `FreeRtosWorker` with
+the priority and the stack of
+[imu_task.hpp](../../../cpp/lib/imu/include/imu/stm32f405/imu_task.hpp).
+`Pa15DataReady` and that header are the code of the board, in
+`stm32f405/`; the rest builds on every node and is tested on the laptop,
+its task a `ManualWorker` of [worker](worker.md#variants).
 The program makes and starts the bus before `imu`, and does not start
 without it.
 
@@ -99,7 +101,8 @@ What paces the loop is the sensor, not a timer.
 
 The calls of the backend and of the countdowns only post their event and
 wake the task up; the task feeds the events to the state machine and
-applies the actions it answers.
+applies the actions it answers. It takes the end of a countdown by
+`takeCountdown()` of [time](time.md#risks).
 
 A data ready that comes while a read still runs makes no second read: the
 sample is counted as missed (`missedSamples()` of the manager), and the
@@ -216,10 +219,11 @@ of the MPU-6050; the data holds the last field read in between.
 
 ### The task
 
-`imu` has a task of its own, `FreeRtosImuDriver`
-([freertos_imu_driver.hpp](../../../cpp/lib/imu/include/imu/stm32f405/freertos_imu_driver.hpp)),
-woken by a task notification, written by hand until the active object is
-chosen ([debt](#debt)). Its priority is the highest below the clocks,
+`imu` has a task of its own, a [worker](worker.md): `FreeRtosWorker` on the
+board, woken by a task notification, until the active object is chosen
+([debt](#debt)). Its priority and its stack are in
+[imu_task.hpp](../../../cpp/lib/imu/include/imu/stm32f405/imu_task.hpp).
+Its priority is the highest below the clocks,
 shared with the receive task of the UART of `datalink`; which of the two
 goes first is decided with the control loop, when `imu` joins the program
 `flight-controller`.
@@ -280,8 +284,8 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   +19 µT, the largest horizontal component, but Y −16 µT where about 0 was
   expected. The one evidence for an axis: flat, the field Z is negative with
   the acceleration Z positive (+9.4 m/s²), so the Z axes agree.
-- The task is written for the board, in `imu` as in `datalink` and `time`,
-  rather than on the active object that
+- The task is a [worker](worker.md), the task of the board written once,
+  rather than the active object that
   [technology](../technology.md#choices) leaves TBD
   ([ADR-0002](../../decisions/0002-freertos-on-the-flight-controller.md)).
   It moves to it once it is made, which is the owner's choice.

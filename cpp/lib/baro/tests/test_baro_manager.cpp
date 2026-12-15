@@ -1,29 +1,26 @@
 #include "capture_log_sink.hpp"
 #include "fake_baro_backend.hpp"
-#include "manual_baro_driver.hpp"
 #include "manual_clock_driver.hpp"
+#include "manual_worker.hpp"
 #include "recording_baro_listener.hpp"
 
 #include "baro/constants/baro_timings.hpp"
 #include "baro/models/baro_data.hpp"
 #include "baro/models/baro_measures.hpp"
-#include "baro/services/abs_baro_driver.hpp"
 #include "baro/services/baro_manager.hpp"
 #include "baro/types/baro_state.hpp"
 #include "baro/types/step_result.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
+#include "worker/services/abs_worker.hpp"
 
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <optional>
-#include <string>
-#include <string_view>
 
 namespace quadrille::baro
 {
@@ -61,23 +58,7 @@ namespace
         /** @brief Run the calls of the task asked so far, in the thread of the test */
         void pump()
         {
-            m_driver.runPending();
-        }
-
-        /** @brief Count the lines of the log that hold every text given */
-        [[nodiscard]] std::size_t linesWith(std::initializer_list<std::string_view> texts) const
-        {
-            std::size_t count = 0;
-            for (const std::string &line : m_sink.lines)
-            {
-                bool all = true;
-                for (const std::string_view text : texts)
-                {
-                    all = all && line.find(text) != std::string::npos;
-                }
-                count += all ? 1 : 0;
-            }
-            return count;
+            m_worker.runPending();
         }
 
         /** @brief End the probe, then the configuration, both OK */
@@ -142,13 +123,13 @@ namespace
         time::TimeManager m_time{m_system, m_logical};
         diag::CaptureLogSink m_sink;
         diag::DiagManager m_diag{m_time, m_sink};
-        ManualBaroDriver m_driver;
+        worker::ManualWorker m_worker;
         FakeBaroBackend m_backend;
         RecordingBaroListener m_listener;
-        BaroManager m_manager{m_time, m_diag, m_driver, m_backend, m_listener};
+        BaroManager m_manager{m_time, m_diag, m_worker, m_backend, m_listener};
     };
 
-    TEST_F(BaroManagerTest, InitStartsTheDriverThenProbes)
+    TEST_F(BaroManagerTest, InitStartsTheWorkerThenProbes)
     {
         EXPECT_TRUE(m_manager.init());
         EXPECT_EQ(m_backend.starts, 1U);
@@ -164,7 +145,7 @@ namespace
 
     TEST_F(BaroManagerTest, InitFailsWithoutATask)
     {
-        m_driver.startResult = AbsBaroDriver::StartResult::NO_CONTEXT;
+        m_worker.startResult = worker::AbsWorker::StartResult::NO_CONTEXT;
 
         EXPECT_FALSE(m_manager.init());
         pump();
@@ -172,7 +153,7 @@ namespace
         EXPECT_EQ(m_backend.starts, 0U);
         EXPECT_EQ(m_backend.probes, 0U);
         EXPECT_TRUE(m_listener.data.empty());
-        EXPECT_EQ(linesWith({"ERROR", "not started: no task"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"ERROR", "not started: no task"}), 1U);
     }
 
     TEST_F(BaroManagerTest, ReachesMeasuringAndGivesSamples)
@@ -262,7 +243,7 @@ namespace
 
         EXPECT_EQ(m_backend.aborts, 1U);
         EXPECT_EQ(m_listener.data.back().state, BaroState::LOST);
-        EXPECT_EQ(linesWith({"WARN", "lost", "deadline passed"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "deadline passed"}), 1U);
     }
 
     TEST_F(BaroManagerTest, AConfigurePastItsDeadlineIsAborted)
@@ -282,7 +263,7 @@ namespace
 
         EXPECT_EQ(m_backend.aborts, 1U);
         EXPECT_EQ(m_listener.data.back().state, BaroState::LOST);
-        EXPECT_EQ(linesWith({"WARN", "lost", "configure failed", "deadline passed"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "configure failed", "deadline passed"}), 1U);
     }
 
     TEST_F(BaroManagerTest, StepDoneBeforeTheDeadlineWins)
@@ -373,7 +354,7 @@ namespace
         EXPECT_EQ(m_listener.data[1].state, BaroState::LOST);
         EXPECT_EQ(m_listener.data[2].state, BaroState::MEASURING);
         EXPECT_EQ(m_listener.data[3].state, BaroState::MEASURING);
-        EXPECT_EQ(linesWith({"INFO", "back"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "back"}), 1U);
     }
 
     TEST_F(BaroManagerTest, RetriesDoNotFloodTheLog)
@@ -394,8 +375,8 @@ namespace
         }
 
         EXPECT_EQ(m_backend.probes, 1U + RETRIES);
-        EXPECT_EQ(linesWith({"WARN"}), 1U);
-        EXPECT_EQ(linesWith({"DEBUG"}), static_cast<std::size_t>(RETRIES));
+        EXPECT_EQ(m_sink.linesWith({"WARN"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG"}), static_cast<std::size_t>(RETRIES));
 
         // The end of the run, with how many failed.
         m_backend.immediate = StepResult::OK;
@@ -404,7 +385,7 @@ namespace
         configured();
         sample(StepResult::OK);
         EXPECT_EQ(m_listener.data.back().state, BaroState::MEASURING);
-        EXPECT_EQ(linesWith({"INFO", "back", "10"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "back", "10"}), 1U);
     }
 
     TEST_F(BaroManagerTest, FailedReadsDoNotFloodTheLog)
@@ -417,16 +398,16 @@ namespace
             sample(StepResult::OK);
         }
 
-        EXPECT_EQ(linesWith({"WARN", "read failed: no answer"}), 1U);
-        EXPECT_EQ(linesWith({"DEBUG", "read"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "read failed: no answer"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG", "read"}), 0U);
         EXPECT_EQ(m_listener.data.back().state, BaroState::MEASURING);
 
         // Lost, then MEASURING again: the first failed read is logged again.
         lostAndBack();
         sample(StepResult::NO_ANSWER);
 
-        EXPECT_EQ(linesWith({"WARN", "read failed: no answer"}), 2U);
-        EXPECT_EQ(linesWith({"DEBUG", "read"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "read failed: no answer"}), 2U);
+        EXPECT_EQ(m_sink.linesWith({"DEBUG", "read"}), 0U);
     }
 
     TEST_F(BaroManagerTest, AReadWithNoDataBeforeMeasuringIsNotLogged)
@@ -439,7 +420,7 @@ namespace
         sample(StepResult::OK);
 
         EXPECT_EQ(m_listener.data.back().state, BaroState::MEASURING);
-        EXPECT_EQ(linesWith({"WARN"}), 0U);
+        EXPECT_EQ(m_sink.linesWith({"WARN"}), 0U);
     }
 
     TEST_F(BaroManagerTest, FailedReadsInARowLoseIt)
@@ -453,8 +434,10 @@ namespace
         }
         sample(StepResult::BUS_ERROR);
 
-        EXPECT_EQ(linesWith({"WARN", "lost: 5 reads failed in a row", "the last: bus error"}), 1U);
-        EXPECT_EQ(linesWith({"WARN", "lost"}), 1U);
+        EXPECT_EQ(
+            m_sink.linesWith({"WARN", "lost: 5 reads failed in a row", "the last: bus error"}),
+            1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost"}), 1U);
         EXPECT_EQ(m_listener.data.back().state, BaroState::LOST);
     }
 

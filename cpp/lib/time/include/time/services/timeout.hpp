@@ -3,6 +3,8 @@
 #include "time/services/scheduled_call.hpp"
 #include "time/types/clocks.hpp"
 
+#include <atomic>
+
 namespace quadrille::time
 {
 
@@ -55,5 +57,19 @@ class Timeout : private detail::ScheduledCall
     {
     }
 };
+
+/**
+ * @brief Take the event of a countdown
+ * @note A countdown stopped or started again may still make the call it had begun
+ *       (docs/architecture/components/time.md#risks): an event posted while the countdown
+ *       runs again is from a start before, and is ignored.
+ * @param due The event, cleared
+ * @param countdown Its countdown
+ * @return Whether the event was posted, and by the countdown that ran last
+ */
+[[nodiscard]] inline bool takeCountdown(std::atomic<bool> &due, const Timeout &countdown)
+{
+    return due.exchange(false, std::memory_order_acquire) && !countdown.isRunning();
+}
 
 } // namespace quadrille::time

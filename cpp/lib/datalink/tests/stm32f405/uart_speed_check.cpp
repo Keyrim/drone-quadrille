@@ -19,6 +19,9 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "time/services/time_manager.hpp"
+#include "uart/stm32f405/usart_id.hpp"
+#include "uart/stm32f405/usart_port.hpp"
+#include "worker/stm32f405/freertos_worker.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <portmacro.h>
@@ -26,6 +29,7 @@
 #include <task.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -41,7 +45,12 @@ namespace
     // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): the objects of the test,
     // static, never destroyed: the peer may wait for the acknowledgements of its last records once
     // the test is over. The link and the driver are made before the scheduler starts.
-    Usart1Link link{SPEED_TEST_BAUD};
+    std::array<std::uint8_t, Usart1Link::RECEIVE_RING_SIZE> receiveRing{};
+    std::array<std::uint8_t, Usart1Link::SEND_RING_SIZE> sendRing{};
+    uart::UsartPort port{uart::UsartId::USART_1, SPEED_TEST_BAUD, receiveRing, sendRing};
+    std::array<StackType_t, Usart1Link::STACK_DEPTH> receiveStack{};
+    worker::FreeRtosWorker receiveWorker{"usart1", Usart1Link::TASK_PRIORITY, receiveStack};
+    Usart1Link link{port, receiveWorker};
     FreeRtosDatalinkDriver driver;
     /** @brief Made by runUartSpeedTest(), once the identity is drawn; a UART never runs a window
      *         larger than the default, so it holds no more */
@@ -121,7 +130,7 @@ bool runUartSpeedTest(time::TimeManager &time, diag::DiagManager &diag)
         speedTest.emplace(time, diag, driver, link, options).run(&sleepMs);
 
     logValue(logger, "datalinkStackLeftWords", driver.minimumFreeStackWords());
-    logValue(logger, "receiveStackLeftWords", link.minimumFreeStackWords());
+    logValue(logger, "receiveStackLeftWords", receiveWorker.minimumFreeStackWords());
     logValue(logger,
              "testStackLeftWords",
              static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr)));

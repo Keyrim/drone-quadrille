@@ -2,13 +2,13 @@
 
 #include "diag/services/logger.hpp"
 #include "imu/services/abs_imu_backend_listener.hpp"
-#include "imu/services/abs_imu_driver_listener.hpp"
 #include "imu/services/imu_state_machine.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/types/imu_step.hpp"
 #include "imu/types/step_result.hpp"
 #include "time/services/timeout.hpp"
 #include "time/types/clocks.hpp"
+#include "worker/services/abs_worker_listener.hpp"
 
 #include <act_foundation/services/abs_manager.hpp>
 
@@ -27,23 +27,27 @@ namespace quadrille::diag
 class DiagManager;
 } // namespace quadrille::diag
 
+namespace quadrille::worker
+{
+class AbsWorker;
+} // namespace quadrille::worker
+
 namespace quadrille::imu
 {
 
 class AbsImuBackend;
-class AbsImuDriver;
 class AbsImuListener;
 
 /**
  * @brief The IMU: started, read at each data ready, watched, and recovered once lost, through
  *        ImuStateMachine over a backend; its data told to one listener
  * @note The calls of the backend and of the countdowns only post their event and wake the task
- *       of the driver up; the task feeds the events to the machine and applies its actions. The
+ *       of its worker up; the task feeds the events to the machine and applies its actions. The
  *       listener is called from that task only.
  */
 class ImuManager : public act::foundation::AbsManager,
                    private AbsImuBackendListener,
-                   private AbsImuDriverListener
+                   private worker::AbsWorkerListener
 {
   public:
     /**
@@ -51,13 +55,13 @@ class ImuManager : public act::foundation::AbsManager,
      * @param time The time: its logical clock times the watchdog and the samples, its system
      *        clock the steps and the retries; must outlive the manager
      * @param diag The logs; must outlive the manager
-     * @param driver The task that runs the IMU; must outlive the manager
+     * @param worker The task that runs the IMU; must outlive the manager
      * @param backend The chips of the IMU; must outlive the manager
      * @param listener Told each sample and each change of state; must outlive the manager
      */
     ImuManager(time::TimeManager &time,
                diag::DiagManager &diag,
-               AbsImuDriver &driver,
+               worker::AbsWorker &worker,
                AbsImuBackend &backend,
                AbsImuListener &listener);
 
@@ -66,16 +70,16 @@ class ImuManager : public act::foundation::AbsManager,
 
   public:
     /**
-     * @brief Start the driver, then the backend; the IMU then starts in the task, by a probe
+     * @brief Start the worker, then the backend; the IMU then starts in the task, by a probe
      * @note Called once. Whatever the chips answer, the IMU is started: one missing is LOST, and
      *       probed again until it answers.
-     * @return false when the driver or the backend did not start, the reason logged; else true
+     * @return false when the worker or the backend did not start, the reason logged; else true
      */
     bool init() override;
 
     /**
      * @brief Get how many data readies came while a read still ran
-     * @note From the task of the driver: from a call of the listener.
+     * @note From the task of its worker: from a call of the listener.
      * @return The samples missed since the start
      */
     [[nodiscard]] std::uint32_t missedSamples() const;
@@ -180,7 +184,7 @@ class ImuManager : public act::foundation::AbsManager,
   private:
     const time::TimeManager &m_time;
     diag::Logger m_logger;
-    AbsImuDriver &m_driver;
+    worker::AbsWorker &m_worker;
     AbsImuBackend &m_backend;
     AbsImuListener &m_listener;
     ImuStateMachine m_machine;

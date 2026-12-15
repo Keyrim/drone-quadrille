@@ -4,7 +4,6 @@
 #include "imu/constants/imu_timings.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/services/abs_imu_backend.hpp"
-#include "imu/services/abs_imu_driver.hpp"
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/imu_state_machine.hpp"
 #include "imu/types/imu_state.hpp"
@@ -13,6 +12,7 @@
 #include "time/services/time_manager.hpp"
 #include "time/services/timeout.hpp"
 #include "time/types/clocks.hpp"
+#include "worker/services/abs_worker.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -32,20 +32,6 @@ namespace
     /** @brief How a step that passed its deadline failed, in the logs */
     constexpr std::string_view DEADLINE_PASSED = "deadline passed";
 
-    /**
-     * @brief Take the event of a countdown
-     * @note A countdown stopped or started again may still make the call it had begun
-     *       (docs/architecture/components/time.md#risks): an event posted while the countdown
-     *       runs again is from a start before, and is ignored.
-     * @param due The event, cleared
-     * @param countdown Its countdown
-     * @return Whether the event was posted, and by the countdown that ran last
-     */
-    bool takeCountdown(std::atomic<bool> &due, const time::Timeout &countdown)
-    {
-        return due.exchange(false, std::memory_order_acquire) && !countdown.isRunning();
-    }
-
     /** @brief Get a duration in whole milliseconds, for the logs */
     std::int64_t toMilliseconds(time::Duration duration)
     {
@@ -56,12 +42,12 @@ namespace
 
 ImuManager::ImuManager(time::TimeManager &time,
                        diag::DiagManager &diag,
-                       AbsImuDriver &driver,
+                       worker::AbsWorker &worker,
                        AbsImuBackend &backend,
                        AbsImuListener &listener)
     : m_time(time),
       m_logger(diag.createLogger("imu")),
-      m_driver(driver),
+      m_worker(worker),
       m_backend(backend),
       m_listener(listener),
       m_stepDeadline(time.createTimeout<time::SystemClock, &ImuManager::postStepDeadline>(*this)),
@@ -72,7 +58,7 @@ ImuManager::ImuManager(time::TimeManager &time,
 
 bool ImuManager::init()
 {
-    if (m_driver.start(*this) != AbsImuDriver::StartResult::OK)
+    if (m_worker.start(*this) != worker::AbsWorker::StartResult::OK)
     {
         m_logger.error() << "not started: no task";
         return false;
@@ -83,7 +69,7 @@ bool ImuManager::init()
         return false;
     }
     m_startDue.store(true, std::memory_order_release);
-    m_driver.wakeUp();
+    m_worker.wakeUp();
     return true;
 }
 
@@ -96,13 +82,13 @@ void ImuManager::onDataReady()
 {
     storeDataReadyTime(m_time.now<time::LogicalClock>());
     m_dataReady.store(true, std::memory_order_release);
-    m_driver.wakeUpFromInterrupt();
+    m_worker.wakeUpFromInterrupt();
 }
 
 void ImuManager::onStepDone(StepResult result)
 {
     m_stepDone.store(static_cast<std::uint8_t>(result), std::memory_order_release);
-    m_driver.wakeUpFromInterrupt();
+    m_worker.wakeUpFromInterrupt();
 }
 
 void ImuManager::onWakeUp()
@@ -118,19 +104,19 @@ void ImuManager::onWakeUp()
 void ImuManager::postStepDeadline()
 {
     m_stepDeadlineDue.store(true, std::memory_order_release);
-    m_driver.wakeUp();
+    m_worker.wakeUp();
 }
 
 void ImuManager::postWatchdog()
 {
     m_watchdogDue.store(true, std::memory_order_release);
-    m_driver.wakeUp();
+    m_worker.wakeUp();
 }
 
 void ImuManager::postRetry()
 {
     m_retryDue.store(true, std::memory_order_release);
-    m_driver.wakeUp();
+    m_worker.wakeUp();
 }
 
 void ImuManager::takeStart()
@@ -154,7 +140,7 @@ void ImuManager::takeStepDone()
 
 void ImuManager::takeStepDeadline()
 {
-    if (!takeCountdown(m_stepDeadlineDue, m_stepDeadline))
+    if (!time::takeCountdown(m_stepDeadlineDue, m_stepDeadline))
     {
         return;
     }
@@ -184,7 +170,7 @@ void ImuManager::takeDataReady()
 
 void ImuManager::takeWatchdog()
 {
-    if (!takeCountdown(m_watchdogDue, m_watchdog))
+    if (!time::takeCountdown(m_watchdogDue, m_watchdog))
     {
         return;
     }
@@ -205,7 +191,7 @@ void ImuManager::takeWatchdog()
 
 void ImuManager::takeRetry()
 {
-    if (takeCountdown(m_retryDue, m_retry))
+    if (time::takeCountdown(m_retryDue, m_retry))
     {
         apply(m_machine.onRetryDue());
     }

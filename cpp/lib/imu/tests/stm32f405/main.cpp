@@ -12,13 +12,14 @@
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/gy86_backend.hpp"
 #include "imu/services/imu_manager.hpp"
-#include "imu/stm32f405/freertos_imu_driver.hpp"
+#include "imu/stm32f405/imu_task.hpp"
 #include "imu/stm32f405/pa15_data_ready.hpp"
 #include "imu/types/imu_state.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/types/clocks.hpp"
+#include "worker/stm32f405/freertos_worker.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -113,14 +114,14 @@ class CheckListener final : public quadrille::imu::AbsImuListener
      * @brief Constructor
      * @param time The time, for the clock of the rate; must outlive the listener
      * @param diag The logs; must outlive the listener
-     * @param driver The driver of imu, for its stack; must outlive the listener
+     * @param worker The worker of imu, for its stack; must outlive the listener
      */
     CheckListener(const quadrille::time::TimeManager &time,
                   quadrille::diag::DiagManager &diag,
-                  const quadrille::imu::FreeRtosImuDriver &driver)
+                  const quadrille::worker::FreeRtosWorker &worker)
         : m_time(time),
           m_logger(diag.rootLogger().createSubLogger("imu-check")),
-          m_driver(driver)
+          m_worker(worker)
     {
     }
 
@@ -197,7 +198,7 @@ class CheckListener final : public quadrille::imu::AbsImuListener
             elapsed.count() > 0.0F ? static_cast<float>(RATE_EVERY) / elapsed.count() : 0.0F;
         m_logger.info() << "imu: " << rate << " samples/s, " << m_withoutValues
                         << " samples without values, " << missed - m_missedAtLastLine
-                        << " samples missed, " << m_driver.minimumFreeStackWords()
+                        << " samples missed, " << m_worker.minimumFreeStackWords()
                         << " words of stack free";
         m_withoutValues = 0;
         m_missedAtLastLine = missed;
@@ -205,7 +206,7 @@ class CheckListener final : public quadrille::imu::AbsImuListener
 
     const quadrille::time::TimeManager &m_time;
     quadrille::diag::Logger m_logger;
-    const quadrille::imu::FreeRtosImuDriver &m_driver;
+    const quadrille::worker::FreeRtosWorker &m_worker;
     const quadrille::imu::ImuManager *m_manager{nullptr};
     std::optional<ImuState> m_state;
     std::uint32_t m_samples{0};
@@ -230,9 +231,10 @@ quadrille::diag::DiagManager diagManager{timeManager, logSink};
 quadrille::i2c::I2c1Bus bus;
 quadrille::imu::Pa15DataReady dataReady;
 quadrille::imu::Gy86Backend backend{bus, dataReady};
-quadrille::imu::FreeRtosImuDriver imuDriver;
-CheckListener listener{timeManager, diagManager, imuDriver};
-quadrille::imu::ImuManager imuManager{timeManager, diagManager, imuDriver, backend, listener};
+std::array<StackType_t, quadrille::imu::IMU_STACK_DEPTH> imuStack{};
+quadrille::worker::FreeRtosWorker imuWorker{"imu", quadrille::imu::IMU_TASK_PRIORITY, imuStack};
+CheckListener listener{timeManager, diagManager, imuWorker};
+quadrille::imu::ImuManager imuManager{timeManager, diagManager, imuWorker, backend, listener};
 std::array<StackType_t, START_STACK_DEPTH> startStack{};
 StaticTask_t startTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)

@@ -26,6 +26,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(time-tests
         SOURCES
             tests/test_steady_clock_driver.cpp
+            tests/test_take_countdown.cpp
             tests/test_time_manager.cpp
             tests/test_timeout.cpp
             tests/test_timer.cpp
