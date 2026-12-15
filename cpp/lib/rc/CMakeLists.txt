@@ -6,6 +6,7 @@
 add_library(quadrille-rc STATIC
     src/services/ibus_backend.cpp
     src/services/ibus_decoder.cpp
+    src/services/rc_manager.cpp
     src/types/rc_state.cpp
     src/utilities/rc_scaling.cpp
 )
@@ -20,6 +21,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
         SOURCES
             tests/test_ibus_backend.cpp
             tests/test_ibus_decoder.cpp
+            tests/test_rc_manager.cpp
             tests/test_rc_scaling.cpp
         LIBS quadrille-rc quadrille-time-linux quadrille-diag-linux
     )
