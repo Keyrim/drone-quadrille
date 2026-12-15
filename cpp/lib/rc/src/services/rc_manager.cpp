@@ -23,20 +23,6 @@ namespace quadrille::rc
 namespace
 {
 
-    /**
-     * @brief Take the event of a countdown
-     * @note A countdown stopped or started again may still make the call it had begun
-     *       (docs/architecture/components/time.md#risks): an event posted while the countdown
-     *       runs again is from a start before, and is ignored.
-     * @param due The event, cleared
-     * @param countdown Its countdown
-     * @return Whether the event was posted, and by the countdown that ran last
-     */
-    bool takeCountdown(std::atomic<bool> &due, const time::Timeout &countdown)
-    {
-        return due.exchange(false, std::memory_order_acquire) && !countdown.isRunning();
-    }
-
 } // namespace
 
 RcManager::RcManager(time::TimeManager &time,
@@ -98,7 +84,7 @@ void RcManager::takeFrames()
 
 void RcManager::takeLossTimeout()
 {
-    if (!takeCountdown(m_lossDue, m_lossTimeout) || m_state != RcState::RECEIVING)
+    if (!time::takeCountdown(m_lossDue, m_lossTimeout) || m_state != RcState::RECEIVING)
     {
         return;
     }
