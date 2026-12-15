@@ -1,19 +1,19 @@
 #include "capture_log_sink.hpp"
 #include "fake_baro_backend.hpp"
-#include "manual_baro_driver.hpp"
 #include "manual_clock_driver.hpp"
+#include "manual_worker.hpp"
 #include "recording_baro_listener.hpp"
 
 #include "baro/constants/baro_timings.hpp"
 #include "baro/models/baro_data.hpp"
 #include "baro/models/baro_measures.hpp"
-#include "baro/services/abs_baro_driver.hpp"
 #include "baro/services/baro_manager.hpp"
 #include "baro/types/baro_state.hpp"
 #include "baro/types/step_result.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
+#include "worker/services/abs_worker.hpp"
 
 #include <gtest/gtest.h>
 
@@ -61,7 +61,7 @@ namespace
         /** @brief Run the calls of the task asked so far, in the thread of the test */
         void pump()
         {
-            m_driver.runPending();
+            m_worker.runPending();
         }
 
         /** @brief Count the lines of the log that hold every text given */
@@ -142,13 +142,13 @@ namespace
         time::TimeManager m_time{m_system, m_logical};
         diag::CaptureLogSink m_sink;
         diag::DiagManager m_diag{m_time, m_sink};
-        ManualBaroDriver m_driver;
+        worker::ManualWorker m_worker;
         FakeBaroBackend m_backend;
         RecordingBaroListener m_listener;
-        BaroManager m_manager{m_time, m_diag, m_driver, m_backend, m_listener};
+        BaroManager m_manager{m_time, m_diag, m_worker, m_backend, m_listener};
     };
 
-    TEST_F(BaroManagerTest, InitStartsTheDriverThenProbes)
+    TEST_F(BaroManagerTest, InitStartsTheWorkerThenProbes)
     {
         EXPECT_TRUE(m_manager.init());
         EXPECT_EQ(m_backend.starts, 1U);
@@ -164,7 +164,7 @@ namespace
 
     TEST_F(BaroManagerTest, InitFailsWithoutATask)
     {
-        m_driver.startResult = AbsBaroDriver::StartResult::NO_CONTEXT;
+        m_worker.startResult = worker::AbsWorker::StartResult::NO_CONTEXT;
 
         EXPECT_FALSE(m_manager.init());
         pump();

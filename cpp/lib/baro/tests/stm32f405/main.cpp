@@ -12,7 +12,7 @@
 #include "baro/services/abs_baro_listener.hpp"
 #include "baro/services/baro_manager.hpp"
 #include "baro/services/bmp581_backend.hpp"
-#include "baro/stm32f405/freertos_baro_driver.hpp"
+#include "baro/stm32f405/baro_task.hpp"
 #include "baro/types/baro_state.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
@@ -27,13 +27,14 @@
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/gy86_backend.hpp"
 #include "imu/services/imu_manager.hpp"
-#include "imu/stm32f405/freertos_imu_driver.hpp"
+#include "imu/stm32f405/imu_task.hpp"
 #include "imu/stm32f405/pa15_data_ready.hpp"
 #include "imu/types/imu_state.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/types/clocks.hpp"
+#include "worker/stm32f405/freertos_worker.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -163,17 +164,17 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
      * @brief Constructor
      * @param time The time, for the clock of the rate and the delay; must outlive the listener
      * @param diag The logs; must outlive the listener
-     * @param driver The driver of imu, for its stack; must outlive the listener
+     * @param worker The worker of imu, for its stack; must outlive the listener
      * @param dataReady The data ready of imu, for the time of its last edge; must outlive the
      *        listener
      */
     ImuCheckListener(const quadrille::time::TimeManager &time,
                      quadrille::diag::DiagManager &diag,
-                     const quadrille::imu::FreeRtosImuDriver &driver,
+                     const quadrille::worker::FreeRtosWorker &worker,
                      const TimedDataReady &dataReady)
         : m_time(time),
           m_logger(diag.rootLogger().createSubLogger("imu-check")),
-          m_driver(driver),
+          m_worker(worker),
           m_dataReady(dataReady)
     {
     }
@@ -242,7 +243,7 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
         m_logger.info() << "imu: " << rate << " samples/s, " << m_withoutValues
                         << " without values, " << missed - m_missedAtLastLine << " missed, "
                         << "longest delay " << m_longestDelay << " us, "
-                        << m_driver.minimumFreeStackWords() << " words of stack free";
+                        << m_worker.minimumFreeStackWords() << " words of stack free";
         m_withoutValues = 0;
         m_missedAtLastLine = missed;
         m_longestDelay = 0;
@@ -250,7 +251,7 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
 
     const quadrille::time::TimeManager &m_time;
     quadrille::diag::Logger m_logger;
-    const quadrille::imu::FreeRtosImuDriver &m_driver;
+    const quadrille::worker::FreeRtosWorker &m_worker;
     const TimedDataReady &m_dataReady;
     const quadrille::imu::ImuManager *m_manager{nullptr};
     std::optional<ImuState> m_state;
@@ -272,14 +273,14 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
     /**
      * @brief Constructor
      * @param diag The logs; must outlive the listener
-     * @param driver The driver of baro, for its stack; must outlive the listener
+     * @param worker The worker of baro, for its stack; must outlive the listener
      * @param backend The backend of baro, for the address it found; must outlive the listener
      */
     BaroCheckListener(quadrille::diag::DiagManager &diag,
-                      const quadrille::baro::FreeRtosBaroDriver &driver,
+                      const quadrille::worker::FreeRtosWorker &worker,
                       const quadrille::baro::Bmp581Backend &backend)
         : m_logger(diag.rootLogger().createSubLogger("baro-check")),
-          m_driver(driver),
+          m_worker(worker),
           m_backend(backend)
     {
     }
@@ -370,13 +371,13 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
             line << "none C, ";
         }
         line << m_withoutValues << " without values, " << missed - m_missedAtLastLine << " missed, "
-             << m_driver.minimumFreeStackWords() << " words of stack free";
+             << m_worker.minimumFreeStackWords() << " words of stack free";
         m_withoutValues = 0;
         m_missedAtLastLine = missed;
     }
 
     quadrille::diag::Logger m_logger;
-    const quadrille::baro::FreeRtosBaroDriver &m_driver;
+    const quadrille::worker::FreeRtosWorker &m_worker;
     const quadrille::baro::Bmp581Backend &m_backend;
     const quadrille::baro::BaroManager *m_manager{nullptr};
     std::optional<BaroState> m_state;
@@ -407,14 +408,17 @@ quadrille::i2c::I2cBusPort baroPort{shared};
 quadrille::imu::Pa15DataReady pa15;
 TimedDataReady dataReady{pa15, timeManager};
 quadrille::imu::Gy86Backend gy86{imuPort, dataReady};
-quadrille::imu::FreeRtosImuDriver imuDriver;
-ImuCheckListener imuListener{timeManager, diagManager, imuDriver, dataReady};
-quadrille::imu::ImuManager imuManager{timeManager, diagManager, imuDriver, gy86, imuListener};
+std::array<StackType_t, quadrille::imu::IMU_STACK_DEPTH> imuStack{};
+quadrille::worker::FreeRtosWorker imuWorker{"imu", quadrille::imu::IMU_TASK_PRIORITY, imuStack};
+ImuCheckListener imuListener{timeManager, diagManager, imuWorker, dataReady};
+quadrille::imu::ImuManager imuManager{timeManager, diagManager, imuWorker, gy86, imuListener};
 quadrille::baro::Bmp581Backend bmp581{baroPort};
-quadrille::baro::FreeRtosBaroDriver baroDriver;
-BaroCheckListener baroListener{diagManager, baroDriver, bmp581};
+std::array<StackType_t, quadrille::baro::BARO_STACK_DEPTH> baroStack{};
+quadrille::worker::FreeRtosWorker baroWorker{
+    "baro", quadrille::baro::BARO_TASK_PRIORITY, baroStack};
+BaroCheckListener baroListener{diagManager, baroWorker, bmp581};
 quadrille::baro::BaroManager baroManager{
-    timeManager, diagManager, baroDriver, bmp581, baroListener};
+    timeManager, diagManager, baroWorker, bmp581, baroListener};
 std::array<StackType_t, START_STACK_DEPTH> startStack{};
 StaticTask_t startTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
