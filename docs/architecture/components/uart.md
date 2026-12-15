@@ -60,6 +60,11 @@ those two headers.
 The rings are given by the user, which sizes them for its line: the
 receive ring so that its task, told at each half of it, reads that half
 before the DMA writes over it; the send ring for what it queues at once.
+The user checks its sizes at compile time against `MAX_RING_SIZE` of
+`UsartPort`
+([usart_port.hpp](../../../cpp/lib/uart/include/uart/stm32f405/usart_port.hpp)):
+a receive ring that is not empty, and no ring larger than one transfer of
+the DMA.
 
 The portable pieces, unit tested on the laptop:
 
