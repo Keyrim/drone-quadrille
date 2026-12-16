@@ -67,7 +67,7 @@ each in its own target, which the program links, as in
 | Driver                    | Target                          | Runs                                                                                                                                                           |
 | ------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ThreadTelemetryDriver`   | `quadrille-telemetry-linux`     | A thread of the OS and a mutex, on the laptop.                                                                                                                 |
-| `FreeRtosTelemetryDriver` | `quadrille-telemetry-stm32f405` | A task of FreeRTOS at `configMAX_PRIORITIES - 4`, below the tasks of the sensors and of `datalink`, 512 words of stack, and a mutex with priority inheritance. |
+| `FreeRtosTelemetryDriver` | `quadrille-telemetry-stm32f405` | A task of FreeRTOS at `configMAX_PRIORITIES - 4`, below the tasks of the sensors and of `datalink`, a stack of its own, and a mutex with priority inheritance. |
 
 The rest of the drone side, `quadrille-telemetry`, is the same on every
 node and builds for every preset, the Wi-Fi module included, which runs no
@@ -89,7 +89,8 @@ sized so that the description of a group fits one record.
 
 The nodes and the groups are members of their owners and linked into a list
 of the tree, as the loggers are in `DiagManager`
-([diag](diag.md#inside)): nothing is allocated, and nothing is ever removed.
+([diag](diag.md#inside)): nothing is allocated. A node or a group that goes unlinks itself from the
+list, which the programs do only after the thread has stopped.
 A group is refused, and an error logged, when its name, its path, its unit
 or its scale is not valid, when it has no channel or too many, or when the
 tree holds `MAX_GROUPS` already; a name or a unit that holds a comma, a quote
@@ -173,7 +174,10 @@ its applied rate, then the seconds of a cut its slots hold at those rates, and
 the paths of the file that name no node of the tree, which it ignores.
 `estimateSecondsHeld()`
 ([seconds_held.hpp](../../../cpp/lib/telemetry/include/telemetry/utilities/seconds_held.hpp))
-computes the seconds from the fastest group on and the bytes of a row.
+computes the seconds from the fastest group on and the bytes of a row. The
+flush period bounds the figure: a record leaves once its first sample is
+`FLUSH_PERIOD` old, so at a light load it holds the rows of that period, not
+`ROWS_SIZE` bytes of them.
 
 ### The messages and the rows
 
@@ -201,8 +205,8 @@ The packing spends a few bytes per row, not per group. A record holds
 A row may be split between two records: the packer adds sample by sample, and
 when a sample does not fit it answers that the record is full, the row being
 made is closed in it, and the sample goes first into the next record, which
-opens a row of the same time. The ground merges the rows of one time
-([The order of the rows](#the-order-of-the-rows)); so do the samples of one
+opens a row of the same time. The ground merges the rows of one time and one
+configuration ([The order of the rows](#the-order-of-the-rows)); so do the samples of one
 time that reach two passes of the thread, the gyro before it runs and the PID
 after.
 
@@ -232,7 +236,7 @@ gets them. Nothing is sent before the first configuration.
 
 `DatalinkTelemetry`
 ([datalink_telemetry.hpp](../../../cpp/lib/telemetry/include/telemetry/services/datalink_telemetry.hpp))
-makes the groups of what `datalink` counts, under the node `datalink`, at 10 Hz
+makes the groups of what `datalink` counts, under the node `datalink`, at `NATURAL_HZ`
 natural: `datalink.link<i>.transport` and `datalink.link<i>.layer` per link,
 `datalink.node` for the node layer, and `datalink.reliable` for what the
 senders of the logs and of the samples refused. A channel is what its counter
@@ -244,19 +248,21 @@ configuration can come, and publishes it from one task. The counters are
 
 ### The memory on the board
 
-`flight-controller-board` takes 81 520 bytes of RAM, 28 756 of `.data` and
-52 764 of `.bss`, against 56 520 before telemetry: 25 000 bytes more.
-`.data` grows by 14 832 bytes, which are in flash too, and the code by 20 400
-bytes. As measured with `arm-none-eabi-nm --size-sort -S` on the `.elf`:
+`flight-controller-board` takes 82 416 bytes of RAM, 28 756 of `.data` and
+53 660 of `.bss`, against 56 520 before telemetry: 25 896 bytes more.
+`.data` grows by 14 832 bytes, which are in flash too, and the code by 20 464
+bytes. Its streams of the configuration are as many as the nodes its table
+holds, so that a drone still takes the configuration of a `backend` that
+started again. As measured with `arm-none-eabi-nm --size-sort -S` on the `.elf`:
 
-| Part                                                                                                 | RAM      |
-| ---------------------------------------------------------------------------------------------------- | -------- |
-| The 64 slots of the samples, and their stream (`.data`: a stream starts its counters at 1)           | 13 896 B |
-| The 4 slots of the descriptions, and their stream (`.data`)                                          | 936 B    |
-| `TelemetryManager`: its two queues of 48 samples, 2 304 B, and about 4.5 KB of what the thread holds | 6 776 B  |
-| `FreeRtosTelemetryDriver`: its stack of 512 words, 2 048 B, and its task and mutex                   | 2 296 B  |
-| `DatalinkTelemetry`                                                                                  | 712 B    |
-| `DatalinkTelemetryUplink`, the streams of the configuration and their receiver                       | 384 B    |
+| Part                                                                                                             | RAM      |
+| ---------------------------------------------------------------------------------------------------------------- | -------- |
+| The 64 slots of the samples, and their stream (`.data`: a stream starts its counters at 1)                       | 13 896 B |
+| The 4 slots of the descriptions, and their stream (`.data`)                                                      | 936 B    |
+| `TelemetryManager`: its two queues of `SAMPLE_QUEUE` samples, 2 304 B, and about 4.5 KB of what the thread holds | 6 776 B  |
+| `FreeRtosTelemetryDriver`: its stack, 2 048 B, and its task and mutex                                            | 2 296 B  |
+| `DatalinkTelemetry`                                                                                              | 712 B    |
+| `DatalinkTelemetryUplink`, the streams of the configuration and their receiver                                   | 1 280 B  |
 
 The 4.5 KB is the difference: the configuration is held three times, by the
 assembler, by the copy being applied and by the plan, beside the record being
@@ -285,8 +291,9 @@ the configuration, keeps it, numbers it from 1, and sends it through a
 drone that appears gets the current configuration, and the same one goes to
 every drone. A send that finds the slots of a drone full marks it pending, and
 a thread of the store retries it every second, at the next `set()`, and at its
-next appearance. The `backend` gives 16 slots per drone, two whole
-configurations and a margin. A configuration refused changes nothing and
+next appearance. The `backend` gives it `CONFIG_SLOTS` slots per drone, two whole
+configurations and a margin
+([main.cpp](../../../cpp/app/backend/main.cpp)). A configuration refused changes nothing and
 sends nothing.
 
 The YAML file is one client of it
@@ -294,7 +301,7 @@ The YAML file is one client of it
 a client of an API later being another. It is read at the start of the
 `backend`, then every `CONFIG_POLL_PERIOD`, and taken by its content: a save in
 place truncates the file before it writes it, so a content is handled only
-when two reads in a row, 400 ms apart, agree and differ from the one handled
+when two reads in a row, `CONFIG_POLL_PERIOD` apart, agree and differ from the one handled
 last, which is within a second of a save. A file that does not parse, a rate
 that is not a whole number of Hz from 0 to `MAX_RATE_HZ`, a path that is not
 valid, or more entries than `MAX_CONFIG_ENTRIES` is refused and logged; the
@@ -315,7 +322,8 @@ described. Records that come before are held, up to a limit, then decoded: a
 record is never refused for coming before its description, as after a restart
 of the `backend`. A record of a start never seen closes the stream kept, and
 opens another: the rows held of the old start go to its file, the new start
-to a new one. The receiver remembers the last 4 starts it closed for a drone,
+to a new one. The receiver remembers the last `CLOSED_STARTS_KEPT` starts it closed for a
+drone,
 and drops a record of one of them, logged once per start, so that a stray
 record never replaces the file of the current start. When a drone is lost, the
 receiver writes the rows it holds and keeps the file open: heard again with
@@ -327,8 +335,10 @@ the same start, the drone goes on in the same file.
 ([row_reorder.hpp](../../../cpp/lib/telemetry/include/telemetry/linux/row_reorder.hpp))
 holds the rows of a start and gives them back in order of time, once they are
 `REORDER_WINDOW` of drone time older than the newest row. It merges the rows
-of one time into one, the samples of both and their `lost` added, whatever
-the order the records came in. A row that comes later than the window is
+of one time and one configuration into one, the samples of both and their
+`lost` added, whatever the order the records came in. Rows of one time under
+two configurations stay two rows, each with its own `config`: a row never mixes
+two configurations in the file either. A row that comes later than the window is
 written when it comes. Every row held is written when the `backend` stops.
 
 ### The CSV file
@@ -359,7 +369,9 @@ on the flight controller board, `telemetry-sim-check` on the laptop, and the
 ground of either, `telemetry-ground-check`. The drone publishes the groups of
 `CheckGroups`
 ([check_groups.hpp](../../../cpp/lib/telemetry/tests/check/check_groups.hpp)),
-each channel a known function of the time of its sample. The ground
+each channel a known function of the time of its sample. The task of the board
+computes the values of a cycle first, then times only the calls of
+`TelemetryGroup::publish()`, and logs the longest of a cycle. The ground
 ([telemetry_ground_check.hpp](../../../cpp/lib/telemetry/tests/linux/telemetry_ground_check.hpp))
 plays the phases of
 [check_phases.hpp](../../../cpp/lib/telemetry/tests/linux/check_phases.hpp):
@@ -398,9 +410,12 @@ on the network, started fresh: the verdict checks one start of one drone.
 - A row may be split between two records, which the ground merges. A record
   lost takes with it the half of a row it held: the other half is written as a
   row of its own.
-- A publication takes the lock of `telemetry`, as long as the thread takes
-  to swap the queues, which the priority inheritance of the mutex bounds: the
-  loop may wait for it that long, which the board check is to measure.
+- A publication takes the lock of `telemetry`, which the thread holds to swap
+  the queues and to commit the rates (a call into the tree), and which
+  `takeConfigPart`, in the thread of `datalink`, and `takeWholeConfig` hold to
+  take a part and to copy the entries. The loop may wait for the longest of
+  those holds, which the priority inheritance of the mutex bounds, and which
+  the board check is to measure.
 - The thread falls behind when `datalink` holds its lock long or the loop
   leaves it little time: the queue fills, and samples are lost, counted.
 - A `backend` that restarts while a drone runs opens a new file: the rows of
@@ -416,11 +431,6 @@ on the network, started fresh: the verdict checks one start of one drone.
   it in [CMakeLists.txt](../../../cpp/CMakeLists.txt), and `act_logger` is never
   built. It is removed when the submodule moves to the version that drops the
   link.
-- The programs of the `flight-controller` keep 2 streams for the
-  configuration. A stream is freed only when its node is forgotten, and the
-  `backend` draws a new identity at each start, so a drone may get no
-  configuration after restarts of the `backend`. The streams are to be sized to
-  the node table of the drone (being fixed).
 - The example YAML sets every rate to 0: `imu` and `baro` are in it, but name
   no node, as they are not in the `flight-controller` yet, and the drone logs
   them as ignored. They get their natural rates when `imu` and `baro` enter the

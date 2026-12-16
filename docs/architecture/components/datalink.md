@@ -712,10 +712,10 @@ whatever `SPEED_TEST_UDP_WINDOW`, and pays nothing for it. These figures
 are estimated from the sizes of the storage, not measured on a board.
 
 On the flight controller board, a record held takes 216 bytes. The
-program of the board, `flight-controller-board`, takes 81 520 bytes of
-RAM (28 756 of `.data`, 52 764 of `.bss`) of its 128 KB, 25 000 of them for
-[telemetry](telemetry.md#the-memory-on-the-board): 56 520 without it
-(13 924 of `.data`, 42 596 of `.bss`). In those, as measured:
+program of the board, `flight-controller-board`, takes 56 520 bytes of
+RAM without telemetry (13 924 of `.data`, 42 596 of `.bss`) of its 128 KB;
+[telemetry](telemetry.md#the-memory-on-the-board) says what it adds and the
+total. In those 56 520, as measured:
 
 | Part                                                                                                      | RAM          |
 | --------------------------------------------------------------------------------------------------------- | ------------ |
@@ -726,7 +726,8 @@ RAM (28 756 of `.data`, 52 764 of `.bss`) of its 128 KB, 25 000 of them for
 | `DatalinkManager`                                                                                         | about 1.2 KB |
 
 So the node of one link, its buffers, link, driver and manager, takes
-about 33.5 KB. The program takes 68 856 bytes of flash.
+about 33.5 KB. With telemetry, the program takes about 104 KB of flash: its
+code and its `.data`.
 
 The program of the Wi-Fi module, `gateway`, runs the buffers of two
 links, 16 nodes, 4 neighbours each, a window of 16 on both links, and 64
