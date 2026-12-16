@@ -63,21 +63,19 @@ namespace
         return std::nullopt;
     }
 
-    /** @brief Publish a group with the value each of its channels has at a time */
+    /** @brief Compute the value each channel of a group has at a time */
     template <std::size_t N>
-    void publishAt(TelemetryGroup &group,
-                   std::string_view path,
-                   const std::array<ChannelSpec, N> &channels,
-                   time::TimePoint<time::LogicalClock> time)
+    void valuesAt(std::string_view path,
+                  const std::array<ChannelSpec, N> &channels,
+                  time::TimePoint<time::LogicalClock> time,
+                  std::array<float, N> &values)
     {
-        std::array<float, N> values{};
         for (std::size_t channel = 0; channel < N; ++channel)
         {
             values.at(channel) =
                 static_cast<float>(expectedCount(path, channel, time.time_since_epoch().count())) *
                 channels.at(channel).scale;
         }
-        group.publish(time, values);
     }
 
 } // namespace
@@ -92,15 +90,36 @@ CheckGroups::CheckGroups(TelemetryNode &root)
 
 void CheckGroups::publish(time::TimePoint<time::LogicalClock> origin, std::uint32_t cycle)
 {
-    const time::TimePoint<time::LogicalClock> time = origin + std::chrono::milliseconds{cycle};
-    publishAt(m_fast, FAST_PATH, FAST_CHANNELS, time);
-    if (cycle % (FAST_HZ / WIDE_HZ) == 0)
+    prepare(origin, cycle);
+    publishPrepared();
+}
+
+void CheckGroups::prepare(time::TimePoint<time::LogicalClock> origin, std::uint32_t cycle)
+{
+    m_time = origin + std::chrono::milliseconds{cycle};
+    m_wideDue = cycle % (FAST_HZ / WIDE_HZ) == 0;
+    m_slowDue = cycle % (FAST_HZ / SLOW_HZ) == 0;
+    valuesAt(FAST_PATH, FAST_CHANNELS, m_time, m_fastValues);
+    if (m_wideDue)
     {
-        publishAt(m_wide, WIDE_PATH, WIDE_CHANNELS, time);
+        valuesAt(WIDE_PATH, WIDE_CHANNELS, m_time, m_wideValues);
     }
-    if (cycle % (FAST_HZ / SLOW_HZ) == 0)
+    if (m_slowDue)
     {
-        publishAt(m_slow, SLOW_PATH, SLOW_CHANNELS, time);
+        valuesAt(SLOW_PATH, SLOW_CHANNELS, m_time, m_slowValues);
+    }
+}
+
+void CheckGroups::publishPrepared()
+{
+    m_fast.publish(m_time, m_fastValues);
+    if (m_wideDue)
+    {
+        m_wide.publish(m_time, m_wideValues);
+    }
+    if (m_slowDue)
+    {
+        m_slow.publish(m_time, m_slowValues);
     }
 }
 

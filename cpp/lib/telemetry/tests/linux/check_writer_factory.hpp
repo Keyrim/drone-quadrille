@@ -9,6 +9,11 @@
 #include <memory>
 #include <optional>
 
+namespace quadrille::diag
+{
+class DiagManager;
+} // namespace quadrille::diag
+
 namespace quadrille::telemetry
 {
 
@@ -20,15 +25,19 @@ class CheckWriterFactory final : public AbsTelemetryWriterFactory
     /**
      * @brief Constructor
      * @param verdict The verdict every writer gives its calls to; must outlive the writers
+     * @param diag The logs of the CSV writers; must outlive the writers
      * @param csvFolder Where the CSV files go, made when missing; none for no file
      */
-    CheckWriterFactory(CheckVerdict &verdict, std::optional<std::filesystem::path> csvFolder);
+    CheckWriterFactory(CheckVerdict &verdict,
+                       diag::DiagManager &diag,
+                       std::optional<std::filesystem::path> csvFolder);
 
     /** @copydoc AbsTelemetryWriterFactory::make() */
     [[nodiscard]] std::unique_ptr<AbsTelemetryWriter> make() override;
 
   private:
     CheckVerdict &m_verdict;
+    diag::DiagManager &m_diag;
     std::optional<std::filesystem::path> m_csvFolder; ///< None: no file
 };
 

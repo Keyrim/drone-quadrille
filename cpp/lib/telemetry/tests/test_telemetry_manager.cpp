@@ -531,6 +531,20 @@ namespace
         EXPECT_LT(*held, 0.8F);
     }
 
+    TEST(SecondsHeld, ALightLoadIsBoundedByTheFlushPeriod)
+    {
+        const std::array<GroupLoad, 1> groups{{load(100, 3)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_GT(*held, 6.3F);
+        EXPECT_LT(*held, 6.5F);
+    }
+
     TEST(SecondsHeld, NothingOnIsEmpty)
     {
         const std::array<GroupLoad, 2> off{{load(0, 3), load(0, 3)}};

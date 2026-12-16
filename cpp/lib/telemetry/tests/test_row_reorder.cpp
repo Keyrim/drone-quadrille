@@ -24,10 +24,12 @@ namespace
     GroundRow rowAt(std::int64_t timeUs,
                     std::uint8_t group = 0,
                     std::int16_t count = 0,
-                    std::uint32_t lost = 0)
+                    std::uint32_t lost = 0,
+                    std::uint32_t config = 0)
     {
         GroundRow row;
         row.timeUs = timeUs;
+        row.config = config;
         row.lost = lost;
         row.samples[group].at(0) = count;
         return row;
@@ -68,6 +70,25 @@ namespace
         EXPECT_EQ(rows.front().samples.at(0).at(0), 5);
         EXPECT_EQ(rows.front().samples.at(3).at(0), 7);
         EXPECT_EQ(rows.front().lost, 6U);
+    }
+
+    TEST(RowReorderTest, RowsOfOneTimeUnderTwoConfigurationsStayTwo)
+    {
+        RowReorder reorder{WINDOW};
+        reorder.add(rowAt(10, 0, 5, 2, 3));
+        reorder.add(rowAt(10, 3, 7, 4, 4));
+
+        const std::vector<GroundRow> rows = reorder.takeAll();
+
+        ASSERT_EQ(rows.size(), 2U);
+        EXPECT_EQ(rows.front().config, 3U);
+        EXPECT_EQ(rows.front().samples.size(), 1U);
+        EXPECT_EQ(rows.front().samples.at(0).at(0), 5);
+        EXPECT_EQ(rows.front().lost, 2U);
+        EXPECT_EQ(rows.back().config, 4U);
+        EXPECT_EQ(rows.back().samples.size(), 1U);
+        EXPECT_EQ(rows.back().samples.at(3).at(0), 7);
+        EXPECT_EQ(rows.back().lost, 4U);
     }
 
     TEST(RowReorderTest, ARowIsHeldUntilAWindowLater)

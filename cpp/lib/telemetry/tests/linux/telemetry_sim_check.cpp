@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <iostream>
 #include <string_view>
+#include <system_error>
 #include <thread>
 
 namespace quadrille::telemetry
@@ -170,7 +171,20 @@ SimCheckResult runTelemetrySimCheck(std::uint16_t discoveryPort)
     // The threads of the clocks, of the data link and of telemetry do the work; one more
     // publishes the groups, until SIGINT or SIGTERM.
     std::atomic<bool> stopping{false};
-    std::thread publisher{[&time, &groups, &stopping] { publishCycles(time, groups, stopping); }};
+    std::thread publisher;
+    // std::thread throws when the OS cannot make a thread (CPP-5): logged, and what started stops
+    try
+    {
+        publisher =
+            std::thread{[&time, &groups, &stopping] { publishCycles(time, groups, stopping); }};
+    }
+    catch (const std::system_error &error)
+    {
+        diag.rootLogger().error() << PREFIX << "no thread to publish: " << error.what();
+        telemetry.stop();
+        datalink.stop();
+        return SimCheckResult::NOT_STARTED;
+    }
     int signal = 0;
     sigwait(&stopSignals, &signal);
     diag.rootLogger().info() << PREFIX << "stopping";

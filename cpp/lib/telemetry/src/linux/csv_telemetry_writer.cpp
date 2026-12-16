@@ -1,5 +1,6 @@
 #include "telemetry/linux/csv_telemetry_writer.hpp"
 
+#include "diag/services/diag_manager.hpp"
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/linux/ground_row.hpp"
 #include "telemetry/linux/start_info.hpp"
@@ -62,8 +63,9 @@ namespace
 
 } // namespace
 
-CsvTelemetryWriter::CsvTelemetryWriter(std::filesystem::path folder)
-    : m_folder(std::move(folder))
+CsvTelemetryWriter::CsvTelemetryWriter(diag::DiagManager &diag, std::filesystem::path folder)
+    : m_logger(diag.createLogger("telemetry")),
+      m_folder(std::move(folder))
 {
 }
 
@@ -78,12 +80,15 @@ CsvTelemetryWriter::WriteResult CsvTelemetryWriter::open(const StartInfo &start)
     std::filesystem::create_directories(m_folder, error);
     if (error)
     {
+        m_logger.error() << "the folder " << m_folder.string()
+                         << " cannot be made: " << error.message();
         return WriteResult::FAILED;
     }
     m_path = m_folder / fileNameOf(start);
     m_file.open(m_path, std::ios::out | std::ios::trunc);
     if (!m_file.is_open())
     {
+        m_logger.error() << "the file " << m_path.string() << " cannot be opened";
         return WriteResult::FAILED;
     }
 

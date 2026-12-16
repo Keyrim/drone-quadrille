@@ -172,9 +172,11 @@ void publishTask(void * /*unused*/)
     quadrille::time::Duration longest{};
     for (std::uint32_t cycle = 0;; ++cycle)
     {
-        // The system time of the call, never the logical time of the sample (CPP-22)
+        // The values are computed first: only the calls of TelemetryGroup::publish() are timed,
+        // by the system time of the call, never the logical time of the sample (CPP-22)
+        groups.prepare(origin, cycle);
         const auto before = timeManager.now<quadrille::time::SystemClock>();
-        groups.publish(origin, cycle);
+        groups.publishPrepared();
         const quadrille::time::Duration took =
             timeManager.now<quadrille::time::SystemClock>() - before;
         if (cycle % REPORT_EVERY == REPORT_EVERY - LONGEST_OVER)

@@ -10,14 +10,15 @@
 namespace quadrille::telemetry
 {
 
-CsvWriterFactory::CsvWriterFactory(std::filesystem::path folder)
-    : m_folder(std::move(folder))
+CsvWriterFactory::CsvWriterFactory(diag::DiagManager &diag, std::filesystem::path folder)
+    : m_diag(diag),
+      m_folder(std::move(folder))
 {
 }
 
 std::unique_ptr<AbsTelemetryWriter> CsvWriterFactory::make()
 {
-    return std::make_unique<CsvTelemetryWriter>(m_folder);
+    return std::make_unique<CsvTelemetryWriter>(m_diag, m_folder);
 }
 
 } // namespace quadrille::telemetry

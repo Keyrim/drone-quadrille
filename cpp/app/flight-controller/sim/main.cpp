@@ -161,7 +161,7 @@ int main()
     }
     // The groups are made before the configuration can come, which refuses a group made after.
     quadrille::telemetry::DatalinkTelemetry datalinkTelemetry{telemetry.root(), links.size()};
-    quadrille::datalink::ReliableReceiverBuffers<2> configStreams;
+    quadrille::datalink::ReliableReceiverBuffers<NODES> configStreams;
     const quadrille::telemetry::TelemetryConfigReceiver configReceiver{datalink,
                                                                        telemetry,
                                                                        diag,

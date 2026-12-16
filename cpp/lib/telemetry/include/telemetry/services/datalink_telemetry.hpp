@@ -52,7 +52,8 @@ class DatalinkTelemetry
   public:
     /**
      * @brief Publish the counters: each channel is its counter minus its value at the sample
-     *        before, 0 at the first, saturated at 32 767
+     *        kept before, saturated at 32 767; the first sample is the counter since datalink
+     *        started
      * @param time The time of the sample
      * @param counters What datalink counts
      * @param logs What the sender of the logs refused

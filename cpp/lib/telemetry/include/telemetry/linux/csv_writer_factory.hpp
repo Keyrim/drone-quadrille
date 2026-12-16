@@ -5,6 +5,11 @@
 #include <filesystem>
 #include <memory>
 
+namespace quadrille::diag
+{
+class DiagManager;
+} // namespace quadrille::diag
+
 namespace quadrille::telemetry
 {
 
@@ -14,14 +19,16 @@ class CsvWriterFactory final : public AbsTelemetryWriterFactory
   public:
     /**
      * @brief Constructor
+     * @param diag The logs of the writers; must outlive the factory and the writers
      * @param folder Where the files go; made when missing
      */
-    explicit CsvWriterFactory(std::filesystem::path folder);
+    CsvWriterFactory(diag::DiagManager &diag, std::filesystem::path folder);
 
     /** @copydoc AbsTelemetryWriterFactory::make() */
     [[nodiscard]] std::unique_ptr<AbsTelemetryWriter> make() override;
 
   private:
+    diag::DiagManager &m_diag;
     std::filesystem::path m_folder;
 };
 

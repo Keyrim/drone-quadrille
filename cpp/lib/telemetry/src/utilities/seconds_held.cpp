@@ -1,8 +1,10 @@
 #include "telemetry/utilities/seconds_held.hpp"
 
 #include "telemetry/constants/telemetry_constants.hpp"
+#include "telemetry/constants/telemetry_timings.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -39,9 +41,13 @@ std::optional<float> estimateSecondsHeld(std::span<const GroupLoad> groups, std:
     {
         return std::nullopt;
     }
-    const auto bytesHeld = static_cast<float>(slots * ROWS_SIZE);
-    const auto bytesPerSecond = static_cast<float>(fastest) * static_cast<float>(rowSize);
-    return bytesHeld / bytesPerSecond;
+    // A record leaves full, or once its first sample is a flush period old: it holds the rows of
+    // the one or of the other, whichever comes first, and at least one row
+    const float rowsThatFit = static_cast<float>(ROWS_SIZE) / static_cast<float>(rowSize);
+    const float rowsOfFlush =
+        static_cast<float>(fastest) * std::chrono::duration<float>(FLUSH_PERIOD).count();
+    const float rowsPerRecord = std::max(1.0F, std::min(rowsThatFit, rowsOfFlush));
+    return static_cast<float>(slots) * rowsPerRecord / static_cast<float>(fastest);
 }
 
 } // namespace quadrille::telemetry

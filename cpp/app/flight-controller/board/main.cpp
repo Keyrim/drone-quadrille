@@ -90,7 +90,7 @@ std::optional<quadrille::diag::GroundLogSink> groundSink;
 quadrille::datalink::ReliableSenderBuffers<1, TELEMETRY_SLOTS> sampleSlots;
 quadrille::datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
 quadrille::telemetry::FreeRtosTelemetryDriver telemetryDriver;
-quadrille::datalink::ReliableReceiverBuffers<2> configStreams;
+quadrille::datalink::ReliableReceiverBuffers<NODES> configStreams;
 /** @brief Made by the start-up task, once the sink of the ground is added */
 std::optional<quadrille::telemetry::DatalinkTelemetryUplink> uplink;
 std::optional<quadrille::telemetry::TelemetryManager> telemetryManager;

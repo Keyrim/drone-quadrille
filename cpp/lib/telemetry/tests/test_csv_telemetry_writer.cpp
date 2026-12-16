@@ -1,9 +1,14 @@
+#include "capture_log_sink.hpp"
+#include "manual_clock_driver.hpp"
+
 #include "datalink/types/node_id.hpp"
+#include "diag/services/diag_manager.hpp"
 #include "telemetry/linux/abs_telemetry_writer.hpp"
 #include "telemetry/linux/csv_telemetry_writer.hpp"
 #include "telemetry/linux/csv_writer_factory.hpp"
 #include "telemetry/linux/ground_row.hpp"
 #include "telemetry/linux/start_info.hpp"
+#include "time/services/time_manager.hpp"
 
 #include <gtest/gtest.h>
 
@@ -59,6 +64,8 @@ namespace
                        ("quadrille-csv-test-" + std::to_string(::getpid()) + "-" +
                         ::testing::UnitTest::GetInstance()->current_test_info()->name());
             std::filesystem::remove_all(m_folder);
+            ASSERT_TRUE(m_time.init());
+            ASSERT_TRUE(m_diag.init());
         }
 
         void TearDown() override
@@ -74,11 +81,16 @@ namespace
         }
 
         std::filesystem::path m_folder;
+        time::ManualClockDriver m_system;
+        time::ManualClockDriver m_logical;
+        time::TimeManager m_time{m_system, m_logical};
+        diag::CaptureLogSink m_log;
+        diag::DiagManager m_diag{m_time, m_log};
     };
 
     TEST_F(CsvTelemetryWriterTest, TheHeaderNamesEveryChannel)
     {
-        CsvTelemetryWriter writer{m_folder};
+        CsvTelemetryWriter writer{m_diag, m_folder};
         ASSERT_EQ(writer.open(startInfo()), WriteResult::OK);
 
         EXPECT_EQ(Read(writer.path()),
@@ -88,7 +100,7 @@ namespace
 
     TEST_F(CsvTelemetryWriterTest, ARowIsWritten)
     {
-        CsvTelemetryWriter writer{m_folder};
+        CsvTelemetryWriter writer{m_diag, m_folder};
         ASSERT_EQ(writer.open(startInfo()), WriteResult::OK);
         GroundRow row;
         row.timeUs = 12'004'000;
@@ -106,7 +118,7 @@ namespace
 
     TEST_F(CsvTelemetryWriterTest, TheLostCountIsWritten)
     {
-        CsvTelemetryWriter writer{m_folder};
+        CsvTelemetryWriter writer{m_diag, m_folder};
         ASSERT_EQ(writer.open(startInfo()), WriteResult::OK);
         GroundRow row;
         row.timeUs = 1;
@@ -122,7 +134,7 @@ namespace
 
     TEST_F(CsvTelemetryWriterTest, ATextWithACommaStaysOneColumn)
     {
-        CsvTelemetryWriter writer{m_folder};
+        CsvTelemetryWriter writer{m_diag, m_folder};
         ASSERT_EQ(writer.open(startInfo("m,s")), WriteResult::OK);
 
         EXPECT_EQ(Read(writer.path()),
@@ -132,7 +144,7 @@ namespace
 
     TEST_F(CsvTelemetryWriterTest, ANegativeTimeKeepsItsSign)
     {
-        CsvTelemetryWriter writer{m_folder};
+        CsvTelemetryWriter writer{m_diag, m_folder};
         ASSERT_EQ(writer.open(startInfo()), WriteResult::OK);
         GroundRow row;
         row.timeUs = -1500;
@@ -147,7 +159,7 @@ namespace
 
     TEST_F(CsvTelemetryWriterTest, TheFileIsNamedByDroneAndStart)
     {
-        CsvTelemetryWriter writer{m_folder};
+        CsvTelemetryWriter writer{m_diag, m_folder};
         ASSERT_EQ(writer.open(startInfo()), WriteResult::OK);
 
         EXPECT_EQ(writer.path().parent_path(), m_folder);
@@ -164,14 +176,31 @@ namespace
         std::filesystem::create_directories(m_folder);
         const std::filesystem::path blocker = m_folder / "blocker";
         std::ofstream{blocker} << "x";
-        CsvTelemetryWriter writer{blocker / "inside"};
+        CsvTelemetryWriter writer{m_diag, blocker / "inside"};
 
         EXPECT_EQ(writer.open(startInfo()), WriteResult::FAILED);
     }
 
+    TEST_F(CsvTelemetryWriterTest, AFailureToOpenLogsThePathAndTheReason)
+    {
+        std::filesystem::create_directories(m_folder);
+        const std::filesystem::path blocker = m_folder / "blocker";
+        std::ofstream{blocker} << "x";
+        CsvTelemetryWriter writer{m_diag, blocker / "inside"};
+
+        EXPECT_EQ(writer.open(startInfo()), WriteResult::FAILED);
+
+        ASSERT_EQ(m_log.lines.size(), 1U);
+        EXPECT_NE(m_log.lines.front().find((blocker / "inside").string()), std::string::npos)
+            << m_log.lines.front();
+        // The line is cut at the length of a log line: the reason starts where the path ends
+        EXPECT_NE(m_log.lines.front().find("cannot be made: Not"), std::string::npos)
+            << m_log.lines.front();
+    }
+
     TEST_F(CsvTelemetryWriterTest, TheFactoryMakesAWriterOfItsFolder)
     {
-        CsvWriterFactory factory{m_folder};
+        CsvWriterFactory factory{m_diag, m_folder};
         const std::unique_ptr<AbsTelemetryWriter> writer = factory.make();
         ASSERT_NE(writer, nullptr);
 

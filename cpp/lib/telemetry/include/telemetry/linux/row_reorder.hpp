@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace quadrille::telemetry
@@ -14,8 +15,9 @@ namespace quadrille::telemetry
  * @brief Holds the rows of a start and gives them back in order of time, once no row older than
  *        them is likely to come
  * @note A row is ready when it is a window older than the newest row ever added. Two rows of one
- *       time are one: the drone splits a row between two records when it does not fit, and the
- *       records may come in any order.
+ *       time and one configuration are one: the drone splits a row between two records when it
+ *       does not fit, and the records may come in any order. Two rows of one time under two
+ *       configurations stay two: a row never mixes two configurations.
  */
 class RowReorder
 {
@@ -29,8 +31,8 @@ class RowReorder
 
     /**
      * @brief Hold a row
-     * @param row The row; merged with the row held of its time: the samples of both, `lost`
-     *            added
+     * @param row The row; merged with the row held of its time and configuration: the samples of
+     *            both, `lost` added
      */
     void add(GroundRow row);
 
@@ -47,10 +49,11 @@ class RowReorder
     [[nodiscard]] std::vector<GroundRow> takeAll();
 
   private:
-    std::uint64_t m_windowUs;                 ///< The window, in microseconds
-    std::int64_t m_newestUs{};                ///< The time of the newest row ever added
-    bool m_hasNewest{false};                  ///< A row was added
-    std::map<std::int64_t, GroundRow> m_rows; ///< The rows held, by time
+    std::uint64_t m_windowUs;  ///< The window, in microseconds
+    std::int64_t m_newestUs{}; ///< The time of the newest row ever added
+    bool m_hasNewest{false};   ///< A row was added
+    std::map<std::pair<std::int64_t, std::uint32_t>, GroundRow>
+        m_rows; ///< The rows held, by time then configuration
 };
 
 } // namespace quadrille::telemetry

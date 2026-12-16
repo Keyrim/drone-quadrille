@@ -74,11 +74,30 @@ class CheckGroups
      */
     void publish(time::TimePoint<time::LogicalClock> origin, std::uint32_t cycle);
 
+    /**
+     * @brief Compute the values of the groups of a cycle, and publish nothing
+     * @param origin As in publish()
+     * @param cycle As in publish()
+     */
+    void prepare(time::TimePoint<time::LogicalClock> origin, std::uint32_t cycle);
+
+    /**
+     * @brief Publish the groups of the cycle last prepared: only the calls of
+     *        TelemetryGroup::publish(), without the computation of the values
+     */
+    void publishPrepared();
+
   private:
-    TelemetryNode m_node;  ///< The node `check`
-    TelemetryGroup m_fast; ///< check.fast
-    TelemetryGroup m_wide; ///< check.wide
-    TelemetryGroup m_slow; ///< check.slow
+    TelemetryNode m_node;                                   ///< The node `check`
+    TelemetryGroup m_fast;                                  ///< check.fast
+    TelemetryGroup m_wide;                                  ///< check.wide
+    TelemetryGroup m_slow;                                  ///< check.slow
+    time::TimePoint<time::LogicalClock> m_time;             ///< The time of the cycle prepared
+    std::array<float, FAST_CHANNELS.size()> m_fastValues{}; ///< The values of check.fast
+    std::array<float, WIDE_CHANNELS.size()> m_wideValues{}; ///< The values of check.wide
+    std::array<float, SLOW_CHANNELS.size()> m_slowValues{}; ///< The values of check.slow
+    bool m_wideDue{false}; ///< check.wide is published in the cycle prepared
+    bool m_slowDue{false}; ///< check.slow is published in the cycle prepared
 };
 
 /**

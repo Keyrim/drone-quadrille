@@ -323,7 +323,7 @@ bool runTelemetryGroundCheck(std::uint16_t discoveryPort)
     datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> configSlots;
     TelemetryConfigStore store{datalink, diag, configSlots.storage()};
     CheckVerdict verdict;
-    CheckWriterFactory writers{verdict, std::filesystem::path{CSV_FOLDER}};
+    CheckWriterFactory writers{verdict, diag, std::filesystem::path{CSV_FOLDER}};
     TelemetryReceiver receiver{datalink,
                                diag,
                                writers,

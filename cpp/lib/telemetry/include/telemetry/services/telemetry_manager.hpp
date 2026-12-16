@@ -46,8 +46,10 @@ class AbsTelemetryUplink;
  * The thread of the driver does all the work of sending, and nothing else calls the uplink. A
  * Timer of the system clock wakes it every TELEMETRY_PERIOD; a configuration whole wakes it at
  * once. The lock of the driver guards the queue, the configuration being received, the counts
- * and the count of the groups; the thread holds it only to move them, never around a call of the
- * uplink, of the tree or of the logger.
+ * and the count of the groups; the thread holds it only to move them and to commit the rates to
+ * the tree (commitRates, with the swap of the queues), never around a call of the uplink, of the
+ * walk of the tree that plans the rates, or of the logger. A publication, and the datalink
+ * thread that takes a part of a configuration, wait for it too.
  */
 class TelemetryManager : public act::foundation::AbsManager,
                          private AbsTelemetryDriverListener,

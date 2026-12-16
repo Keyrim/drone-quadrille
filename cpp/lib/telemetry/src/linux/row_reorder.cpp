@@ -24,8 +24,8 @@ void RowReorder::add(GroundRow row)
         m_newestUs = row.timeUs;
         m_hasNewest = true;
     }
-    const std::int64_t timeUs = row.timeUs;
-    const auto [held, inserted] = m_rows.try_emplace(timeUs, row);
+    const std::pair<std::int64_t, std::uint32_t> key{row.timeUs, row.config};
+    const auto [held, inserted] = m_rows.try_emplace(key, row);
     if (!inserted)
     {
         for (const auto &[group, counts] : row.samples)
@@ -43,8 +43,8 @@ std::vector<GroundRow> RowReorder::takeReady()
     {
         const auto oldest = m_rows.begin();
         // The newest time is never below a time held: the difference fits 64 bits unsigned
-        const std::uint64_t age =
-            static_cast<std::uint64_t>(m_newestUs) - static_cast<std::uint64_t>(oldest->first);
+        const std::uint64_t age = static_cast<std::uint64_t>(m_newestUs) -
+                                  static_cast<std::uint64_t>(oldest->first.first);
         if (age < m_windowUs)
         {
             break;

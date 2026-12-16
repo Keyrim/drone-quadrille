@@ -156,7 +156,7 @@ int main(int argc, char **argv)
     quadrille::datalink::ReliableReceiverBuffers<NODES> sampleStreams;
     quadrille::datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> configSlots;
     quadrille::telemetry::TelemetryConfigStore store{datalink, diag, configSlots.storage()};
-    quadrille::telemetry::CsvWriterFactory csvFactory{folder};
+    quadrille::telemetry::CsvWriterFactory csvFactory{diag, folder};
     quadrille::telemetry::TelemetryReceiver telemetry{datalink,
                                                       diag,
                                                       csvFactory,

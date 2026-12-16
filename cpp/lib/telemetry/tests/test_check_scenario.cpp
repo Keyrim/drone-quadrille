@@ -244,7 +244,7 @@ namespace
         datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> m_configSlots;
         TelemetryConfigStore m_store{m_ground.manager, m_ground.diag, m_configSlots.storage()};
         CheckVerdict m_verdict;
-        CheckWriterFactory m_checkWriters{m_verdict, std::nullopt};
+        CheckWriterFactory m_checkWriters{m_verdict, m_ground.diag, std::nullopt};
         std::optional<TelemetryReceiver> m_receiver;
     };
 
