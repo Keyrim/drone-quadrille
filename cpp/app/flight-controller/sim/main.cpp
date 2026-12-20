@@ -91,6 +91,8 @@ int main()
     quadrille::sim::SimManager sim;
     if (!sim.init())
     {
+        // sim logs nothing: it is made before the logs, which read its time.
+        std::cerr << "flight-controller-sim: the clock of Gazebo was not read\n";
         return EXIT_FAILURE;
     }
 
@@ -106,6 +108,8 @@ int main()
     quadrille::diag::DiagManager diag{clocks, logSink};
     if (!diag.init())
     {
+        // No logs: they are what did not start.
+        std::cerr << "flight-controller-sim: the logs did not start\n";
         return EXIT_FAILURE;
     }
 
