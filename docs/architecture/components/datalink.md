@@ -140,14 +140,16 @@ turn of `datalink` for its lock, under priority inheritance. The object of
 The check of each board measures the stack the object leaves free, with a
 `StackProbe`, a service of the tests that reads it at each turn
 ([stack_probe.hpp](../../../cpp/lib/datalink/tests/stack_probe.hpp)). The
-figures below were measured on threads of `datalink` of the same stacks,
-before the active object; TBD: measured again on the objects, on the
-bench:
+figures below were measured on the active objects, on the bench:
 
 | Board                   | Stack of `datalink` | Left free, at the least                 | A quarter |
 | ----------------------- | ------------------- | --------------------------------------- | --------- |
-| Flight controller board | 1024 words          | `gateway` 419, drone 447, ground 489    | 256       |
-| Wi-Fi module            | 3584 bytes          | drone 1328, `gateway` 1340, ground 1352 | 896       |
+| Flight controller board | 1024 words          | `gateway` 416, drone 436, ground 480    | 256       |
+| Wi-Fi module            | 3584 bytes          | drone 1300, `gateway` 1164, ground 1252 | 896       |
+
+The task that runs the scenario leaves 399 words on the board and 976 bytes
+on the module. The object of the speed test of the UART link leaves 465
+words on the board and 1248 bytes on the module.
 
 `datalink` is checked on each board by the scenario of
 [board_scenario.hpp](../../../cpp/lib/datalink/tests/board_scenario.hpp),
@@ -746,22 +748,20 @@ whatever `SPEED_TEST_UDP_WINDOW`, and pays nothing for it. These figures
 are estimated from the sizes of the storage, not measured on a board.
 
 On the flight controller board, a record held takes 216 bytes. The
-program of the board, `flight-controller-board`, takes 56 520 bytes of
-RAM (13 924 of `.data`, 42 596 of `.bss`) of its 128 KB. In it, as
-measured:
+program of the board, `flight-controller-board`, takes 55 368 bytes of
+RAM (13 952 of `.data`, 41 416 of `.bss`) of its 128 KB. In it, as
+measured, from the sizes of its symbols in the ELF:
 
 | Part                                                                                                      | RAM          |
 | --------------------------------------------------------------------------------------------------------- | ------------ |
 | `DatalinkBuffers<1, 16, 1, 16, 32>`: 16 nodes, 32 blocks received, 16 outgoing, 16 in flight, 1 neighbour | 19 400 B     |
 | The 64 slots of the lines of its `GroundLogSink`, and its stream                                          | 13 896 B     |
-| `Usart1Link`: its 2 KB task stack, its rings, its decoder                                                 | 8 504 B      |
-| The active object of `datalink`, with its 4 KB stack                                                      | 4 344 B      |
-| `DatalinkManager`                                                                                         | about 1.2 KB |
+| `Usart1Link`: its 2 KB task stack, its rings, its decoder                                                 | 8 508 B      |
+| The active object of `datalink`, with its 4 KB stack                                                      | 4 284 B      |
+| `DatalinkManager`                                                                                         | 1 328 B      |
 
 So the node of one link, its buffers, link, object and manager, takes
-about 33.5 KB. These figures were measured with the task that ran
-`datalink` before the active object, of the same stack; TBD: measured
-again. The program takes 68 856 bytes of flash.
+about 33.5 KB. The program takes 71 268 bytes of flash.
 
 The program of the Wi-Fi module, `gateway`, runs the buffers of two
 links, 16 nodes, 4 neighbours each, a window of 16 on both links, and 64
@@ -1152,7 +1152,9 @@ layer of the module:
 - At 2 Mbaud, loose wires lose bytes, shown as `droppedCrc`.
 - `MemoryLink` is a test double, and not thread-safe: its ends are joined,
   framed and started before the threads of `datalink` run, and only
-  `setDown()` and `dropNext()` are called while they run.
+  `setDown()` and `dropNext()` are called while they run, and `stop()`
+  during the last turn of an object, which is an atomic store, as its header
+  allows.
 
 ## Debt
 

@@ -178,6 +178,17 @@ namespace
         {
         }
 
+        /** @brief Stop the node: the thread drains no turn into a manager that is gone */
+        ~Node()
+        {
+            stop();
+        }
+
+        Node(const Node &) = delete;
+        Node &operator=(const Node &) = delete;
+        Node(Node &&) = delete;
+        Node &operator=(Node &&) = delete;
+
         /** @brief Start the test, then its thread, as a program does, then run the test */
         LinkSpeedTestResult run()
         {
@@ -221,6 +232,17 @@ namespace
                    PAIR_PEER_WAIT_MS)
         {
         }
+
+        /** @brief Stop the relay: the thread drains no turn into a manager that is gone */
+        ~Relay()
+        {
+            stop();
+        }
+
+        Relay(const Relay &) = delete;
+        Relay &operator=(const Relay &) = delete;
+        Relay(Relay &&) = delete;
+        Relay &operator=(Relay &&) = delete;
 
         /** @brief Start the relay, then its thread, as a program does, then run the relay */
         LinkRelayResult run()
