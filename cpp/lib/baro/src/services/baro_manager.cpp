@@ -46,8 +46,7 @@ BaroManager::BaroManager(time::Clocks clocks,
       m_listener(listener),
       m_stepDeadline(clocks.system,
                      [this](act::timer::Timer::StartId start) { post(BaroStepDeadline{start}); }),
-      m_readTimer(clocks.logical,
-                  [this](act::timer::Timer::StartId start) { post(BaroReadDue{start}); }),
+      m_readTimer(clocks.logical, [this](act::timer::Timer::StartId start) { postReadDue(start); }),
       m_retry(clocks.system, [this](act::timer::Timer::StartId start) { post(BaroRetry{start}); })
 {
 }
@@ -83,6 +82,21 @@ void BaroManager::post(const BaroEvent &event)
     ACT_OS_ASSERT(isAccepted && "the queue of baro holds every event that can wait");
 }
 
+void BaroManager::postReadDue(act::timer::Timer::StartId start)
+{
+    // A wake-up: one at most waits, and its handling reads the logical time of the moment.
+    if (m_readDueWaits.exchange(true, std::memory_order_acq_rel))
+    {
+        return;
+    }
+    if (!m_events.postEvent(BaroReadDue{start}))
+    {
+        // Refused, and counted by the object: the next read due is posted, so that baro does not
+        // stall.
+        m_readDueWaits.exchange(false, std::memory_order_acq_rel);
+    }
+}
+
 void BaroManager::take(const BaroStart & /*start*/)
 {
     m_readTimer.startPeriodic(READ_PERIOD);
@@ -103,6 +117,8 @@ void BaroManager::take(const BaroStepDone &done)
 
 void BaroManager::take(const BaroReadDue &readDue)
 {
+    // Cleared first: a read due from now on is posted, and is a sample of its own.
+    m_readDueWaits.exchange(false, std::memory_order_acq_rel);
     // A call that a pass had taken when the timer was stopped or started again.
     if (!m_readTimer.isCurrent(readDue.start))
     {
