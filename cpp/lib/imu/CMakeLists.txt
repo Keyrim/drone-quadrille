@@ -13,7 +13,7 @@ add_library(quadrille-imu STATIC
 )
 target_include_directories(quadrille-imu PUBLIC include)
 target_link_libraries(quadrille-imu
-    PUBLIC quadrille-time quadrille-diag quadrille-i2c
+    PUBLIC quadrille-time quadrille-diag quadrille-i2c act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -29,9 +29,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
-    # The task of imu and the data ready of the flight controller board: PA15 on EXTI15.
+    # The data ready of the flight controller board: PA15 on EXTI15.
     add_library(quadrille-imu-stm32f405 STATIC
-        src/stm32f405/freertos_imu_driver.cpp
         src/stm32f405/pa15_data_ready.cpp
     )
     target_link_libraries(quadrille-imu-stm32f405

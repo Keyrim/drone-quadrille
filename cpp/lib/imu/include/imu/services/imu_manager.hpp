@@ -2,25 +2,25 @@
 
 #include "diag/services/logger.hpp"
 #include "imu/services/abs_imu_backend_listener.hpp"
-#include "imu/services/abs_imu_driver_listener.hpp"
 #include "imu/services/imu_state_machine.hpp"
+#include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/types/imu_step.hpp"
 #include "imu/types/step_result.hpp"
-#include "time/services/timeout.hpp"
 #include "time/types/clocks.hpp"
 
+#include <act_ao/abs_active_object.hpp>
+#include <act_ao/abs_active_object_handler.hpp>
 #include <act_foundation/services/abs_manager.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/timer.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
-
-namespace quadrille::time
-{
-class TimeManager;
-} // namespace quadrille::time
+#include <variant>
 
 namespace quadrille::diag
 {
@@ -31,33 +31,42 @@ namespace quadrille::imu
 {
 
 class AbsImuBackend;
-class AbsImuDriver;
 class AbsImuListener;
 
 /**
  * @brief The IMU: started, read at each data ready, watched, and recovered once lost, through
  *        ImuStateMachine over a backend; its data told to one listener
- * @note The calls of the backend and of the countdowns only post their event and wake the task
- *       of the driver up; the task feeds the events to the machine and applies its actions. The
- *       listener is called from that task only.
+ * @note The handler of an active object it is given: the interrupts of the backend, the calls of
+ *       its timers and init() only post an event to it; the thread of the object feeds the events
+ *       to the machine, in the order they came, and applies its actions. The listener is called
+ *       from that thread only.
  */
 class ImuManager : public act::foundation::AbsManager,
-                   private AbsImuBackendListener,
-                   private AbsImuDriverListener
+                   public act::ao::AbsActiveObjectHandler<ImuEvent>,
+                   private AbsImuBackendListener
 {
+  public:
+    /** @brief The events the object of imu holds: two of each kind, the call of a timer stopped
+     *         since and the current one; a program declares its object with it */
+    static constexpr std::size_t QUEUE_CAPACITY = 2 * std::variant_size_v<ImuEvent>;
+
+    // One event of each kind may wait, plus the one handled.
+    static_assert(QUEUE_CAPACITY >= std::variant_size_v<ImuEvent> + 1);
+
   public:
     /**
      * @brief Constructor
-     * @param time The time: its logical clock times the watchdog and the samples, its system
-     *        clock the steps and the retries; must outlive the manager
+     * @param clocks The timer managers: the logical clock times the watchdog and the samples, the
+     *        system clock the steps and the retries; each must outlive the manager
      * @param diag The logs; must outlive the manager
-     * @param driver The task that runs the IMU; must outlive the manager
+     * @param events The active object whose handler is the manager, started by the program once
+     *        init() succeeded; must outlive the manager
      * @param backend The chips of the IMU; must outlive the manager
      * @param listener Told each sample and each change of state; must outlive the manager
      */
-    ImuManager(time::TimeManager &time,
+    ImuManager(time::Clocks clocks,
                diag::DiagManager &diag,
-               AbsImuDriver &driver,
+               act::ao::AbsActiveObject<ImuEvent> &events,
                AbsImuBackend &backend,
                AbsImuListener &listener);
 
@@ -66,63 +75,84 @@ class ImuManager : public act::foundation::AbsManager,
 
   public:
     /**
-     * @brief Start the driver, then the backend; the IMU then starts in the task, by a probe
-     * @note Called once. Whatever the chips answer, the IMU is started: one missing is LOST, and
-     *       probed again until it answers.
-     * @return false when the driver or the backend did not start, the reason logged; else true
+     * @brief Post the start, then start the backend; the IMU then starts in the thread of the
+     *        object, by a probe
+     * @note Called once, before the object starts. Whatever the chips answer, the IMU is started:
+     *       one missing is LOST, and probed again until it answers.
+     * @return false when the backend did not start, the reason logged; else true
      */
     bool init() override;
 
     /**
      * @brief Get how many data readies came while a read still ran
-     * @note From the task of the driver: from a call of the listener.
+     * @note From the thread of the object: from a call of the listener.
      * @return The samples missed since the start
      */
     [[nodiscard]] std::uint32_t missedSamples() const;
 
+    /**
+     * @brief Handle an event, in the thread of the object, in the order they came
+     * @note A call of a timer stopped or started again since, and the end of a step aborted
+     *       since, are dropped.
+     * @param event The event
+     */
+    void handle(const ImuEvent &event) override;
+
   private:
     using Actions = ImuStateMachine::Actions;
 
-    /** @brief The value of m_stepDone when no step done is pending */
-    static constexpr std::uint8_t NO_STEP_DONE = 0xFF;
-
-    /** @brief From the interrupt of the data ready: keep its time, post it, wake the task */
+    /** @brief From the interrupt of the data ready: keep its time, then post it unless one waits */
     void onDataReady() override;
 
-    /** @brief From the interrupt of the end of a step: post the result, wake the task */
+    /** @brief From the interrupt of the end of a step: post the result, with the number of the
+     *         step */
     void onStepDone(StepResult result) override;
 
-    /** @brief In the task: take the events posted, in this order: the start, the end of the step,
-     *         its deadline, the data ready, the watchdog, the retry */
-    void onWakeUp() override;
+    /**
+     * @brief Post an event that must not be lost: a refusal is an assertion, as the capacity holds
+     *        every event that can wait
+     * @param event The event
+     */
+    void post(const ImuEvent &event);
 
-    /** @brief Called by the countdown of the step: post that the step passed its deadline */
-    void postStepDeadline();
+    /**
+     * @brief Start the machine
+     * @param start The start, posted by init()
+     */
+    void take(const ImuStart &start);
 
-    /** @brief Called by the watchdog: post that no data ready came in time */
-    void postWatchdog();
+    /**
+     * @brief Feed the end of the step to the machine, unless the step was aborted since
+     * @param done The end, with the number of its step
+     */
+    void take(const ImuStepDone &done);
 
-    /** @brief Called by the countdown of the retry: post that the retry is due */
-    void postRetry();
+    /**
+     * @brief Feed the data ready to the machine, with the time of the latest one; the next data
+     *        ready is posted from now on
+     * @param dataReady The data ready
+     */
+    void take(const ImuDataReady &dataReady);
 
-    /** @brief Start the machine, if init() asked it */
-    void takeStart();
+    /**
+     * @brief Feed the deadline of the step to the machine, unless its timer was stopped or started
+     *        again since
+     * @param deadline The call of the timer, with the number of its start
+     */
+    void take(const ImuStepDeadline &deadline);
 
-    /** @brief Feed the end of the step to the machine, if one is pending */
-    void takeStepDone();
+    /**
+     * @brief Feed the watchdog to the machine, unless it was stopped or started again since, and
+     *        log the loss, or the failed retry when the IMU was lost already
+     * @param watchdog The call of the watchdog, with the number of its start
+     */
+    void take(const ImuWatchdog &watchdog);
 
-    /** @brief Feed the deadline of the step to the machine, if it passed */
-    void takeStepDeadline();
-
-    /** @brief Feed the data ready to the machine, if one came */
-    void takeDataReady();
-
-    /** @brief Feed the watchdog to the machine, if it fired, and log the loss, or the failed
-     *         retry when the IMU was lost already */
-    void takeWatchdog();
-
-    /** @brief Feed the retry to the machine, if it is due */
-    void takeRetry();
+    /**
+     * @brief Feed the retry to the machine, unless its timer was stopped or started again since
+     * @param retry The call of the timer, with the number of its start
+     */
+    void take(const ImuRetry &retry);
 
     /**
      * @brief Feed the end of the step that runs to the machine, and log what it leads to
@@ -140,11 +170,12 @@ class ImuManager : public act::foundation::AbsManager,
      */
     void apply(Actions actions);
 
-    /** @brief Abort the step that runs, and drop its end if it came */
+    /** @brief Abort the step that runs, and make its number stale, so that its end is dropped if
+     *         it came */
     void abortStep();
 
     /**
-     * @brief Call a step of the backend
+     * @brief Call a step of the backend, under a new number
      * @param step The step
      * @return OK if it started, else how it failed at once
      */
@@ -171,31 +202,30 @@ class ImuManager : public act::foundation::AbsManager,
      */
     void logCompass(ImuStep step);
 
-    /** @brief Write the time of a data ready; from its interrupt, the only writer */
-    void storeDataReadyTime(time::TimePoint<time::LogicalClock> time);
+    /**
+     * @brief Write the time of a data ready; from its interrupt, the only writer
+     * @param time The time, on the logical clock
+     */
+    void storeDataReadyTime(act::os::Clock::time_point time);
 
     /** @return The time of the last data ready */
-    [[nodiscard]] time::TimePoint<time::LogicalClock> loadDataReadyTime() const;
+    [[nodiscard]] act::os::Clock::time_point loadDataReadyTime() const;
 
   private:
-    const time::TimeManager &m_time;
+    time::Clocks m_clocks;
     diag::Logger m_logger;
-    AbsImuDriver &m_driver;
+    act::ao::AbsActiveObject<ImuEvent> &m_events;
     AbsImuBackend &m_backend;
     AbsImuListener &m_listener;
     ImuStateMachine m_machine;
-    time::Timeout m_stepDeadline; ///< STEP_DEADLINE, on the system clock
-    time::Timeout m_watchdog;     ///< WATCHDOG, on the logical clock
-    time::Timeout m_retry;        ///< RETRY_DELAY, on the system clock
 
-    /** @brief The events posted to the task: set by the interrupts, the countdowns and init(),
-     *         taken by the task */
-    std::atomic<bool> m_startDue{false};
-    std::atomic<std::uint8_t> m_stepDone{NO_STEP_DONE}; ///< The StepResult told, or NO_STEP_DONE
-    std::atomic<bool> m_stepDeadlineDue{false};
-    std::atomic<bool> m_dataReady{false};
-    std::atomic<bool> m_watchdogDue{false};
-    std::atomic<bool> m_retryDue{false};
+    /** @brief Whether a data ready waits in the queue: set by its interrupt, cleared when it is
+     *         handled or refused */
+    std::atomic<bool> m_dataReadyWaits{false};
+    /** @brief The number of the step that runs, or ran last: moved on by the thread of the object,
+     *         its only writer, before each step and after each abort; read by the interrupt of the
+     *         end, which comes once the step started, so after the number moved on */
+    std::atomic<std::uint32_t> m_step{0};
 
     /** @brief The time of the last data ready, in two words: the boards have no 64-bit atomic.
      *         A sequence, odd while the interrupt writes them, says when a read is whole */
@@ -204,7 +234,7 @@ class ImuManager : public act::foundation::AbsManager,
     std::atomic<std::uint32_t> m_timeHigh{0};
 
     /** @brief The time of the data ready of the read that runs, or that ran last */
-    time::TimePoint<time::LogicalClock> m_sampleTime;
+    act::os::Clock::time_point m_sampleTime;
     /** @brief The state last told to the listener */
     ImuState m_state{ImuState::STARTING};
     /** @brief The retries failed since the IMU was lost, a missing data ready included: the run
@@ -216,6 +246,12 @@ class ImuManager : public act::foundation::AbsManager,
     /** @brief The reads without the compass since it failed: the run being logged; none while it
      *         answers */
     std::optional<std::uint32_t> m_readsWithoutCompass;
+
+    // The timers last: destroyed first, each waiting for its call in progress, before what the
+    // calls use.
+    act::timer::Timer m_stepDeadline; ///< STEP_DEADLINE, on the system clock
+    act::timer::Timer m_watchdog;     ///< WATCHDOG, on the logical clock
+    act::timer::Timer m_retry;        ///< RETRY_DELAY, on the system clock
 };
 
 } // namespace quadrille::imu

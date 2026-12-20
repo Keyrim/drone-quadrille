@@ -27,12 +27,13 @@
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/gy86_backend.hpp"
 #include "imu/services/imu_manager.hpp"
-#include "imu/stm32f405/freertos_imu_driver.hpp"
 #include "imu/stm32f405/pa15_data_ready.hpp"
+#include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
+#include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
@@ -40,6 +41,9 @@
 #include <portmacro.h>
 #include <projdefs.h>
 #include <task.h>
+
+#include <act_ao/active_object.hpp>
+#include <act_os/thread.hpp>
 
 #include <algorithm>
 #include <array>
@@ -64,6 +68,18 @@ constexpr std::size_t START_STACK_DEPTH = 1024;
 /** @brief The priority of the start-up task: below the tasks of imu and baro, which may run their
  *         first turn while the task starts them */
 constexpr UBaseType_t START_PRIORITY = configMAX_PRIORITIES - 4U;
+
+/** @brief The priority of the thread of the timers: the highest, as their calls only post */
+constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
+
+/** @brief The size of the stack of the thread of the timers, in bytes */
+constexpr std::size_t TIMERS_STACK_BYTES = 1024;
+
+/** @brief The priority of the object of imu: the highest below the thread of the timers */
+constexpr UBaseType_t IMU_PRIORITY = configMAX_PRIORITIES - 2U;
+
+/** @brief The size of the stack of the object of imu, in bytes */
+constexpr std::size_t IMU_STACK_BYTES = 4096;
 
 /** @brief The samples of imu between two lines of its rate */
 constexpr std::uint32_t IMU_RATE_EVERY = 1000;
@@ -152,9 +168,9 @@ class TimedDataReady final : public quadrille::imu::AbsDataReadyPin,
 };
 
 /**
- * @brief The listener of imu: logs, in the task of imu, the changes of state, and every
- *        IMU_RATE_EVERY samples the counts line: its rate, what it missed, and the longest delay
- *        from the data ready to the sample, counted from the last MEASURING
+ * @brief The listener of imu: logs, in the thread of the object of imu, the changes of state, and
+ *        every IMU_RATE_EVERY samples the counts line: its rate, what it missed, and the longest
+ *        delay from the data ready to the sample, counted from the last MEASURING
  */
 class ImuCheckListener final : public quadrille::imu::AbsImuListener
 {
@@ -163,17 +179,14 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
      * @brief Constructor
      * @param time The time, for the clock of the rate and the delay; must outlive the listener
      * @param diag The logs; must outlive the listener
-     * @param driver The driver of imu, for its stack; must outlive the listener
      * @param dataReady The data ready of imu, for the time of its last edge; must outlive the
      *        listener
      */
     ImuCheckListener(const quadrille::time::TimeManager &time,
                      quadrille::diag::DiagManager &diag,
-                     const quadrille::imu::FreeRtosImuDriver &driver,
                      const TimedDataReady &dataReady)
         : m_time(time),
           m_logger(diag.rootLogger().createSubLogger("imu-check")),
-          m_driver(driver),
           m_dataReady(dataReady)
     {
     }
@@ -228,8 +241,8 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
   private:
     /** @brief Log, over the same span (since the last such line, or since MEASURING for the first
      *         one after it), the samples a second, the samples without values, the samples missed
-     *         and the longest delay; then the stack left free in the task of imu. Starts the next
-     *         span. */
+     *         and the longest delay; then the stack left free in the thread of imu, which runs this
+     *         call. Starts the next span. */
     void logRate()
     {
         const std::uint32_t missed = m_manager != nullptr ? m_manager->missedSamples() : 0U;
@@ -242,7 +255,8 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
         m_logger.info() << "imu: " << rate << " samples/s, " << m_withoutValues
                         << " without values, " << missed - m_missedAtLastLine << " missed, "
                         << "longest delay " << m_longestDelay << " us, "
-                        << m_driver.minimumFreeStackWords() << " words of stack free";
+                        << static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr))
+                        << " words of stack free";
         m_withoutValues = 0;
         m_missedAtLastLine = missed;
         m_longestDelay = 0;
@@ -250,7 +264,6 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
 
     const quadrille::time::TimeManager &m_time;
     quadrille::diag::Logger m_logger;
-    const quadrille::imu::FreeRtosImuDriver &m_driver;
     const TimedDataReady &m_dataReady;
     const quadrille::imu::ImuManager *m_manager{nullptr};
     std::optional<ImuState> m_state;
@@ -386,9 +399,10 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
-// starts, and started by the start-up task once it runs. The listeners and the managers are made
-// before the init() of timeManager and diagManager, in main(): their constructors only create a
-// logger and countdowns, which need neither manager started.
+// starts, and started by the start-up task once it runs, but the timers, started by main(). The
+// listeners and the managers are made before the init() of timeManager and diagManager, in main():
+// their constructors only create a logger, countdowns and timers, which need neither manager
+// started.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
 quadrille::time::FreeRtosClockDriver systemClockDriver{timeCounter,
@@ -396,6 +410,8 @@ quadrille::time::FreeRtosClockDriver systemClockDriver{timeCounter,
 quadrille::time::FreeRtosClockDriver logicalClockDriver{timeCounter,
                                                         quadrille::time::Tim5Counter::Channel::CH2};
 quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
+quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
+act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
 quadrille::diag::RttLogSink logSink;
 quadrille::diag::DiagManager diagManager{timeManager, logSink};
 quadrille::i2c::I2c1Bus bus;
@@ -407,9 +423,12 @@ quadrille::i2c::I2cBusPort baroPort{shared};
 quadrille::imu::Pa15DataReady pa15;
 TimedDataReady dataReady{pa15, timeManager};
 quadrille::imu::Gy86Backend gy86{imuPort, dataReady};
-quadrille::imu::FreeRtosImuDriver imuDriver;
-ImuCheckListener imuListener{timeManager, diagManager, imuDriver, dataReady};
-quadrille::imu::ImuManager imuManager{timeManager, diagManager, imuDriver, gy86, imuListener};
+act::ao::ActiveObject<quadrille::imu::ImuEvent, quadrille::imu::ImuManager::QUEUE_CAPACITY>
+    imuEvents;
+act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
+ImuCheckListener imuListener{timeManager, diagManager, dataReady};
+quadrille::imu::ImuManager imuManager{
+    {.system = timers, .logical = timers}, diagManager, imuEvents, gy86, imuListener};
 quadrille::baro::Bmp581Backend bmp581{baroPort};
 quadrille::baro::FreeRtosBaroDriver baroDriver;
 BaroCheckListener baroListener{diagManager, baroDriver, bmp581};
@@ -419,8 +438,8 @@ std::array<StackType_t, START_STACK_DEPTH> startStack{};
 StaticTask_t startTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
-/** @brief Start imu then baro, once the scheduler runs: their tasks are made, and their first
- *         probes run */
+/** @brief Start imu then baro, once the scheduler runs: the object of imu and the task of baro are
+ *         started, and their first probes run */
 void startSensors()
 {
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
@@ -437,6 +456,7 @@ void startSensors()
         logger.error() << "baro-board-check: imu did not start";
         return;
     }
+    imuEvents.start(imuManager, {.name = "imu", .priority = IMU_PRIORITY, .stack = imuStack});
     if (!baroManager.init())
     {
         logger.error() << "baro-board-check: baro did not start";
@@ -460,13 +480,15 @@ void startTask(void * /*unused*/)
 int main()
 {
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). imu and baro are started by the start-up task.
+    // (CPP-21). imu and baro are started by the start-up task; the timers, here, before the
+    // scheduler.
     if (!timeManager.init() || !diagManager.init())
     {
         for (;;)
         {
         }
     }
+    timers.start({.name = "timers", .priority = TIMERS_PRIORITY, .stack = timersStack});
     xTaskCreateStatic(&startTask,
                       "start",
                       START_STACK_DEPTH,
