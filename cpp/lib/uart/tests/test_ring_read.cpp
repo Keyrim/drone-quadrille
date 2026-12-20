@@ -59,5 +59,51 @@ namespace
         EXPECT_TRUE(pieces.second.empty());
     }
 
+    TEST(LapWatch, NoMarkIsNoLap)
+    {
+        ring::LapWatch watch;
+
+        EXPECT_FALSE(watch.takeLapped());
+    }
+
+    TEST(LapWatch, TwoMarksBetweenTwoReadsAreNoLap)
+    {
+        // The DMA wrote less than the whole ring: it passed its half and its end at most.
+        ring::LapWatch watch;
+        watch.onMark();
+        watch.onMark();
+
+        EXPECT_FALSE(watch.takeLapped());
+    }
+
+    TEST(LapWatch, AThirdMarkBetweenTwoReadsIsALap)
+    {
+        ring::LapWatch watch;
+        watch.onMark();
+        watch.onMark();
+        watch.onMark();
+
+        EXPECT_TRUE(watch.takeLapped());
+    }
+
+    TEST(LapWatch, EachReadCountsFromZero)
+    {
+        // Three marks over two reads: each read saw two at most.
+        ring::LapWatch watch;
+        watch.onMark();
+        watch.onMark();
+        EXPECT_FALSE(watch.takeLapped());
+        watch.onMark();
+        EXPECT_FALSE(watch.takeLapped());
+
+        // A lap is told once, at the read that finds it.
+        for (std::uint32_t i = 0; i <= ring::LapWatch::MARKS_WITHOUT_LAP; ++i)
+        {
+            watch.onMark();
+        }
+        EXPECT_TRUE(watch.takeLapped());
+        EXPECT_FALSE(watch.takeLapped());
+    }
+
 } // namespace
 } // namespace quadrille::uart

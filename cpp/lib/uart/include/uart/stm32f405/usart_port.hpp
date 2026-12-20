@@ -95,8 +95,10 @@ class UsartPort final : public AbsUartPort
 
     /**
      * @brief Get what the USART counted of its line
-     * @note A ring the DMA wrote over before its user read it is not counted.
-     * @return The overruns and the bytes received with a framing or a noise error, since start()
+     * @note A lap of the receive ring is counted at the read that finds it, from the interrupts of
+     *       its half and of its end (ring::LapWatch): a lap by less than half the ring is not.
+     * @return The overruns, the bytes received with a framing or a noise error, and the laps of the
+     *         receive ring, since start()
      */
     [[nodiscard]] UartCounters counters() const override;
 
@@ -124,12 +126,14 @@ class UsartPort final : public AbsUartPort
 
     AbsUartListener *m_listener{nullptr}; ///< Set by start(), before its interrupts
     std::size_t m_readPosition{0};        ///< Where the user stopped reading
+    /** @brief The marks of the receive ring since the last read: from its interrupt */
+    ring::LapWatch m_lapWatch;
 
     ByteRing m_sendRing;          ///< Guarded by a critical section, as the three below
     std::size_t m_sendRunSize{0}; ///< The bytes the DMA sends; 0 when it is idle
     bool m_started{false};        ///< send() takes bytes
 
-    /** @brief Counted by the interrupt of the USART */
+    /** @brief Counted by the interrupt of the USART, and the laps by takeReceived() */
     UartCounters m_counts{};
 };
 

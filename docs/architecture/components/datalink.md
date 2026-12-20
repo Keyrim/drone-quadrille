@@ -141,8 +141,7 @@ names:
   first has every link give what it received, `receivePending()`, the lock
   released ([The thread and the lock](#the-thread-and-the-lock)). So the
   thread of `datalink` reads the receive ring of USART1 at each half of it
-  at the latest, 5.6 ms at 921600 baud, or the DMA writes over it
-  ([Risks](#risks)).
+  at the latest, or the DMA writes over it ([Risks](#risks)).
 
 `Usart1Link`
 ([usart1_link.hpp](../../../cpp/lib/datalink/include/datalink/stm32f405/usart1_link.hpp))
@@ -177,14 +176,16 @@ on the module. In the speed test of the UART link, the object of `datalink`
 leaves 465 words on the board and 1288 bytes on the module, the receive
 task of the link 408 words and 2988 bytes, and the task of the test 229
 words and 1324 bytes. On the board, those figures are of `Usart1Link`
-with a receive task of its own, before it was read in the thread of
-`datalink`: TBD, the stack of the object of `datalink` once it reads the
-UART too; blocked by the bench. On the board, the scenario ended with `done` 1, 200
-records received by the ground, 50 acknowledged messages received, no
-duplicate, none refused for lack of room, 14 lines of log received, the
-backend lost once, 25 blocks dropped by the relay, in 2280 ms; on the
-module, every record of 2000 reached the other end each way, none missing,
-none unacknowledged.
+with a receive task of its own. On the bench of the merge of `main`, where
+the object of `datalink` reads the UART too, it leaves 465 words of 1024 in
+the speed test of the UART link, and, in the scenario, drone 446,
+`gateway` 416, ground 499.
+
+On the board, the scenario ended with `done` 1, 200 records received by
+the ground, 50 acknowledged messages received, no duplicate, none refused
+for lack of room, 14 lines of log received, the backend lost once, 25
+blocks dropped by the relay, in 2280 ms; on the module, every record of
+2000 reached the other end each way, none missing, none unacknowledged.
 
 The check of each board also reads the least stack the thread of the timers
 has left, from the call of a timer once the checks ran. On the bench of
@@ -699,9 +700,9 @@ there, which are queued as any other, and wake the thread once more; the
 others do nothing. Then it gives the blocks received to their link layer,
 the messages sent to the node layer, a turn to each service, where the
 reliable delivery sends its records due and its acknowledgements, then
-runs every layer: the header of the manager says the order. The thread wakes at each
-tick, not at the next time the layers return: a deadline waits at most
-one tick.
+runs every layer: the header of the manager says the order. The thread
+wakes at each tick, not at the next time the layers return: a deadline
+waits at most one tick.
 
 One wake-up at most waits in the object. A wake-up sets an atomic flag and
 posts only when the flag was clear; the turn clears it first, so a wake-up
@@ -839,7 +840,7 @@ through the sink:
 | Wi-Fi module            | `sys_evt` of ESP-IDF, "connected"  | 2304 bytes | 1400 bytes              |
 
 On the board, the thread of `datalink` was measured before it read the UART
-too: TBD, what it leaves once it does; blocked by the bench.
+too; what it leaves since is in [Variants](#variants).
 
 The path of a line through the sink, estimated rather than measured, takes
 about 750 bytes of stack on top of the `LogStream` of the log: the sink
@@ -1195,8 +1196,9 @@ layer of the module:
   board does on such a fault in flight; blocked by the owner's choice.
 - On the flight controller board, the DMA overwrites the receive ring
   when the thread of `datalink` is too late, a turn longer than half the
-  ring, 5.6 ms at 921600 baud, and nothing counts it
-  ([uart](uart.md#risks)): only the CRC of the frames cut shows it.
+  ring, 5.6 ms at 921600 baud. The port counts such a lap, in `lostBytes`
+  of `Usart1Link`, but for a lap by less than half the ring, which only
+  the CRC of the frames cut shows ([uart](uart.md#risks)).
 - On the Wi-Fi module, the interrupt of the UART runs from flash, not from
   IRAM: while the flash cache is off, a flash write of the future
   `gateway` can overflow the 128-byte FIFO.

@@ -104,10 +104,13 @@ namespace
         constexpr std::uint32_t OVERRUNS = 2;
         constexpr std::uint32_t LINE_ERRORS = 5;
         port.counts.overruns = OVERRUNS;
+        constexpr std::uint32_t LAPS = 3;
         port.counts.lineErrors = LINE_ERRORS;
+        port.counts.laps = LAPS;
 
         EXPECT_EQ(port.counters().overruns, OVERRUNS);
         EXPECT_EQ(port.counters().lineErrors, LINE_ERRORS);
+        EXPECT_EQ(port.counters().laps, LAPS);
     }
 
 } // namespace

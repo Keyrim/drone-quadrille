@@ -127,7 +127,8 @@ TransportCounters Usart1Link::counters() const
         counts = m_counts;
     }
     const uart::UartCounters line = m_port.counters();
-    counts.lostBytes = line.overruns;
+    // Both lose bytes of the line: lostBytes counts each time bytes were lost, whatever the cause.
+    counts.lostBytes = line.overruns + line.laps;
     counts.lineErrors = line.lineErrors;
     return counts;
 }
