@@ -46,8 +46,9 @@ class BaroManager : public act::foundation::AbsManager,
 {
   public:
     /** @brief The events the object of baro holds: two of each kind, the call of a timer stopped
-     *         since and the current one; a program declares its object with it. The read due is a
-     *         wake-up, kept at one by a flag: it does not fill the queue */
+     *         since and the current one, while the handler keeps up within STEP_DEADLINE, the
+     *         shortest delay of its timers; a program declares its object with it. The read due is
+     *         a wake-up, kept at one by a flag: it does not fill the queue */
     static constexpr std::size_t QUEUE_CAPACITY = 2 * std::variant_size_v<BaroEvent>;
 
     // One event of each kind may wait, plus the one handled.

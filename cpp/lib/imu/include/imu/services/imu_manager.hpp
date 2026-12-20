@@ -47,7 +47,8 @@ class ImuManager : public act::foundation::AbsManager,
 {
   public:
     /** @brief The events the object of imu holds: two of each kind, the call of a timer stopped
-     *         since and the current one; a program declares its object with it */
+     *         since and the current one, while the handler keeps up within STEP_DEADLINE, the
+     *         shortest delay of its timers; a program declares its object with it */
     static constexpr std::size_t QUEUE_CAPACITY = 2 * std::variant_size_v<ImuEvent>;
 
     // One event of each kind may wait, plus the one handled.
