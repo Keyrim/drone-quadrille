@@ -236,7 +236,8 @@ of the clocks the manager is given, each the one that
 [the state machine](#the-state-machine) names.
 
 The object holds `ImuManager::QUEUE_CAPACITY` events: two of each kind, the
-call of a timer stopped since and the current one. A `static_assert` checks
+call of a timer stopped since and the current one, while the handler keeps
+up ([risks](#risks)). A `static_assert` checks
 that it holds one of each kind, plus the one handled. A post refused is an
 assertion, but for a data ready: it is a wake-up, and a flag keeps one at
 most waiting. A data ready refused is counted by the object, and clears the
@@ -332,6 +333,11 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   of the MPU-6050, 0.4 ms, and the compass, 0.2 ms, make 0.8 ms, less than the
   millisecond between two samples. The time of a sample does not change, as it
   is read at INTA. `baro-board-check` measures the delay.
+- The queue of the object holds two events of each kind only while the
+  handler keeps up within `STEP_DEADLINE`, the shortest delay of its timers
+  ([the active object](#the-active-object)): a handler later than that may
+  find more calls of one timer waiting than the queue holds, and the post
+  refused fails its assertion.
 - The thread of `imu` will run the control loop: its time budget is not known
   yet.
 - PA15 used as a data ready forbids JTAG, which the board does not use.

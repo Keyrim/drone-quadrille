@@ -227,7 +227,8 @@ the manager is given, each the one that [the state machine](#the-state-machine)
 names.
 
 The object holds `BaroManager::QUEUE_CAPACITY` events: two of each kind, the
-call of a timer stopped since and the current one. A `static_assert` checks
+call of a timer stopped since and the current one, while the handler keeps
+up ([risks](#risks)). A `static_assert` checks
 that it holds one of each kind, plus the one handled. A post refused is an
 assertion, but for the read due: it is a wake-up, and a flag keeps one at
 most waiting, so that a handler late by many periods does not fill the queue.
@@ -307,4 +308,9 @@ after a configure, or after a reset quicker than `READ_FAILURES` reads.
   ([i2c](i2c.md#risks)).
 - A read of `baro` delays a read of the MPU-6050: the cost is in the risks of
   [imu](imu.md#risks).
+- The queue of the object holds two events of each kind only while the
+  handler keeps up within `STEP_DEADLINE`, the shortest delay of its timers
+  ([the active object](#the-active-object)): a handler later than that may
+  find more calls of one timer waiting than the queue holds, and the post
+  refused fails its assertion.
 - The object of `baro` adds its stack to the RAM of the board.
