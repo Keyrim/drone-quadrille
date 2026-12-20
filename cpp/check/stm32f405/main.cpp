@@ -50,7 +50,7 @@ act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
 /** @brief The one manager of the board, given for both clocks */
 const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
-quadrille::diag::DiagManager diagManager{clocks, timeManager, logSink};
+quadrille::diag::DiagManager diagManager{clocks, logSink};
 std::array<StackType_t, CHECK_STACK_DEPTH> checkStack{};
 StaticTask_t checkTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)

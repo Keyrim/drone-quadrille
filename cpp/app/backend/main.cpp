@@ -91,7 +91,7 @@ int main(int argc, char **argv)
     time.setDisplayOffset(quadrille::time::DisplayOffsetFromOs(timers));
 
     quadrille::diag::StdoutLogSink console;
-    quadrille::diag::DiagManager diag{clocks, time, console};
+    quadrille::diag::DiagManager diag{clocks, console};
     if (!diag.init())
     {
         return EXIT_FAILURE;

@@ -5,7 +5,6 @@
 #include "diag/services/log_stream.hpp"
 #include "diag/services/logger.hpp"
 #include "diag/services/null_log_stream.hpp"
-#include "time/services/time_manager.hpp"
 
 #include <act_foundation/logger/logs_level.hpp>
 #include <act_timer/manual_timer_manager.hpp>
@@ -50,7 +49,6 @@ namespace
       protected:
         void SetUp() override
         {
-            ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
         }
 
@@ -63,9 +61,8 @@ namespace
 
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
-        time::TimeManager m_time;
         CaptureLogSink m_sink;
-        DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
+        DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_sink};
         Logger m_baro{m_diag.createLogger("baro")};
         Logger m_i2c{m_baro.createSubLogger("i2c")};
     };

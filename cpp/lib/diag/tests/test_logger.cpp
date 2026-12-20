@@ -4,7 +4,6 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "diag/services/null_log_stream.hpp"
-#include "time/services/time_manager.hpp"
 
 #include <act_foundation/logger/logs_level.hpp>
 #include <act_timer/manual_timer_manager.hpp>
@@ -26,15 +25,13 @@ namespace
       protected:
         void SetUp() override
         {
-            ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
         }
 
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
-        time::TimeManager m_time;
         CaptureLogSink m_sink;
-        DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
+        DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_sink};
         Logger m_baro{m_diag.createLogger("baro")};
         Logger m_i2c{m_baro.createSubLogger("i2c")};
     };
@@ -145,10 +142,9 @@ namespace
     {
         act::timer::ManualTimerManager system;
         act::timer::ManualTimerManager logical;
-        time::TimeManager time;
         CaptureLogSink sink;
         sink.startResult = AbsLogSink::StartResult::NO_OUTPUT;
-        DiagManager diag{{.system = system, .logical = logical}, time, sink};
+        DiagManager diag{{.system = system, .logical = logical}, sink};
 
         EXPECT_FALSE(diag.init());
     }
@@ -157,9 +153,8 @@ namespace
     {
         act::timer::ManualTimerManager system;
         act::timer::ManualTimerManager logical;
-        time::TimeManager time;
         CaptureLogSink sink;
-        DiagManager diag{{.system = system, .logical = logical}, time, sink};
+        DiagManager diag{{.system = system, .logical = logical}, sink};
 
         diag.rootLogger().fatal() << "x";
 

@@ -43,7 +43,7 @@ namespace
         time::TimeManager time;
         ASSERT_TRUE(time.init());
         diag::StdoutLogSink sink;
-        diag::DiagManager diag{clocks, time, sink};
+        diag::DiagManager diag{clocks, sink};
         ASSERT_TRUE(diag.init());
         Thread drone;
         Thread gateway;

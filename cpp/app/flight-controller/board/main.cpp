@@ -82,7 +82,7 @@ act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
 /** @brief The one manager of the board, given for both clocks */
 const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
-quadrille::diag::DiagManager diagManager{clocks, timeManager, logSink};
+quadrille::diag::DiagManager diagManager{clocks, logSink};
 quadrille::datalink::Usart1Link uartLink{QUADRILLE_DATALINK_UART_BAUD};
 act::ao::ActiveObject<quadrille::datalink::DatalinkWakeUp,
                       quadrille::datalink::DatalinkManager::QUEUE_CAPACITY>

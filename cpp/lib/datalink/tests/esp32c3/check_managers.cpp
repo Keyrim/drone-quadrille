@@ -27,7 +27,7 @@ time::TimeManager &checkTime()
 diag::DiagManager &checkDiag(time::Clocks clocks)
 {
     static diag::UsbSerialJtagLogSink logSink;
-    static diag::DiagManager diagManager{clocks, checkTime(), logSink};
+    static diag::DiagManager diagManager{clocks, logSink};
     return diagManager;
 }
 

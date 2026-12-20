@@ -112,7 +112,7 @@ namespace
         const time::Clocks clocks{.system = timers, .logical = timers};
         time::TimeManager time;
         diag::CaptureLogSink sink;
-        diag::DiagManager diag{clocks, time, sink};
+        diag::DiagManager diag{clocks, sink};
         ASSERT_TRUE(time.init());
         ASSERT_TRUE(diag.init());
         MemoryLink link{1};

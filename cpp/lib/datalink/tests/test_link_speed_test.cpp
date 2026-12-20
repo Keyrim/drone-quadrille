@@ -173,7 +173,7 @@ namespace
              time::TimeManager &time,
              AbsLink &link,
              const LinkSpeedTestOptions &options)
-            : diag(clocks, time, sink),
+            : diag(clocks, sink),
               test(clocks, time, diag, thread, link, options)
         {
         }
@@ -210,7 +210,7 @@ namespace
               time::TimeManager &time,
               MemoryLink &towardsFlightController,
               MemoryLink &towardsGround)
-            : diag(clocks, time, sink),
+            : diag(clocks, sink),
               node(clocks,
                    time,
                    diag,

@@ -362,7 +362,7 @@ namespace
         act::timer::ManualTimerManager m_logical;
         time::Clocks m_clocks{.system = m_system, .logical = m_logical};
         CaptureLogSink m_droneLogs;
-        DiagManager m_droneDiag{m_clocks, m_time, m_droneLogs};
+        DiagManager m_droneDiag{m_clocks, m_droneLogs};
         /** @brief Posted to from the writers of the sink too: the wake-up of datalink posts once
          *         until a turn, and the turns run once the writers are joined */
         act::ao::ManualActiveObject<datalink::DatalinkWakeUp> m_droneThread{
@@ -381,7 +381,7 @@ namespace
                                                   .start = datalink::DatalinkFixture::FIRST_START},
                                                  m_droneBuffers.storage()};
         CaptureLogSink m_groundLogs;
-        DiagManager m_groundDiag{m_clocks, m_time, m_groundLogs};
+        DiagManager m_groundDiag{m_clocks, m_groundLogs};
         act::ao::ManualActiveObject<datalink::DatalinkWakeUp> m_groundThread{
             datalink::DatalinkManager::QUEUE_CAPACITY};
         datalink::MemoryLink m_groundLink{datalink::DatalinkFixture::GROUND_ADDRESS};

@@ -74,7 +74,7 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
     time.setDisplayOffset(time::DisplayOffsetFromOs(timers));
 
     diag::StdoutLogSink console;
-    diag::DiagManager diag{clocks, time, console};
+    diag::DiagManager diag{clocks, console};
     if (!diag.init())
     {
         std::cerr << "ground-speed-check: the logs did not start  FAILED\n";
