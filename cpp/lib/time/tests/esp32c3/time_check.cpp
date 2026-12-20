@@ -2,8 +2,9 @@
 // The same scenarios as the check of the flight controller board, one after the other, but the
 // overflow: the time of the module counts on 64 bits.
 // - from the start, a 10 ms periodic timer, stopped at 1005 ms by the call of another timer;
-// - at 1100 ms, a call that starts a 1 ms timer, then stays busy 2 ms: the deadline of that timer
-//   has passed when the thread of the passes is done with the call;
+// - at 1100 ms, a call that stays busy 2 ms, while a timer started with the others falls due 1 ms
+//   into it: its deadline has passed when the thread of the passes is done with the call, and
+//   no wake-up is pending then;
 // - at 1200 ms, the calling task starts a 1 s timer, then, 10 ms later, a 2 ms one: a start that
 //   makes its timer the first one, while the thread waits for a later deadline. The 1 s call ends
 //   the check.
@@ -45,8 +46,8 @@ namespace
         std::uint32_t maxLateUs{};         ///< The latest call, but the past deadline: under 2000
         std::uint32_t periodicCalls{};     ///< A 10 ms periodic timer, stopped after 1 s: 100
         std::uint32_t missedPeriods{};     ///< Of that timer: 0
-        std::int64_t pastDeadlineLateUs{}; ///< A 1 ms timer started in a call that then stays
-                                           ///< busy 2 ms: about 1000
+        std::int64_t pastDeadlineLateUs{}; ///< A timer due 1 ms into a call that stays busy
+                                           ///< 2 ms: about 1000
         std::int64_t firstTimerDelayUs{};  ///< With a 1 s timer running, a 2 ms one started from
                                            ///< a task: about 2000, not 1 s
     };
@@ -80,9 +81,13 @@ namespace
             m_periodicStart = now;
             m_stopPeriodicDeadline = now + STOP_PERIODIC_AFTER;
             m_busyDeadline = now + BUSY_AFTER;
+            m_pastDeadlineDeadline = now + PAST_DEADLINE_AFTER;
             m_periodic.startPeriodic(PERIOD);
             m_stopPeriodic.startOnce(STOP_PERIODIC_AFTER);
             m_busy.startOnce(BUSY_AFTER);
+            // Started here, behind the busy one: its start never makes it the first one, and so
+            // never wakes the thread of the passes.
+            m_pastDeadline.startOnce(PAST_DEADLINE_AFTER);
         }
 
         /** @brief Start the timer whose call ends the check, from a task, once no other runs */
@@ -144,9 +149,9 @@ namespace
         void onBusy()
         {
             static_cast<void>(checkOnTime(m_busyDeadline));
-            m_pastDeadlineDeadline = m_timers.now() + PAST_DEADLINE_DELAY;
-            m_pastDeadline.startOnce(PAST_DEADLINE_DELAY);
-            // Busy past that deadline: the thread finds it passed once this call returns.
+            // Busy past the deadline of the past deadline timer. The pass of this call does not
+            // call it, its deadline being after the time of the pass; the thread finds it passed
+            // once the pass ends, with no wake-up pending.
             const Clock::time_point busyStart = m_timers.now();
             while (m_timers.now() - busyStart < BUSY_TIME)
             {
@@ -173,8 +178,9 @@ namespace
         static constexpr Clock::duration PERIOD = 10ms;
         static constexpr Clock::duration STOP_PERIODIC_AFTER = 1005ms;
         static constexpr Clock::duration BUSY_AFTER = 1100ms;
-        static constexpr Clock::duration PAST_DEADLINE_DELAY = 1ms;
         static constexpr Clock::duration BUSY_TIME = 2ms;
+        // Due 1 ms into the busy call: passed by BUSY_TIME less 1 ms once it returns.
+        static constexpr Clock::duration PAST_DEADLINE_AFTER = BUSY_AFTER + 1ms;
         static constexpr Clock::duration END_AFTER = 1s;
         static constexpr Clock::duration FIRST_DELAY = 2ms;
 
@@ -283,7 +289,7 @@ bool runBoardCheck(act::timer::AbsTimerManager &timers)
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 
-    constexpr std::int64_t pastDeadlineLate = 1000; // the busy time, less the delay of the timer
+    constexpr std::int64_t pastDeadlineLate = 1000; // the busy time, less 1 ms
     constexpr std::int64_t firstDelay = 2000;       // the delay of the timer
     bool passed = true;
     passed &= expectAtLeast("nowSamples", results.nowSamples, 1);

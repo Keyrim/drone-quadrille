@@ -7,7 +7,9 @@
 #
 # Expected: done 1, nowSamples above 0, nowBackwardSteps 0, nowOverflowSeen 1, earlyCalls 0,
 # maxLateUs under 100, periodicCalls 100, missedPeriods 0, pastDeadlineLateUs about 1000 (from
-# 1000 to 1100), firstTimerDelayUs about 2000 (from 2000 to 2100).
+# 1000 to 1100: the timer due 1 ms into the call busy 2 ms), firstTimerDelayUs about 2000 (from
+# 2000 to 2100). A thread that does not see the deadline passed once it arms the channel stalls
+# the check for 71 minutes, until the channel matches again: gdb then waits at `continue`.
 
 target remote localhost:2331
 monitor reset

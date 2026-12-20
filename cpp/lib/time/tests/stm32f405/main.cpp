@@ -6,8 +6,10 @@
 // another:
 // - from the start, a 10 ms periodic timer, across the overflow of the counter, stopped at 1005 ms
 //   by the call of another timer;
-// - at 1100 ms, a call that starts a 1 ms timer, then stays busy 2 ms: the deadline of that timer
-//   has passed when the thread of the passes arms the channel;
+// - at 1100 ms, a call that stays busy 2 ms, while a timer started with the others falls due 1 ms
+//   into it: its deadline has passed when the thread of the passes arms the channel, and no
+//   wake-up is pending, so the thread calls it only because it reads the time after the arming,
+//   not 71 minutes later, when the channel matches;
 // - at 1200 ms, a task starts a 1 s timer, then, 10 ms later, a 2 ms one: a start that makes its
 //   timer the first one, while the thread waits for a later deadline. The 1 s call ends the check.
 
@@ -53,8 +55,8 @@ struct Results
     std::uint32_t maxLateUs;         ///< The latest call, but the past deadline: under 100
     std::uint32_t periodicCalls;     ///< A 10 ms periodic timer, stopped after 1 s: 100
     std::uint32_t missedPeriods;     ///< Of that timer: 0
-    std::int32_t pastDeadlineLateUs; ///< A 1 ms timer started in a call that then stays busy
-                                     ///< 2 ms: about 1000, not 71 minutes
+    std::int32_t pastDeadlineLateUs; ///< A timer due 1 ms into a call that stays busy 2 ms:
+                                     ///< about 1000, not 71 minutes
     std::int32_t firstTimerDelayUs;  ///< With a 1 s timer running, a 2 ms one started from a
                                      ///< task: about 2000, not 1 s
 };
@@ -91,9 +93,13 @@ class Check
         m_periodicStart = now;
         m_stopPeriodicDeadline = now + STOP_PERIODIC_AFTER;
         m_busyDeadline = now + BUSY_AFTER;
+        m_pastDeadlineDeadline = now + PAST_DEADLINE_AFTER;
         m_periodic.startPeriodic(PERIOD);
         m_stopPeriodic.startOnce(STOP_PERIODIC_AFTER);
         m_busy.startOnce(BUSY_AFTER);
+        // Started here, behind the busy one: its start never makes it the first one, and so
+        // never wakes the thread of the passes.
+        m_pastDeadline.startOnce(PAST_DEADLINE_AFTER);
     }
 
     /** @brief Start the timer whose call ends the check, from a task, once no other one runs */
@@ -157,9 +163,9 @@ class Check
     void onBusy()
     {
         static_cast<void>(checkOnTime(m_busyDeadline));
-        m_pastDeadlineDeadline = m_timers.now() + PAST_DEADLINE_DELAY;
-        m_pastDeadline.startOnce(PAST_DEADLINE_DELAY);
-        // Busy past that deadline: the thread finds it passed once this call returns.
+        // Busy past the deadline of the past deadline timer. The pass of this call does not call
+        // it, its deadline being after the time of the pass; the thread finds it passed once the
+        // pass ends, with no wake-up pending.
         const Clock::time_point busyStart = m_timers.now();
         while (m_timers.now() - busyStart < BUSY_TIME)
         {
@@ -188,8 +194,9 @@ class Check
     static constexpr Clock::duration PERIOD = 10ms;
     static constexpr Clock::duration STOP_PERIODIC_AFTER = 1005ms;
     static constexpr Clock::duration BUSY_AFTER = 1100ms;
-    static constexpr Clock::duration PAST_DEADLINE_DELAY = 1ms;
     static constexpr Clock::duration BUSY_TIME = 2ms;
+    // Due 1 ms into the busy call: passed by BUSY_TIME less 1 ms once it returns.
+    static constexpr Clock::duration PAST_DEADLINE_AFTER = BUSY_AFTER + 1ms;
     static constexpr Clock::duration END_AFTER = 1s;
     static constexpr Clock::duration FIRST_DELAY = 2ms;
 
