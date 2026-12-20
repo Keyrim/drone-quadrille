@@ -2,6 +2,7 @@
 
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/logger.hpp"
+#include "time/types/clocks.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -42,8 +43,9 @@ namespace
 
 } // namespace
 
-DiagManager::DiagManager(const time::TimeManager &time, AbsLogSink &sink)
-    : m_time(time),
+DiagManager::DiagManager(time::Clocks clocks, time::TimeManager &time, AbsLogSink &sink)
+    : m_clocks(clocks),
+      m_time(time),
       m_sink(sink),
       m_root(*this, nullptr, nullptr)
 {

@@ -23,9 +23,9 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_baro_manager.cpp
             tests/test_bmp581_backend.cpp
             tests/test_baro_state_machine.cpp
-        LIBS quadrille-baro quadrille-time-linux quadrille-diag-linux
+        LIBS quadrille-baro quadrille-diag-linux
     )
-    target_include_directories(baro-tests PRIVATE tests ../time/tests ../diag/tests)
+    target_include_directories(baro-tests PRIVATE tests ../diag/tests)
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")

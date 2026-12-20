@@ -1,7 +1,6 @@
 #pragma once
 
 #include "capture_log_sink.hpp"
-#include "manual_clock_driver.hpp"
 #include "memory_link.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
@@ -45,8 +44,7 @@ namespace quadrille::datalink
  * first, then lets the nodes greet and announce each other.
  *
  * The thread of each node is an act::ao::ManualActiveObject, run by settle(); the clocks of
- * datalink are two act::timer::ManualTimerManager. The time of the logs is a TimeManager of
- * ManualClockDriver, moved with them.
+ * every node, of datalink and of its logs, are two act::timer::ManualTimerManager.
  */
 class DatalinkFixture : public ::testing::Test
 {
@@ -98,8 +96,8 @@ class DatalinkFixture : public ::testing::Test
     {
         /**
          * @brief Constructor; nothing is started
-         * @param clocks The clocks of datalink; must outlive the node
-         * @param time The time of the logs, and its display offset; must outlive the node
+         * @param clocks The clocks of datalink and of the logs; must outlive the node
+         * @param time The display offset of the node; must outlive the node
          * @param self What the node is
          * @param ends The ends of its links, in their order
          * @param capacity The wake-ups its thread holds
@@ -109,7 +107,7 @@ class DatalinkFixture : public ::testing::Test
                  NodeIdentity self,
                  const std::array<LinkEnd, LINKS> &ends,
                  std::size_t capacity = DatalinkManager::QUEUE_CAPACITY)
-            : diag(time, sink),
+            : diag(clocks, time, sink),
               thread(capacity),
               links(MakeLinks(ends)),
               configs(MakeConfigs(links)),
@@ -250,21 +248,16 @@ class DatalinkFixture : public ::testing::Test
     {
         for (act::os::Clock::duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
         {
-            m_diagSystem.advance(TICK_PERIOD);
             m_system.advance(TICK_PERIOD);
             settle();
         }
     }
 
-    /** @brief The system clock of the logs, moved with m_system */
-    time::ManualClockDriver m_diagSystem;
-    /** @brief The logical clock of the logs; it does not move */
-    time::ManualClockDriver m_diagLogical;
-    /** @brief The time of the logs of every node, and its display offset */
-    time::TimeManager m_time{m_diagSystem, m_diagLogical};
-    act::timer::ManualTimerManager m_system; ///< The system clock of datalink, of every node
-    act::timer::ManualTimerManager
-        m_logical; ///< The logical clock of every node; datalink has none
+    /** @brief The display offset of every node */
+    time::TimeManager m_time;
+    act::timer::ManualTimerManager m_system; ///< The system clock of every node
+    /** @brief The logical clock of every node: it does not move, datalink has none */
+    act::timer::ManualTimerManager m_logical;
     time::Clocks m_clocks{.system = m_system, .logical = m_logical}; ///< Both clocks
     /** @brief The drone, joined to the ground, or to the gateway */
     DroneNode m_drone{m_clocks,

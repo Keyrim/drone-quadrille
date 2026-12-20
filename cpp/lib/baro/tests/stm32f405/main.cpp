@@ -30,7 +30,6 @@
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "time/services/time_manager.hpp"
-#include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
@@ -41,8 +40,10 @@
 #include <task.h>
 
 #include <act_ao/active_object.hpp>
+#include <act_os/clock.hpp>
 #include <act_os/critical_section.hpp>
 #include <act_os/thread.hpp>
+#include <act_timer/abs_timer_manager.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -104,11 +105,11 @@ class TimedDataReady final : public quadrille::imu::AbsDataReadyPin,
     /**
      * @brief Constructor
      * @param pin The pin, which this class listens to; must outlive it
-     * @param time The time, for the system clock; must outlive it
+     * @param clock The timer manager of the system clock; must outlive it
      */
-    TimedDataReady(quadrille::imu::AbsDataReadyPin &pin, const quadrille::time::TimeManager &time)
+    TimedDataReady(quadrille::imu::AbsDataReadyPin &pin, const act::timer::AbsTimerManager &clock)
         : m_pin(pin),
-          m_time(time)
+          m_clock(clock)
     {
     }
 
@@ -141,7 +142,7 @@ class TimedDataReady final : public quadrille::imu::AbsDataReadyPin,
     /** @brief Store the system time, then pass the data ready on; called from the interrupt */
     void onDataReady() override
     {
-        m_last.store(Microseconds(m_time));
+        m_last.store(Microseconds(m_clock));
         if (m_listener != nullptr)
         {
             m_listener->onDataReady();
@@ -151,18 +152,18 @@ class TimedDataReady final : public quadrille::imu::AbsDataReadyPin,
   public:
     /**
      * @brief Get the system time, in microseconds cut to 32 bits
-     * @param time The time
+     * @param clock The timer manager of the system clock
      */
-    [[nodiscard]] static std::uint32_t Microseconds(const quadrille::time::TimeManager &time)
+    [[nodiscard]] static std::uint32_t Microseconds(const act::timer::AbsTimerManager &clock)
     {
-        const auto now = time.now<quadrille::time::SystemClock>().time_since_epoch();
+        const auto now = clock.now().time_since_epoch();
         return static_cast<std::uint32_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(now).count());
     }
 
   private:
     quadrille::imu::AbsDataReadyPin &m_pin;
-    const quadrille::time::TimeManager &m_time;
+    const act::timer::AbsTimerManager &m_clock;
     quadrille::imu::AbsDataReadyListener *m_listener{nullptr}; ///< Told at each edge
     std::atomic<std::uint32_t> m_last{0};
 };
@@ -177,15 +178,16 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
   public:
     /**
      * @brief Constructor
-     * @param time The time, for the clock of the rate and the delay; must outlive the listener
+     * @param clock The timer manager of the system clock, for the rate and the delay; must
+     *              outlive the listener
      * @param diag The logs; must outlive the listener
      * @param dataReady The data ready of imu, for the time of its last edge; must outlive the
      *        listener
      */
-    ImuCheckListener(const quadrille::time::TimeManager &time,
+    ImuCheckListener(const act::timer::AbsTimerManager &clock,
                      quadrille::diag::DiagManager &diag,
                      const TimedDataReady &dataReady)
-        : m_time(time),
+        : m_clock(clock),
           m_logger(diag.rootLogger().createSubLogger("imu-check")),
           m_dataReady(dataReady)
     {
@@ -215,7 +217,7 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
                 m_withoutValues = 0;
                 m_longestDelay = 0;
                 m_missedAtLastLine = m_manager != nullptr ? m_manager->missedSamples() : 0U;
-                m_rateTime = m_time.now<quadrille::time::SystemClock>();
+                m_rateTime = m_clock.now();
             }
             return;
         }
@@ -230,7 +232,7 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
         }
         // The system time of the call, never the logical time of the sample (CPP-22).
         const std::uint32_t delay =
-            TimedDataReady::Microseconds(m_time) - m_dataReady.lastMicroseconds();
+            TimedDataReady::Microseconds(m_clock) - m_dataReady.lastMicroseconds();
         m_longestDelay = std::max(delay, m_longestDelay);
         if (m_samples % IMU_RATE_EVERY == 0)
         {
@@ -246,7 +248,7 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
     void logRate()
     {
         const std::uint32_t missed = m_manager != nullptr ? m_manager->missedSamples() : 0U;
-        const auto now = m_time.now<quadrille::time::SystemClock>();
+        const act::os::Clock::time_point now = m_clock.now();
         const std::chrono::duration<float> elapsed =
             std::chrono::duration_cast<std::chrono::duration<float>>(now - m_rateTime);
         m_rateTime = now;
@@ -262,7 +264,7 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
         m_longestDelay = 0;
     }
 
-    const quadrille::time::TimeManager &m_time;
+    const act::timer::AbsTimerManager &m_clock;
     quadrille::diag::Logger m_logger;
     const TimedDataReady &m_dataReady;
     const quadrille::imu::ImuManager *m_manager{nullptr};
@@ -271,7 +273,7 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
     std::uint32_t m_withoutValues{0};
     std::uint32_t m_missedAtLastLine{0};
     std::uint32_t m_longestDelay{0}; ///< In microseconds
-    quadrille::time::TimePoint<quadrille::time::SystemClock> m_rateTime;
+    act::os::Clock::time_point m_rateTime;
 };
 
 /**
@@ -402,15 +404,13 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
 // neither manager started.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
-quadrille::time::FreeRtosClockDriver systemClockDriver{timeCounter,
-                                                       quadrille::time::Tim5Counter::Channel::CH1};
-quadrille::time::FreeRtosClockDriver logicalClockDriver{timeCounter,
-                                                        quadrille::time::Tim5Counter::Channel::CH2};
-quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
+quadrille::time::TimeManager timeManager;
 quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
 act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+/** @brief The one manager of the board, given for both clocks */
+const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
-quadrille::diag::DiagManager diagManager{timeManager, logSink};
+quadrille::diag::DiagManager diagManager{clocks, timeManager, logSink};
 quadrille::i2c::I2c1Bus bus;
 // The section of the arbiter: its own, never the one of the bus.
 act::os::CriticalSection guard;
@@ -419,21 +419,19 @@ quadrille::i2c::SharedI2cBus shared{bus, guard};
 quadrille::i2c::I2cBusPort imuPort{shared};
 quadrille::i2c::I2cBusPort baroPort{shared};
 quadrille::imu::Pa15DataReady pa15;
-TimedDataReady dataReady{pa15, timeManager};
+TimedDataReady dataReady{pa15, timers};
 quadrille::imu::Gy86Backend gy86{imuPort, dataReady};
 act::ao::ActiveObject<quadrille::imu::ImuEvent, quadrille::imu::ImuManager::QUEUE_CAPACITY>
     imuEvents;
 act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
-ImuCheckListener imuListener{timeManager, diagManager, dataReady};
-quadrille::imu::ImuManager imuManager{
-    {.system = timers, .logical = timers}, diagManager, imuEvents, gy86, imuListener};
+ImuCheckListener imuListener{timers, diagManager, dataReady};
+quadrille::imu::ImuManager imuManager{clocks, diagManager, imuEvents, gy86, imuListener};
 quadrille::baro::Bmp581Backend bmp581{baroPort};
 act::ao::ActiveObject<quadrille::baro::BaroEvent, quadrille::baro::BaroManager::QUEUE_CAPACITY>
     baroEvents;
 act::os::ThreadStack<BARO_STACK_BYTES> baroStack;
 BaroCheckListener baroListener{diagManager, bmp581};
-quadrille::baro::BaroManager baroManager{
-    {.system = timers, .logical = timers}, diagManager, baroEvents, bmp581, baroListener};
+quadrille::baro::BaroManager baroManager{clocks, diagManager, baroEvents, bmp581, baroListener};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /** @brief Stop here, for good: the start-up failed */
@@ -452,6 +450,9 @@ int main()
     // (CPP-21). Then the objects of imu and baro, the timers, and the scheduler last: a static
     // active object is started before the scheduler, which leaves the interrupts masked until
     // then.
+    // The counter of the time first, which the timers would start only later: the logs read it
+    // from the first one.
+    timeCounter.start();
     if (!timeManager.init() || !diagManager.init())
     {
         halt();

@@ -10,6 +10,8 @@
 #include "log_line.pb.h"
 #include "time/types/clocks.hpp"
 
+#include <act_os/clock.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -68,14 +70,15 @@ namespace
      * @return The display time; none when the sum does not fit a time, a time that a node
      *         invented, which the file writes as the system time of the line
      */
-    std::optional<time::DisplayTime> displayTimeOf(time::Duration systemTime, time::Duration offset)
+    std::optional<time::DisplayTime> displayTimeOf(act::os::Clock::duration systemTime,
+                                                   act::os::Clock::duration offset)
     {
-        time::Duration::rep sum = 0;
+        act::os::Clock::rep sum = 0;
         if (__builtin_add_overflow(systemTime.count(), offset.count(), &sum))
         {
             return std::nullopt;
         }
-        return time::DisplayTime{time::Duration{sum}};
+        return time::DisplayTime{act::os::Clock::duration{sum}};
     }
 
 } // namespace
@@ -95,8 +98,8 @@ datalink::TakeResult LogReceiver::onLine(datalink::NodeId source, const diag_Log
     const std::string_view text{
         std::begin(line.text),
         static_cast<std::size_t>(std::distance(std::begin(line.text), textEnd))};
-    const time::Duration systemTime{line.system_time_us};
-    const std::optional<time::Duration> offset = m_datalink.displayOffsetOf(source);
+    const act::os::Clock::duration systemTime{line.system_time_us};
+    const std::optional<act::os::Clock::duration> offset = m_datalink.displayOffsetOf(source);
     std::optional<time::DisplayTime> displayTime;
     if (offset.has_value())
     {

@@ -51,11 +51,11 @@ if(QUADRILLE_NODE STREQUAL "linux")
     )
 
     # What the tests of datalink share with the tests of the components that use it: the messages
-    # of the tests, the test doubles and the fixture of three managers (tests/), with the manual
-    # clock of the tests of time and the capture sink of the tests of diag.
+    # of the tests, the test doubles and the fixture of three managers (tests/), with the capture
+    # sink of the tests of diag.
     add_library(datalink-test-support STATIC)
     quadrille_nanopb(datalink-test-support PROTOS tests/proto/test_messages.proto)
-    target_include_directories(datalink-test-support PUBLIC tests ../time/tests ../diag/tests)
+    target_include_directories(datalink-test-support PUBLIC tests ../diag/tests)
     target_link_libraries(datalink-test-support
         PUBLIC quadrille-datalink GTest::gtest
         PRIVATE quadrille-warnings
@@ -90,8 +90,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_type_senders.cpp
             tests/test_udp_link.cpp
             tests/test_usart_divider.cpp
-        LIBS datalink-test-support quadrille-datalink-linux quadrille-time-linux
-            quadrille-diag-linux
+        LIBS datalink-test-support quadrille-datalink-linux quadrille-diag-linux
     )
 
     # The speed test of the ground, run by the test program of the laptop, ground-speed-check. It
@@ -179,7 +178,6 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
     target_link_libraries(datalink-esp32c3-check
         PUBLIC quadrille-datalink-esp32c3
         PRIVATE
-            quadrille-time-esp32c3
             quadrille-diag-esp32c3
             idf::esp_hw_support
             idf::esp_system

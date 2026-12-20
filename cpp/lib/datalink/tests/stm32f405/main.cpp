@@ -11,9 +11,9 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
 #include "time/services/time_manager.hpp"
-#include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
+#include "time/types/clocks.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -98,25 +98,19 @@ struct NodeThread
 [[gnu::used]] volatile CheckResults checkResults{};
 
 quadrille::time::Tim5Counter timeCounter;
-quadrille::time::FreeRtosClockDriver systemDriver{timeCounter,
-                                                  quadrille::time::Tim5Counter::Channel::CH1};
-quadrille::time::FreeRtosClockDriver logicalDriver{timeCounter,
-                                                   quadrille::time::Tim5Counter::Channel::CH2};
-quadrille::time::TimeManager timeManager{systemDriver, logicalDriver};
+quadrille::time::TimeManager timeManager;
 quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
 act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+/** @brief The one manager of the board, given for both clocks */
+const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
-quadrille::diag::DiagManager diagManager{timeManager, logSink};
+quadrille::diag::DiagManager diagManager{clocks, timeManager, logSink};
 // Before the scenario, whose managers post to them.
 NodeThread drone;
 NodeThread gateway;
 NodeThread ground;
-BoardScenario scenario{{.system = timers, .logical = timers},
-                       timeManager,
-                       diagManager,
-                       drone.object,
-                       gateway.object,
-                       ground.object};
+BoardScenario scenario{
+    clocks, timeManager, diagManager, drone.object, gateway.object, ground.object};
 std::array<StackType_t, SCENARIO_STACK_DEPTH> scenarioStack{};
 StaticTask_t scenarioTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)

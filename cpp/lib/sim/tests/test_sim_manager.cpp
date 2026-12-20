@@ -1,8 +1,8 @@
 #include "sim/services/sim_manager.hpp"
-#include "time/types/clocks.hpp"
 
 #include <gtest/gtest.h>
 
+#include <act_os/clock.hpp>
 #include <act_timer/timer.hpp>
 
 #include <gz/msgs/clock.pb.h>
@@ -26,7 +26,7 @@ namespace
 
     using std::chrono_literals::operator""ms;
     using std::chrono_literals::operator""s;
-    using time::Duration;
+    using Duration = act::os::Clock::duration;
 
     /** @brief The topic of the clock in these tests: their own, out of the way of a running Gazebo
      */
@@ -67,7 +67,7 @@ namespace
             while (std::chrono::steady_clock::now() < end)
             {
                 publisher.Publish(clock);
-                if (m_sim.logicalClockDriver().now() == simulatedTime)
+                if (logicalNow() == simulatedTime)
                 {
                     return true;
                 }
@@ -172,7 +172,7 @@ namespace
         gazebo.join();
 
         ASSERT_TRUE(started);
-        EXPECT_EQ(m_sim.logicalClockDriver().now(), Duration{1500ms});
+        EXPECT_EQ(logicalNow(), Duration{1500ms});
         EXPECT_TRUE(
             publishUntilReceived(publisher, Duration{std::chrono::microseconds{2'000'001}}));
     }

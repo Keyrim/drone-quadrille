@@ -1,6 +1,5 @@
 #include "capture_log_sink.hpp"
 #include "fake_wifi_driver.hpp"
-#include "manual_clock_driver.hpp"
 
 #include "diag/services/diag_manager.hpp"
 #include "time/services/time_manager.hpp"
@@ -75,15 +74,12 @@ namespace
             return count;
         }
 
-        /** @brief The clocks of diag only, which reads the time of the old TimeManager */
-        time::ManualClockDriver m_diagSystem;
-        time::ManualClockDriver m_diagLogical;
-        time::TimeManager m_time{m_diagSystem, m_diagLogical};
-        diag::CaptureLogSink m_sink;
-        diag::DiagManager m_diag{m_time, m_sink};
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
         time::Clocks m_clocks{.system = m_system, .logical = m_logical};
+        time::TimeManager m_time;
+        diag::CaptureLogSink m_sink;
+        diag::DiagManager m_diag{m_clocks, m_time, m_sink};
         FakeWifiDriver m_driver;
         RecordingListener m_first;
         RecordingListener m_second;

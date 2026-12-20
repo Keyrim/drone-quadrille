@@ -17,9 +17,9 @@
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "time/services/time_manager.hpp"
-#include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
+#include "time/types/clocks.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -242,15 +242,13 @@ class CheckListener final : public quadrille::imu::AbsImuListener
 // neither manager started.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
-quadrille::time::FreeRtosClockDriver systemClockDriver{timeCounter,
-                                                       quadrille::time::Tim5Counter::Channel::CH1};
-quadrille::time::FreeRtosClockDriver logicalClockDriver{timeCounter,
-                                                        quadrille::time::Tim5Counter::Channel::CH2};
-quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
+quadrille::time::TimeManager timeManager;
 quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
 act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+/** @brief The one manager of the board, given for both clocks */
+const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
-quadrille::diag::DiagManager diagManager{timeManager, logSink};
+quadrille::diag::DiagManager diagManager{clocks, timeManager, logSink};
 quadrille::i2c::I2c1Bus bus;
 quadrille::imu::Pa15DataReady dataReady;
 quadrille::imu::Gy86Backend backend{bus, dataReady};
@@ -258,8 +256,7 @@ act::ao::ActiveObject<quadrille::imu::ImuEvent, quadrille::imu::ImuManager::QUEU
     imuEvents;
 act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
 CheckListener listener{timers, diagManager};
-quadrille::imu::ImuManager imuManager{
-    {.system = timers, .logical = timers}, diagManager, imuEvents, backend, listener};
+quadrille::imu::ImuManager imuManager{clocks, diagManager, imuEvents, backend, listener};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /** @brief Stop here, for good: the start-up failed */
@@ -277,6 +274,9 @@ int main()
     // The managers in the order of their dependencies, each used once its init() succeeded
     // (CPP-21). Then the object of imu, the timers, and the scheduler last: a static active object
     // is started before the scheduler, which leaves the interrupts masked until then.
+    // The counter of the time first, which the timers would start only later: the logs read it
+    // from the first one.
+    timeCounter.start();
     if (!timeManager.init() || !diagManager.init())
     {
         halt();

@@ -17,7 +17,7 @@
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
-#include "time/linux/steady_clock_driver.hpp"
+#include "time/linux/display_offset_from_os.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
@@ -51,8 +51,8 @@ namespace
 bool runGroundSpeedTest(std::uint16_t discoveryPort)
 {
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). Both clocks are real time. The timers first: a thread that does not start is the
-    // one exception of the laptop (CPP-5).
+    // (CPP-21). Both clocks are real time: the timers first, given for both, and a thread that
+    // does not start is the one exception of the laptop (CPP-5).
     act::timer::TimerManager timers;
     try
     {
@@ -63,19 +63,18 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
         std::cerr << "ground-speed-check: the thread of the timers did not start  FAILED\n";
         return false;
     }
-    time::SteadyClockDriver systemClockDriver;
-    time::SteadyClockDriver logicalClockDriver;
-    time::TimeManager time{systemClockDriver, logicalClockDriver};
+    const time::Clocks clocks{.system = timers, .logical = timers};
+    time::TimeManager time;
     if (!time.init())
     {
-        // No logs yet: they read the time.
+        // No logs yet: they need the time.
         std::cerr << "ground-speed-check: the time did not start  FAILED\n";
         return false;
     }
-    time.setDisplayOffset(systemClockDriver.displayOffsetFromOs());
+    time.setDisplayOffset(time::DisplayOffsetFromOs(timers));
 
     diag::StdoutLogSink console;
-    diag::DiagManager diag{time, console};
+    diag::DiagManager diag{clocks, time, console};
     if (!diag.init())
     {
         std::cerr << "ground-speed-check: the logs did not start  FAILED\n";
@@ -112,13 +111,7 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
         .datagramSize = SPEED_TEST_DATAGRAM_SIZE,
     };
     // On the heap: the memory of a node is large for a stack.
-    const auto test =
-        std::make_unique<LinkSpeedTest>(time::Clocks{.system = timers, .logical = timers},
-                                        time,
-                                        diag,
-                                        thread,
-                                        link,
-                                        options);
+    const auto test = std::make_unique<LinkSpeedTest>(clocks, time, diag, thread, link, options);
     if (!test->start())
     {
         logger.info() << "ground-speed-check: FAILED";

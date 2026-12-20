@@ -55,10 +55,9 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_log_stream.cpp
             tests/test_logger.cpp
             tests/test_stdout_log_sink.cpp
-        LIBS quadrille-diag-ground quadrille-diag-linux quadrille-time-linux datalink-test-support
+        LIBS quadrille-diag-ground quadrille-diag-linux datalink-test-support
     )
-    # ManualClockDriver, the clock of the tests of time, and DatalinkFixture, with the test doubles
-    # of datalink, come from datalink-test-support.
+    # DatalinkFixture, with the test doubles of datalink, comes from datalink-test-support.
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")

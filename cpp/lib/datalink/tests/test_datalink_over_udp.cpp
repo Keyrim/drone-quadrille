@@ -17,7 +17,6 @@
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "test_messages.pb.h"
-#include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
@@ -179,7 +178,7 @@ namespace
                 time::TimeManager &time,
                 std::uint16_t discoveryPort,
                 NodeIdentity self)
-            : m_diag(time, m_sink),
+            : m_diag(clocks, time, m_sink),
               m_link(m_diag, discoveryPort),
               m_manager(clocks, time, m_diag, m_thread, m_links, self, m_buffers.storage()),
               m_started(m_diag.init() && m_manager.init()),
@@ -270,9 +269,7 @@ namespace
         }
 
       private:
-        time::SteadyClockDriver m_system;
-        time::SteadyClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        time::TimeManager m_time;
         act::timer::TimerManager m_timers;
     };
 

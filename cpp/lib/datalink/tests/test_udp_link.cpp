@@ -1,6 +1,5 @@
 #include "capture_log_sink.hpp"
 #include "free_udp_port.hpp"
-#include "manual_clock_driver.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/linux/udp_link.hpp"
@@ -9,6 +8,8 @@
 #include "datalink/types/neighbour.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "time/services/time_manager.hpp"
+
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -99,11 +100,11 @@ namespace
             ASSERT_NE(m_discoveryPort, 0);
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
+        time::TimeManager m_time;
         diag::CaptureLogSink m_sink;
-        diag::DiagManager m_diag{m_time, m_sink};
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
         /** @brief The port of the discovery of this test only: the links of another test run at
          *         once never hear these */
         const std::uint16_t m_discoveryPort{freeUdpPort()};

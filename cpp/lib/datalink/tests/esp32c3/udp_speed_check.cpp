@@ -19,7 +19,7 @@ bool runUdpSpeedTest(time::Clocks clocks)
 {
     // Static, never destroyed: the link keeps running once the test is over. Made at the call, so
     // that a program that runs another check of a link does not hold it.
-    static EspUdpLink link{checkDiag(), QUADRILLE_DATALINK_PORT, SPEED_TEST_DATAGRAM_SIZE};
+    static EspUdpLink link{checkDiag(clocks), QUADRILLE_DATALINK_PORT, SPEED_TEST_DATAGRAM_SIZE};
     // No UART on the path: no theoretical throughput.
     return runModuleSpeedTest(
         clocks,

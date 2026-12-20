@@ -23,9 +23,9 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_gy86_backend.cpp
             tests/test_imu_manager.cpp
             tests/test_imu_state_machine.cpp
-        LIBS quadrille-imu quadrille-time-linux quadrille-diag-linux
+        LIBS quadrille-imu quadrille-diag-linux
     )
-    target_include_directories(imu-tests PRIVATE tests ../time/tests ../diag/tests)
+    target_include_directories(imu-tests PRIVATE tests ../diag/tests)
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")

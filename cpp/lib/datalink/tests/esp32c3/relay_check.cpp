@@ -33,7 +33,7 @@ namespace quadrille::datalink
 
 bool runRelay(time::Clocks clocks)
 {
-    if (startCheckManagers() != CheckManagersResult::OK)
+    if (startCheckManagers(clocks) != CheckManagersResult::OK)
     {
         std::printf("relay: init FAILED\n");
         return false;
@@ -44,12 +44,12 @@ bool runRelay(time::Clocks clocks)
     // program that runs another check of a link does not hold them. The object before the relay,
     // whose manager posts to it.
     static EspUartLink uartLink{SPEED_TEST_BAUD};
-    static EspUdpLink udpLink{checkDiag(), QUADRILLE_DATALINK_PORT, SPEED_TEST_DATAGRAM_SIZE};
+    static EspUdpLink udpLink{checkDiag(clocks), QUADRILLE_DATALINK_PORT, SPEED_TEST_DATAGRAM_SIZE};
     static act::ao::ActiveObject<DatalinkWakeUp, DatalinkManager::QUEUE_CAPACITY> thread;
     static act::os::ThreadStack<LINK_CHECK_DATALINK_STACK_BYTES> threadStack;
     static LinkRelayNode relay{clocks,
                                checkTime(),
-                               checkDiag(),
+                               checkDiag(clocks),
                                thread,
                                std::array<LinkConfig, 2>{{
                                    {.link = &uartLink, .timing = UART_TIMING},

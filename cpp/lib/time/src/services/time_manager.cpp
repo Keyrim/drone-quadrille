@@ -2,36 +2,29 @@
 
 #include "time/types/clocks.hpp"
 
+#include <act_os/clock.hpp>
+
 #include <atomic>
 #include <optional>
 
 namespace quadrille::time
 {
 
-TimeManager::TimeManager(AbsClockDriver &systemDriver, AbsClockDriver &logicalDriver)
-    : m_systemService(systemDriver),
-      m_logicalService(logicalDriver)
-{
-}
-
 bool TimeManager::init()
 {
-    // Both are tried, so a caller sees every clock that failed.
-    const bool systemStarted = m_systemService.init();
-    const bool logicalStarted = m_logicalService.init();
-    return systemStarted && logicalStarted;
+    return true;
 }
 
-DisplayTime TimeManager::toDisplayTime(TimePoint<SystemClock> time) const
+DisplayTime TimeManager::toDisplayTime(act::os::Clock::time_point systemTime) const
 {
     if (m_displayOffsetState.load(std::memory_order_acquire) != OffsetState::KNOWN)
     {
-        return DisplayTime{time.time_since_epoch()};
+        return DisplayTime{systemTime.time_since_epoch()};
     }
-    return DisplayTime{time.time_since_epoch() + m_displayOffset};
+    return DisplayTime{systemTime.time_since_epoch() + m_displayOffset};
 }
 
-void TimeManager::setDisplayOffset(Duration offset)
+void TimeManager::setDisplayOffset(act::os::Clock::duration offset)
 {
     OffsetState expected = OffsetState::UNKNOWN;
     if (!m_displayOffsetState.compare_exchange_strong(expected, OffsetState::WRITING))
@@ -42,7 +35,7 @@ void TimeManager::setDisplayOffset(Duration offset)
     m_displayOffsetState.store(OffsetState::KNOWN, std::memory_order_release);
 }
 
-std::optional<Duration> TimeManager::displayOffset() const
+std::optional<act::os::Clock::duration> TimeManager::displayOffset() const
 {
     if (m_displayOffsetState.load(std::memory_order_acquire) != OffsetState::KNOWN)
     {

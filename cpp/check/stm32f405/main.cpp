@@ -9,9 +9,9 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
 #include "time/services/time_manager.hpp"
-#include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
+#include "time/types/clocks.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -44,15 +44,13 @@ constexpr std::size_t TIMERS_STACK_BYTES = 1024;
 // scheduler starts.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
-quadrille::time::FreeRtosClockDriver systemClockDriver{timeCounter,
-                                                       quadrille::time::Tim5Counter::Channel::CH1};
-quadrille::time::FreeRtosClockDriver logicalClockDriver{timeCounter,
-                                                        quadrille::time::Tim5Counter::Channel::CH2};
-quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
+quadrille::time::TimeManager timeManager;
 quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
 act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+/** @brief The one manager of the board, given for both clocks */
+const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
-quadrille::diag::DiagManager diagManager{timeManager, logSink};
+quadrille::diag::DiagManager diagManager{clocks, timeManager, logSink};
 std::array<StackType_t, CHECK_STACK_DEPTH> checkStack{};
 StaticTask_t checkTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -62,9 +60,7 @@ StaticTask_t checkTaskBuffer{};
 void checkTask(void * /*unused*/)
 {
     const bool speedPassed =
-        quadrille::datalink::runUartSpeedTest({.system = timers, .logical = timers},
-                                              timeManager,
-                                              diagManager);
+        quadrille::datalink::runUartSpeedTest(clocks, timeManager, diagManager);
     diagManager.rootLogger().info() << "board check: " << (speedPassed ? "PASSED" : "FAILED");
     for (;;)
     {

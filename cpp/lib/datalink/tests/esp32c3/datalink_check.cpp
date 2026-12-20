@@ -149,12 +149,17 @@ namespace
 
 bool runBoardCheck(time::Clocks clocks)
 {
-    if (startCheckManagers() != CheckManagersResult::OK)
+    if (startCheckManagers(clocks) != CheckManagersResult::OK)
     {
         std::printf("datalink: init FAILED\n");
         return false;
     }
-    scenario.emplace(clocks, checkTime(), checkDiag(), drone.object, gateway.object, ground.object);
+    scenario.emplace(clocks,
+                     checkTime(),
+                     checkDiag(clocks),
+                     drone.object,
+                     gateway.object,
+                     ground.object);
     scenarioEnd = xSemaphoreCreateBinaryStatic(&scenarioEndBuffer);
     const TaskHandle_t task = xTaskCreateStatic(&scenarioTask,
                                                 "scenario",

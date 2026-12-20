@@ -1,6 +1,5 @@
 #include "capture_log_sink.hpp"
 #include "fake_imu_backend.hpp"
-#include "manual_clock_driver.hpp"
 #include "recording_imu_listener.hpp"
 
 #include "diag/services/diag_manager.hpp"
@@ -168,14 +167,11 @@ namespace
             pump();
         }
 
-        /** @brief The clocks of diag only, which reads the time of the old TimeManager */
-        time::ManualClockDriver m_diagSystem;
-        time::ManualClockDriver m_diagLogical;
-        time::TimeManager m_time{m_diagSystem, m_diagLogical};
-        diag::CaptureLogSink m_sink;
-        diag::DiagManager m_diag{m_time, m_sink};
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
+        time::TimeManager m_time;
+        diag::CaptureLogSink m_sink;
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
         act::ao::ManualActiveObject<ImuEvent> m_events;
         FakeImuBackend m_backend;
         RecordingImuListener m_listener;

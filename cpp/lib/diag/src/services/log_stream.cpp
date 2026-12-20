@@ -4,10 +4,11 @@
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
-#include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_foundation/logger/logs_level.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/abs_timer_manager.hpp>
 
 #include <algorithm>
 #include <array>
@@ -120,9 +121,9 @@ LogStream::LogStream(const Logger &logger, LogsLevel::Enum level)
     {
         return;
     }
-    appendTime(manager.m_time.now<time::SystemClock>().time_since_epoch());
+    appendTime(manager.m_clocks.system.now().time_since_epoch());
     append(" ");
-    appendTime(manager.m_time.now<time::LogicalClock>().time_since_epoch());
+    appendTime(manager.m_clocks.logical.now().time_since_epoch());
     append(" ");
     append(levelName(level));
     append(" ");
@@ -237,7 +238,7 @@ void LogStream::append(std::string_view text)
     m_size += text.size();
 }
 
-void LogStream::appendTime(time::Duration time)
+void LogStream::appendTime(act::os::Clock::duration time)
 {
     std::array<char, INTEGER_SIZE> buffer{};
     append(toText(time.count() / MICROSECONDS, buffer));

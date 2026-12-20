@@ -1,5 +1,4 @@
 #include "capture_log_sink.hpp"
-#include "manual_clock_driver.hpp"
 #include "memory_link.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
@@ -108,15 +107,14 @@ namespace
 
     TEST(DatalinkThreads, StopsWhileTheTickRuns)
     {
-        time::ManualClockDriver logSystem;
-        time::ManualClockDriver logLogical;
-        time::TimeManager logTime{logSystem, logLogical};
-        diag::CaptureLogSink sink;
-        diag::DiagManager diag{logTime, sink};
-        ASSERT_TRUE(logTime.init());
-        ASSERT_TRUE(diag.init());
         act::timer::TimerManager timers;
         timers.start({.name = "timers"});
+        const time::Clocks clocks{.system = timers, .logical = timers};
+        time::TimeManager time;
+        diag::CaptureLogSink sink;
+        diag::DiagManager diag{clocks, time, sink};
+        ASSERT_TRUE(time.init());
+        ASSERT_TRUE(diag.init());
         MemoryLink link{1};
         const std::array<LinkConfig, 1> configs{{{.link = &link, .timing = UART_TIMING}}};
         DatalinkBuffers<1, 2, 2, MAX_IN_FLIGHT_PER_NEIGHBOUR> buffers;
@@ -126,8 +124,8 @@ namespace
             act::ao::ActiveObject<DatalinkWakeUp, DatalinkManager::QUEUE_CAPACITY> thread;
             std::optional<DatalinkManager> manager;
             manager.emplace(
-                time::Clocks{.system = timers, .logical = timers},
-                logTime,
+                clocks,
+                time,
                 diag,
                 thread,
                 configs,

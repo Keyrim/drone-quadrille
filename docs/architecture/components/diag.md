@@ -47,7 +47,8 @@ and `findLogger()` finds each one by its path, `baro.i2c`. A logger with no
 level of its own follows its parent, read at each log; the root starts at
 the minimum compiled.
 
-A log is a `LogStream`, on the stack of its caller: both times, the
+A log is a `LogStream`, on the stack of its caller: both times, read from
+the managers of the `time::Clocks` that `DiagManager` is given, the
 level, the path and the text, in a buffer of `LINE_SIZE` bytes, written to
 the sink in one call at the end of the statement. Below the minimum level
 compiled, `QUADRILLE_LOG_MIN_LEVEL` of
