@@ -86,9 +86,11 @@ is the timer manager of the flight controller board. The list of the timers
 and the rules of their calls are those of `act_timer`, in `AbsTimerManager`;
 the manager gives their time and the thread of their calls:
 
-- Its time is the one of `Tim5Counter`: TIM5, extended to 64 bits, read
-  from a task or from an interrupt. Its precision, given to
-  `AbsTimerManager`, is 1 µs.
+- Its time is the one of `Tim5Counter`: TIM5, a 32-bit timer at 1 MHz,
+  extended to 64 bits by counting its overflows, read from a task or from
+  an interrupt. Its 1 MHz is divided from the clock of the timers of APB1,
+  read by [chip](chip.md). Its precision, given to `AbsTimerManager`, is
+  1 µs.
 - Its thread waits for a wake-up, makes a pass, then arms the compare
   channel of TIM5 that the program gives it at the next deadline. A
   deadline already passed once the channel is

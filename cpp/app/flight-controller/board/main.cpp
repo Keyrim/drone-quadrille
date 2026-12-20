@@ -21,6 +21,9 @@
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
+#include "uart/stm32f405/usart_id.hpp"
+#include "uart/stm32f405/usart_port.hpp"
+#include "worker/stm32f405/freertos_worker.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -32,6 +35,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 namespace
@@ -83,7 +87,14 @@ act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
 const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
 quadrille::diag::DiagManager diagManager{clocks, logSink};
-quadrille::datalink::Usart1Link uartLink{QUADRILLE_DATALINK_UART_BAUD};
+std::array<std::uint8_t, quadrille::datalink::Usart1Link::RECEIVE_RING_SIZE> uartReceiveRing{};
+std::array<std::uint8_t, quadrille::datalink::Usart1Link::SEND_RING_SIZE> uartSendRing{};
+quadrille::uart::UsartPort uartPort{
+    quadrille::uart::UsartId::USART_1, QUADRILLE_DATALINK_UART_BAUD, uartReceiveRing, uartSendRing};
+std::array<StackType_t, quadrille::datalink::Usart1Link::STACK_DEPTH> uartStack{};
+quadrille::worker::FreeRtosWorker uartWorker{
+    "usart1", quadrille::datalink::Usart1Link::TASK_PRIORITY, uartStack};
+quadrille::datalink::Usart1Link uartLink{uartPort, uartWorker};
 act::ao::ActiveObject<quadrille::datalink::DatalinkWakeUp,
                       quadrille::datalink::DatalinkManager::QUEUE_CAPACITY>
     datalinkThread;

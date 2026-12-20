@@ -32,6 +32,6 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     add_library(quadrille-i2c-stm32f405 STATIC src/stm32f405/i2c1_bus.cpp)
     target_link_libraries(quadrille-i2c-stm32f405
         PUBLIC quadrille-i2c
-        PRIVATE stm32f405-device freertos_kernel quadrille-warnings
+        PRIVATE quadrille-chip-stm32f405 stm32f405-device freertos_kernel quadrille-warnings
     )
 endif()

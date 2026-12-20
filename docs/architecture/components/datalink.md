@@ -117,7 +117,7 @@ manager and starts, with the name, the priority and the stack of its node
 | Piece         | Target                         | What it is                                                                                                                                                                                                                         |
 | ------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `UdpLink`     | `quadrille-datalink-linux`     | UDP on the laptop: a socket of the discovery, on a shared port, one of the data, on a port the system picks; a sender of the laptop named `127.0.0.1`. Received in a thread of its own.                                            |
-| `Usart1Link`  | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, through the DMA both ways; received in a FreeRTOS task of its own.                                                                                                                          |
+| `Usart1Link`  | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, over a `UsartPort` of [uart](uart.md), through the DMA both ways; received in the task of a [worker](worker.md) of its own.                                                                 |
 | `EspUartLink` | `quadrille-datalink-esp32c3`   | UART_NUM_1 of the Wi-Fi module, over the UART driver of ESP-IDF; received in a FreeRTOS task of its own.                                                                                                                           |
 | `EspUdpLink`  | `quadrille-datalink-esp32c3`   | UDP on the Wi-Fi module, over the sockets of lwIP, as `UdpLink`: the two sockets, both with `SO_BROADCAST` (the laptop sets it on its data socket only); a broadcast to `255.255.255.255`. Received in a FreeRTOS task of its own. |
 | `MemoryLink`  | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may frame its blocks as a byte stream does, and flip a bit of one frame in n. For the unit tests and the checks on the boards.                                         |
@@ -797,16 +797,19 @@ Wi-Fi. The stacks hold it. Measured on the bench, each board reset with the
 `backend` connected, so that `datalink` logged a node lost and appeared
 through the sink:
 
-| Board                   | Task                              | Stack      | Left free, at the least |
-| ----------------------- | --------------------------------- | ---------- | ----------------------- |
-| Flight controller board | Start-up task                     | 1024 words | 685 words               |
-| Flight controller board | Thread of `datalink`              | 1024 words | 470 words               |
-| Flight controller board | Task of `Usart1Link`              | 512 words  | 418 words               |
-| Wi-Fi module            | `app_main()`, which returns       | 3584 bytes | 2240 bytes              |
-| Wi-Fi module            | Thread of `datalink`              | 3584 bytes | 1192 bytes              |
-| Wi-Fi module            | Task of `EspUartLink`             | 3584 bytes | 3028 bytes              |
-| Wi-Fi module            | Task of `EspUdpLink`              | 3584 bytes | 2512 bytes              |
-| Wi-Fi module            | `sys_evt` of ESP-IDF, "connected" | 2304 bytes | 1400 bytes              |
+| Board                   | Task                               | Stack      | Left free, at the least |
+| ----------------------- | ---------------------------------- | ---------- | ----------------------- |
+| Flight controller board | Start-up task                      | 1024 words | 685 words               |
+| Flight controller board | Thread of `datalink`               | 1024 words | 470 words               |
+| Flight controller board | Task of the worker of `Usart1Link` | 512 words  | 420 words, as a worker  |
+| Wi-Fi module            | `app_main()`, which returns        | 3584 bytes | 2240 bytes              |
+| Wi-Fi module            | Thread of `datalink`               | 3584 bytes | 1192 bytes              |
+| Wi-Fi module            | Task of `EspUartLink`              | 3584 bytes | 3028 bytes              |
+| Wi-Fi module            | Task of `EspUdpLink`               | 3584 bytes | 2512 bytes              |
+| Wi-Fi module            | `sys_evt` of ESP-IDF, "connected"  | 2304 bytes | 1400 bytes              |
+
+The task of `Usart1Link` was measured in the speed test of the UART, once it
+was a [worker](worker.md) ([tests](../../process/tests.md#manual-tests)).
 
 The path of a line through the sink, estimated rather than measured, takes
 about 750 bytes of stack on top of the `LogStream` of the log: the sink
@@ -1009,8 +1012,8 @@ layer of the module:
 `CHAIN`, a window of 16 on each hop:
 
 - From the board to the ground: 26 to 31 KB/s, while the UART alone, path
-  `UART`, carries 62 KB/s, 82 % of its theoretical 75 KB/s, and the UDP hop
-  about 190 KB/s. The UDP link of the relay fills its window of 16 during
+  `UART`, carries 62 to 71 KB/s, 82 to 94 % of its theoretical 75 KB/s, and
+  the UDP hop about 190 KB/s. The UDP link of the relay fills its window of 16 during
   the peaks of its round trip, up to about 105 ms, and the relay drops the
   record, about 80 a run: each one holds its stream until
   `RELIABLE_RETRY`, 1 s later ([Risks](#risks)). With a window of 63 on
@@ -1161,13 +1164,14 @@ layer of the module:
   ([startup.cpp](../../../cpp/node/stm32f405/startup.cpp)). TBD: what the
   board does on such a fault in flight; blocked by the owner's choice.
 - On the flight controller board, the DMA overwrites the receive ring
-  when the task is too late, and nothing counts it: only the CRC of the
-  frames cut shows it.
+  when the task is too late, and nothing counts it
+  ([uart](uart.md#risks)): only the CRC of the frames cut shows it.
 - On the Wi-Fi module, the interrupt of the UART runs from flash, not from
   IRAM: while the flash cache is off, a flash write of the future
   `gateway` can overflow the 128-byte FIFO.
 - On the flight controller board, the receive stream stops for good on a
-  DMA transfer error: its error interrupt is not enabled.
+  DMA transfer error: its error interrupt is not enabled
+  ([uart](uart.md#risks)).
 - At 2 Mbaud, loose wires lose bytes, shown as `droppedCrc`.
 - `MemoryLink` is a test double, and not thread-safe: its ends are joined,
   framed and started before the threads of `datalink` run, and only
