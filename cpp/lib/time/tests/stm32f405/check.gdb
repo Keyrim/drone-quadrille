@@ -10,12 +10,15 @@
 # 1000 to 1100: the timer due 1 ms into the call busy 2 ms), firstTimerDelayUs about 2000 (from
 # 2000 to 2100). A thread that does not see the deadline passed once it arms the channel stalls
 # the check for 71 minutes, until the channel matches again: gdb then waits at `continue`.
+#
+# gdb stops in setDone(), once every call is measured: TIM5 counts on while the core is held, so
+# nothing reads the time after the stop. `finish` only lets it set done.
 
 target remote localhost:2331
 monitor reset
 load
 monitor reset
-break '(anonymous namespace)::Check::onEnd'
+break '(anonymous namespace)::Check::setDone'
 continue
 finish
 print/d '(anonymous namespace)::checkResults'

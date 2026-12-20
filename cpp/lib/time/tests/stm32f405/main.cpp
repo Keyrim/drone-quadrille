@@ -184,10 +184,19 @@ class Check
         m_results.firstTimerDelayUs = static_cast<std::int32_t>((FIRST_DELAY + late).count());
     }
 
-    /** @brief Where check.gdb stops: every result is in */
-    [[gnu::noinline]] void onEnd()
+    void onEnd()
     {
         static_cast<void>(checkOnTime(m_endDeadline));
+        setDone();
+    }
+
+    /**
+     * @brief Set done: where check.gdb stops, once every call is measured
+     * @note Measures nothing: TIM5 counts on while the debugger holds the core, so a time read
+     *       after the stop would be late by the length of the stop.
+     */
+    [[gnu::noinline]] void setDone()
+    {
         m_results.done = 1U;
     }
 
