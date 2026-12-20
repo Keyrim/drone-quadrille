@@ -246,10 +246,9 @@ which the handling of the data ready reads: the latest one wins.
 
 On the flight controller board, the object is an
 `act::ao::ActiveObject<ImuEvent, ImuManager::QUEUE_CAPACITY>`, with a stack
-of 4 KB. Its priority is the highest below the thread of the timers, shared
-with the receive task of the UART of `datalink`; which of the two goes first
-is decided with the control loop, when `imu` joins the program
-`flight-controller`.
+of 4 KB. Its priority is the highest below the thread of the timers; where
+it stands against the control loop is decided with the control loop, when
+`imu` joins the program `flight-controller`.
 
 The data ready is `Pa15DataReady`
 ([pa15_data_ready.hpp](../../../cpp/lib/imu/include/imu/stm32f405/pa15_data_ready.hpp)):

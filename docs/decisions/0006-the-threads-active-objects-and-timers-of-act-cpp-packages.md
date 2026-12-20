@@ -32,6 +32,12 @@ take the API of the bricks of needleless, another project of All Circuits
 Technologies. Less code of our own to keep, and the base of the other
 projects of the company.
 
+While this step was made, `main` gave the tasks of `imu`, `baro`, of the
+UART link of `datalink`, `Usart1Link`, and of `rc`, new, a library of
+their own, `worker`, a task woken by an interrupt, and `time` a
+`takeCountdown()` for the ends of their countdowns. The step takes them
+in.
+
 What the library imposes:
 
 - It is not released: its branch `integration/all-bricks` is not merged
@@ -137,6 +143,11 @@ keeps of its own only the time of the board, as
   each queue computed and checked by a `static_assert`, an interrupt that
   posts a wake-up guarded by a flag, a callback of a timer that posts its
   `StartId`.
+- `worker` is replaced by the bricks of the library: `Usart1Link`, over
+  the port of [uart](../architecture/components/uart.md), reads its UART in
+  the thread of `datalink`, and `rc` runs on an active object, its timeout
+  on `act_timer`, its interrupt posting a wake-up guarded by a flag, as
+  `imu`.
 - The submodule is pinned to the commit of the move. If that commit is gone
   once the branch is merged, it takes `master` of the library.
 
@@ -151,7 +162,16 @@ The owner reviews these.
 - `time::Clocks`, two named references, so that a use names its clock; a
   component with a thread is given an `act::ao::AbsActiveObject<TMsg> &`.
 - `wifi` gets no active object: its callbacks come from one task already.
-- The receive tasks of the links are unchanged.
+- The receive tasks of the links on Linux and on the Wi-Fi module are
+  unchanged. `Usart1Link` has none: its interrupt wakes the thread of
+  `datalink`, which, at each turn, has each link give what it received,
+  `AbsLink::receivePending()`, its lock released
+  ([datalink](../architecture/components/datalink.md#the-thread-and-the-lock)).
+  The object of `datalink` keeps its priority, below the thread of the
+  timers.
+- `rc` takes the priority and the stack that its task had on `main`, those
+  of `baro`, 4 KB; the call of its timer takes the frames that came first,
+  as its countdown did.
 - The guard of `i2c` is replaced by an `act::os::CriticalSection` only
   under two conditions: a section is never taken twice, one inside the
   other, and nothing posts, notifies or touches a timer while it is held.
@@ -169,10 +189,10 @@ The owner reviews these.
 
 ## Consequences
 
-- The drivers of `imu`, `baro` and `datalink`, the old clocks, countdowns
-  and periodic calls, and the guard of the I2C bus are gone: less code of
-  our own. What stays of `time` is the display time, `time::Clocks` and the
-  manager of the board.
+- The drivers of `imu`, `baro` and `datalink`, `worker`, the old clocks,
+  countdowns and periodic calls, `takeCountdown()`, and the guard of the
+  I2C bus are gone: less code of our own. What stays of `time` is the
+  display time, `time::Clocks` and the manager of the board.
 - Each node sets its port in its own file: `ACT_OS_PORT` is `act_os_std` on
   `linux`, `act_os_freertos` on `stm32f405`, `act_os_espidf` on `esp32c3`.
   The FreeRTOS of the board and the ESP-IDF of the module are set as the
@@ -213,3 +233,6 @@ The owner reviews these.
   were measured on the commit `9c87894`, which also holds the rejoin in
   that thread. Not run: the rejoin of the Wi-Fi module once its
   network drops, left to the bench of the owner.
+- Since the merge of `main`, not run on the bench: `rc-board-check` on its
+  active object, and the UART link read in the thread of `datalink`, in
+  its speed test. TBD; blocked by the bench.
