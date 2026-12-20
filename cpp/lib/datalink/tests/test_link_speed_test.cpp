@@ -134,6 +134,11 @@ namespace
             m_link.stop();
         }
 
+        void receivePending() override
+        {
+            m_link.receivePending();
+        }
+
         [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
         {
             return m_link.send(to, block);

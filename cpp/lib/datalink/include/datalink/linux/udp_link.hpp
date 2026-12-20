@@ -109,6 +109,9 @@ class UdpLink : public AbsLink
      */
     void stop() override;
 
+    /** @brief Does nothing: the link gives its blocks from its own receive thread */
+    void receivePending() override;
+
     /**
      * @brief Hold a block in the datagram of its neighbour, which flush() sends
      * @note Sends the datagram held first, from the socket of the data and without waiting, when

@@ -69,11 +69,13 @@ namespace quadrille::datalink
  *        watches of the components (docs/architecture/components/datalink.md)
  *
  * One thread does all the work, the one of the active object it is given, and is the only caller
- * of the layers. At each turn it tells the new node watches of the nodes heard, gives each block
- * received to the link layer of its link, gives each message sent to the node layer, runs
- * process() of each service; then it runs process() of every layer. A Timer of the system clock
- * wakes it every TICK_PERIOD; a block received, a message sent or a call of runLocked() wake it at
- * once. The methods of the watches and of the services are called in it.
+ * of the layers. At each turn it has each link receive (AbsLink::receivePending()): a link with no
+ * thread of its own gives its blocks there. Then it tells the new node watches of the nodes heard,
+ * gives each block received to the link layer of its link, gives each message sent to the node
+ * layer, runs process() of each service; then it runs process() of every layer. A Timer of the
+ * system clock wakes it every TICK_PERIOD; a block received, a link that asks to receive
+ * (AbsLinkListener::onReceiveDue(), from an interrupt too), a message sent or a call of
+ * runLocked() wake it at once. The methods of the watches and of the services are called in it.
  *
  * The services (AbsDatalinkService) are offered the messages of the ids reserved to datalink,
  * other than the announcement, in the order they were linked, until one takes it; they are told
@@ -361,10 +363,13 @@ class DatalinkManager : public act::foundation::AbsManager,
     [[nodiscard]] DatalinkCounters counters() const;
 
     /**
-     * @brief Do the work of a turn: tell the new node watches, give the blocks received to their
-     *        link layer, the messages sent to the node layer, run process() of each service, then
-     *        run process() of every layer; called by the object, in its thread
-     * @note The wake-up is cleared first: one that comes during the turn makes one more turn.
+     * @brief Do the work of a turn: have each link receive, the lock released; tell the new node
+     *        watches, give the blocks received to their link layer, the messages sent to the node
+     *        layer, run process() of each service, then run process() of every layer; called by
+     *        the object, in its thread
+     * @note The wake-up is cleared first: one that comes during the turn makes one more turn. A
+     *       block a link gives in its receivePending() wakes the thread again, so it makes one more
+     * turn, which finds the queue taken.
      * @note Takes at most RECEIVED_FRAMES blocks and OUTGOING_FRAMES messages, so that blocks
      *       that keep coming leave room for the rest; with some left, it asks another turn.
      * @param wakeUp The wake-up
@@ -390,8 +395,9 @@ class DatalinkManager : public act::foundation::AbsManager,
      * @brief A link as its link layer sees it, and the listener of the link: it releases the lock
      *        of the manager around each block sent, and queues each block received for the
      *        thread with the index of its link
-     * @note Bound once, by the constructor of the manager. The manager starts and stops the link
-     *       itself, with the port as its listener: start() and stop() of the port are not used.
+     * @note Bound once, by the constructor of the manager. The manager starts, stops and has the
+     *       link receive itself, with the port as its listener: start(), stop() and
+     * receivePending() of the port are not used.
      */
     class LinkPort final : public AbsLink, public AbsLinkListener
     {
@@ -417,6 +423,9 @@ class DatalinkManager : public act::foundation::AbsManager,
         /** @brief Not used: stops nothing */
         void stop() override;
 
+        /** @brief Not used: receives nothing */
+        void receivePending() override;
+
         /** @brief Gives the block to the link, the lock of the manager released meanwhile */
         [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
 
@@ -432,6 +441,10 @@ class DatalinkManager : public act::foundation::AbsManager,
 
         /** @brief Queues the block for the thread, with the index of the link */
         void onFrame(Neighbour from, std::span<const std::uint8_t> frame) override;
+
+        /** @brief Wakes the thread, which has the link receive in its next turn; from an
+         *         interrupt too */
+        void onReceiveDue() override;
 
         /**
          * @brief Get the link
@@ -459,7 +472,8 @@ class DatalinkManager : public act::foundation::AbsManager,
     void receive(std::uint8_t link, Neighbour from, std::span<const std::uint8_t> block);
 
     /**
-     * @brief Wake the thread up, from any thread but an interrupt: post a wake-up unless one waits
+     * @brief Wake the thread up, from any thread, or from an interrupt whose priority allows calls
+     *        to the OS: post a wake-up unless one waits
      * @note A wake-up refused is counted by the object, and the next one is posted: datalink does
      *       not stall.
      */

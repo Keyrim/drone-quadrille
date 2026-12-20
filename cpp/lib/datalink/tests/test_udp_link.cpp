@@ -70,6 +70,11 @@ namespace
             m_changed.notify_all();
         }
 
+        /** @brief Nothing: a UdpLink gives its blocks from its own thread */
+        void onReceiveDue() override
+        {
+        }
+
         /** @brief Wait for count blocks; @return false after 2 s */
         bool waitFor(std::size_t count)
         {

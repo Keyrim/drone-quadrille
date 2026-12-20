@@ -117,19 +117,42 @@ manager and starts, with the name, the priority and the stack of its node
 | Piece         | Target                         | What it is                                                                                                                                                                                                                         |
 | ------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `UdpLink`     | `quadrille-datalink-linux`     | UDP on the laptop: a socket of the discovery, on a shared port, one of the data, on a port the system picks; a sender of the laptop named `127.0.0.1`. Received in a thread of its own.                                            |
-| `Usart1Link`  | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, over a `UsartPort` of [uart](uart.md), through the DMA both ways; received in the task of a [worker](worker.md) of its own.                                                                 |
+| `Usart1Link`  | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, over a `UsartPort` of [uart](uart.md), through the DMA both ways; received in the thread of `datalink`, which its interrupt wakes.                                                          |
 | `EspUartLink` | `quadrille-datalink-esp32c3`   | UART_NUM_1 of the Wi-Fi module, over the UART driver of ESP-IDF; received in a FreeRTOS task of its own.                                                                                                                           |
 | `EspUdpLink`  | `quadrille-datalink-esp32c3`   | UDP on the Wi-Fi module, over the sockets of lwIP, as `UdpLink`: the two sockets, both with `SO_BROADCAST` (the laptop sets it on its data socket only); a broadcast to `255.255.255.255`. Received in a FreeRTOS task of its own. |
 | `MemoryLink`  | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may frame its blocks as a byte stream does, and flip a bit of one frame in n. For the unit tests and the checks on the boards.                                         |
 
 Each link has its own code for its node, as in [time](time.md#variants),
-by the owner's choice. On a board, the receive task of a link has the
-priority below the thread of the timers, and the object of `datalink` the
-priority below it: the receive task empties a ring that the hardware
-fills, or the mailbox of a socket that lwIP fills, and is never preempted
-by the work of `datalink`, which never delays a timer; it waits at most a
-turn of `datalink` for its lock, under priority inheritance. The object of
-`datalink` has a stack sized so that a quarter of it stays free:
+by the owner's choice. A link receives in one of two ways, which `AbsLink`
+([abs_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_link.hpp))
+names:
+
+- In a receive task or thread of its own: `UdpLink`, `EspUartLink`,
+  `EspUdpLink`. On the Wi-Fi module, the receive task has the priority
+  below the thread of the timers, and the object of `datalink` the
+  priority below it: the receive task empties the ring of the UART driver
+  of ESP-IDF, or the mailbox of a socket that lwIP fills, and is never
+  preempted by the work of `datalink`, which never delays a timer; it
+  waits at most a turn of `datalink` for its lock, under priority
+  inheritance.
+- In the thread of `datalink`: `Usart1Link`, which has no task. The
+  interrupt of its port only tells the manager that bytes came,
+  `onReceiveDue()` of the listener, which wakes the thread; each turn
+  first has every link give what it received, `receivePending()`, the lock
+  released ([The thread and the lock](#the-thread-and-the-lock)). So the
+  thread of `datalink` reads the receive ring of USART1 at each half of it
+  at the latest, 5.6 ms at 921600 baud, or the DMA writes over it
+  ([Risks](#risks)).
+
+`Usart1Link`
+([usart1_link.hpp](../../../cpp/lib/datalink/include/datalink/stm32f405/usart1_link.hpp))
+keeps what is of `datalink`: the framing of the blocks, the decoder, the
+listener, its counts, and the lock that lets `stop()` wait for a read of
+the ring in progress. Its USART is a port of [uart](uart.md), which the
+program makes with the rings that `Usart1Link` sizes.
+
+The object of `datalink` has a stack sized so that a quarter of it stays
+free:
 
 | Node                    | Thread of the timers                                       | Object of `datalink`                               |
 | ----------------------- | ---------------------------------------------------------- | -------------------------------------------------- |
@@ -153,7 +176,10 @@ The task that runs the scenario leaves 399 words on the board and 976 bytes
 on the module. In the speed test of the UART link, the object of `datalink`
 leaves 465 words on the board and 1288 bytes on the module, the receive
 task of the link 408 words and 2988 bytes, and the task of the test 229
-words and 1324 bytes. On the board, the scenario ended with `done` 1, 200
+words and 1324 bytes. On the board, those figures are of `Usart1Link`
+with a receive task of its own, before it was read in the thread of
+`datalink`: TBD, the stack of the object of `datalink` once it reads the
+UART too; blocked by the bench. On the board, the scenario ended with `done` 1, 200
 records received by the ground, 50 acknowledged messages received, no
 duplicate, none refused for lack of room, 14 lines of log received, the
 backend lost once, 25 blocks dropped by the relay, in 2280 ms; on the
@@ -662,13 +688,18 @@ turn
 ([datalink_wake_up.hpp](../../../cpp/lib/datalink/include/datalink/types/datalink_wake_up.hpp)).
 `send()`, a send of a reliable sender and a block from a link only queue
 what they bring and wake the thread: they return at once, whatever the
-links. The `act::timer::Timer` of the tick, on the system clock the
-manager is given, wakes it every `TICK_PERIOD` too.
+links. A link with no thread of its own wakes it by `onReceiveDue()`, from
+the interrupt of its port: the wake-up is an atomic flag and a post, which
+an interrupt may make. The `act::timer::Timer` of the tick, on the system
+clock the manager is given, wakes it every `TICK_PERIOD` too.
 
-Each turn gives the blocks received to their link layer, the messages
-sent to the node layer, a turn to each service, where the reliable
-delivery sends its records due and its acknowledgements, then runs every
-layer: the header of the manager says the order. The thread wakes at each
+Each turn first has each link give what it received, `receivePending()`,
+with the lock released: a link with no thread of its own gives its blocks
+there, which are queued as any other, and wake the thread once more; the
+others do nothing. Then it gives the blocks received to their link layer,
+the messages sent to the node layer, a turn to each service, where the
+reliable delivery sends its records due and its acknowledgements, then
+runs every layer: the header of the manager says the order. The thread wakes at each
 tick, not at the next time the layers return: a deadline waits at most
 one tick.
 
@@ -762,20 +793,20 @@ whatever `SPEED_TEST_UDP_WINDOW`, and pays nothing for it. These figures
 are estimated from the sizes of the storage, not measured on a board.
 
 On the flight controller board, a record held takes 216 bytes. The
-program of the board, `flight-controller-board`, takes 55 368 bytes of
-RAM (13 952 of `.data`, 41 416 of `.bss`) of its 128 KB. In it, as
+program of the board, `flight-controller-board`, takes 53 284 bytes of
+RAM (13 952 of `.data`, 39 332 of `.bss`) of its 128 KB. In it, as
 measured, from the sizes of its symbols in the ELF:
 
 | Part                                                                                                      | RAM          |
 | --------------------------------------------------------------------------------------------------------- | ------------ |
 | `DatalinkBuffers<1, 16, 1, 16, 32>`: 16 nodes, 32 blocks received, 16 outgoing, 16 in flight, 1 neighbour | 19 400 B     |
 | The 64 slots of the lines of its `GroundLogSink`, and its stream                                          | 13 896 B     |
-| `Usart1Link`: its 2 KB task stack, its rings, its decoder                                                 | 8 508 B      |
+| `Usart1Link` and its port: the rings, the decoder                                                         | 6 420 B      |
 | The active object of `datalink`, with its 4 KB stack                                                      | 4 284 B      |
 | `DatalinkManager`                                                                                         | 1 328 B      |
 
 So the node of one link, its buffers, link, object and manager, takes
-about 33.5 KB. The program takes 71 212 bytes of flash, the `text` and
+about 30.7 KB. The program takes 72 404 bytes of flash, the `text` and
 the `data` that `arm-none-eabi-size` prints for its ELF.
 
 The program of the Wi-Fi module, `gateway`, runs the buffers of two
@@ -801,15 +832,14 @@ through the sink:
 | ----------------------- | ---------------------------------- | ---------- | ----------------------- |
 | Flight controller board | Start-up task                      | 1024 words | 685 words               |
 | Flight controller board | Thread of `datalink`               | 1024 words | 470 words               |
-| Flight controller board | Task of the worker of `Usart1Link` | 512 words  | 420 words, as a worker  |
 | Wi-Fi module            | `app_main()`, which returns        | 3584 bytes | 2240 bytes              |
 | Wi-Fi module            | Thread of `datalink`               | 3584 bytes | 1192 bytes              |
 | Wi-Fi module            | Task of `EspUartLink`              | 3584 bytes | 3028 bytes              |
 | Wi-Fi module            | Task of `EspUdpLink`               | 3584 bytes | 2512 bytes              |
 | Wi-Fi module            | `sys_evt` of ESP-IDF, "connected"  | 2304 bytes | 1400 bytes              |
 
-The task of `Usart1Link` was measured in the speed test of the UART, once it
-was a [worker](worker.md) ([tests](../../process/tests.md#manual-tests)).
+On the board, the thread of `datalink` was measured before it read the UART
+too: TBD, what it leaves once it does; blocked by the bench.
 
 The path of a line through the sink, estimated rather than measured, takes
 about 750 bytes of stack on top of the `LogStream` of the log: the sink
@@ -1164,7 +1194,8 @@ layer of the module:
   ([startup.cpp](../../../cpp/node/stm32f405/startup.cpp)). TBD: what the
   board does on such a fault in flight; blocked by the owner's choice.
 - On the flight controller board, the DMA overwrites the receive ring
-  when the task is too late, and nothing counts it
+  when the thread of `datalink` is too late, a turn longer than half the
+  ring, 5.6 ms at 921600 baud, and nothing counts it
   ([uart](uart.md#risks)): only the CRC of the frames cut shows it.
 - On the Wi-Fi module, the interrupt of the UART runs from flash, not from
   IRAM: while the flash cache is off, a flash write of the future

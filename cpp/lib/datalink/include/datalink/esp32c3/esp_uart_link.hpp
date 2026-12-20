@@ -104,6 +104,9 @@ class EspUartLink final : public AbsLink
      */
     void stop() override;
 
+    /** @brief Does nothing: the link gives its blocks from its own receive task */
+    void receivePending() override;
+
     /**
      * @brief Frame a block and write it to the driver, which does not wait for it
      * @param to Not read: the line has one neighbour

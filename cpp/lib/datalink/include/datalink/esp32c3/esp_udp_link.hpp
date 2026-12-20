@@ -121,6 +121,9 @@ class EspUdpLink final : public AbsLink
      */
     void stop() override;
 
+    /** @brief Does nothing: the link gives its blocks from its own receive task */
+    void receivePending() override;
+
     /**
      * @brief Hold a block in the datagram of its neighbour, which flush() sends
      * @note Called by the task of datalink only, never from an interrupt.
