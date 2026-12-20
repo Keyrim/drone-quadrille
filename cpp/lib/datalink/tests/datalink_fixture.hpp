@@ -107,7 +107,7 @@ class DatalinkFixture : public ::testing::Test
                  NodeIdentity self,
                  const std::array<LinkEnd, LINKS> &ends,
                  std::size_t capacity = DatalinkManager::QUEUE_CAPACITY)
-            : diag(clocks, time, sink),
+            : diag(clocks, sink),
               thread(capacity),
               links(MakeLinks(ends)),
               configs(MakeConfigs(links)),

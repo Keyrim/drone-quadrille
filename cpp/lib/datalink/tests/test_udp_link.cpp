@@ -7,7 +7,6 @@
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "diag/services/diag_manager.hpp"
-#include "time/services/time_manager.hpp"
 
 #include <act_timer/manual_timer_manager.hpp>
 
@@ -95,16 +94,14 @@ namespace
       protected:
         void SetUp() override
         {
-            ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
             ASSERT_NE(m_discoveryPort, 0);
         }
 
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
-        time::TimeManager m_time;
         diag::CaptureLogSink m_sink;
-        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_sink};
         /** @brief The port of the discovery of this test only: the links of another test run at
          *         once never hear these */
         const std::uint16_t m_discoveryPort{freeUdpPort()};

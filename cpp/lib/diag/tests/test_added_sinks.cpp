@@ -2,7 +2,6 @@
 
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
-#include "time/services/time_manager.hpp"
 
 #include <act_timer/manual_timer_manager.hpp>
 
@@ -18,16 +17,10 @@ namespace
     class AddedSinksTest : public ::testing::Test
     {
       protected:
-        void SetUp() override
-        {
-            ASSERT_TRUE(m_time.init());
-        }
-
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
-        time::TimeManager m_time;
         CaptureLogSink m_sink;
-        DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
+        DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_sink};
         CaptureLogSink m_first;
         CaptureLogSink m_second;
         CaptureLogSink m_third;

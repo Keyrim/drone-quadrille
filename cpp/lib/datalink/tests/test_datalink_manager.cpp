@@ -583,7 +583,7 @@ namespace
                   time::TimeManager &time,
                   AbsLink::StartResult secondLinkResult,
                   std::size_t window = MAX_IN_FLIGHT_PER_NEIGHBOUR)
-            : diag(clocks, time, sink),
+            : diag(clocks, sink),
               thread(DatalinkManager::QUEUE_CAPACITY),
               first(events, 0, AbsLink::StartResult::OK),
               second(events, 1, secondLinkResult),
@@ -1412,7 +1412,7 @@ namespace
         // a block sent with the lock held fails the test.
         m_ground.manager.stop();
         LockCheckingSink sink;
-        diag::DiagManager diag{m_clocks, m_time, sink};
+        diag::DiagManager diag{m_clocks, sink};
         Thread thread{DatalinkManager::QUEUE_CAPACITY};
         MemoryLink memoryLink{GROUND_ADDRESS};
         LockCheckingLink link{memoryLink};
@@ -1462,7 +1462,7 @@ namespace
     {
         m_ground.manager.stop();
         diag::CaptureLogSink sink;
-        diag::DiagManager diag{m_clocks, m_time, sink};
+        diag::DiagManager diag{m_clocks, sink};
         Thread thread{DatalinkManager::QUEUE_CAPACITY};
         MemoryLink memoryLink{GROUND_ADDRESS};
         FlushRecordingLink link{memoryLink};
@@ -1503,7 +1503,7 @@ namespace
         // manager at each flush, which fails the test when the manager holds it.
         m_ground.manager.stop();
         diag::CaptureLogSink sink;
-        diag::DiagManager diag{m_clocks, m_time, sink};
+        diag::DiagManager diag{m_clocks, sink};
         Thread thread{DatalinkManager::QUEUE_CAPACITY};
         MemoryLink memoryLink{GROUND_ADDRESS};
         LockCheckingLink link{memoryLink};

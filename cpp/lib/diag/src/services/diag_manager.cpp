@@ -43,9 +43,8 @@ namespace
 
 } // namespace
 
-DiagManager::DiagManager(time::Clocks clocks, time::TimeManager &time, AbsLogSink &sink)
+DiagManager::DiagManager(time::Clocks clocks, AbsLogSink &sink)
     : m_clocks(clocks),
-      m_time(time),
       m_sink(sink),
       m_root(*this, nullptr, nullptr)
 {

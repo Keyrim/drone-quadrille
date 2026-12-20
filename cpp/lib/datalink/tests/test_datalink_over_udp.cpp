@@ -178,7 +178,7 @@ namespace
                 time::TimeManager &time,
                 std::uint16_t discoveryPort,
                 NodeIdentity self)
-            : m_diag(clocks, time, m_sink),
+            : m_diag(clocks, m_sink),
               m_link(m_diag, discoveryPort),
               m_manager(clocks, time, m_diag, m_thread, m_links, self, m_buffers.storage()),
               m_started(m_diag.init() && m_manager.init()),
@@ -256,7 +256,7 @@ namespace
             m_timers.start({.name = "timers"});
         }
 
-        /** @return The time of the logs */
+        /** @return The display offset of the nodes, for datalink */
         time::TimeManager &time()
         {
             return m_time;

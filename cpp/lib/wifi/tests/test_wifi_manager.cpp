@@ -2,7 +2,6 @@
 #include "fake_wifi_driver.hpp"
 
 #include "diag/services/diag_manager.hpp"
-#include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 #include "wifi/models/wifi_status.hpp"
 #include "wifi/services/abs_wifi_listener.hpp"
@@ -59,7 +58,6 @@ namespace
       protected:
         void SetUp() override
         {
-            ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
         }
 
@@ -77,9 +75,8 @@ namespace
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
         time::Clocks m_clocks{.system = m_system, .logical = m_logical};
-        time::TimeManager m_time;
         diag::CaptureLogSink m_sink;
-        diag::DiagManager m_diag{m_clocks, m_time, m_sink};
+        diag::DiagManager m_diag{m_clocks, m_sink};
         FakeWifiDriver m_driver;
         RecordingListener m_first;
         RecordingListener m_second;

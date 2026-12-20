@@ -12,7 +12,6 @@
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/types/step_result.hpp"
-#include "time/services/time_manager.hpp"
 
 #include <act_ao/manual_active_object.hpp>
 #include <act_foundation/pointer_callback.hpp>
@@ -74,7 +73,6 @@ namespace
 
         void SetUp() override
         {
-            ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
             // The program starts the object, once init() succeeded; here, nothing runs before
             // pump().
@@ -169,9 +167,8 @@ namespace
 
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
-        time::TimeManager m_time;
         diag::CaptureLogSink m_sink;
-        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_sink};
         act::ao::ManualActiveObject<ImuEvent> m_events;
         FakeImuBackend m_backend;
         RecordingImuListener m_listener;

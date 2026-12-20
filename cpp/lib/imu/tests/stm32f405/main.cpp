@@ -16,7 +16,6 @@
 #include "imu/stm32f405/pa15_data_ready.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
-#include "time/services/time_manager.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
@@ -238,17 +237,15 @@ class CheckListener final : public quadrille::imu::AbsImuListener
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
 // starts, and started by main(). The listener and imuManager are made before the init() of
-// timeManager and diagManager: their constructors only create a logger and timers, which need
-// neither manager started.
+// diagManager: their constructors only create a logger and timers, which do not need it started.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
-quadrille::time::TimeManager timeManager;
 quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
 act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
 /** @brief The one manager of the board, given for both clocks */
 const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
-quadrille::diag::DiagManager diagManager{clocks, timeManager, logSink};
+quadrille::diag::DiagManager diagManager{clocks, logSink};
 quadrille::i2c::I2c1Bus bus;
 quadrille::imu::Pa15DataReady dataReady;
 quadrille::imu::Gy86Backend backend{bus, dataReady};
@@ -277,7 +274,7 @@ int main()
     // The counter of the time first, which the timers would start only later: the logs read it
     // from the first one.
     timeCounter.start();
-    if (!timeManager.init() || !diagManager.init())
+    if (!diagManager.init())
     {
         halt();
     }

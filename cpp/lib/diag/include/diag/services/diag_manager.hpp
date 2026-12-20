@@ -11,11 +11,6 @@
 #include <cstdint>
 #include <string_view>
 
-namespace quadrille::time
-{
-class TimeManager;
-} // namespace quadrille::time
-
 namespace quadrille::diag
 {
 
@@ -43,10 +38,9 @@ class DiagManager : public act::foundation::AbsManager
     /**
      * @brief Constructor
      * @param clocks The clocks, both read by each log; each must outlive the manager
-     * @param time The display time of the node; must outlive the manager
      * @param sink Where the logs are written; must outlive the manager
      */
-    DiagManager(time::Clocks clocks, time::TimeManager &time, AbsLogSink &sink);
+    DiagManager(time::Clocks clocks, AbsLogSink &sink);
 
     /** @brief Nothing special: the loggers are destroyed before their manager */
     ~DiagManager() override = default;
@@ -93,7 +87,6 @@ class DiagManager : public act::foundation::AbsManager
     friend class LogStream;
 
     time::Clocks m_clocks;
-    time::TimeManager &m_time;
     AbsLogSink &m_sink;
     std::atomic<bool> m_started{false};
     /** @brief The sinks added; the first m_addedCount are in place */

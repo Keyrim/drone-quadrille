@@ -75,7 +75,7 @@ act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
 const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::time::TimeManager timeManager;
 quadrille::diag::UsbSerialJtagLogSink logSink;
-quadrille::diag::DiagManager diagManager{clocks, timeManager, logSink};
+quadrille::diag::DiagManager diagManager{clocks, logSink};
 act::os::ThreadStack<DATALINK_STACK_BYTES> datalinkStack;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
