@@ -15,7 +15,7 @@ approval.
   - [The public state](#the-public-state)
   - [The backend](#the-backend)
   - [The compass](#the-compass)
-  - [The task](#the-task)
+  - [The active object](#the-active-object)
   - [The logs](#the-logs)
 - [Debt](#debt)
 - [Rules not followed](#rules-not-followed)
@@ -46,14 +46,15 @@ When the listener is called, and why a call is short, is the contract of
 `AbsImuListener`, in
 [abs_imu_listener.hpp](../../../cpp/lib/imu/include/imu/services/abs_imu_listener.hpp).
 
-`ImuManager::init()` returns `true` once its task and its data ready are set
-up, whatever the chips answer. An IMU missing at power-up is `LOST`, then
-tried again until it answers. It returns `false` only on what a retry cannot
-mend: no task, or no data ready.
+`ImuManager::init()` posts the start to its
+[active object](#the-active-object), then sets the data ready up, and returns
+`true` once it is, whatever the chips answer. An IMU missing at power-up is
+`LOST`, then tried again until it answers. It returns `false` only on what a
+retry cannot mend: no data ready.
 
 ## Variants
 
-`imu` is made of three layers, so that the IMU can change with nothing above
+`imu` is made of two layers, so that the IMU can change with nothing above
 it changing:
 
 - `ImuManager` and `ImuStateMachine`, generic, built on every node: they
@@ -61,9 +62,10 @@ it changing:
 - A backend, behind `AbsImuBackend`
   ([abs_imu_backend.hpp](../../../cpp/lib/imu/include/imu/services/abs_imu_backend.hpp)):
   the chips of one IMU.
-- A driver, behind `AbsImuDriver`
-  ([abs_imu_driver.hpp](../../../cpp/lib/imu/include/imu/services/abs_imu_driver.hpp)):
-  the task of `imu`, one per node.
+
+What differs between the nodes is given by the program: the thread of
+`imu`, an [active object](#the-active-object), and the timer managers of
+its two clocks, `time::Clocks` ([time](time.md)).
 
 | Backend       | What it is                                                                                                                                          |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,9 +73,10 @@ it changing:
 | TBD           | The virtual backend, which plays the errors of the real one in simulation; blocked by the model of a drone for Gazebo, which does not exist yet.    |
 
 On the flight controller board, the program gives `Gy86Backend` an
-`I2c1Bus` and a `Pa15DataReady`, and the manager a `FreeRtosImuDriver`.
-`Pa15DataReady` and `FreeRtosImuDriver` are the code of the board, in
-`stm32f405/`; the rest builds on every node and is tested on the laptop.
+`I2c1Bus` and a `Pa15DataReady`, and the manager an `act::ao::ActiveObject`
+and the timer manager of the board, for both clocks. `Pa15DataReady` is the
+code of the board, in `stm32f405/`; the rest builds on every node and is
+tested on the laptop.
 The program makes and starts the bus before `imu`, and does not start
 without it.
 
@@ -91,15 +94,16 @@ and gives it to its listener; the control loop, later, runs on that call.
 What paces the loop is the sensor, not a timer.
 
 1. INTA rises. The interrupt of the pin reads the logical time, which is
-   the time of the sample, and wakes the task of `imu`.
-2. The task asks the backend to read. The read runs on DMA and ends in an
-   interrupt, which wakes the task again.
-3. In the task, the state machine takes the result, and the manager calls
+   the time of the sample, and posts a data ready to the active object of
+   `imu`.
+2. Its thread asks the backend to read. The read runs on DMA and ends in an
+   interrupt, which posts the end of the step.
+3. In the thread, the state machine takes the result, and the manager calls
    the listener with the data.
 
-The calls of the backend and of the countdowns only post their event and
-wake the task up; the task feeds the events to the state machine and
-applies the actions it answers.
+The interrupts of the backend, the calls of the timers and `init()` only
+post their event; the thread of the object feeds the events to the state
+machine, in the order they came, and applies the actions it answers.
 
 A data ready that comes while a read still runs makes no second read: the
 sample is counted as missed (`missedSamples()` of the manager), and the
@@ -141,8 +145,12 @@ time the bus, are on the system clock
 
 The end of a step that was aborted, by its deadline or by the watchdog,
 comes late sometimes: the manager drops it, so that it is never taken as
-the end of the next step. A step that ends just as its deadline fires counts
-if its end was posted first.
+the end of the next step. The end carries the number of its step, which
+moves on at each step and at each abort. A call of a timer stopped or started
+again since is dropped too: it carries the number of its start, which is no
+longer current. So a step that ends just as its deadline fires counts if its
+end was posted first, and a data ready posted just before the call of the
+watchdog feeds it, and keeps the IMU `MEASURING`.
 
 ### The public state
 
@@ -184,7 +192,7 @@ What is proper to one IMU hides in its steps. For `Gy86Backend`
   [gy86_backend.cpp](../../../cpp/lib/imu/src/services/gy86_backend.cpp);
 - read gets the 14 bytes of the MPU-6050, then the compass when it is due.
   The raw bytes are kept by the interrupt of the end of each transfer; the
-  values are converted in the task, by `measures()`.
+  values are converted in the thread of `imu`, by `measures()`.
 
 A bus that answers `BUSY` to the start of a transfer fails the step with
 `BUS_ERROR`, but for the read of the compass chained after a read: that is a
@@ -214,14 +222,32 @@ of the MPU-6050; the data holds the last field read in between.
   next read of the compass that ends OK, keeps the IMU `MEASURING`, and is
   retried at its cadence.
 
-### The task
+### The active object
 
-`imu` has a task of its own, `FreeRtosImuDriver`
-([freertos_imu_driver.hpp](../../../cpp/lib/imu/include/imu/stm32f405/freertos_imu_driver.hpp)),
-woken by a task notification, written by hand until the active object is
-chosen ([debt](#debt)). Its priority is the highest below the clocks,
-shared with the receive task of the UART of `datalink`; which of the two
-goes first is decided with the control loop, when `imu` joins the program
+`imu` runs in the thread of an active object of `act_ao`, which the program
+owns, and starts once `init()` succeeded: the manager is given it as an
+`act::ao::AbsActiveObject<ImuEvent>`, of which it is the handler. The
+events, `ImuEvent`
+([imu_event.hpp](../../../cpp/lib/imu/include/imu/types/imu_event.hpp)), are
+a `std::variant`: the start, the end of a step with the number of its step,
+a data ready, and the calls of the step deadline, of the watchdog and of the
+retry, each with the number of its start. The timers are `act::timer::Timer`
+of the clocks the manager is given, each the one that
+[the state machine](#the-state-machine) names.
+
+The object holds `ImuManager::QUEUE_CAPACITY` events: two of each kind, the
+call of a timer stopped since and the current one. A `static_assert` checks
+that it holds one of each kind, plus the one handled. A post refused is an
+assertion, but for a data ready: it is a wake-up, and a flag keeps one at
+most waiting. A data ready refused is counted by the object, and clears the
+flag, so that the next one is posted; its time stays in a latch of its own,
+which the handling of the data ready reads: the latest one wins.
+
+On the flight controller board, the object is an
+`act::ao::ActiveObject<ImuEvent, ImuManager::QUEUE_CAPACITY>`, with a stack
+of 4 KB. Its priority is the highest below the thread of the timers, shared
+with the receive task of the UART of `datalink`; which of the two goes first
+is decided with the control loop, when `imu` joins the program
 `flight-controller`.
 
 The data ready is `Pa15DataReady`
@@ -280,18 +306,13 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   +19 µT, the largest horizontal component, but Y −16 µT where about 0 was
   expected. The one evidence for an axis: flat, the field Z is negative with
   the acceleration Z positive (+9.4 m/s²), so the Z axes agree.
-- The task is written for the board, in `imu` as in `datalink` and `time`,
-  rather than on the active object that
-  [technology](../technology.md#choices) leaves TBD
-  ([ADR-0002](../../decisions/0002-freertos-on-the-flight-controller.md)).
-  It moves to it once it is made, which is the owner's choice.
 
 ## Rules not followed
 
 - [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
   the backend logs nothing: its steps end in interrupts, where nothing can
   be logged. It returns the failure of each step, and the manager, which
-  detects it in the task, logs it.
+  detects it in the thread of its object, logs it.
 
 ## Risks
 
@@ -311,7 +332,7 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   of the MPU-6050, 0.4 ms, and the compass, 0.2 ms, make 0.8 ms, less than the
   millisecond between two samples. The time of a sample does not change, as it
   is read at INTA. `baro-board-check` measures the delay.
-- The task of `imu` will run the control loop: its time budget is not known
+- The thread of `imu` will run the control loop: its time budget is not known
   yet.
 - PA15 used as a data ready forbids JTAG, which the board does not use.
 - The pitfalls of the I2C of the STM32F4, in the end of a read and after a
