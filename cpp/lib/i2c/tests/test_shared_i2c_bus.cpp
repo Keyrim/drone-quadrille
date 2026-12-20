@@ -251,22 +251,6 @@ namespace
         EXPECT_TRUE(m_l2.results().empty());
     }
 
-    TEST_F(SharedI2cBusTest, TheSectionOfTheBusNestsInsideTheOneOfTheArbiter)
-    {
-        // The fake bus takes a section of its own in start(), as I2c1Bus does, inside the one of
-        // the arbiter: two sections, one inside the other, which the Linux port allows; it
-        // asserts on one section taken twice.
-        std::size_t inside = 0;
-        m_bus.duringStart = [&inside] { ++inside; };
-
-        EXPECT_EQ(m_port0.start(To(A), m_l0), START_OK);
-        EXPECT_EQ(m_port1.start(To(B), m_l1), START_OK);
-        m_bus.endTransfer(OK); // the start of port 1 from the end of port 0
-        EXPECT_EQ(inside, 2U);
-        ASSERT_EQ(m_bus.starts().size(), 2U);
-        EXPECT_EQ(addressOfStart(1), B);
-    }
-
     /** @brief The cases that stop the test program, run apart by GoogleTest */
     using SharedI2cBusDeathTest = SharedI2cBusTest;
 

@@ -1,5 +1,9 @@
 #pragma once
 
+#ifdef NDEBUG
+#error "these checks need assert active: under NDEBUG the port does not assert, and they pass"
+#endif
+
 #include <act_os/critical_section.hpp>
 
 #include <mutex>

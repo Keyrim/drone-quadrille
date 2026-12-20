@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <thread>
 
 namespace quadrille::time
 {
@@ -19,6 +20,9 @@ namespace
     {
         act::timer::TimerManager timers;
         timers.start({.name = "timers"});
+        // The clock starts at its first call: well above the tolerance, so that a missing or a
+        // wrong offset is seen.
+        std::this_thread::sleep_for(50ms);
 
         const Clock::duration offset = DisplayOffsetFromOs(timers);
         const Clock::duration unixNow = std::chrono::duration_cast<Clock::duration>(
