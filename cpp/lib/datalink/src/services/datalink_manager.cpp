@@ -121,6 +121,10 @@ void DatalinkManager::LinkPort::stop()
 {
 }
 
+void DatalinkManager::LinkPort::receivePending()
+{
+}
+
 AbsLink::SendResult DatalinkManager::LinkPort::send(Neighbour to,
                                                     std::span<const std::uint8_t> block)
 {
@@ -152,6 +156,11 @@ TransportCounters DatalinkManager::LinkPort::counters() const
 void DatalinkManager::LinkPort::onFrame(Neighbour from, std::span<const std::uint8_t> frame)
 {
     m_manager->receive(m_index, from, frame);
+}
+
+void DatalinkManager::LinkPort::onReceiveDue()
+{
+    m_manager->wakeUp();
 }
 
 AbsLink &DatalinkManager::LinkPort::link() const
@@ -289,6 +298,11 @@ void DatalinkManager::handle(const DatalinkWakeUp & /*wakeUp*/)
 {
     // Cleared first: a wake-up from now on is posted, and makes one more turn.
     m_wakeUpWaits.exchange(false, std::memory_order_acq_rel);
+    // The lock released: a link gives its blocks to its port, which takes it to queue them.
+    for (std::size_t i = 0; i < m_linkCount; ++i)
+    {
+        m_ports.at(i).link().receivePending();
+    }
     introduceNodeWatches();
 
     const std::lock_guard lock{m_mutex};

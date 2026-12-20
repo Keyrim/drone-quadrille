@@ -24,7 +24,6 @@
 #include "time/types/clocks.hpp"
 #include "uart/stm32f405/usart_id.hpp"
 #include "uart/stm32f405/usart_port.hpp"
-#include "worker/stm32f405/freertos_worker.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -64,9 +63,7 @@ namespace
     std::array<std::uint8_t, Usart1Link::RECEIVE_RING_SIZE> receiveRing{};
     std::array<std::uint8_t, Usart1Link::SEND_RING_SIZE> sendRing{};
     uart::UsartPort port{uart::UsartId::USART_1, SPEED_TEST_BAUD, receiveRing, sendRing};
-    std::array<StackType_t, Usart1Link::STACK_DEPTH> receiveStack{};
-    worker::FreeRtosWorker receiveWorker{"usart1", Usart1Link::TASK_PRIORITY, receiveStack};
-    Usart1Link link{port, receiveWorker};
+    Usart1Link link{port};
     act::ao::ActiveObject<DatalinkWakeUp, DatalinkManager::QUEUE_CAPACITY> thread;
     act::os::ThreadStack<DATALINK_STACK_BYTES> threadStack;
     /** @brief Made by runUartSpeedTest(), once the identity is drawn; a UART never runs a window
@@ -165,7 +162,6 @@ bool runUartSpeedTest(time::Clocks clocks, time::TimeManager &time, diag::DiagMa
     logValue(logger,
              "datalinkStackLeftWords",
              stackProbe.has_value() ? stackProbe->leastFree() : 0U);
-    logValue(logger, "receiveStackLeftWords", receiveWorker.minimumFreeStackWords());
     logValue(logger,
              "testStackLeftWords",
              static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr)));

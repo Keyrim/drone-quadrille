@@ -54,6 +54,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace quadrille::datalink
@@ -411,6 +412,11 @@ namespace
             m_link.stop();
         }
 
+        void receivePending() override
+        {
+            m_link.receivePending();
+        }
+
         [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
         {
             takeTheLock(manager);
@@ -449,6 +455,103 @@ namespace
         std::size_t m_flushes{0};
     };
 
+    /** @brief A link with no thread of its own, as Usart1Link: it keeps the blocks its MemoryLink
+     *         receives, tells its listener that they wait (onReceiveDue()), and gives them only in
+     *         receivePending(), which takes the lock of a manager first */
+    class PollingLink final : public AbsLink, private AbsLinkListener
+    {
+      public:
+        explicit PollingLink(MemoryLink &link)
+            : m_link(link)
+        {
+        }
+
+        [[nodiscard]] StartResult start(AbsLinkListener &listener) override
+        {
+            m_listener = &listener;
+            return m_link.start(*this);
+        }
+
+        void stop() override
+        {
+            m_link.stop();
+            m_listener = nullptr;
+        }
+
+        void receivePending() override
+        {
+            takeTheLock(manager);
+            ++m_receives;
+            while (!m_waiting.empty() && m_listener != nullptr)
+            {
+                const auto [from, block] = m_waiting.front();
+                m_waiting.pop_front();
+                m_listener->onFrame(from, block);
+            }
+        }
+
+        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
+        {
+            return m_link.send(to, block);
+        }
+
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
+        {
+            return m_link.broadcast(block);
+        }
+
+        [[nodiscard]] std::size_t flush() override
+        {
+            return m_link.flush();
+        }
+
+        [[nodiscard]] TransportCounters counters() const override
+        {
+            return m_link.counters();
+        }
+
+        /** @brief Tell the listener that blocks wait, as the interrupt of a port does */
+        void signal()
+        {
+            if (m_listener != nullptr)
+            {
+                m_listener->onReceiveDue();
+            }
+        }
+
+        /** @return How many times receivePending() was called */
+        [[nodiscard]] std::size_t receives() const
+        {
+            return m_receives;
+        }
+
+        /** @return The blocks received and not given yet */
+        [[nodiscard]] std::size_t waiting() const
+        {
+            return m_waiting.size();
+        }
+
+        const DatalinkManager *manager{nullptr}; ///< The manager whose lock is taken, once made
+
+      private:
+        /** @brief Keeps the block, then tells the listener */
+        void onFrame(Neighbour from, std::span<const std::uint8_t> frame) override
+        {
+            m_waiting.emplace_back(from, std::vector<std::uint8_t>(frame.begin(), frame.end()));
+            signal();
+        }
+
+        /** @brief Never called: a MemoryLink gives its blocks from inside a send */
+        void onReceiveDue() override
+        {
+        }
+
+        MemoryLink &m_link;
+        AbsLinkListener *m_listener{nullptr};
+        std::deque<std::pair<Neighbour, std::vector<std::uint8_t>>> m_waiting;
+        std::size_t m_receives{0};
+    };
+
     /** @brief A link that records, in order, each block it sends or broadcasts and each flush, as
      *         "send", "broadcast" or "flush", then sends as a MemoryLink */
     class FlushRecordingLink : public AbsLink
@@ -467,6 +570,11 @@ namespace
         void stop() override
         {
             m_link.stop();
+        }
+
+        void receivePending() override
+        {
+            m_link.receivePending();
         }
 
         [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
@@ -539,6 +647,10 @@ namespace
         void stop() override
         {
             m_events.push_back(std::format("stop {}", m_index));
+        }
+
+        void receivePending() override
+        {
         }
 
         [[nodiscard]] SendResult send(Neighbour /*to*/,
@@ -1528,6 +1640,81 @@ namespace
 
         EXPECT_GT(link.flushes(), 0U);
         lockedGround.stop();
+    }
+
+    TEST_F(DatalinkFixture, ALinkWithNoThreadGivesItsBlocksInTheTurnsOfTheThread)
+    {
+        // A ground whose link gives its blocks only when the thread has it receive, with the lock
+        // released: a block given with the lock held fails the test.
+        m_ground.manager.stop();
+        diag::CaptureLogSink sink;
+        diag::DiagManager diag{m_clocks, sink};
+        Thread thread{DatalinkManager::QUEUE_CAPACITY};
+        MemoryLink memoryLink{GROUND_ADDRESS};
+        PollingLink link{memoryLink};
+        DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
+        const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
+        DatalinkManager pollingGround{
+            m_clocks,
+            m_time,
+            diag,
+            thread,
+            links,
+            {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
+            buffers.storage()};
+        link.manager = &pollingGround;
+        MemoryLink::Connect(m_drone.link(), memoryLink);
+        ASSERT_TRUE(diag.init());
+        ASSERT_TRUE(pollingGround.init());
+        thread.start(pollingGround);
+        settleAlso(thread);
+        const MessageRecorder<datalink_test_TestAcked> received{pollingGround};
+        const NodeRecorder groundSeen{pollingGround, NodeType::FLIGHT_CONTROLLER};
+
+        advance(ANNOUNCE_PERIOD);
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(VALUE)), SendResult::OK);
+        advance(TICK_PERIOD);
+
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
+        EXPECT_EQ(groundSeen.events, (std::vector<std::string>{"appeared d1"}));
+        EXPECT_GT(link.receives(), 0U);
+        EXPECT_EQ(link.waiting(), 0U);
+        pollingGround.stop();
+    }
+
+    TEST_F(DatalinkFixture, BlocksDueAskOneTurnWhichHasEachLinkReceive)
+    {
+        m_ground.manager.stop();
+        diag::CaptureLogSink sink;
+        diag::DiagManager diag{m_clocks, sink};
+        Thread thread{DatalinkManager::QUEUE_CAPACITY};
+        MemoryLink memoryLink{GROUND_ADDRESS};
+        PollingLink link{memoryLink};
+        DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
+        const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
+        DatalinkManager pollingGround{
+            m_clocks,
+            m_time,
+            diag,
+            thread,
+            links,
+            {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
+            buffers.storage()};
+        ASSERT_TRUE(diag.init());
+        ASSERT_TRUE(pollingGround.init());
+        thread.start(pollingGround);
+        thread.runUntilIdle();
+        const std::size_t before = link.receives();
+
+        // Two before the turn, as from two interrupts: one wake-up waits.
+        link.signal();
+        link.signal();
+        EXPECT_EQ(thread.pending(), 1U);
+        ASSERT_TRUE(thread.runOne());
+
+        EXPECT_EQ(link.receives(), before + 1);
+        EXPECT_EQ(thread.pending(), 0U);
+        pollingGround.stop();
     }
 
     TEST_F(DatalinkFixture, EachLinkIsStartedBeforeItsFirstBroadcast)

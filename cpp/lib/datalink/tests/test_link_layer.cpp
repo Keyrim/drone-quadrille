@@ -1360,6 +1360,10 @@ namespace
         {
         }
 
+        void receivePending() override
+        {
+        }
+
         [[nodiscard]] SendResult send(Neighbour /*to*/,
                                       std::span<const std::uint8_t> /*block*/) override
         {

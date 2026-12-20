@@ -45,6 +45,11 @@ class BlockInbox final : public AbsLinkListener
         }
     }
 
+    /** @brief Nothing: the links of the tests give their blocks from inside a send */
+    void onReceiveDue() override
+    {
+    }
+
     /**
      * @brief Gives the oldest block queued, if any
      * @tparam TDeliver A callable taking a Neighbour and a std::span<const std::uint8_t>

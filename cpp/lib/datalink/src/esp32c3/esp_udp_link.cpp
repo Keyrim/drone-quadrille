@@ -290,6 +290,10 @@ void EspUdpLink::stop()
     m_listener = nullptr;
 }
 
+void EspUdpLink::receivePending()
+{
+}
+
 AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t> block)
 {
     if (block.empty())
