@@ -140,16 +140,30 @@ turn of `datalink` for its lock, under priority inheritance. The object of
 The check of each board measures the stack the object leaves free, with a
 `StackProbe`, a service of the tests that reads it at each turn
 ([stack_probe.hpp](../../../cpp/lib/datalink/tests/stack_probe.hpp)). The
-figures below were measured on the active objects, on the bench:
+figures below were measured on the active objects, on the bench of commit
+`03ec876`: the scenario on the board, and on the module the check of the
+path `UART`, which runs it on the in-memory link:
 
 | Board                   | Stack of `datalink` | Left free, at the least                 | A quarter |
 | ----------------------- | ------------------- | --------------------------------------- | --------- |
-| Flight controller board | 1024 words          | `gateway` 416, drone 436, ground 480    | 256       |
-| Wi-Fi module            | 3584 bytes          | drone 1300, `gateway` 1164, ground 1252 | 896       |
+| Flight controller board | 1024 words          | `gateway` 404, drone 448, ground 498    | 256       |
+| Wi-Fi module            | 3584 bytes          | drone 1252, `gateway` 1196, ground 1252 | 896       |
 
 The task that runs the scenario leaves 399 words on the board and 976 bytes
-on the module. The object of the speed test of the UART link leaves 465
-words on the board and 1248 bytes on the module.
+on the module. In the speed test of the UART link, the object of `datalink`
+leaves 465 words on the board and 1288 bytes on the module, the receive
+task of the link 408 words and 2988 bytes, and the task of the test 229
+words and 1324 bytes. On the board, the scenario ended with `done` 1, 200
+records received by the ground, 50 acknowledged messages received, no
+duplicate, none refused for lack of room, 14 lines of log received, the
+backend lost once, 25 blocks dropped by the relay, in 2280 ms; on the
+module, every record of 2000 reached the other end each way, none missing,
+none unacknowledged.
+
+The check of each board also reads the least stack the thread of the timers
+has left, from the call of a timer once the checks ran. On the bench of
+commit `9c87894`: 162 words of its 256 on the board, 2560 bytes of its 3072
+on the module, after the checks of the path `UART`.
 
 `datalink` is checked on each board by the scenario of
 [board_scenario.hpp](../../../cpp/lib/datalink/tests/board_scenario.hpp),
@@ -761,15 +775,20 @@ measured, from the sizes of its symbols in the ELF:
 | `DatalinkManager`                                                                                         | 1 328 B      |
 
 So the node of one link, its buffers, link, object and manager, takes
-about 33.5 KB. The program takes 71 268 bytes of flash.
+about 33.5 KB. The program takes 71 212 bytes of flash, the `text` and
+the `data` that `arm-none-eabi-size` prints for its ELF.
 
 The program of the Wi-Fi module, `gateway`, runs the buffers of two
 links, 16 nodes, 4 neighbours each, a window of 16 on both links, and 64
-slots for its lines. Its image holds 116 252 bytes of static DRAM (27 340
-of data, 88 912 of `.bss`) and 74 752 bytes of IRAM; the image is 941 104
-bytes, 10 % of its 1 MB application partition free. It logs the heap free
-at its start, once the Wi-Fi and `datalink` run: 128 544 bytes on the
-bench, 95 744 at its lowest.
+slots for its lines. Its image holds 110 964 bytes of static DRAM (27 364
+of data, 83 600 of `.bss`) and 74 752 bytes of IRAM; the image is 946 880
+bytes, 10 % of its 1 MB application partition free. These come from
+`riscv32-esp-elf-size -A gateway.elf` in `cpp/build/esp32c3` (the build
+writes no map file for `esp_idf_size`): `.dram0.data` and `.dram0.bss`, the
+two `.iram0` sections, and the size of `gateway.bin`, which the build prints.
+They are those of the build of 2026-12-20. It logs the heap free
+at its start, once the Wi-Fi and `datalink` run: 134 128 bytes on the
+bench of commit `03ec876`.
 
 The log of a line through `GroundLogSink` runs in several tasks: the
 start-up task and `app_main()` of each program, the threads of `datalink`

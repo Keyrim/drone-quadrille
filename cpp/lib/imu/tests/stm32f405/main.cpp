@@ -53,7 +53,7 @@ constexpr std::size_t TIMERS_STACK_BYTES = 1024;
 constexpr UBaseType_t IMU_PRIORITY = configMAX_PRIORITIES - 2U;
 
 /** @brief The size of the stack of the object of imu, in bytes: 4 KB, as the task of imu had
- *         before it, which used at most 346 words on the bench (678 free, 120 s), with this
+ *         before it; its object left 668 words free on the bench of 2026-12-20 (30 s), with this
  *         listener formatting its values in it; kept so because the listener of the flight runs in
  *         it too. The counts line logs what is left */
 constexpr std::size_t IMU_STACK_BYTES = 4096;

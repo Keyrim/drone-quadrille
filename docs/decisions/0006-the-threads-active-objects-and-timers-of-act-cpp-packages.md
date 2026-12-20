@@ -207,6 +207,9 @@ The owner reviews these.
   - the simulation on Gazebo, paused, then run at about 4 times real time.
 
   The figures are in [datalink](../architecture/components/datalink.md#variants),
-  for its stacks, and in [tests](../process/tests.md#manual-tests), for the
-  bench of `imu` and `baro`. Not run: the rejoin of the Wi-Fi module once its
+  for the stacks and the memory, in [wifi](../architecture/components/wifi.md#risks),
+  for the stack of a join, and in [tests](../process/tests.md#manual-tests),
+  for the bench of `imu` and `baro`. The stacks of the thread of the timers
+  were measured on the commit `9c87894`, which also holds the rejoin in
+  that thread. Not run: the rejoin of the Wi-Fi module once its
   network drops, left to the bench of the owner.
