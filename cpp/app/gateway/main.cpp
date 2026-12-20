@@ -20,6 +20,7 @@
 #include "diag/services/logger.hpp"
 #include "time/esp32c3/esp_timer_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
 #include "wifi/esp32c3/esp_wifi_driver.hpp"
 #include "wifi/models/wifi_config.hpp"
 #include "wifi/models/wifi_status.hpp"
@@ -27,13 +28,21 @@
 #include "wifi/types/wifi_state.hpp"
 #include "wifi/wifi_values.hpp"
 
+#include <act_os/thread.hpp>
+#include <act_timer/timer_manager.hpp>
 #include <esp_system.h>
+#include <freertos/FreeRTOS.h>
 
 #include <array>
 #include <cstddef>
 
 namespace
 {
+
+/** @brief The priority of the thread of the timers: above the tasks its calls post to */
+constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 3U;
+/** @brief The size of the stack of the thread of the timers, in bytes */
+constexpr std::size_t TIMERS_STACK_BYTES = 3072;
 
 /** @brief The nodes the table holds: the backend, the flight controller board, and room to
  *         spare */
@@ -57,6 +66,8 @@ quadrille::time::EspTimerClockDriver logicalClockDriver;
 quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
 quadrille::diag::UsbSerialJtagLogSink logSink;
 quadrille::diag::DiagManager diagManager{timeManager, logSink};
+act::timer::TimerManager timers;
+act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 } // namespace
@@ -66,6 +77,8 @@ extern "C" void app_main()
     // The managers in the order of their dependencies, each used once its init() succeeded
     // (CPP-21). Each object is static, made in its turn, never on the small stack of app_main().
     // On a failure, app_main() returns, and what started runs on.
+    // The timers first: the real time is the one clock of the module, for both uses.
+    timers.start({.name = "timers", .priority = TIMERS_PRIORITY, .stack = timersStack});
     if (!timeManager.init() || !diagManager.init())
     {
         return;
@@ -76,7 +89,7 @@ extern "C" void app_main()
     // nothing here waits for the network.
     static quadrille::wifi::EspWifiDriver wifiDriver{diagManager};
     static quadrille::wifi::WifiManager wifiManager{
-        timeManager,
+        quadrille::time::Clocks{.system = timers, .logical = timers},
         diagManager,
         wifiDriver,
         quadrille::wifi::WifiConfig{.ssid = quadrille::wifi::WIFI_SSID,
