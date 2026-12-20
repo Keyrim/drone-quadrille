@@ -166,7 +166,10 @@ in those two headers; what they do not say is below.
   each section saves the mask it found and puts it back. So the program gives
   the arbiter a section of its own, never one that the bus takes; that of
   `I2c1Bus` is its private member. Nothing posts, notifies, or starts or stops
-  a timer inside either section.
+  a timer inside either section. No unit test checks the nesting: the Linux
+  port nests two mutexes whatever the code does, and every test that starts a
+  transfer already nests the two sections. The board checks are the test of it
+  on the board.
 
 ## Rules not followed
 
