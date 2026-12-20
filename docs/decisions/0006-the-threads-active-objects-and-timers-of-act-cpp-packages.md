@@ -115,18 +115,11 @@ on the clock of its timers.
 `cpp/` replaces its bricks with `act_os`, `act_ao` and `act_timer`, and
 keeps of its own only the time of the board.
 
-- A component with a thread is given an `act::ao::AbsActiveObject<TMsg> &`,
-  and is its handler. The program owns, starts and stops the object, and
-  gives its name, priority and stack
-  ([CPP-10](../../rules/coding-rules/cpp.md#cpp-10-no-preprocessor-condition-on-a-node-or-a-variant)).
-- A component is given `time::Clocks`, two `act::timer::AbsTimerManager &`
-  named `system` and `logical`; its countdowns and periodic calls are
-  `act::timer::Timer` objects. The managers of each program are in
-  [time](../architecture/components/time.md#the-managers-of-each-program).
 - The board has `Tim5TimerManager`, on TIM5, for both clocks. In
   simulation, the logical clock is a `ManualTimerManager` that `sim` moves
   on to the time of Gazebo, and the system clock is the `TimerManager` of
-  the library.
+  the library. The managers of each program are in
+  [time](../architecture/components/time.md#the-managers-of-each-program).
 - `datalink` keeps its lock, an `act::os::Mutex`, and its thread becomes an
   active object that only receives a wake-up (A). The model C comes in its
   own step, with its own design.
@@ -160,14 +153,17 @@ The owner reviews these.
   of `datalink` could be 20 ms late, and it ticks every 10 ms.
 - The tick of the board stays at 1000 Hz, though no timer of the board
   rests on it any more.
-- `time::Clocks`, two named references, so that a use names its clock.
+- `time::Clocks`, two named references, so that a use names its clock; a
+  component with a thread is given an `act::ao::AbsActiveObject<TMsg> &`.
 - `wifi` gets no active object: its callbacks come from one task already.
 - The receive tasks of the links are unchanged.
 - The guard of `i2c` is replaced by an `act::os::CriticalSection` only
   under two conditions: a section is never taken inside another, and
   nothing posts, notifies or touches a timer while it is held.
-- The program owns, starts and stops each active object; on Linux, the
-  `try` around a start that can throw is in the program.
+- The program owns, starts and stops each active object, and gives its
+  name, priority and stack
+  ([CPP-10](../../rules/coding-rules/cpp.md#cpp-10-no-preprocessor-condition-on-a-node-or-a-variant));
+  on Linux, the `try` around a start that can throw is in the program.
 - The time of a data ready stays in its latch: the latest one wins, as
   before.
 - A board check of the timers kept on each node.
