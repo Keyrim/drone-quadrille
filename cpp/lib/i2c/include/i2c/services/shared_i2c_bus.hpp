@@ -5,6 +5,8 @@
 #include "i2c/services/abs_i2c_listener.hpp"
 #include "i2c/types/transfer_result.hpp"
 
+#include <act_os/critical_section.hpp>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +15,6 @@
 namespace quadrille::i2c
 {
 
-class AbsBusGuard;
 class I2cBusPort;
 
 /**
@@ -27,8 +28,9 @@ class I2cBusPort;
  * before those that wait.
  * @note The state is changed inside the critical section only. The bus is started inside it, so
  *       that the abort of a port never comes between the hold of the bus and the start of its
- *       transfer; abort() and recover() of the bus, and every listener, are called outside it.
- *       Made at start-up, never destroyed; the bus and the guard outlive it.
+ *       transfer: start() of the bus must neither take this section nor call the OS, and may take
+ *       a section of its own. abort() and recover() of the bus, and every listener, are called
+ *       outside it. Made at start-up, never destroyed; the bus and the section outlive it.
  */
 class SharedI2cBus final : private AbsI2cListener
 {
@@ -40,9 +42,11 @@ class SharedI2cBus final : private AbsI2cListener
     /**
      * @brief Constructor
      * @param bus The bus that is shared
-     * @param guard The critical section that holds off every user of the bus
+     * @param guard The critical section that holds off every user of the bus: on a board, the
+     *        interrupts of the bus, the switch of tasks and any interrupt that may call the OS.
+     *        Its own, never one that the bus takes.
      */
-    SharedI2cBus(AbsI2cBus &bus, AbsBusGuard &guard);
+    SharedI2cBus(AbsI2cBus &bus, act::os::CriticalSection &guard);
 
     /** @brief Never destroyed: lives as long as the program */
     ~SharedI2cBus() = default;
@@ -128,7 +132,7 @@ class SharedI2cBus final : private AbsI2cListener
     AbsI2cBus &m_bus;
 
     /** @brief The critical section that guards the state below */
-    AbsBusGuard &m_guard;
+    act::os::CriticalSection &m_guard;
 
     /** @brief Who holds the bus; guarded */
     Holder m_holder{Holder::NONE};

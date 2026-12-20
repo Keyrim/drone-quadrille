@@ -1,6 +1,7 @@
 # i2c: the I2C bus, a library of drivers with no manager.
 #
-# quadrille-i2c is the same on every node: the interface of a bus and the timing of its fast mode.
+# quadrille-i2c is the same on every node: the interface of a bus, the timing of its fast mode, and
+# the arbiter of a shared bus, guarded by a critical section of act_os.
 # The driver of a bus is one target per node, which the program links with it
 # (rules/coding-rules/cpp.md, CPP-10).
 
@@ -13,7 +14,7 @@ target_sources(quadrille-i2c PRIVATE
     src/services/shared_i2c_bus.cpp
 )
 target_include_directories(quadrille-i2c PUBLIC include)
-target_link_libraries(quadrille-i2c PRIVATE quadrille-warnings)
+target_link_libraries(quadrille-i2c PUBLIC act_os PRIVATE quadrille-warnings)
 
 if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(i2c-tests
@@ -29,7 +30,6 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     # The bus of the flight controller board: I2C1, on DMA 1. FreeRTOS for its configuration only:
     # the priority of the interrupts.
     add_library(quadrille-i2c-stm32f405 STATIC src/stm32f405/i2c1_bus.cpp)
-    target_sources(quadrille-i2c-stm32f405 PRIVATE src/stm32f405/basepri_bus_guard.cpp)
     target_link_libraries(quadrille-i2c-stm32f405
         PUBLIC quadrille-i2c
         PRIVATE stm32f405-device freertos_kernel quadrille-warnings
