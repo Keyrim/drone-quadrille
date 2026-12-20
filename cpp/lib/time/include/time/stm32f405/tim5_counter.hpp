@@ -14,7 +14,7 @@ class AbsCompareListener;
 
 /**
  * @brief The counter of the time on the STM32F405: TIM5, a 32-bit timer, at 1 MHz, extended to
- *        64 bits by counting its overflows, with one compare channel per clock
+ *        64 bits by counting its overflows, with a compare channel for each of its users
  * @note TIM5 and its interrupt belong to this class: one object, made at start-up, never
  *       destroyed. Its interrupt has the priority of the most urgent that may call FreeRTOS.
  */
@@ -26,10 +26,11 @@ class Tim5Counter
     {
         CH1, ///< Channel 1
         CH2, ///< Channel 2
+        CH3, ///< Channel 3
     };
 
     /** @brief The number of channels used */
-    static constexpr std::size_t CHANNEL_COUNT = 2;
+    static constexpr std::size_t CHANNEL_COUNT = 3;
 
   public:
     /** @brief Constructor; the counter does not run yet */
