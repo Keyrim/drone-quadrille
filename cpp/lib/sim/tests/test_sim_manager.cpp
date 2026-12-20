@@ -226,9 +226,9 @@ namespace
         EXPECT_EQ(logicalNow(), Duration{100ms});
         EXPECT_TRUE(calls().empty());
 
-        ASSERT_TRUE(PublishUntil(publisher, Duration{110ms}, [this] {
-            return logicalNow() == Duration{110ms};
-        }));
+        // On the call itself: the time reaches 110 ms just before the call at 110 ms is made.
+        ASSERT_TRUE(
+            PublishUntil(publisher, Duration{110ms}, [this] { return calls().size() == 1; }));
         EXPECT_EQ(calls(), (std::vector<Duration>{Duration{110ms}}));
     }
 
