@@ -368,8 +368,8 @@ class DatalinkManager : public act::foundation::AbsManager,
      *        layer, run process() of each service, then run process() of every layer; called by
      *        the object, in its thread
      * @note The wake-up is cleared first: one that comes during the turn makes one more turn. A
-     *       block a link gives in its receivePending() wakes the thread again, so it makes one more
-     * turn, which finds the queue taken.
+     *       block a link gives in its receivePending() wakes the thread again, so it makes one
+     *       more turn, which finds the queue taken.
      * @note Takes at most RECEIVED_FRAMES blocks and OUTGOING_FRAMES messages, so that blocks
      *       that keep coming leave room for the rest; with some left, it asks another turn.
      * @param wakeUp The wake-up
@@ -397,7 +397,7 @@ class DatalinkManager : public act::foundation::AbsManager,
      *        thread with the index of its link
      * @note Bound once, by the constructor of the manager. The manager starts, stops and has the
      *       link receive itself, with the port as its listener: start(), stop() and
-     * receivePending() of the port are not used.
+     *       receivePending() of the port are not used.
      */
     class LinkPort final : public AbsLink, public AbsLinkListener
     {

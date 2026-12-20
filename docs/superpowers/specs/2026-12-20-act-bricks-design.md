@@ -105,6 +105,9 @@ Non-goals:
 - The model C of `datalink`: a later step.
 - The receive tasks and threads of the links of `datalink` (`Usart1Link`,
   `EspUartLink`, `EspUdpLink`, `UdpLink`): they stay as they are.
+  2026-12-20: the merge of `main` moved the read of USART1 into the thread
+  of `datalink`, and `Usart1Link` has no receive task since
+  ([ADR-0006](../../decisions/0006-the-threads-active-objects-and-timers-of-act-cpp-packages.md)).
 - `cpp/app/sandbox`: a local prototype, excluded from git and not added
   by `cpp/CMakeLists.txt`. It is not touched, and no longer builds once
   `AbsClockDriver` goes.
@@ -533,7 +536,10 @@ in the files of the node
    the board rests on it any more.
 3. `time::Clocks`, two named references, so that a use names its clock.
 4. `wifi` without an active object.
-5. The receive tasks of the links unchanged.
+5. The receive tasks of the links unchanged. 2026-12-20: the merge of
+   `main` moved the read of USART1 into the thread of `datalink`, and
+   `Usart1Link` has no receive task since
+   ([ADR-0006](../../decisions/0006-the-threads-active-objects-and-timers-of-act-cpp-packages.md)).
 6. The guard of `i2c` replaced only under the two conditions of [i2c](#i2c).
 7. A new ADR for the choice.
 8. A board check of the timers kept on each node.

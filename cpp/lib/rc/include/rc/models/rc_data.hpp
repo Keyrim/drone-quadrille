@@ -15,8 +15,8 @@ namespace quadrille::rc
 struct RcData
 {
     RcState state{RcState::STARTING}; ///< The state of the radio link
-    act::os::Clock::time_point
-        time; ///< On the logical clock: the time of the frame, or of the change
+    /** @brief On the logical clock: the time of the frame, or of the change */
+    act::os::Clock::time_point time;
     std::optional<RcCommands> commands; ///< The commands; empty for a change of state
     std::optional<RcChannels> channels; ///< The raw channels; empty with the commands
 };
