@@ -174,9 +174,18 @@ void EspWifiDriver::join(const WifiConfig &config)
     }
     // Read once the calls of the join, and the log of a refusal, are done: the least stack the
     // calling task has left free, in bytes on ESP-IDF (docs/architecture/components/wifi.md#risks).
+    // Logged at a new low only: the rejoin comes about once a second while the network is away,
+    // and a line each time would fill the sink of the ground.
     const auto stackLeft = static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr));
-    m_logger.debug() << "join from task " << pcTaskGetName(nullptr) << ", stack left " << stackLeft
-                     << " bytes";
+    std::uint32_t lowest = m_lowestStackLeft.load();
+    while (stackLeft < lowest && !m_lowestStackLeft.compare_exchange_weak(lowest, stackLeft))
+    {
+    }
+    if (stackLeft < lowest)
+    {
+        m_logger.debug() << "join from task " << pcTaskGetName(nullptr) << ", stack left "
+                         << stackLeft << " bytes";
+    }
 }
 
 void EspWifiDriver::OnEvent(void *driver, esp_event_base_t base, std::int32_t id, void *data)
