@@ -188,8 +188,8 @@ compare to, so `WIFI` has none. One way, it is expected close to it. Both
 ways at once, each `ACK` waits behind the frames of the other way in the
 send ring, so the window of the link bounds each way: the share of each
 is expected well below the one-way share, and that is the design, not a
-fault. A refused send is tried again after the sleep the node gives: 1 ms
-asked, 10 ms on the module, whose tick is 100 Hz.
+fault. A refused send is tried again after the sleep the node gives: 1 ms,
+on the boards too, whose tick is 1000 Hz.
 
 On `CHAIN`, the Wi-Fi module is the relay of
 [link_relay_node.hpp](../../../cpp/lib/datalink/tests/link_relay_node.hpp):

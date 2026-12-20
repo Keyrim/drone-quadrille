@@ -56,7 +56,7 @@ enum class LinkCheckTaskResult : std::uint8_t
 
 /**
  * @brief Block the calling task for the time asked, and for one tick at least, so that the tasks
- *        below it run: at 100 Hz, a time under 10 ms is 0 ticks. The sleep a check gives the node
+ *        below it run: at 1000 Hz, a time under 1 ms is 0 ticks. The sleep a check gives the node
  *        it runs
  * @param milliseconds The time to sleep
  */
