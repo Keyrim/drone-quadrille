@@ -215,8 +215,8 @@ class BasicLinkSpeedTest
      * @param sleep Blocks the calling task until a later tick of the scheduler, about the time
      *              asked, and for at least one tick for any time not zero, so that the tasks of
      *              lower priority run (datalink, the receive of the link). A refused send is tried
-     *              again after the sleep RETRY_MS asks: the tick decides how long it lasts, 10 ms
-     *              on the ESP32-C3 whose tick is 100 Hz, so a longer sleep means more refusedFull
+     *              again after the sleep RETRY_MS asks: the tick decides how long it lasts, 1 ms
+     *              on both boards, whose tick is 1000 Hz; a longer sleep means more refusedFull
      *              but the same run
      * @return What it measured, and whether it passed; all false and zero when datalink did not
      *         start
