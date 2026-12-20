@@ -67,7 +67,7 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
     time::TimeManager time;
     if (!time.init())
     {
-        // No logs yet: they need the time.
+        // No logs yet: diag is made next.
         std::cerr << "ground-speed-check: the time did not start  FAILED\n";
         return false;
     }
