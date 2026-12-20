@@ -86,7 +86,8 @@ its own task.
   reason failing again is logged once per run of failures; a new reason,
   or a join that succeeded in between, logs again. A join that keeps
   failing so fills no log, but for the line in debug that `EspWifiDriver`
-  logs at each join ([risks](#risks)). The password is never logged. A
+  logs at a join that leaves less stack than every join before
+  ([risks](#risks)). The password is never logged. A
   failed start of the driver is logged by the driver, with the step that
   failed, and not again by the manager.
 - **The reason**: one number, of two origins. Below 256, it is a reason of
@@ -115,9 +116,15 @@ its own task.
   prints what is left: 1892 bytes after a join, the logs of the manager
   included. A listener that needs more raises it.
 - The rejoin runs the join of the driver in the thread of the timers, on
-  its stack. On the Wi-Fi module, `EspWifiDriver` logs in debug, at each
-  join, the stack its calling task has left, and `esp32c3-board-check`
-  prints what the thread of the timers has left.
+  its stack. On the Wi-Fi module, `EspWifiDriver` logs in debug the stack
+  its calling task has left, at its first join and then only when that is
+  less than after every join before: the rejoin comes about once a second
+  while the network is away, and a line each time would fill the lines kept
+  for the ground. `esp32c3-board-check` prints what the thread of the timers
+  has left. On the bench of commit `9c87894`, the first join, from the task
+  `main` of 3584 bytes, left 2204 bytes. The stack of the thread of the
+  timers, after the checks, is in
+  [datalink](datalink.md#variants).
 - A call of the rejoin timer may pass the check of `isCurrent()` just
   before the task of the driver stops the timer on an address: the join
   then comes once, after the address, on a station that is connected. What

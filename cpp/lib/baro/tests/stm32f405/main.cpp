@@ -77,8 +77,8 @@ constexpr std::size_t IMU_STACK_BYTES = 4096;
 constexpr UBaseType_t BARO_PRIORITY = configMAX_PRIORITIES - 3U;
 
 /** @brief The size of the stack of the object of baro, in bytes: 4 KB, as the task of baro had
- *         before it, which left at least 665 words free on the bench (19 min); the counts line
- *         logs what is left */
+ *         before it; its object left 682 to 709 words free on the bench of 2026-12-20 (three runs
+ *         of 20 to 30 s); the counts line logs what is left */
 constexpr std::size_t BARO_STACK_BYTES = 4096;
 
 /** @brief The samples of imu between two lines of its rate */
