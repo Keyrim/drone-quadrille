@@ -9,6 +9,8 @@
 #include <esp_event.h>
 #include <esp_netif.h>
 #include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include <array>
 #include <atomic>
@@ -157,20 +159,24 @@ void EspWifiDriver::join(const WifiConfig &config)
             error = esp_wifi_connect();
         }
     }
-    if (error == ESP_OK)
+    if (error != ESP_OK)
     {
-        return;
+        // Told from the task of the loop, as every outcome of a join. An event with no data:
+        // ESP-IDF allocates nothing to post it. Not posted, the refusal is never told, and the
+        // manager never joins again: logged.
+        m_refusal.store(static_cast<std::uint16_t>(error));
+        const esp_err_t posted = esp_event_post(DRIVER_EVENT, JOIN_REFUSED, nullptr, 0, 0);
+        if (posted != ESP_OK)
+        {
+            m_logger.error() << "a join refused (" << esp_err_to_name(error)
+                             << ") could not be told: " << esp_err_to_name(posted);
+        }
     }
-    // Told from the task of the loop, as every outcome of a join. An event with no data: ESP-IDF
-    // allocates nothing to post it. Not posted, the refusal is never told, and the manager never
-    // joins again: logged.
-    m_refusal.store(static_cast<std::uint16_t>(error));
-    const esp_err_t posted = esp_event_post(DRIVER_EVENT, JOIN_REFUSED, nullptr, 0, 0);
-    if (posted != ESP_OK)
-    {
-        m_logger.error() << "a join refused (" << esp_err_to_name(error)
-                         << ") could not be told: " << esp_err_to_name(posted);
-    }
+    // Read once the calls of the join, and the log of a refusal, are done: the least stack the
+    // calling task has left free, in bytes on ESP-IDF (docs/architecture/components/wifi.md#risks).
+    const auto stackLeft = static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr));
+    m_logger.debug() << "join from task " << pcTaskGetName(nullptr) << ", stack left " << stackLeft
+                     << " bytes";
 }
 
 void EspWifiDriver::OnEvent(void *driver, esp_event_base_t base, std::int32_t id, void *data)

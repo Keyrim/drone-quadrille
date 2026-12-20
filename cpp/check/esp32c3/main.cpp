@@ -5,7 +5,8 @@
 // speed_test_settings.hpp: on UART, the check in memory, then the speed test of the UART link,
 // against the flight controller board running its test program; on WIFI, the Wi-Fi joined, the
 // speed test over UDP, against the ground running ground-speed-check; on CHAIN, the Wi-Fi joined,
-// the relay between the two. A speed test whose peers never come prints so, and fails.
+// the relay between the two. A speed test whose peers never come prints so, and fails. Last, the
+// call of a timer reads the least stack the thread of the timers has left free.
 
 #include "check_managers.hpp"
 #include "datalink_check.hpp"
@@ -15,11 +16,19 @@
 
 #include "time/types/clocks.hpp"
 
+#include <act_os/clock.hpp>
+#include <act_os/notification.hpp>
 #include <act_os/thread.hpp>
+#include <act_timer/timer.hpp>
 #include <act_timer/timer_manager.hpp>
 #include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
+#include <atomic>
+#include <chrono>
+#include <cinttypes>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <string_view>
 
@@ -34,6 +43,10 @@ constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 3U;
 
 /** @brief The size of the stack of the thread of the timers, in bytes */
 constexpr std::size_t TIMERS_STACK_BYTES = 3072;
+
+/** @brief The longest wait for the call of a timer that reads the stack of the thread of the
+ *         timers */
+constexpr act::os::Clock::duration TIMERS_CALL_WAIT = std::chrono::seconds{1};
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): the objects of the program,
 // static as on the board.
@@ -84,6 +97,39 @@ bool runPathChecks()
     }
 }
 
+/** @brief What the call of a timer reads in the thread of the timers */
+struct TimersStackRead
+{
+    act::os::Notification called;            ///< Notified once the stack is read
+    std::atomic<std::uint32_t> leftBytes{0}; ///< The least stack the thread left free, in bytes
+};
+
+/**
+ * @brief Print the least stack the thread of the timers has left free, in bytes, read in that
+ *        thread by the call of a timer
+ * @return true if the call came within TIMERS_CALL_WAIT
+ */
+bool printTimersStackLeft()
+{
+    // Before the timer, which is destroyed first and waits for its call in progress.
+    TimersStackRead read;
+    act::timer::Timer timer{timers, [&read](act::timer::Timer::StartId /*start*/) {
+                                read.leftBytes = uxTaskGetStackHighWaterMark(nullptr);
+                                read.called.notify();
+                            }};
+    timer.startOnce(act::timer::Timer::MIN_DELAY);
+    const bool called = read.called.waitUntil(act::os::Clock::now() + TIMERS_CALL_WAIT);
+    if (called)
+    {
+        std::printf("board check: timersStackLeftBytes %" PRIu32 "\n", read.leftBytes.load());
+    }
+    else
+    {
+        std::printf("board check: the call of a timer did not come  FAILED\n");
+    }
+    return called;
+}
+
 } // namespace
 
 extern "C" void app_main()
@@ -94,5 +140,7 @@ extern "C" void app_main()
     // Each check runs, whatever the result of the one before.
     const bool timePassed = quadrille::time::runBoardCheck(timers);
     const bool pathPassed = runPathChecks();
-    std::printf("board check: %s\n", timePassed && pathPassed ? "PASSED" : "FAILED");
+    // Once the checks ran: what they took of the stack of the timers is in the figure.
+    const bool timersRead = printTimersStackLeft();
+    std::printf("board check: %s\n", timePassed && pathPassed && timersRead ? "PASSED" : "FAILED");
 }

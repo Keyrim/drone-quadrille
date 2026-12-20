@@ -32,7 +32,7 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
     add_library(quadrille-wifi-esp32c3 STATIC src/esp32c3/esp_wifi_driver.cpp)
     target_link_libraries(quadrille-wifi-esp32c3
         PUBLIC quadrille-wifi idf::esp_wifi idf::esp_netif idf::esp_event
-        PRIVATE quadrille-warnings
+        PRIVATE idf::freertos quadrille-warnings
     )
 
     # The check of the Wi-Fi on the module, for the board check of the module: it joins the
