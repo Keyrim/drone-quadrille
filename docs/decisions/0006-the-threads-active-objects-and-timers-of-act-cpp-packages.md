@@ -233,6 +233,9 @@ The owner reviews these.
   were measured on the commit `9c87894`, which also holds the rejoin in
   that thread. Not run: the rejoin of the Wi-Fi module once its
   network drops, left to the bench of the owner.
-- Since the merge of `main`, not run on the bench: `rc-board-check` on its
-  active object, and the UART link read in the thread of `datalink`, in
-  its speed test. TBD; blocked by the bench.
+- On the bench of the merge of `main`, the UART link read in the thread of
+  `datalink` ran its speed test and the check of `datalink` on the board:
+  the stacks are in
+  [datalink](../architecture/components/datalink.md#variants). Not run
+  since the merge: `rc-board-check` on its active object. TBD; blocked by
+  the bench.
