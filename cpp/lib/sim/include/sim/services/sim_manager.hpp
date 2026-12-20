@@ -56,6 +56,8 @@ class SimManager : public act::foundation::AbsManager
      * @brief Take no more time from Gazebo; returns once a time being taken is done
      * @note The program calls it first when it stops, so no timer of the logical clock is called
      *       while the components are stopped and destroyed.
+     * @warning Never from a call of a timer of logicalTimers(): the mutex it takes is held while
+     *          the calls of a time are made, so it would block for ever.
      */
     void stop();
 
