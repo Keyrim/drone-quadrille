@@ -1,19 +1,22 @@
 #include "capture_log_sink.hpp"
 #include "fake_baro_backend.hpp"
-#include "manual_baro_driver.hpp"
 #include "manual_clock_driver.hpp"
 #include "recording_baro_listener.hpp"
 
 #include "baro/constants/baro_timings.hpp"
 #include "baro/models/baro_data.hpp"
 #include "baro/models/baro_measures.hpp"
-#include "baro/services/abs_baro_driver.hpp"
 #include "baro/services/baro_manager.hpp"
+#include "baro/types/baro_event.hpp"
 #include "baro/types/baro_state.hpp"
 #include "baro/types/step_result.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "time/services/time_manager.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_foundation/pointer_callback.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -31,6 +34,9 @@ namespace
 {
 
     using std::chrono::milliseconds;
+
+    /** @brief An action that a timer manager runs once, at one of its hooks */
+    using Action = act::foundation::PointerCallback<>;
 
     constexpr int RETRIES = 10;
     constexpr int FLAKY_READS = 3;
@@ -56,12 +62,15 @@ namespace
         {
             ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
+            // The program starts the object, once init() succeeded; here, nothing runs before
+            // pump().
+            m_events.start(m_manager);
         }
 
-        /** @brief Run the calls of the task asked so far, in the thread of the test */
+        /** @brief Handle the events posted so far, and those they post, in this thread */
         void pump()
         {
-            m_driver.runPending();
+            m_events.runUntilIdle();
         }
 
         /** @brief Count the lines of the log that hold every text given */
@@ -137,22 +146,27 @@ namespace
             ASSERT_EQ(m_listener.data.back().state, BaroState::MEASURING);
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        /** @brief The clocks of diag only, which reads the time of the old TimeManager */
+        time::ManualClockDriver m_diagSystem;
+        time::ManualClockDriver m_diagLogical;
+        time::TimeManager m_time{m_diagSystem, m_diagLogical};
         diag::CaptureLogSink m_sink;
         diag::DiagManager m_diag{m_time, m_sink};
-        ManualBaroDriver m_driver;
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
+        act::ao::ManualActiveObject<BaroEvent> m_events{BaroManager::QUEUE_CAPACITY};
         FakeBaroBackend m_backend;
         RecordingBaroListener m_listener;
-        BaroManager m_manager{m_time, m_diag, m_driver, m_backend, m_listener};
+        BaroManager m_manager{
+            {.system = m_system, .logical = m_logical}, m_diag, m_events, m_backend, m_listener};
     };
 
-    TEST_F(BaroManagerTest, InitStartsTheDriverThenProbes)
+    TEST_F(BaroManagerTest, InitPostsTheStartThenProbes)
     {
         EXPECT_TRUE(m_manager.init());
         EXPECT_EQ(m_backend.starts, 1U);
-        // The machine starts in the task, not in init().
+        // The machine starts in the handler, not in init().
+        EXPECT_EQ(m_events.pending(), 1U);
         EXPECT_EQ(m_backend.probes, 0U);
 
         pump();
@@ -160,19 +174,6 @@ namespace
         EXPECT_EQ(m_backend.probes, 1U);
         ASSERT_EQ(m_listener.data.size(), 1U);
         EXPECT_EQ(m_listener.data[0].state, BaroState::STARTING);
-    }
-
-    TEST_F(BaroManagerTest, InitFailsWithoutATask)
-    {
-        m_driver.startResult = AbsBaroDriver::StartResult::NO_CONTEXT;
-
-        EXPECT_FALSE(m_manager.init());
-        pump();
-
-        EXPECT_EQ(m_backend.starts, 0U);
-        EXPECT_EQ(m_backend.probes, 0U);
-        EXPECT_TRUE(m_listener.data.empty());
-        EXPECT_EQ(linesWith({"ERROR", "not started: no task"}), 1U);
     }
 
     TEST_F(BaroManagerTest, ReachesMeasuringAndGivesSamples)
@@ -186,7 +187,7 @@ namespace
         EXPECT_EQ(m_listener.data.back().state, BaroState::STARTING);
 
         m_logical.advance(READ_PERIOD);
-        // The time of the sample is read when the task takes the read due.
+        // The time of the sample is read when the handler takes the read due.
         m_logical.advance(milliseconds{1});
         pump();
         EXPECT_EQ(m_backend.reads, 1U);
@@ -207,7 +208,7 @@ namespace
         EXPECT_FALSE(m_listener.data[1].measures.temperature.has_value());
         const BaroData &data = m_listener.data[2];
         EXPECT_EQ(data.state, BaroState::MEASURING);
-        EXPECT_EQ(data.time, time::TimePoint<time::LogicalClock>{READ_PERIOD + milliseconds{1}});
+        EXPECT_EQ(data.time, act::os::Clock::time_point{READ_PERIOD + milliseconds{1}});
         expectValue(data.measures.pressure, MEASURES.pressure);
         expectValue(data.measures.temperature, MEASURES.temperature);
 
@@ -290,7 +291,7 @@ namespace
         ASSERT_TRUE(m_manager.init());
         pump();
 
-        // Both are posted before the task runs: the end was first.
+        // Both are posted before the handler runs: the end was first.
         m_backend.finish(StepResult::OK);
         m_system.advance(STEP_DEADLINE);
         pump();
@@ -456,6 +457,22 @@ namespace
         EXPECT_EQ(linesWith({"WARN", "lost: 5 reads failed in a row", "the last: bus error"}), 1U);
         EXPECT_EQ(linesWith({"WARN", "lost"}), 1U);
         EXPECT_EQ(m_listener.data.back().state, BaroState::LOST);
+    }
+
+    TEST_F(BaroManagerTest, AStepDeadlineCallOfAStepEndedSinceIsDropped)
+    {
+        ASSERT_TRUE(m_manager.init());
+        pump();
+        // The pass has taken the deadline when the probe ends.
+        m_system.beforeNextCall(Action::Of([this] {
+            m_backend.finish(StepResult::OK);
+            pump();
+        }));
+        m_system.advance(STEP_DEADLINE);
+        pump();
+        EXPECT_EQ(m_backend.aborts, 0U);
+        EXPECT_EQ(m_backend.configures, 1U);
+        EXPECT_EQ(linesWith({"WARN"}), 0U);
     }
 
 } // namespace
