@@ -119,6 +119,7 @@ int main()
     quadrille::diag::GroundLogSink groundSink{time, datalink, lines.storage()};
     if (diag.addSink(groundSink) != quadrille::diag::DiagManager::AddSinkResult::OK)
     {
+        sim.stop();
         datalink.stop();
         return EXIT_FAILURE;
     }
@@ -136,6 +137,8 @@ int main()
             diag.rootLogger().info() << "heartbeat " << beats;
         }
     }
+    // The time of Gazebo first: no timer of the logical clock is called once the rest stops.
+    sim.stop();
     datalink.stop();
     return EXIT_SUCCESS;
 }
