@@ -6,41 +6,40 @@
 #include "rc/models/rc_data.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_listener.hpp"
+#include "rc/types/rc_event.hpp"
 #include "rc/types/rc_state.hpp"
 #include "rc/utilities/rc_scaling.hpp"
-#include "time/services/time_manager.hpp"
-#include "time/services/timeout.hpp"
 #include "time/types/clocks.hpp"
-#include "worker/services/abs_worker.hpp"
+
+#include <act_ao/abs_active_object.hpp>
+#include <act_os/assert.hpp>
+#include <act_timer/timer.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <span>
+#include <variant>
 
 namespace quadrille::rc
 {
 
-RcManager::RcManager(time::TimeManager &time,
+RcManager::RcManager(time::Clocks clocks,
                      diag::DiagManager &diag,
-                     worker::AbsWorker &worker,
+                     act::ao::AbsActiveObject<RcEvent> &events,
                      AbsRcBackend &backend,
                      std::span<AbsRcListener *const> listeners)
-    : m_time(time),
+    : m_clocks(clocks),
       m_logger(diag.createLogger("rc")),
-      m_worker(worker),
+      m_events(events),
       m_backend(backend),
       m_listeners(listeners),
-      m_lossTimeout(time.createTimeout<time::SystemClock, &RcManager::postLossTimeout>(*this))
+      m_lossTimer(clocks.system,
+                  [this](act::timer::Timer::StartId start) { post(RcLossTimeout{start}); })
 {
 }
 
 bool RcManager::init()
 {
-    if (m_worker.start(*this) != worker::AbsWorker::StartResult::OK)
-    {
-        m_logger.error() << "not started: no task";
-        return false;
-    }
     if (m_backend.start(*this) != AbsRcBackend::StartResult::OK)
     {
         m_logger.error() << "not started: no line";
@@ -49,42 +48,51 @@ bool RcManager::init()
     return true;
 }
 
+void RcManager::handle(const RcEvent &event)
+{
+    std::visit([this](const auto &message) { take(message); }, event);
+}
+
 void RcManager::onReceivedFromInterrupt()
 {
-    m_receivedDue.store(true, std::memory_order_release);
-    m_worker.wakeUpFromInterrupt();
-}
-
-void RcManager::onWakeUp()
-{
-    // The frames first: a frame taken now keeps the link up, and starts the countdown again, so
-    // that its end, taken next, is ignored.
-    takeFrames();
-    takeLossTimeout();
-}
-
-void RcManager::postLossTimeout()
-{
-    m_lossDue.store(true, std::memory_order_release);
-    m_worker.wakeUp();
-}
-
-void RcManager::takeFrames()
-{
-    if (m_receivedDue.exchange(false, std::memory_order_acquire))
-    {
-        m_backend.take();
-    }
-}
-
-void RcManager::takeLossTimeout()
-{
-    if (!time::takeCountdown(m_lossDue, m_lossTimeout) || m_state != RcState::RECEIVING)
+    // A wake-up: one at most waits, and its handling takes every byte that came.
+    if (m_receivedWaits.exchange(true, std::memory_order_acq_rel))
     {
         return;
     }
-    const auto silence = std::chrono::duration_cast<std::chrono::milliseconds>(
-        m_time.now<time::SystemClock>() - m_lastFrame);
+    if (!m_events.postEvent(RcReceived{}))
+    {
+        // Refused, and counted by the object: the next bytes are posted, so that rc does not
+        // stall.
+        m_receivedWaits.exchange(false, std::memory_order_acq_rel);
+    }
+}
+
+void RcManager::post(const RcEvent &event)
+{
+    // Out of the assertion, whose condition a build without assertions does not evaluate.
+    [[maybe_unused]] const bool isAccepted = m_events.postEvent(event);
+    ACT_OS_ASSERT(isAccepted && "the queue of rc holds every event that can wait");
+}
+
+void RcManager::take(const RcReceived & /*received*/)
+{
+    // Cleared first: bytes that come from now on are posted, and taken in a turn of their own.
+    m_receivedWaits.exchange(false, std::memory_order_acq_rel);
+    m_backend.take();
+}
+
+void RcManager::take(const RcLossTimeout &timeout)
+{
+    // The frames first, as the bytes that came before this event may still wait behind it: a frame
+    // taken now keeps the link up, and starts the timer again, so that this call is dropped.
+    m_backend.take();
+    if (!m_lossTimer.isCurrent(timeout.start) || m_state != RcState::RECEIVING)
+    {
+        return;
+    }
+    const auto silence =
+        std::chrono::duration_cast<std::chrono::milliseconds>(m_clocks.system.now() - m_lastFrame);
     m_logger.warning() << "lost: no valid frame for " << silence.count() << " ms, "
                        << m_droppedSinceFrame << " frames dropped since";
     change(RcState::LOST);
@@ -92,9 +100,9 @@ void RcManager::takeLossTimeout()
 
 void RcManager::onFrame(const RcChannels &channels)
 {
-    m_lastFrame = m_time.now<time::SystemClock>();
+    m_lastFrame = m_clocks.system.now();
     m_droppedSinceFrame = 0;
-    m_lossTimeout.start(LOSS_TIMEOUT);
+    m_lossTimer.startOnce(LOSS_TIMEOUT);
     if (m_state != RcState::RECEIVING)
     {
         if (m_state == RcState::LOST)
@@ -109,7 +117,7 @@ void RcManager::onFrame(const RcChannels &channels)
         change(RcState::RECEIVING);
     }
     tell({.state = RcState::RECEIVING,
-          .time = m_time.now<time::LogicalClock>(),
+          .time = m_clocks.logical.now(),
           .commands = scaling::commandsOf(channels),
           .channels = channels});
 }
@@ -132,8 +140,7 @@ void RcManager::onFrameDropped()
 void RcManager::change(RcState state)
 {
     m_state = state;
-    tell(
-        {.state = state, .time = m_time.now<time::LogicalClock>(), .commands = {}, .channels = {}});
+    tell({.state = state, .time = m_clocks.logical.now(), .commands = {}, .channels = {}});
 }
 
 void RcManager::tell(const RcData &data)

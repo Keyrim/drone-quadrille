@@ -11,7 +11,7 @@ class AbsRcListener
   public:
     /**
      * @brief The radio has a valid frame, or a new state
-     * @note Called from the task of rc, never from an interrupt: once at each change of the
+     * @note Called from the thread of rc, never from an interrupt: once at each change of the
      *       state, with no commands and no channels, then for each valid frame, including the
      *       one that made the change. It runs in the beat of the frames: it must be short and
      *       never wait.

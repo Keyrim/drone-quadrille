@@ -1,6 +1,6 @@
 #pragma once
 
-#include "time/types/clocks.hpp"
+#include <act_os/clock.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -41,6 +41,6 @@ inline constexpr std::uint16_t ARM_THRESHOLD_US{1500};
  *        receiver (one every 7 ms), long enough not to lose it on one lost frame; on the system
  *        clock
  */
-inline constexpr time::Duration LOSS_TIMEOUT{std::chrono::milliseconds{200}};
+inline constexpr act::os::Clock::duration LOSS_TIMEOUT{std::chrono::milliseconds{200}};
 
 } // namespace quadrille::rc

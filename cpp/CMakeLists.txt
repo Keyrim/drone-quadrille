@@ -116,8 +116,7 @@ add_subdirectory(lib/worker)
 add_subdirectory(lib/uart)
 add_subdirectory(lib/imu)
 add_subdirectory(lib/baro)
-# lib/rc is left out of the build until it moves onto act_ao and act_timer, in place of worker and
-# of the countdowns of time, which this branch removed.
+add_subdirectory(lib/rc)
 add_subdirectory(lib/diag)
 add_subdirectory(lib/wifi)
 add_subdirectory(lib/datalink)
