@@ -246,8 +246,7 @@ clear the flag, so that the next ones are posted.
 
 On the flight controller board, the object is an
 `act::ao::ActiveObject<RcEvent, RcManager::QUEUE_CAPACITY>`, with the
-priority and the stack that the task of `rc` had before it, a
-[worker](worker.md): the priority of the object of
+priority and the stack that the task of `rc` had before it: the priority of the object of
 [baro](baro.md#the-active-object), just below the one of
 [imu](imu.md#the-active-object), as its work is short, a frame every 7 ms;
 a stack of 4 KB, of which the task used at most 356 words on the bench.

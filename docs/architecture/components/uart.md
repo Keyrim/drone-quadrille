@@ -30,8 +30,10 @@ USART of the board.
 It is a low layer, with no task
 ([ADR-0002](../../decisions/0002-freertos-on-the-flight-controller.md)): its
 interrupts only tell that bytes came, and its user takes them in its own
-task, a [worker](worker.md). The program makes the port, with its rings,
-and gives it to the code that uses it, by reference. `AbsUartPort`
+thread: the active object of [rc](rc.md#the-active-object), or the one of
+[datalink](datalink.md#the-thread-and-the-lock) for `Usart1Link`. The
+program makes the port, with its rings, and gives it to the code that uses
+it, by reference. `AbsUartPort`
 ([abs_uart_port.hpp](../../../cpp/lib/uart/include/uart/services/abs_uart_port.hpp))
 is that interface:
 
@@ -53,11 +55,11 @@ The listener, `AbsUartListener`
 ([abs_uart_listener.hpp](../../../cpp/lib/uart/include/uart/services/abs_uart_listener.hpp)),
 is told from an interrupt that bytes came: at the half or at the end of the
 receive ring, or when the line goes idle. It only tells: the user wakes its
-task there, and takes the bytes in it. The contract of each call is in
+thread there, and takes the bytes in it. The contract of each call is in
 those two headers.
 
 The rings are given by the user, which sizes them for its line: the
-receive ring so that its task, told at each half of it, reads that half
+receive ring so that its thread, told at each half of it, reads that half
 before the DMA writes over it; the send ring for what it queues at once.
 The user checks its sizes at compile time against `MAX_RING_SIZE` of
 `UsartPort`
@@ -125,7 +127,7 @@ ring; at a pause, at once.
 
 `takeReceived()` reads the count of the stream, NDTR, to find where the DMA
 is, then gives the bytes from where the user stopped up to there. It runs
-in the task of the user, never at the same time as `start()`: the user
+in the thread of the user, never at the same time as `start()`: the user
 orders the two. The receive stream has the highest priority of its DMA,
 above the send stream: a byte received late is lost, a byte sent late only
 waits.
@@ -152,7 +154,7 @@ USART1, UART4, and their streams: DMA 2 streams 2 and 7, DMA 1 streams 2
 and 4. Each goes to the port started on its USART, if any, through a table
 indexed by `UsartId`: one port of a USART at once. Their priority is that
 of the most urgent interrupt that may call FreeRTOS, so that the listener
-may wake a worker.
+may post to an active object.
 
 The interrupt of the USART counts the overruns and the bytes received with
 a framing or a noise error, and tells the listener when the line goes idle.
