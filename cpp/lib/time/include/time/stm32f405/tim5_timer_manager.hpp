@@ -52,8 +52,7 @@ class Tim5TimerManager final : public act::timer::AbsTimerManager, private AbsCo
     /** @brief Wake the thread: a start made its timer the first one, whose deadline it arms */
     void wake() override;
 
-    /** @brief Tell if the caller is the thread of the passes, which makes the calls of the timers
-     */
+    /** @brief Tell if the caller is the thread of the passes */
     [[nodiscard]] bool isPassThread() const override;
 
     /** @brief Wake the thread, in the interrupt of the counter: the channel matched */
