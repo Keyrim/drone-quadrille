@@ -18,7 +18,6 @@
 #include "datalink/utilities/stream_frame.hpp"
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
-#include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
@@ -174,7 +173,7 @@ namespace
              time::TimeManager &time,
              AbsLink &link,
              const LinkSpeedTestOptions &options)
-            : diag(time, sink),
+            : diag(clocks, time, sink),
               test(clocks, time, diag, thread, link, options)
         {
         }
@@ -211,7 +210,7 @@ namespace
               time::TimeManager &time,
               MemoryLink &towardsFlightController,
               MemoryLink &towardsGround)
-            : diag(time, sink),
+            : diag(clocks, time, sink),
               node(clocks,
                    time,
                    diag,
@@ -408,9 +407,7 @@ namespace
      */
     void runChain(ChainRun &run)
     {
-        time::SteadyClockDriver system;
-        time::SteadyClockDriver logical;
-        time::TimeManager time{system, logical};
+        time::TimeManager time;
         ASSERT_TRUE(time.init());
         act::timer::TimerManager timers;
         timers.start({.name = "timers"});
@@ -557,9 +554,7 @@ namespace
             print("gateway", m_gateway.lines);
         }
 
-        time::SteadyClockDriver m_system;
-        time::SteadyClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        time::TimeManager m_time;
         act::timer::TimerManager m_timers;                              ///< Started by SetUp()
         time::Clocks m_clocks{.system = m_timers, .logical = m_timers}; ///< Both clocks
         MemoryLink m_flightControllerEnd{FLIGHT_CONTROLLER_ADDRESS};
@@ -689,9 +684,7 @@ namespace
 
     TEST(LinkSpeedTest, EndsWithNoPeer)
     {
-        time::SteadyClockDriver system;
-        time::SteadyClockDriver logical;
-        time::TimeManager time{system, logical};
+        time::TimeManager time;
         ASSERT_TRUE(time.init());
         act::timer::TimerManager timers;
         timers.start({.name = "timers"});

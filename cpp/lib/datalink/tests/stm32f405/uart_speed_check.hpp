@@ -17,7 +17,7 @@ namespace quadrille::datalink
  *        receive task of the link and the calling task, in words, then its verdict. On WIFI, the
  *        board is not on the path: it logs so, and runs nothing
  * @param clocks The timers of the board, for both clocks of datalink, started
- * @param time The time of the board, started
+ * @param time The display offset of the board, for datalink, started
  * @param diag The logs of the board, started
  * @return true if nothing was lost and nothing taken twice, or the board is not on the path;
  *         false too when the RNG gave no number, or datalink did not start

@@ -31,6 +31,7 @@
 #include "time/types/clocks.hpp"
 
 #include <act_ao/abs_active_object.hpp>
+#include <act_timer/abs_timer_manager.hpp>
 
 #include <algorithm>
 #include <array>
@@ -128,8 +129,9 @@ class BoardScenario
   public:
     /**
      * @brief Constructor; nothing runs until start()
-     * @param clocks The clocks of datalink, started; each must outlive the scenario
-     * @param time The time of the logs, started; must outlive the scenario
+     * @param clocks The clocks of datalink and of the lines of log sent, started; each must outlive
+     *               the scenario
+     * @param time The display offset of the nodes, started; must outlive the scenario
      * @param diag The logs, started, with a place for a sink added; must outlive the scenario, and
      *             log nothing once it is gone: run() adds a sink of the scenario to it
      * @param drone The thread of the drone, started by the program once start() succeeded; must
@@ -143,7 +145,7 @@ class BoardScenario
                   act::ao::AbsActiveObject<DatalinkWakeUp> &drone,
                   act::ao::AbsActiveObject<DatalinkWakeUp> &gateway,
                   act::ao::AbsActiveObject<DatalinkWakeUp> &ground)
-        : m_time(time),
+        : m_clocks(clocks),
           m_diag(diag),
           m_drone(clocks,
                   time,
@@ -322,14 +324,13 @@ class BoardScenario
       public:
         /**
          * @brief Constructor: links its sender in the drone
-         * @param time The time, for the system time of each line; must outlive the sink
+         * @param clocks The clocks, the system one for the time of each line; must outlive the
+         *               sink
          * @param drone The manager of the drone, started; must outlive the sink
          * @param storage The stream and the places of the lines held; must outlive the sink
          */
-        LogsToGround(const time::TimeManager &time,
-                     DatalinkManager &drone,
-                     ReliableSenderStorage storage)
-            : m_time(time),
+        LogsToGround(time::Clocks clocks, DatalinkManager &drone, ReliableSenderStorage storage)
+            : m_clocks(clocks),
               m_lines(drone, NodeType::BACKEND, storage)
         {
         }
@@ -344,7 +345,7 @@ class BoardScenario
         void write(std::string_view line) override
         {
             datalink_test_TestLog message = datalink_test_TestLog_init_zero;
-            message.system_time_us = m_time.now<time::SystemClock>().time_since_epoch().count();
+            message.system_time_us = m_clocks.system.now().time_since_epoch().count();
             const std::size_t size = std::min(line.size(), diag::LINE_SIZE);
             std::ranges::copy(line.substr(0, size), std::begin(message.text));
             message.text[size] = '\0';
@@ -377,7 +378,7 @@ class BoardScenario
                       "test_messages.options: TestLog.text max_size must be the size of a line "
                       "of log and its nul");
 
-        const time::TimeManager &m_time;
+        time::Clocks m_clocks;
         OneOfTypeSender<datalink_test_TestLog> m_lines;
         std::atomic<std::uint32_t> m_kept{0};
     };
@@ -404,7 +405,7 @@ class BoardScenario
                   scenario.m_ground.receiveReliable<datalink_test_TestLog, &BoardScenario::onLog>(
                       scenario, scenario.m_logStreams.streams())),
               sender(scenario.m_drone, NodeType::BACKEND, scenario.m_slots.storage()),
-              logs(scenario.m_time, scenario.m_drone, scenario.m_logSlots.storage())
+              logs(scenario.m_clocks, scenario.m_drone, scenario.m_logSlots.storage())
         {
         }
 
@@ -551,7 +552,7 @@ class BoardScenario
         received.fetch_add(1U);
     }
 
-    time::TimeManager &m_time;
+    time::Clocks m_clocks;
     diag::DiagManager &m_diag;
 
     // The drone: one link, towards the gateway.

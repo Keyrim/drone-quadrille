@@ -18,7 +18,6 @@
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
 #include "time/services/time_manager.hpp"
-#include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
@@ -77,15 +76,13 @@ constexpr UBaseType_t START_PRIORITY = configMAX_PRIORITIES - 4U;
 // of datalink is made before datalink, which posts to it.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
-quadrille::time::FreeRtosClockDriver systemClockDriver{timeCounter,
-                                                       quadrille::time::Tim5Counter::Channel::CH1};
-quadrille::time::FreeRtosClockDriver logicalClockDriver{timeCounter,
-                                                        quadrille::time::Tim5Counter::Channel::CH2};
-quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
+quadrille::time::TimeManager timeManager;
 quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
 act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+/** @brief The one manager of the board, given for both clocks */
+const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
-quadrille::diag::DiagManager diagManager{timeManager, logSink};
+quadrille::diag::DiagManager diagManager{clocks, timeManager, logSink};
 quadrille::datalink::Usart1Link uartLink{QUADRILLE_DATALINK_UART_BAUD};
 act::ao::ActiveObject<quadrille::datalink::DatalinkWakeUp,
                       quadrille::datalink::DatalinkManager::QUEUE_CAPACITY>
@@ -123,14 +120,13 @@ void startGroundLog()
         return;
     }
 
-    quadrille::datalink::DatalinkManager &datalink =
-        datalinkManager.emplace(quadrille::time::Clocks{.system = timers, .logical = timers},
-                                timeManager,
-                                diagManager,
-                                datalinkThread,
-                                links,
-                                self,
-                                buffers.storage());
+    quadrille::datalink::DatalinkManager &datalink = datalinkManager.emplace(clocks,
+                                                                             timeManager,
+                                                                             diagManager,
+                                                                             datalinkThread,
+                                                                             links,
+                                                                             self,
+                                                                             buffers.storage());
     if (!datalink.init())
     {
         logger.error() << "datalink did not start: the lines stay on the board";
@@ -141,8 +137,7 @@ void startGroundLog()
         {.name = "datalink", .priority = DATALINK_PRIORITY, .stack = datalinkStack});
 
     // The lines go to the backend too, kept until it acknowledges them.
-    quadrille::diag::GroundLogSink &sink =
-        groundSink.emplace(timeManager, datalink, lines.storage());
+    quadrille::diag::GroundLogSink &sink = groundSink.emplace(clocks, datalink, lines.storage());
     if (diagManager.addSink(sink) != quadrille::diag::DiagManager::AddSinkResult::OK)
     {
         datalink.stop();

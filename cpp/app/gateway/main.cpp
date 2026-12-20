@@ -18,7 +18,6 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/ground_log_sink.hpp"
 #include "diag/services/logger.hpp"
-#include "time/esp32c3/esp_timer_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 #include "wifi/esp32c3/esp_wifi_driver.hpp"
@@ -70,13 +69,13 @@ constexpr std::size_t KEPT_LINES = 64;
 // The program lives as long as the module runs: its objects are static. app_main() makes the
 // others in their turn.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-quadrille::time::EspTimerClockDriver systemClockDriver;
-quadrille::time::EspTimerClockDriver logicalClockDriver;
-quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
-quadrille::diag::UsbSerialJtagLogSink logSink;
-quadrille::diag::DiagManager diagManager{timeManager, logSink};
 act::timer::TimerManager timers;
 act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+/** @brief The one manager of the module, given for both clocks: both are real time */
+const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
+quadrille::time::TimeManager timeManager;
+quadrille::diag::UsbSerialJtagLogSink logSink;
+quadrille::diag::DiagManager diagManager{clocks, timeManager, logSink};
 act::os::ThreadStack<DATALINK_STACK_BYTES> datalinkStack;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -87,7 +86,7 @@ extern "C" void app_main()
     // The managers in the order of their dependencies, each used once its init() succeeded
     // (CPP-21). Each object is static, made in its turn, never on the small stack of app_main().
     // On a failure, app_main() returns, and what started runs on.
-    // The timers first: the real time is the one clock of the module, for both uses.
+    // The timers first: the logs read them.
     timers.start({.name = "timers", .priority = TIMERS_PRIORITY, .stack = timersStack});
     if (!timeManager.init() || !diagManager.init())
     {
@@ -99,7 +98,7 @@ extern "C" void app_main()
     // nothing here waits for the network.
     static quadrille::wifi::EspWifiDriver wifiDriver{diagManager};
     static quadrille::wifi::WifiManager wifiManager{
-        quadrille::time::Clocks{.system = timers, .logical = timers},
+        clocks,
         diagManager,
         wifiDriver,
         quadrille::wifi::WifiConfig{.ssid = quadrille::wifi::WIFI_SSID,
@@ -141,14 +140,8 @@ extern "C" void app_main()
         {.link = &uartLink, .timing = quadrille::datalink::UART_TIMING},
         {.link = &udpLink, .timing = quadrille::datalink::UDP_TIMING},
     }};
-    static quadrille::datalink::DatalinkManager datalink{
-        quadrille::time::Clocks{.system = timers, .logical = timers},
-        timeManager,
-        diagManager,
-        datalinkThread,
-        links,
-        self,
-        buffers.storage()};
+    static quadrille::datalink::DatalinkManager
+        datalink{clocks, timeManager, diagManager, datalinkThread, links, self, buffers.storage()};
     if (!datalink.init())
     {
         logger.error() << "datalink did not start: nothing relayed, the lines stay on the USB port";
@@ -161,7 +154,7 @@ extern "C" void app_main()
     // The lines go to the backend too, kept until it acknowledges them. Without the sink,
     // datalink runs on: it relays the drone data.
     static quadrille::datalink::ReliableSenderBuffers<1, KEPT_LINES> lines;
-    static quadrille::diag::GroundLogSink groundSink{timeManager, datalink, lines.storage()};
+    static quadrille::diag::GroundLogSink groundSink{clocks, datalink, lines.storage()};
     if (diagManager.addSink(groundSink) != quadrille::diag::DiagManager::AddSinkResult::OK)
     {
         logger.error() << "the sink of the ground is not added: the lines stay on the USB port";

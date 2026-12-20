@@ -34,7 +34,7 @@ bool runModuleSpeedTest(time::Clocks clocks,
                         std::size_t window,
                         std::size_t datagramSize)
 {
-    if (startCheckManagers() != CheckManagersResult::OK)
+    if (startCheckManagers(clocks) != CheckManagersResult::OK)
     {
         std::printf("speed test: init FAILED\n");
         return false;
@@ -52,7 +52,7 @@ bool runModuleSpeedTest(time::Clocks clocks,
     static act::os::ThreadStack<LINK_CHECK_DATALINK_STACK_BYTES> threadStack;
     static LinkSpeedTest speedTest{clocks,
                                    checkTime(),
-                                   checkDiag(),
+                                   checkDiag(clocks),
                                    thread,
                                    link,
                                    LinkSpeedTestOptions{

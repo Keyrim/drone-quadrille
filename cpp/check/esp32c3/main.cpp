@@ -49,7 +49,7 @@ act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
  */
 bool runPathChecks()
 {
-    // The timers of the program: the real time is the one clock of the module, for both uses.
+    // The timers of the program: the one manager of the module, given for both clocks.
     const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
     if constexpr (SPEED_TEST_PATH == SpeedTestPath::UART)
     {
@@ -61,14 +61,14 @@ bool runPathChecks()
     {
         // Its 100 KB of static memory would leave the Wi-Fi too little heap.
         std::printf("datalink: the check in memory runs on the path UART only: left out\n");
-        if (quadrille::datalink::startCheckManagers() !=
+        if (quadrille::datalink::startCheckManagers(clocks) !=
             quadrille::datalink::CheckManagersResult::OK)
         {
             std::printf("board check: the time or the logs of the checks did not start  FAILED\n");
             return false;
         }
         // The Wi-Fi first: it starts lwIP, which EspUdpLink needs.
-        if (!quadrille::wifi::startCheckWifi(clocks, quadrille::datalink::checkDiag()))
+        if (!quadrille::wifi::startCheckWifi(clocks, quadrille::datalink::checkDiag(clocks)))
         {
             std::printf("board check: no Wi-Fi, the test of the path does not run  FAILED\n");
             return false;

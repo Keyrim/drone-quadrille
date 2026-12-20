@@ -16,10 +16,10 @@ target_link_libraries(quadrille-wifi
 if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(wifi-tests
         SOURCES tests/test_wifi_manager.cpp tests/test_wifi_values.cpp
-        LIBS quadrille-wifi quadrille-time-linux quadrille-diag-linux
+        LIBS quadrille-wifi quadrille-diag-linux
     )
-    # The manual clock of the tests of time and the capture sink of the tests of diag.
-    target_include_directories(wifi-tests PRIVATE ../time/tests ../diag/tests)
+    # The capture sink of the tests of diag.
+    target_include_directories(wifi-tests PRIVATE ../diag/tests)
 
     # The Wi-Fi values of the tests, not those of the configuration: a quote, a backslash, a
     # semicolon and spaces, in bracket arguments so that CMake reads them as written.

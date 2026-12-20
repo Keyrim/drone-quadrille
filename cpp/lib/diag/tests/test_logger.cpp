@@ -1,5 +1,4 @@
 #include "capture_log_sink.hpp"
-#include "manual_clock_driver.hpp"
 
 #include "diag/constants/log_constants.hpp"
 #include "diag/services/diag_manager.hpp"
@@ -8,6 +7,7 @@
 #include "time/services/time_manager.hpp"
 
 #include <act_foundation/logger/logs_level.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -30,11 +30,11 @@ namespace
             ASSERT_TRUE(m_diag.init());
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
+        time::TimeManager m_time;
         CaptureLogSink m_sink;
-        DiagManager m_diag{m_time, m_sink};
+        DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
         Logger m_baro{m_diag.createLogger("baro")};
         Logger m_i2c{m_baro.createSubLogger("i2c")};
     };
@@ -143,23 +143,23 @@ namespace
 
     TEST(DiagManagerTest, InitFailsWhenTheSinkDoesNotStart)
     {
-        time::ManualClockDriver system;
-        time::ManualClockDriver logical;
-        const time::TimeManager time{system, logical};
+        act::timer::ManualTimerManager system;
+        act::timer::ManualTimerManager logical;
+        time::TimeManager time;
         CaptureLogSink sink;
         sink.startResult = AbsLogSink::StartResult::NO_OUTPUT;
-        DiagManager diag{time, sink};
+        DiagManager diag{{.system = system, .logical = logical}, time, sink};
 
         EXPECT_FALSE(diag.init());
     }
 
     TEST(DiagManagerTest, NothingIsWrittenBeforeInit)
     {
-        time::ManualClockDriver system;
-        time::ManualClockDriver logical;
-        const time::TimeManager time{system, logical};
+        act::timer::ManualTimerManager system;
+        act::timer::ManualTimerManager logical;
+        time::TimeManager time;
         CaptureLogSink sink;
-        DiagManager diag{time, sink};
+        DiagManager diag{{.system = system, .logical = logical}, time, sink};
 
         diag.rootLogger().fatal() << "x";
 

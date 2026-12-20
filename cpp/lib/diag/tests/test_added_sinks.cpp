@@ -1,9 +1,10 @@
 #include "capture_log_sink.hpp"
-#include "manual_clock_driver.hpp"
 
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "time/services/time_manager.hpp"
+
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -22,11 +23,11 @@ namespace
             ASSERT_TRUE(m_time.init());
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
+        time::TimeManager m_time;
         CaptureLogSink m_sink;
-        DiagManager m_diag{m_time, m_sink};
+        DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
         CaptureLogSink m_first;
         CaptureLogSink m_second;
         CaptureLogSink m_third;

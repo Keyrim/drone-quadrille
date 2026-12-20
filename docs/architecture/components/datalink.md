@@ -49,8 +49,9 @@ nodes of the system. A component uses it through `DatalinkManager`
   ([reliable_receiver.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_receiver.hpp)).
 
 Each is a member of its owner, made at start-up once the manager is
-started, and linked in a list of the manager, as the countdowns of
-[time](time.md): nothing is allocated.
+started, and linked in a list of the manager, as the timers of
+[act_timer](../../../libs/ACT-Cpp-Packages/lib/act_timer/README.md):
+nothing is allocated.
 
 Why each hop is reliable on its own, with a reliable delivery on top for
 what must reach its destination:

@@ -21,9 +21,7 @@ approval.
 The logical clock of a simulated drone is the simulated time of Gazebo:
 `SimManager` reads the topic `/clock` with gz-transport, and moves its
 `act::timer::ManualTimerManager` to it: `logicalTimers()` is the logical
-clock of the drone, the manager of the timers of the components. It also
-gives `GazeboClockDriver` to [time](time.md) as the driver of the old
-logical clock, until that is removed.
+clock of the drone, the manager of the timers of the components.
 Gazebo publishes it at each physics step, and goes on publishing the same
 time while paused: paused, the time stands still and no call is made. The
 time moves by whole steps, and a call is made when a time received reaches
@@ -58,8 +56,8 @@ the time of Gazebo passes the time it had.
 
 - [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
   `sim` logs nothing: `SimManager` is made before [diag](diag.md), as it
-  gives [time](time.md) the driver of the logical clock, and `diag` needs
-  `time`. Its failures are returned to the program.
+  gives the timers of the logical clock, whose time each log carries. Its
+  failures are returned to the program.
 
 ## Risks
 
@@ -67,5 +65,5 @@ the time of Gazebo passes the time it had.
   ahead of the control loop, and the flight in simulation differs from
   the flight on the drone.
 - When the `flight-controller` stops while Gazebo publishes, a message of
-  the clock already being handled may reach the driver after
-  `SimManager` is gone: gz-transport does not wait for it.
+  the clock already being handled may still run in `SimManager` after it
+  is gone: gz-transport does not wait for it.

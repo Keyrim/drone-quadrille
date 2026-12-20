@@ -1,6 +1,7 @@
 #pragma once
 
 #include "diag/services/logger.hpp"
+#include "time/types/clocks.hpp"
 
 #include <act_foundation/services/abs_manager.hpp>
 
@@ -41,10 +42,11 @@ class DiagManager : public act::foundation::AbsManager
   public:
     /**
      * @brief Constructor
-     * @param time The time, read by each log; must outlive the manager
+     * @param clocks The clocks, both read by each log; each must outlive the manager
+     * @param time The display time of the node; must outlive the manager
      * @param sink Where the logs are written; must outlive the manager
      */
-    DiagManager(const time::TimeManager &time, AbsLogSink &sink);
+    DiagManager(time::Clocks clocks, time::TimeManager &time, AbsLogSink &sink);
 
     /** @brief Nothing special: the loggers are destroyed before their manager */
     ~DiagManager() override = default;
@@ -90,7 +92,8 @@ class DiagManager : public act::foundation::AbsManager
     friend class Logger;
     friend class LogStream;
 
-    const time::TimeManager &m_time;
+    time::Clocks m_clocks;
+    time::TimeManager &m_time;
     AbsLogSink &m_sink;
     std::atomic<bool> m_started{false};
     /** @brief The sinks added; the first m_addedCount are in place */

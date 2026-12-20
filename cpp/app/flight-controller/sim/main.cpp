@@ -15,7 +15,7 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/ground_log_sink.hpp"
 #include "sim/services/sim_manager.hpp"
-#include "time/linux/steady_clock_driver.hpp"
+#include "time/linux/display_offset_from_os.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
@@ -74,9 +74,9 @@ int main()
     const sigset_t stopSignals = blockStopSignals();
 
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). The logical clock is the simulated time of Gazebo; the system clock stays real
-    // time. The timers of the system clock first: a thread that does not start is the one
-    // exception of the laptop (CPP-5).
+    // (CPP-21). The logical clock is the simulated time of Gazebo, the timers of sim; the system
+    // clock stays real time. The timers of the system clock first: a thread that does not start is
+    // the one exception of the laptop (CPP-5).
     act::timer::TimerManager timers;
     try
     {
@@ -94,16 +94,16 @@ int main()
         return EXIT_FAILURE;
     }
 
-    quadrille::time::SteadyClockDriver systemClockDriver;
-    quadrille::time::TimeManager time{systemClockDriver, sim.logicalClockDriver()};
+    const quadrille::time::Clocks clocks{.system = timers, .logical = sim.logicalTimers()};
+    quadrille::time::TimeManager time;
     if (!time.init())
     {
         return EXIT_FAILURE;
     }
-    time.setDisplayOffset(systemClockDriver.displayOffsetFromOs());
+    time.setDisplayOffset(quadrille::time::DisplayOffsetFromOs(timers));
 
     quadrille::diag::StdoutLogSink logSink;
-    quadrille::diag::DiagManager diag{time, logSink};
+    quadrille::diag::DiagManager diag{clocks, time, logSink};
     if (!diag.init())
     {
         return EXIT_FAILURE;
@@ -121,7 +121,7 @@ int main()
     quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     const std::uint64_t id = quadrille::datalink::drawRandomNumber();
     quadrille::datalink::DatalinkManager datalink{
-        quadrille::time::Clocks{.system = timers, .logical = sim.logicalTimers()},
+        clocks,
         time,
         diag,
         thread,
@@ -151,7 +151,7 @@ int main()
     // The logs go to the backend too, kept until it acknowledges them. datalink and its thread
     // are stopped before the sink goes, and nothing logs once they are stopped.
     quadrille::datalink::ReliableSenderBuffers<1, KEPT_LINES> lines;
-    quadrille::diag::GroundLogSink groundSink{time, datalink, lines.storage()};
+    quadrille::diag::GroundLogSink groundSink{clocks, datalink, lines.storage()};
     if (diag.addSink(groundSink) != quadrille::diag::DiagManager::AddSinkResult::OK)
     {
         sim.stop();

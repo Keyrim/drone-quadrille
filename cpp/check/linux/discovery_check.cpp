@@ -19,7 +19,7 @@
 #include "datalink/types/node_type.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
-#include "time/linux/steady_clock_driver.hpp"
+#include "time/linux/display_offset_from_os.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
@@ -165,8 +165,8 @@ int main(int argc, char **argv)
     const sigset_t stopSignals = blockStopSignals();
 
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). Both clocks are real time. The timers first, the one clock of datalink, for both
-    // uses: a thread that does not start is the one exception of the laptop (CPP-5).
+    // (CPP-21). Both clocks are real time: the timers first, the one manager of the program, given
+    // for both, and a thread that does not start is the one exception of the laptop (CPP-5).
     act::timer::TimerManager timers;
     try
     {
@@ -178,17 +178,16 @@ int main(int argc, char **argv)
         std::cerr << "discovery-check: the thread of the timers did not start\n";
         return EXIT_FAILURE;
     }
-    quadrille::time::SteadyClockDriver systemClockDriver;
-    quadrille::time::SteadyClockDriver logicalClockDriver;
-    quadrille::time::TimeManager time{systemClockDriver, logicalClockDriver};
+    const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
+    quadrille::time::TimeManager time;
     if (!time.init())
     {
         return EXIT_FAILURE;
     }
-    time.setDisplayOffset(systemClockDriver.displayOffsetFromOs());
+    time.setDisplayOffset(quadrille::time::DisplayOffsetFromOs(timers));
 
     quadrille::diag::StdoutLogSink console;
-    quadrille::diag::DiagManager diag{time, console};
+    quadrille::diag::DiagManager diag{clocks, time, console};
     if (!diag.init())
     {
         return EXIT_FAILURE;
@@ -218,7 +217,7 @@ int main(int argc, char **argv)
     quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     const NodeId id = quadrille::datalink::drawRandomNumber();
     quadrille::datalink::DatalinkManager datalink{
-        quadrille::time::Clocks{.system = timers, .logical = timers},
+        clocks,
         time,
         diag,
         thread,

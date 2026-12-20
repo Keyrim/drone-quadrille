@@ -151,7 +151,8 @@ class BasicLinkSpeedTest
     /**
      * @brief Constructor; nothing runs until start()
      * @param clocks The clocks of datalink, started before start(); each must outlive the test
-     * @param time The time of the logs, started before start(); must outlive the test
+     * @param time The display offset of the node, for datalink, started before start(); must
+     *             outlive the test
      * @param diag The logs, started before start(); must outlive the test
      * @param thread The thread of datalink of the node, started by the program once start()
      *               succeeded; must outlive the test

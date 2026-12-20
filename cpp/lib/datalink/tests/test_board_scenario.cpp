@@ -4,7 +4,6 @@
 #include "datalink/types/datalink_wake_up.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
-#include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
@@ -37,27 +36,21 @@ namespace
     // are those of the boards (tests/stm32f405/check.gdb, tests/esp32c3/datalink_check.cpp).
     TEST(BoardScenario, PassesOnTheLaptop)
     {
-        time::SteadyClockDriver system;
-        time::SteadyClockDriver logical;
-        time::TimeManager time{system, logical};
-        ASSERT_TRUE(time.init());
-        diag::StdoutLogSink sink;
-        diag::DiagManager diag{time, sink};
-        ASSERT_TRUE(diag.init());
-        // Made before the scenario, so they outlive it.
+        // Made before diag and the scenario, so they outlive them.
         act::timer::TimerManager timers;
         timers.start({.name = "timers"});
+        const time::Clocks clocks{.system = timers, .logical = timers};
+        time::TimeManager time;
+        ASSERT_TRUE(time.init());
+        diag::StdoutLogSink sink;
+        diag::DiagManager diag{clocks, time, sink};
+        ASSERT_TRUE(diag.init());
         Thread drone;
         Thread gateway;
         Thread ground;
         // On the heap: the memory of three nodes is too large for the stack of a test.
         const auto scenario =
-            std::make_unique<BoardScenario>(time::Clocks{.system = timers, .logical = timers},
-                                            time,
-                                            diag,
-                                            drone,
-                                            gateway,
-                                            ground);
+            std::make_unique<BoardScenario>(clocks, time, diag, drone, gateway, ground);
         BoardScenarioResults results{};
 
         ASSERT_TRUE(scenario->start());

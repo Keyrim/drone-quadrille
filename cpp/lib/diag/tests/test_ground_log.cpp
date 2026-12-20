@@ -1,6 +1,5 @@
 #include "capture_log_sink.hpp"
 #include "datalink_fixture.hpp"
-#include "manual_clock_driver.hpp"
 #include "memory_link.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
@@ -53,7 +52,7 @@ namespace
     using std::chrono_literals::operator""s;
 
     /** @brief The display offset of the nodes: a time in 2025 */
-    constexpr auto DISPLAY_OFFSET = std::chrono::duration_cast<time::Duration>(1765000000s);
+    constexpr act::os::Clock::duration DISPLAY_OFFSET{1765000000s};
 
     /**
      * @brief Long enough for a record kept by the drone to be in the file of the ground: the
@@ -93,7 +92,7 @@ namespace
          */
         void addGroundSink(datalink::ReliableSenderStorage storage)
         {
-            m_groundSink.emplace(m_time, m_drone.manager, storage);
+            m_groundSink.emplace(m_clocks, m_drone.manager, storage);
             ASSERT_EQ(m_drone.diag.addSink(*m_groundSink), DiagManager::AddSinkResult::OK);
         }
 
@@ -131,7 +130,7 @@ namespace
 
         CaptureLogSink m_file;
         CaptureLogSink m_console;
-        GroundLogWriter m_writer{m_time, "backend", GROUND_ID, m_file, m_console};
+        GroundLogWriter m_writer{m_clocks, m_time, "backend", GROUND_ID, m_file, m_console};
         datalink::ReliableReceiverBuffers<datalink::DatalinkFixture::NODES> m_receiverBuffers;
         std::optional<LogReceiver> m_receiver;
         datalink::ReliableSenderBuffers<1, SLOTS> m_buffers;        ///< The lines the drone holds
@@ -302,7 +301,7 @@ namespace
             m_droneThread.start(m_droneManager);
             m_groundThread.start(m_groundManager);
             m_receiver.emplace(m_groundManager, m_writer, m_receiverBuffers.streams());
-            m_sink.emplace(m_time, m_droneManager, m_buffers.storage());
+            m_sink.emplace(m_clocks, m_droneManager, m_buffers.storage());
         }
 
         /** @brief Stop the managers while the owners of the watches and of the senders live */
@@ -330,7 +329,6 @@ namespace
             for (act::os::Clock::duration elapsed{}; elapsed < duration;
                  elapsed += datalink::TICK_PERIOD)
             {
-                m_diagSystem.advance(datalink::TICK_PERIOD);
                 m_system.advance(datalink::TICK_PERIOD);
                 settle();
             }
@@ -359,13 +357,12 @@ namespace
             }
         }
 
-        time::ManualClockDriver m_diagSystem;
-        time::ManualClockDriver m_diagLogical;
-        time::TimeManager m_time{m_diagSystem, m_diagLogical};
+        time::TimeManager m_time;
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
+        time::Clocks m_clocks{.system = m_system, .logical = m_logical};
         CaptureLogSink m_droneLogs;
-        DiagManager m_droneDiag{m_time, m_droneLogs};
+        DiagManager m_droneDiag{m_clocks, m_time, m_droneLogs};
         /** @brief Posted to from the writers of the sink too: the wake-up of datalink posts once
          *         until a turn, and the turns run once the writers are joined */
         act::ao::ManualActiveObject<datalink::DatalinkWakeUp> m_droneThread{
@@ -374,7 +371,7 @@ namespace
         std::array<datalink::LinkConfig, 1> m_droneLinks{
             {{.link = &m_droneLink, .timing = datalink::DatalinkFixture::TIMING}}};
         datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> m_droneBuffers;
-        datalink::DatalinkManager m_droneManager{{.system = m_system, .logical = m_logical},
+        datalink::DatalinkManager m_droneManager{m_clocks,
                                                  m_time,
                                                  m_droneDiag,
                                                  m_droneThread,
@@ -384,7 +381,7 @@ namespace
                                                   .start = datalink::DatalinkFixture::FIRST_START},
                                                  m_droneBuffers.storage()};
         CaptureLogSink m_groundLogs;
-        DiagManager m_groundDiag{m_time, m_groundLogs};
+        DiagManager m_groundDiag{m_clocks, m_time, m_groundLogs};
         act::ao::ManualActiveObject<datalink::DatalinkWakeUp> m_groundThread{
             datalink::DatalinkManager::QUEUE_CAPACITY};
         datalink::MemoryLink m_groundLink{datalink::DatalinkFixture::GROUND_ADDRESS};
@@ -392,7 +389,7 @@ namespace
             {{.link = &m_groundLink, .timing = datalink::DatalinkFixture::TIMING}}};
         datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> m_groundBuffers;
         datalink::DatalinkManager m_groundManager{
-            {.system = m_system, .logical = m_logical},
+            m_clocks,
             m_time,
             m_groundDiag,
             m_groundThread,
@@ -404,7 +401,7 @@ namespace
         CaptureLogSink m_file;
         CaptureLogSink m_console;
         GroundLogWriter m_writer{
-            m_time, "backend", datalink::DatalinkFixture::GROUND_ID, m_file, m_console};
+            m_clocks, m_time, "backend", datalink::DatalinkFixture::GROUND_ID, m_file, m_console};
         datalink::ReliableReceiverBuffers<NODES> m_receiverBuffers;
         std::optional<LogReceiver> m_receiver;
         datalink::ReliableSenderBuffers<1, KEPT> m_buffers;

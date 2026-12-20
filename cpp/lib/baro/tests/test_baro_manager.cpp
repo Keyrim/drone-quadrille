@@ -1,6 +1,5 @@
 #include "capture_log_sink.hpp"
 #include "fake_baro_backend.hpp"
-#include "manual_clock_driver.hpp"
 #include "recording_baro_listener.hpp"
 
 #include "baro/constants/baro_timings.hpp"
@@ -146,14 +145,11 @@ namespace
             ASSERT_EQ(m_listener.data.back().state, BaroState::MEASURING);
         }
 
-        /** @brief The clocks of diag only, which reads the time of the old TimeManager */
-        time::ManualClockDriver m_diagSystem;
-        time::ManualClockDriver m_diagLogical;
-        time::TimeManager m_time{m_diagSystem, m_diagLogical};
-        diag::CaptureLogSink m_sink;
-        diag::DiagManager m_diag{m_time, m_sink};
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
+        time::TimeManager m_time;
+        diag::CaptureLogSink m_sink;
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
         act::ao::ManualActiveObject<BaroEvent> m_events{BaroManager::QUEUE_CAPACITY};
         FakeBaroBackend m_backend;
         RecordingBaroListener m_listener;

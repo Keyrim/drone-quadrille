@@ -95,11 +95,10 @@ blocked by the design of the simulation, not done yet.
 ## Test doubles
 
 - The variant for the laptop of a driver, when it behaves as on the
-  board: `SteadyClockDriver` for the clocks.
+  board: the `TimerManager` of `act_timer` for the timers in real time.
 - A double written in the `tests/` of the library, when the test drives
-  what the driver would: `ManualClockDriver`, whose time moves only when
-  the test says so; `MemoryLink`, the links of `datalink` in memory, which
-  lose or damage the frames the test says.
+  what the driver would: `MemoryLink`, the links of `datalink` in memory,
+  which lose or damage the frames the test says.
 - The doubles of the bricks of `act`: `act::ao::ManualActiveObject`, whose
   thread is the test, which runs each message it asks; and
   `act::timer::ManualTimerManager`, whose time moves only when the test
@@ -125,7 +124,7 @@ How each [quality goal](../specs/context.md#quality-goals) is verified.
 | Goal                | Verified by                                                                                                                                                                                                    |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | QG-1. Safety        | The stop delay, measured on the bench with a logic analyser, from the gesture on the radio link to the motor cut on the DShot lines. Each failsafe trigger, provoked on the bench.                             |
-| QG-2. Testability   | The timeouts under accelerated and paused time: the unit tests of `time` and of `sim`. TBD: each phase played in simulation; blocked by the design of the simulation.                                          |
+| QG-2. Testability   | The timeouts under accelerated and paused time: the unit tests of `sim` and of the components on `ManualTimerManager`. TBD: each phase played in simulation; blocked by the design of the simulation.          |
 | QG-3. Observability | The delay from power-up to the drone seen on the ground, read in the logs of the ground. TBD: the recording after a loss of the data link, and an error raised then cleared; blocked by `recorder` and `diag`. |
 | QG-4. Multi-drone   | Not verified: nothing yet exchanges with several drones. TBD; blocked by a launcher of several simulated drones.                                                                                               |
 

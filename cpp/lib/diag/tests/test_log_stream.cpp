@@ -1,5 +1,4 @@
 #include "capture_log_sink.hpp"
-#include "manual_clock_driver.hpp"
 
 #include "diag/constants/log_constants.hpp"
 #include "diag/services/diag_manager.hpp"
@@ -9,6 +8,7 @@
 #include "time/services/time_manager.hpp"
 
 #include <act_foundation/logger/logs_level.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -61,11 +61,11 @@ namespace
             return m_sink.lines.back();
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
+        time::TimeManager m_time;
         CaptureLogSink m_sink;
-        DiagManager m_diag{m_time, m_sink};
+        DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_time, m_sink};
         Logger m_baro{m_diag.createLogger("baro")};
         Logger m_i2c{m_baro.createSubLogger("i2c")};
     };
