@@ -11,7 +11,7 @@ add_library(quadrille-sim STATIC
 )
 target_include_directories(quadrille-sim PUBLIC include)
 target_link_libraries(quadrille-sim
-    PUBLIC quadrille-time act_foundation gz-transport::gz-transport gz-msgs::gz-msgs
+    PUBLIC quadrille-time act_foundation act_timer gz-transport::gz-transport gz-msgs::gz-msgs
     PRIVATE quadrille-warnings
 )
 
