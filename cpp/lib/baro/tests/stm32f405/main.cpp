@@ -19,7 +19,6 @@
 #include "diag/stm32f405/rtt_log_sink.hpp"
 #include "i2c/services/i2c_bus_port.hpp"
 #include "i2c/services/shared_i2c_bus.hpp"
-#include "i2c/stm32f405/basepri_bus_guard.hpp"
 #include "i2c/stm32f405/i2c1_bus.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/services/abs_data_ready_listener.hpp"
@@ -42,6 +41,7 @@
 #include <task.h>
 
 #include <act_ao/active_object.hpp>
+#include <act_os/critical_section.hpp>
 #include <act_os/thread.hpp>
 
 #include <algorithm>
@@ -412,7 +412,8 @@ act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
 quadrille::diag::RttLogSink logSink;
 quadrille::diag::DiagManager diagManager{timeManager, logSink};
 quadrille::i2c::I2c1Bus bus;
-quadrille::i2c::BasepriBusGuard guard;
+// The section of the arbiter: its own, never the one of the bus.
+act::os::CriticalSection guard;
 quadrille::i2c::SharedI2cBus shared{bus, guard};
 // imu takes the first port, so that it goes first when both want the bus.
 quadrille::i2c::I2cBusPort imuPort{shared};
