@@ -85,9 +85,10 @@ its own task.
   the reason, as a number: the driver of a node may log its name. The same
   reason failing again is logged once per run of failures; a new reason,
   or a join that succeeded in between, logs again. A join that keeps
-  failing so fills no log. The password is never logged. A failed start
-  of the driver is logged by the driver, with the step that failed, and
-  not again by the manager.
+  failing so fills no log, but for the line in debug that `EspWifiDriver`
+  logs at each join ([risks](#risks)). The password is never logged. A
+  failed start of the driver is logged by the driver, with the step that
+  failed, and not again by the manager.
 - **The reason**: one number, of two origins. Below 256, it is a reason of
   the 802.11 disconnection, given by the chip. From 0x101 up, it is an
   error of ESP-IDF on 16 bits (0x3000 and up for the errors of the Wi-Fi),
@@ -113,6 +114,10 @@ its own task.
   (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE`). The check of the module
   prints what is left: 1892 bytes after a join, the logs of the manager
   included. A listener that needs more raises it.
+- The rejoin runs the join of the driver in the thread of the timers, on
+  its stack. On the Wi-Fi module, `EspWifiDriver` logs in debug, at each
+  join, the stack its calling task has left, and `esp32c3-board-check`
+  prints what the thread of the timers has left.
 - A call of the rejoin timer may pass the check of `isCurrent()` just
   before the task of the driver stops the timer on an address: the join
   then comes once, after the address, on a station that is connected. What
