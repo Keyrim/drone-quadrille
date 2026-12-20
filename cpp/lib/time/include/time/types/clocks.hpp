@@ -1,11 +1,24 @@
 #pragma once
 
+#include <act_timer/abs_timer_manager.hpp>
+
 #include <chrono>
 #include <concepts>
 #include <cstdint>
 
 namespace quadrille::time
 {
+
+/**
+ * @brief The timer managers of a component: it names the clock of each use
+ * @note Only the program knows what is behind each reference: where both clocks are real time, one
+ *       manager is given for both (docs/architecture/components/time.md).
+ */
+struct Clocks
+{
+    act::timer::AbsTimerManager &system;  ///< The system clock: real time, always
+    act::timer::AbsTimerManager &logical; ///< The logical clock: the time of the flight
+};
 
 /** @brief A length of time, in microseconds, on 64 bits */
 using Duration = std::chrono::duration<std::int64_t, std::micro>;

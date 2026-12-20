@@ -37,13 +37,14 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     add_library(quadrille-time-stm32f405 STATIC
         src/stm32f405/freertos_clock_driver.cpp
         src/stm32f405/tim5_counter.cpp
+        src/stm32f405/tim5_timer_manager.cpp
     )
     target_link_libraries(quadrille-time-stm32f405
-        PUBLIC quadrille-time freertos_kernel
+        PUBLIC quadrille-time freertos_kernel act_timer
         PRIVATE stm32f405-device quadrille-warnings
     )
 
-    # The check of the driver on the board, read with a debugger:
+    # The check of the timer manager of the board, read with a debugger:
     # lib/time/tests/stm32f405/check.gdb says how.
     quadrille_stm32f405_executable(time-board-check tests/stm32f405/main.cpp)
     target_link_libraries(time-board-check PRIVATE quadrille-time-stm32f405 stm32f405-device)
@@ -56,11 +57,11 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
         PRIVATE quadrille-warnings
     )
 
-    # The check of the driver on the module, run by the board check of the module.
+    # The check of the timer manager of the module, run by the board check of the module.
     add_library(time-esp32c3-check STATIC tests/esp32c3/time_check.cpp)
     target_include_directories(time-esp32c3-check PUBLIC tests/esp32c3)
     target_link_libraries(time-esp32c3-check
-        PUBLIC quadrille-time-esp32c3
+        PUBLIC act_timer
         PRIVATE quadrille-warnings
     )
 endif()

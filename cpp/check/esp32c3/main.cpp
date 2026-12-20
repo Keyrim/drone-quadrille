@@ -1,6 +1,7 @@
 // The board check of the Wi-Fi module: runs the check of every library on the real chip, one
 // after the other, and prints each result next to the value expected, on the USB serial port.
-// After the check of time, the checks of datalink run by the path of the speed test, set in
+// The check of time runs first, on the timer manager of the program, which app_main() starts
+// before it. Then the checks of datalink run by the path of the speed test, set in
 // speed_test_settings.hpp: on UART, the check in memory, then the speed test of the UART link,
 // against the flight controller board running its test program; on WIFI, the Wi-Fi joined, the
 // speed test over UDP, against the ground running ground-speed-check; on CHAIN, the Wi-Fi joined,
@@ -12,6 +13,11 @@
 #include "time_check.hpp"
 #include "wifi_check.hpp"
 
+#include <act_os/thread.hpp>
+#include <act_timer/timer_manager.hpp>
+#include <freertos/FreeRTOS.h>
+
+#include <cstddef>
 #include <cstdio>
 #include <string_view>
 
@@ -20,6 +26,18 @@ namespace
 
 using quadrille::datalink::SPEED_TEST_PATH;
 using quadrille::datalink::SpeedTestPath;
+
+/** @brief The priority of the thread of the timers: above the tasks its calls post to */
+constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 3U;
+
+/** @brief The size of the stack of the thread of the timers, in bytes */
+constexpr std::size_t TIMERS_STACK_BYTES = 3072;
+
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): the objects of the program,
+// static as on the board.
+act::timer::TimerManager timers;
+act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /**
  * @brief Run the checks of datalink of the path of the speed test, each whatever the result of
@@ -69,8 +87,9 @@ extern "C" void app_main()
 {
     const std::string_view path = quadrille::datalink::speedTestPathName(SPEED_TEST_PATH);
     std::printf("board check: start, path %.*s\n", static_cast<int>(path.size()), path.data());
+    timers.start({.name = "timers", .priority = TIMERS_PRIORITY, .stack = timersStack});
     // Each check runs, whatever the result of the one before.
-    const bool timePassed = quadrille::time::runBoardCheck();
+    const bool timePassed = quadrille::time::runBoardCheck(timers);
     const bool pathPassed = runPathChecks();
     std::printf("board check: %s\n", timePassed && pathPassed ? "PASSED" : "FAILED");
 }
