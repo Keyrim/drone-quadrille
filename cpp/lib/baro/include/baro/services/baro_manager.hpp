@@ -46,7 +46,8 @@ class BaroManager : public act::foundation::AbsManager,
 {
   public:
     /** @brief The events the object of baro holds: two of each kind, the call of a timer stopped
-     *         since and the current one; a program declares its object with it */
+     *         since and the current one; a program declares its object with it. The read due is a
+     *         wake-up, kept at one by a flag: it does not fill the queue */
     static constexpr std::size_t QUEUE_CAPACITY = 2 * std::variant_size_v<BaroEvent>;
 
     // One event of each kind may wait, plus the one handled.
@@ -110,6 +111,14 @@ class BaroManager : public act::foundation::AbsManager,
      * @param event The event
      */
     void post(const BaroEvent &event);
+
+    /**
+     * @brief From the call of the read timer: post the read due unless one waits
+     * @note A wake-up: a refusal is counted by the object, and clears the flag, so that the next
+     *       read due is posted.
+     * @param start The number of the start of the call
+     */
+    void postReadDue(act::timer::Timer::StartId start);
 
     /**
      * @brief Start the periodic timer of the reads, then the machine
@@ -197,6 +206,10 @@ class BaroManager : public act::foundation::AbsManager,
      *         its only writer, before each step and after each abort; read by the interrupt of the
      *         end, which comes once the step started, so after the number moved on */
     std::atomic<std::uint32_t> m_step{0};
+
+    /** @brief Whether a read due waits in the queue: set by the call of the read timer, cleared
+     *         when it is handled or refused */
+    std::atomic<bool> m_readDueWaits{false};
 
     /** @brief The time of the read due of the read that runs, or that ran last */
     act::os::Clock::time_point m_sampleTime;

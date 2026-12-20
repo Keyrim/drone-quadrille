@@ -229,7 +229,11 @@ names.
 The object holds `BaroManager::QUEUE_CAPACITY` events: two of each kind, the
 call of a timer stopped since and the current one. A `static_assert` checks
 that it holds one of each kind, plus the one handled. A post refused is an
-assertion: `baro` has no wake-up that a flag could keep at one.
+assertion, but for the read due: it is a wake-up, and a flag keeps one at
+most waiting, so that a handler late by many periods does not fill the queue.
+A read due refused is counted by the object, and clears the flag, so that the
+next one is posted; the handling of the read due clears the flag, then takes
+the logical time of the moment.
 
 On the flight controller board, the object is an
 `act::ao::ActiveObject<BaroEvent, BaroManager::QUEUE_CAPACITY>`, with a stack

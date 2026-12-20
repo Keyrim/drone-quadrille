@@ -56,6 +56,12 @@ namespace
     class BaroManagerTest : public ::testing::Test
     {
       protected:
+        /** @param capacity The events the object holds */
+        explicit BaroManagerTest(std::size_t capacity = BaroManager::QUEUE_CAPACITY)
+            : m_events(capacity)
+        {
+        }
+
         void SetUp() override
         {
             ASSERT_TRUE(m_diag.init());
@@ -147,11 +153,22 @@ namespace
         act::timer::ManualTimerManager m_logical;
         diag::CaptureLogSink m_sink;
         diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_sink};
-        act::ao::ManualActiveObject<BaroEvent> m_events{BaroManager::QUEUE_CAPACITY};
+        act::ao::ManualActiveObject<BaroEvent> m_events;
         FakeBaroBackend m_backend;
         RecordingBaroListener m_listener;
         BaroManager m_manager{
             {.system = m_system, .logical = m_logical}, m_diag, m_events, m_backend, m_listener};
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class BaroManagerSmallQueueTest : public BaroManagerTest
+    {
+      protected:
+        /** @brief The object of baro holds one event: the one handled, or one waiting */
+        BaroManagerSmallQueueTest()
+            : BaroManagerTest(1)
+        {
+        }
     };
 
     TEST_F(BaroManagerTest, InitPostsTheStartThenProbes)
@@ -466,6 +483,42 @@ namespace
         EXPECT_EQ(m_backend.aborts, 0U);
         EXPECT_EQ(m_backend.configures, 1U);
         EXPECT_EQ(linesWith({"WARN"}), 0U);
+    }
+
+    TEST_F(BaroManagerTest, ManyReadDuesBeforeATurnMakeOneRead)
+    {
+        measuring();
+        const std::size_t reads = m_backend.reads;
+        // More read dues than the queue holds: the read due is a wake-up, kept at one.
+        constexpr int PERIODS = 3 * static_cast<int>(BaroManager::QUEUE_CAPACITY);
+
+        m_logical.advance(PERIODS * READ_PERIOD);
+
+        EXPECT_EQ(m_events.pending(), 1U);
+        EXPECT_EQ(m_events.refusedCount(), 0U);
+        pump();
+        EXPECT_EQ(m_backend.reads, reads + 1);
+    }
+
+    TEST_F(BaroManagerSmallQueueTest, AReadDueRefusedIsPostedAtTheNextOne)
+    {
+        // The end of the probe fills the queue: the read due is refused, and counted.
+        ASSERT_TRUE(m_manager.init());
+        pump();
+        m_backend.finish(StepResult::OK);
+        m_logical.advance(READ_PERIOD);
+        EXPECT_EQ(m_events.refusedCount(), 1U);
+
+        pump();
+        m_backend.finish(StepResult::OK);
+        pump();
+
+        // The flag of the read due refused was cleared: the next one is posted, and read.
+        m_logical.advance(READ_PERIOD);
+        EXPECT_EQ(m_events.pending(), 1U);
+        pump();
+        EXPECT_EQ(m_backend.reads, 1U);
+        EXPECT_EQ(m_events.refusedCount(), 1U);
     }
 
 } // namespace
