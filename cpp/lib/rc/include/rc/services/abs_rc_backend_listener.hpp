@@ -17,14 +17,14 @@ class AbsRcBackendListener
 
     /**
      * @brief A frame with a right checksum
-     * @note Called in the task, from AbsRcBackend::take(), once for each valid frame.
+     * @note Called in the thread of rc, from AbsRcBackend::take(), once for each valid frame.
      * @param channels The channels of the frame; valid only during the call
      */
     virtual void onFrame(const RcChannels &channels) = 0;
 
     /**
      * @brief A frame with a wrong checksum
-     * @note Called in the task, from AbsRcBackend::take(), once for each frame dropped.
+     * @note Called in the thread of rc, from AbsRcBackend::take(), once for each frame dropped.
      */
     virtual void onFrameDropped() = 0;
 

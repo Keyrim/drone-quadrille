@@ -4,31 +4,26 @@
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_data.hpp"
 #include "rc/services/abs_rc_backend_listener.hpp"
+#include "rc/types/rc_event.hpp"
 #include "rc/types/rc_state.hpp"
-#include "time/services/timeout.hpp"
 #include "time/types/clocks.hpp"
-#include "worker/services/abs_worker_listener.hpp"
 
+#include <act_ao/abs_active_object.hpp>
+#include <act_ao/abs_active_object_handler.hpp>
 #include <act_foundation/services/abs_manager.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/timer.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <span>
-
-namespace quadrille::time
-{
-class TimeManager;
-} // namespace quadrille::time
+#include <variant>
 
 namespace quadrille::diag
 {
 class DiagManager;
 } // namespace quadrille::diag
-
-namespace quadrille::worker
-{
-class AbsWorker;
-} // namespace quadrille::worker
 
 namespace quadrille::rc
 {
@@ -37,66 +32,97 @@ class AbsRcBackend;
 class AbsRcListener;
 
 /**
- * @brief The radio: a backend started, its frames taken in the task of a worker, the state of the
- *        link kept (STARTING, RECEIVING, LOST), its data told to the listeners
- * @note The interrupt of the backend and the countdown of the loss only post their event and wake
- *       the task up; the task takes the frames first, then the end of the countdown. The
- *       listeners are called from that task only.
+ * @brief The radio: a backend started, its frames taken in the thread of an active object, the
+ *        state of the link kept (STARTING, RECEIVING, LOST), its data told to the listeners
+ * @note The handler of an active object it is given: the interrupt of the backend and the call of
+ *       the timer of the loss only post an event to it; its thread takes the frames, and the end of
+ *       the timer, in the order they came, but for an end of the timer, which takes the frames
+ *       that came first. The listeners are called from that thread only.
  */
 class RcManager : public act::foundation::AbsManager,
-                  private AbsRcBackendListener,
-                  private worker::AbsWorkerListener
+                  public act::ao::AbsActiveObjectHandler<RcEvent>,
+                  private AbsRcBackendListener
 {
+  public:
+    /** @brief The events the object of rc holds: two of each kind, the call of a timer started
+     *         again since and the current one, and the bytes that came, one at most waiting, while
+     *         the handler keeps up within LOSS_TIMEOUT; a program declares its object with it */
+    static constexpr std::size_t QUEUE_CAPACITY = 2 * std::variant_size_v<RcEvent>;
+    // One event of each kind may wait, plus the one handled.
+    static_assert(QUEUE_CAPACITY >= std::variant_size_v<RcEvent> + 1);
+
   public:
     /**
      * @brief Constructor
-     * @param time The time: its logical clock times the data, its system clock the loss; must
-     *        outlive the manager
+     * @param clocks The timer managers: the logical clock times the data, the system clock the
+     *        loss; each must outlive the manager
      * @param diag The logs; must outlive the manager
-     * @param worker The task that runs the radio; must outlive the manager
+     * @param events The active object whose handler is the manager, started by the program once
+     *        init() succeeded; must outlive the manager
      * @param backend The source of the frames; must outlive the manager
      * @param listeners Called in their order; the span and the listeners must outlive the manager
      */
-    RcManager(time::TimeManager &time,
+    RcManager(time::Clocks clocks,
               diag::DiagManager &diag,
-              worker::AbsWorker &worker,
+              act::ao::AbsActiveObject<RcEvent> &events,
               AbsRcBackend &backend,
               std::span<AbsRcListener *const> listeners);
 
     /** @brief Nothing special */
     ~RcManager() override = default;
 
+    RcManager(const RcManager &) = delete;
+    RcManager(RcManager &&) = delete;
+    RcManager &operator=(const RcManager &) = delete;
+    RcManager &operator=(RcManager &&) = delete;
+
   public:
     /**
-     * @brief Start the worker, then the backend
-     * @note Called once. The state stays STARTING until the first valid frame: a radio that is
-     *       off from the power-up is not lost, and logs nothing.
-     * @return false when the worker or the backend did not start, the reason logged; else true
+     * @brief Start the backend
+     * @note Called once, before the object starts. The state stays STARTING until the first valid
+     *       frame: a radio that is off from the power-up is not lost, and logs nothing.
+     * @return false when the backend did not start, the reason logged; else true
      */
     bool init() override;
 
+    /**
+     * @brief Handle an event, in the thread of the object, in the order they came
+     * @note A call of the timer of the loss started again since is dropped.
+     * @param event The event
+     */
+    void handle(const RcEvent &event) override;
+
   private:
-    /** @brief From the interrupt of the backend: post that bytes came, wake the task */
+    /** @brief From the interrupt of the backend: post that bytes came, unless that waits already
+     */
     void onReceivedFromInterrupt() override;
 
-    /** @brief In the task, from take(): a valid frame; the link is up, the countdown starts again
-     */
+    /** @brief In the thread, from take(): a valid frame; the link is up, the timer of the loss
+     *         starts again */
     void onFrame(const RcChannels &channels) override;
 
-    /** @brief In the task, from take(): a frame dropped; counted, the first one logged */
+    /** @brief In the thread, from take(): a frame dropped; counted, the first one logged */
     void onFrameDropped() override;
 
-    /** @brief In the task: take the frames, then the end of the countdown */
-    void onWakeUp() override;
+    /**
+     * @brief Post an event that must not be lost: a refusal is an assertion, as the capacity holds
+     *        every event that can wait
+     * @param event The event
+     */
+    void post(const RcEvent &event);
 
-    /** @brief Called by the countdown: post that no valid frame came for the loss timeout */
-    void postLossTimeout();
+    /**
+     * @brief Take the frames of the backend; the next bytes are posted from now on
+     * @param received The bytes that came
+     */
+    void take(const RcReceived &received);
 
-    /** @brief Take the frames of the backend, if bytes came */
-    void takeFrames();
-
-    /** @brief Lose the link, if the countdown ended and runs no more */
-    void takeLossTimeout();
+    /**
+     * @brief Take the frames that came first, then lose the link, unless the timer was started
+     *        again since or the link is not RECEIVING
+     * @param timeout The call of the timer, with the number of its start
+     */
+    void take(const RcLossTimeout &timeout);
 
     /**
      * @brief Change the state: log it, tell the listeners with no commands and no channels
@@ -111,25 +137,26 @@ class RcManager : public act::foundation::AbsManager,
     void tell(const RcData &data);
 
   private:
-    const time::TimeManager &m_time;
+    time::Clocks m_clocks;
     diag::Logger m_logger;
-    worker::AbsWorker &m_worker;
+    act::ao::AbsActiveObject<RcEvent> &m_events;
     AbsRcBackend &m_backend;
     std::span<AbsRcListener *const> m_listeners;
-    time::Timeout m_lossTimeout; ///< LOSS_TIMEOUT, on the system clock
 
-    /** @brief Bytes came: set by the interrupt, taken by the task */
-    std::atomic<bool> m_receivedDue{false};
-    /** @brief The countdown ended: set by the countdown, taken by the task */
-    std::atomic<bool> m_lossDue{false};
+    /** @brief Whether bytes that came wait in the queue: set by the interrupt, cleared when they
+     *         are taken or the post is refused */
+    std::atomic<bool> m_receivedWaits{false};
 
     RcState m_state{RcState::STARTING}; ///< The state last told to the listeners
     /** @brief The system time of the last valid frame; for the log of the loss */
-    time::TimePoint<time::SystemClock> m_lastFrame;
+    act::os::Clock::time_point m_lastFrame;
     /** @brief The frames dropped since the last valid frame */
     std::uint32_t m_droppedSinceFrame{0};
     /** @brief Whether a dropped frame was logged since RECEIVING was reached */
     bool m_dropLogged{false};
+
+    // The timer last: destroyed first, waiting for its call in progress, before what the call uses.
+    act::timer::Timer m_lossTimer; ///< LOSS_TIMEOUT, on the system clock
 };
 
 } // namespace quadrille::rc

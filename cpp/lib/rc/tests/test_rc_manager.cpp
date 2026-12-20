@@ -1,19 +1,22 @@
 #include "capture_log_sink.hpp"
 #include "fake_rc_backend.hpp"
-#include "manual_clock_driver.hpp"
-#include "manual_worker.hpp"
 #include "recording_rc_listener.hpp"
 
 #include "diag/services/diag_manager.hpp"
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
 #include "rc/models/rc_data.hpp"
+#include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_listener.hpp"
 #include "rc/services/rc_manager.hpp"
+#include "rc/types/rc_event.hpp"
 #include "rc/types/rc_state.hpp"
 #include "rc/utilities/rc_scaling.hpp"
-#include "time/services/time_manager.hpp"
-#include "worker/services/abs_worker.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_foundation/pointer_callback.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -30,6 +33,9 @@ namespace
 {
 
     using std::chrono::milliseconds;
+
+    /** @brief An action that a timer manager runs once, at one of its hooks */
+    using Action = act::foundation::PointerCallback<>;
 
     /** @brief The loss timeout of the spec: pinned here, not read from the constant */
     constexpr milliseconds LOSS{200};
@@ -64,19 +70,28 @@ namespace
         std::vector<std::pair<const AbsRcListener *, RcData>> &m_journal;
     };
 
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class RcManagerTest : public ::testing::Test
     {
       protected:
-        void SetUp() override
+        /** @param capacity The most events the object of rc holds, the one handled included */
+        explicit RcManagerTest(std::size_t capacity = RcManager::QUEUE_CAPACITY)
+            : m_events(capacity)
         {
-            ASSERT_TRUE(m_time.init());
-            ASSERT_TRUE(m_diag.init());
         }
 
-        /** @brief Run the calls of the task asked so far, in the thread of the test */
+        void SetUp() override
+        {
+            ASSERT_TRUE(m_diag.init());
+            // The program starts the object, once init() succeeded; here, nothing runs before
+            // pump().
+            m_events.start(m_manager);
+        }
+
+        /** @brief Handle the events posted so far, and those they post, in this thread */
         void pump()
         {
-            m_worker.runPending();
+            m_events.runUntilIdle();
         }
 
         /** @brief A valid frame, taken */
@@ -93,7 +108,7 @@ namespace
             pump();
         }
 
-        /** @brief Let the system clock run, and take what its countdowns posted */
+        /** @brief Let the system clock run, and take what its timers posted */
         void advance(milliseconds duration)
         {
             m_system.advance(duration);
@@ -115,38 +130,40 @@ namespace
             ASSERT_EQ(m_first.data.back().state, RcState::LOST);
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
+        time::Clocks m_clocks{.system = m_system, .logical = m_logical};
         diag::CaptureLogSink m_sink;
-        diag::DiagManager m_diag{m_time, m_sink};
-        worker::ManualWorker m_worker;
+        diag::DiagManager m_diag{m_clocks, m_sink};
+        act::ao::ManualActiveObject<RcEvent> m_events;
         FakeRcBackend m_backend;
         RecordingRcListener m_first;
         RecordingRcListener m_second;
         std::array<AbsRcListener *, 2> m_listeners{&m_first, &m_second};
-        RcManager m_manager{m_time, m_diag, m_worker, m_backend, m_listeners};
+        RcManager m_manager{m_clocks, m_diag, m_events, m_backend, m_listeners};
     };
 
-    TEST_F(RcManagerTest, InitStartsTheWorkerThenTheBackend)
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class RcManagerSmallQueueTest : public RcManagerTest
+    {
+      protected:
+        /** @brief The object of rc holds one event: the one handled, or one waiting */
+        RcManagerSmallQueueTest()
+            : RcManagerTest(1)
+        {
+        }
+    };
+
+    TEST_F(RcManagerTest, InitStartsTheBackendAndPostsNothing)
     {
         EXPECT_TRUE(m_manager.init());
 
         EXPECT_EQ(m_backend.starts, 1U);
         // Nothing is asked of the backend until bytes come.
+        EXPECT_EQ(m_events.pending(), 0U);
         pump();
         EXPECT_EQ(m_backend.takes, 0U);
         EXPECT_TRUE(m_first.data.empty());
-    }
-
-    TEST_F(RcManagerTest, AWorkerThatDoesNotStartFailsInit)
-    {
-        m_worker.startResult = worker::AbsWorker::StartResult::NO_CONTEXT;
-
-        EXPECT_FALSE(m_manager.init());
-
-        EXPECT_EQ(m_backend.starts, 0U);
-        EXPECT_EQ(m_sink.linesWith({"ERROR", "not started: no task"}), 1U);
     }
 
     TEST_F(RcManagerTest, ABackendThatDoesNotStartFailsInit)
@@ -203,10 +220,13 @@ namespace
         JournalListener first{journal};
         JournalListener second{journal};
         std::array<AbsRcListener *, 2> listeners{&first, &second};
-        RcManager manager{m_time, m_diag, m_worker, m_backend, listeners};
+        act::ao::ManualActiveObject<RcEvent> events{RcManager::QUEUE_CAPACITY};
+        RcManager manager{m_clocks, m_diag, events, m_backend, listeners};
         ASSERT_TRUE(manager.init());
+        events.start(manager);
 
-        frame();
+        m_backend.receive(CHANNELS);
+        events.runUntilIdle();
 
         // The change to every listener, then the frame to every listener.
         ASSERT_EQ(journal.size(), 4U);
@@ -269,20 +289,20 @@ namespace
         EXPECT_TRUE(m_first.data[told + 1].commands.has_value());
         EXPECT_EQ(m_sink.linesWith({"INFO", "receiving again"}), 1U);
 
-        // The countdown runs again: a second loss.
+        // The timer runs again: a second loss.
         advance(LOSS);
         EXPECT_EQ(m_first.data.back().state, RcState::LOST);
         EXPECT_EQ(m_sink.linesWith({"lost"}), 2U);
     }
 
-    TEST_F(RcManagerTest, ALateEndOfTheCountdownIsIgnored)
+    TEST_F(RcManagerTest, ALossCallAfterAFrameThatCameFirstIsDropped)
     {
         receiving();
         const std::size_t told = m_first.data.size();
 
-        // The countdown ends: it posts and wakes the task, which has not run yet.
+        // The timer ends: it posts its call, which the thread has not handled yet.
         m_system.advance(LOSS);
-        // A frame arrives before the wake-up runs.
+        // A frame arrives before the call is handled: posted after it.
         m_backend.receive(CHANNELS);
         pump();
 
@@ -291,7 +311,7 @@ namespace
         EXPECT_TRUE(m_first.data.back().commands.has_value());
         EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
 
-        // The countdown runs again from that frame.
+        // The timer runs again from that frame.
         advance(JUST_BEFORE_LOSS);
         EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
         advance(ONE_MS);
@@ -341,6 +361,57 @@ namespace
         EXPECT_EQ(m_sink.linesWith({"WARN", "frame dropped"}), 1U);
         // The lost line counts the frames dropped since the last valid frame only.
         EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "200 ms, 1 frames dropped"}), 1U);
+    }
+
+    TEST_F(RcManagerTest, BytesThatComeTwiceBeforeTheThreadAreTakenOnce)
+    {
+        ASSERT_TRUE(m_manager.init());
+
+        // Two interrupts before the thread runs: one event waits, and takes both frames.
+        m_backend.receive(CHANNELS);
+        m_backend.receive(CHANNELS);
+        EXPECT_EQ(m_events.pending(), 1U);
+        pump();
+
+        EXPECT_EQ(m_backend.takes, 1U);
+        // The change, then the two frames.
+        EXPECT_EQ(m_first.data.size(), 3U);
+    }
+
+    TEST_F(RcManagerTest, ALossCallOfAStartStartedAgainSinceIsDropped)
+    {
+        receiving();
+        // The pass has taken the call of the timer when a frame starts it again.
+        m_system.beforeNextCall(Action::Of([this] { frame(); }));
+        m_system.advance(LOSS);
+        pump();
+
+        EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
+    }
+
+    TEST_F(RcManagerSmallQueueTest, BytesRefusedArePostedAtTheNextInterrupt)
+    {
+        ASSERT_TRUE(m_manager.init());
+        m_backend.receive(CHANNELS);
+        pump();
+        ASSERT_EQ(m_first.data.size(), 2U);
+        // The call of the timer fills the queue: the bytes are refused, and counted.
+        m_system.advance(LOSS);
+        m_backend.receive(CHANNELS);
+        EXPECT_EQ(m_events.refusedCount(), 1U);
+
+        // The call takes the frame that came first: the link stays up.
+        pump();
+        EXPECT_EQ(m_first.data.size(), 3U);
+        EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
+
+        // The flag of the bytes refused was cleared: the next bytes are posted, and taken.
+        m_backend.receive(CHANNELS);
+        EXPECT_EQ(m_events.pending(), 1U);
+        pump();
+        EXPECT_EQ(m_first.data.size(), 4U);
+        EXPECT_EQ(m_events.refusedCount(), 1U);
     }
 
 } // namespace

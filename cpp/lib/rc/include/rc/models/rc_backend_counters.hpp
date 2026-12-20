@@ -8,7 +8,8 @@ namespace quadrille::rc
 /**
  * @brief What the backend of the radio counts since the power-up
  * @note overruns and lineErrors are those of the port. Bytes that the DMA wrote over in the receive
- *       ring before the task took them are not counted: they show as frames dropped or missing.
+ *       ring before the thread of rc took them are not counted: they show as frames dropped or
+ * missing.
  */
 struct RcBackendCounters
 {
