@@ -96,7 +96,7 @@ void ImuManager::onDataReady()
     {
         // Refused, and counted by the object: the next data ready is posted, so that imu does not
         // stall.
-        m_dataReadyWaits.store(false, std::memory_order_release);
+        m_dataReadyWaits.exchange(false, std::memory_order_acq_rel);
     }
 }
 
@@ -132,7 +132,7 @@ void ImuManager::take(const ImuStepDone &done)
 void ImuManager::take(const ImuDataReady & /*dataReady*/)
 {
     // Cleared first: a data ready from now on is posted, and is a sample of its own.
-    m_dataReadyWaits.store(false, std::memory_order_release);
+    m_dataReadyWaits.exchange(false, std::memory_order_acq_rel);
     const act::os::Clock::time_point time = loadDataReadyTime();
     const Actions actions = m_machine.onDataReady();
     if (actions.startStep == ImuStep::READ)
@@ -253,13 +253,13 @@ void ImuManager::abortStep()
     m_stepDeadline.stop();
     // An end told before or during abort() carries the number of the step aborted: once it moves
     // on, that end is dropped, whether a next step starts or not.
-    m_step.fetch_add(1, std::memory_order_relaxed);
+    m_step.fetch_add(1);
 }
 
 StepResult ImuManager::callStep(ImuStep step)
 {
     // Before the step starts, so that its end, told from an interrupt, carries the new number.
-    m_step.fetch_add(1, std::memory_order_relaxed);
+    m_step.fetch_add(1);
     switch (step)
     {
         case ImuStep::PROBE:

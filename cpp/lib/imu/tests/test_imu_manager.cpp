@@ -214,8 +214,9 @@ namespace
         m_backend.startResult = AbsImuBackend::StartResult::NO_DATA_READY;
 
         EXPECT_FALSE(m_manager.init());
-        // The program does not start the object of a manager whose init() failed: nothing is
-        // handled.
+        // The program does not start the object of a manager whose init() failed: the start stays
+        // in its queue, and nothing is handled.
+        EXPECT_EQ(m_events.pending(), 1U);
 
         EXPECT_EQ(m_backend.probes, 0U);
         EXPECT_TRUE(m_listener.data.empty());
