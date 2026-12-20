@@ -1,9 +1,9 @@
 # datalink: the messages between the nodes, the drone and the ground
 # (docs/architecture/components/datalink.md).
 #
-# quadrille-datalink is the same on every node. What differs is the driver of its thread and its
-# lock, and the links, one target per node, which the program links with it
-# (rules/coding-rules/cpp.md, CPP-10). The messages are Protocol Buffers, made by nanopb
+# quadrille-datalink is the same on every node: its thread is an active object of act_ao, which the
+# program makes and starts. What differs is the links, one target per node, which the program
+# links with it (rules/coding-rules/cpp.md, CPP-10). The messages are Protocol Buffers, made by nanopb
 # (docs/process/build.md).
 
 add_library(quadrille-datalink STATIC
@@ -34,16 +34,15 @@ add_library(quadrille-datalink STATIC
 quadrille_nanopb(quadrille-datalink PROTOS proto/datalink.proto)
 target_include_directories(quadrille-datalink PUBLIC include)
 target_link_libraries(quadrille-datalink
-    PUBLIC quadrille-time quadrille-diag
+    PUBLIC quadrille-time quadrille-diag act_ao
     PRIVATE quadrille-warnings
 )
 
 if(QUADRILLE_NODE STREQUAL "linux")
-    # The laptop: a thread of the OS, a link over UDP, and a random number from the OS.
+    # The laptop: a link over UDP, and a random number from the OS.
     find_package(Threads REQUIRED)
     add_library(quadrille-datalink-linux STATIC
         src/linux/random_number.cpp
-        src/linux/thread_datalink_driver.cpp
         src/linux/udp_link.cpp
     )
     target_link_libraries(quadrille-datalink-linux
@@ -71,6 +70,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_datalink_manager.cpp
             tests/test_datalink_over_udp.cpp
             tests/test_datalink_services.cpp
+            tests/test_datalink_threads.cpp
             tests/test_envelope_codec.cpp
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
@@ -87,7 +87,6 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_reliable_stream.cpp
             tests/test_ring_read.cpp
             tests/test_service_list.cpp
-            tests/test_thread_datalink_driver.cpp
             tests/test_type_senders.cpp
             tests/test_udp_link.cpp
             tests/test_usart_divider.cpp
@@ -111,7 +110,6 @@ endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
     add_library(quadrille-datalink-stm32f405 STATIC
-        src/stm32f405/freertos_datalink_driver.cpp
         src/stm32f405/hardware_identity.cpp
         src/stm32f405/usart1_link.cpp
     )
@@ -150,7 +148,6 @@ endif()
 
 if(QUADRILLE_NODE STREQUAL "esp32c3")
     add_library(quadrille-datalink-esp32c3 STATIC
-        src/esp32c3/esp_datalink_driver.cpp
         src/esp32c3/esp_uart_link.cpp
         src/esp32c3/esp_udp_link.cpp
         src/esp32c3/hardware_identity.cpp

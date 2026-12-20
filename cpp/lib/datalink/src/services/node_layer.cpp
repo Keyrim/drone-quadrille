@@ -16,8 +16,8 @@
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
 #include "datalink/utilities/envelope_codec.hpp"
-#include "time/types/clocks.hpp"
 
+#include <act_os/clock.hpp>
 #include <pb.h>
 #include <pb_decode.h>
 #include <pb_encode.h>
@@ -34,7 +34,7 @@ namespace quadrille::datalink
 
 namespace
 {
-    using SysTime = time::TimePoint<time::SystemClock>;
+    using SysTime = act::os::Clock::time_point;
 
     /** @brief Every type of node, to visit the whole table */
     constexpr std::array<NodeType, 3> EVERY_TYPE{
@@ -54,7 +54,7 @@ namespace
     {
         NodeType type{};
         std::uint32_t start{};
-        std::optional<time::Duration> displayOffset;
+        std::optional<act::os::Clock::duration> displayOffset;
     };
 
     /** @brief Decodes the payload of an announcement; nothing when it is not one */
@@ -73,7 +73,7 @@ namespace
         announced.start = announcement.start;
         if (announcement.display_offset_known)
         {
-            announced.displayOffset = time::Duration{announcement.display_offset_us};
+            announced.displayOffset = act::os::Clock::duration{announcement.display_offset_us};
         }
         return announced;
     }
@@ -218,7 +218,7 @@ bool NodeLayer::routeHasRoom(Route route) const
     return link != nullptr && link->hasRoom(route.neighbour);
 }
 
-SysTime NodeLayer::process(SysTime now, std::optional<time::Duration> displayOffset)
+SysTime NodeLayer::process(SysTime now, std::optional<act::os::Clock::duration> displayOffset)
 {
     m_displayOffset = displayOffset;
     if (m_listener == nullptr)
@@ -445,7 +445,7 @@ void NodeLayer::announceTo(Route route, SysTime now)
     announcement.type = static_cast<datalink_NodeType>(m_self.type);
     announcement.start = m_self.start;
     announcement.display_offset_known = m_displayOffset.has_value();
-    announcement.display_offset_us = m_displayOffset.value_or(time::Duration{}).count();
+    announcement.display_offset_us = m_displayOffset.value_or(act::os::Clock::duration{}).count();
 
     m_outgoing.source = m_self.id;
     m_outgoing.destination = Destination::ToNode(ANNOUNCEMENT_DESTINATION);

@@ -12,7 +12,8 @@
 #include "datalink/models/neighbour_entry.hpp"
 #include "datalink/services/link_layer.hpp"
 #include "datalink/types/neighbour.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -138,7 +139,7 @@ struct LinkLayerPair
      * @param now The time
      * @param startB Whether to start B too, before A
      */
-    void start(time::TimePoint<time::SystemClock> now, bool startB = true)
+    void start(act::os::Clock::time_point now, bool startB = true)
     {
         if (startB)
         {
@@ -153,7 +154,7 @@ struct LinkLayerPair
      * @param now The time
      * @return True when a block was given
      */
-    bool deliverOneToA(time::TimePoint<time::SystemClock> now)
+    bool deliverOneToA(act::os::Clock::time_point now)
     {
         return inboxA.deliverOne([this, now](Neighbour from, std::span<const std::uint8_t> block) {
             a().onBlock(from, block, now);
@@ -165,7 +166,7 @@ struct LinkLayerPair
      * @param now The time
      * @return True when a block was given
      */
-    bool deliverOneToB(time::TimePoint<time::SystemClock> now)
+    bool deliverOneToB(act::os::Clock::time_point now)
     {
         return inboxB.deliverOne([this, now](Neighbour from, std::span<const std::uint8_t> block) {
             b().onBlock(from, block, now);
@@ -176,7 +177,7 @@ struct LinkLayerPair
      * @brief Gives the blocks queued to their layers, in turn, until none is left
      * @param now The time
      */
-    void pump(time::TimePoint<time::SystemClock> now)
+    void pump(act::os::Clock::time_point now)
     {
         for (std::size_t given = 0; given < PUMP_LIMIT; ++given)
         {
@@ -194,7 +195,7 @@ struct LinkLayerPair
      * @brief Runs process() on both layers, then pumps
      * @param now The time
      */
-    void process(time::TimePoint<time::SystemClock> now)
+    void process(act::os::Clock::time_point now)
     {
         static_cast<void>(a().process(now));
         static_cast<void>(b().process(now));

@@ -12,7 +12,8 @@
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/neighbour_state.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -88,7 +89,7 @@ class LinkLayer
      * @brief The longest wait process() returns: what it returns when nothing else is due, as
      *        before start()
      */
-    static constexpr time::Duration IDLE_WAIT = std::chrono::seconds(1);
+    static constexpr act::os::Clock::duration IDLE_WAIT = std::chrono::seconds(1);
 
     /**
      * @brief Makes a link layer over a link, with no neighbour known
@@ -112,7 +113,7 @@ class LinkLayer
      * @param listener Told the envelopes and the neighbours, from the calls of this layer
      * @param now The time
      */
-    void start(AbsLinkLayerListener &listener, time::TimePoint<time::SystemClock> now);
+    void start(AbsLinkLayerListener &listener, act::os::Clock::time_point now);
 
     /**
      * @brief Takes a block that the link received
@@ -122,7 +123,7 @@ class LinkLayer
      */
     void onBlock(Neighbour from,
                  std::span<const std::uint8_t> block,
-                 time::TimePoint<time::SystemClock> now);
+                 act::os::Clock::time_point now);
 
     /**
      * @brief Sends an envelope to a neighbour up: when ACKED, as a DATA kept in the window until
@@ -137,7 +138,7 @@ class LinkLayer
     [[nodiscard]] SendResult send(Neighbour to,
                                   Delivery delivery,
                                   std::span<const std::uint8_t> envelope,
-                                  time::TimePoint<time::SystemClock> now);
+                                  act::os::Clock::time_point now);
 
     /**
      * @brief Tell whether send() would take a DATA to a neighbour now
@@ -182,8 +183,7 @@ class LinkLayer
      * @return The next time something is due, among them lastSent + ackTimeout of each DATA in
      *         flight and the next beacon; now + IDLE_WAIT at most
      */
-    [[nodiscard]] time::TimePoint<time::SystemClock> process(
-        time::TimePoint<time::SystemClock> now);
+    [[nodiscard]] act::os::Clock::time_point process(act::os::Clock::time_point now);
 
     /**
      * @brief Flush the link, and count the blocks it refused
@@ -207,25 +207,25 @@ class LinkLayer
     /** @brief Takes a BEACON of the right size, by the rules of the class */
     void onBeacon(Neighbour from,
                   std::span<const std::uint8_t> block,
-                  time::TimePoint<time::SystemClock> now);
+                  act::os::Clock::time_point now);
     /** @brief Takes a HELLO or a HELLO_ACK of the right size */
     void onGreeting(Neighbour from,
                     LinkKind kind,
                     std::span<const std::uint8_t> block,
-                    time::TimePoint<time::SystemClock> now);
+                    act::os::Clock::time_point now);
     /** @brief Takes a NACK */
-    void onNack(Neighbour from, time::TimePoint<time::SystemClock> now);
+    void onNack(Neighbour from, act::os::Clock::time_point now);
     /** @brief Takes a DATA, a DATA_NO_ACK, an ACK or a KEEPALIVE */
     void onFrame(Neighbour from,
                  LinkKind kind,
                  std::span<const std::uint8_t> block,
-                 time::TimePoint<time::SystemClock> now);
+                 act::os::Clock::time_point now);
 
     /**
      * @brief Takes an ACK: frees the DATA in flight it names, if any, and measures its round trip
      *        when it was sent once
      */
-    void onAck(Neighbour from, std::uint8_t id, time::TimePoint<time::SystemClock> now);
+    void onAck(Neighbour from, std::uint8_t id, act::os::Clock::time_point now);
 
     /** @brief Puts a neighbour up down: fails its DATA in flight, forgets its ids, and tells it */
     void goDown(NeighbourEntry &entry);
@@ -238,25 +238,23 @@ class LinkLayer
      * @brief Greets a neighbour not up: a HELLO, and the place kept as greeted
      * @param start The start number it is greeted at
      */
-    void greet(NeighbourEntry &entry, std::uint32_t start, time::TimePoint<time::SystemClock> now);
+    void greet(NeighbourEntry &entry, std::uint32_t start, act::os::Clock::time_point now);
     /** @brief Fails every DATA in flight to a neighbour, counted in failedAfterRetries */
     void failInFlight(Neighbour to);
     /**
      * @brief Sends again, or fails, the DATA in flight to a neighbour whose ACK is late
      * @param next Lowered to the earliest time one of them is due
      */
-    void retry(Neighbour to,
-               time::TimePoint<time::SystemClock> now,
-               time::TimePoint<time::SystemClock> &next);
+    void retry(Neighbour to, act::os::Clock::time_point now, act::os::Clock::time_point &next);
     /** @brief Broadcasts a beacon, and schedules the next one */
-    void sendBeacon(time::TimePoint<time::SystemClock> now);
+    void sendBeacon(act::os::Clock::time_point now);
     /** @brief Sends a HELLO or a HELLO_ACK */
-    void sendGreeting(Neighbour to, LinkKind kind, time::TimePoint<time::SystemClock> now);
+    void sendGreeting(Neighbour to, LinkKind kind, act::os::Clock::time_point now);
     /** @brief Sends a block of a header and an optional body; refreshes lastSent of its entry */
     void sendBlock(Neighbour to,
                    std::span<const std::uint8_t> header,
                    std::span<const std::uint8_t> body,
-                   time::TimePoint<time::SystemClock> now);
+                   act::os::Clock::time_point now);
 
     /** @brief The entry of a neighbour, or nullptr */
     [[nodiscard]] NeighbourEntry *find(Neighbour address);
@@ -280,7 +278,7 @@ class LinkLayer
      * @brief A place for a new neighbour: a free one, else the one neither up nor greeted heard the
      *        longest ago
      */
-    [[nodiscard]] NeighbourEntry *place(Neighbour address, time::TimePoint<time::SystemClock> now);
+    [[nodiscard]] NeighbourEntry *place(Neighbour address, act::os::Clock::time_point now);
 
     std::uint8_t m_index;
     AbsLink &m_link;
@@ -289,7 +287,7 @@ class LinkLayer
     std::uint32_t m_ownStart;
     LinkLayerStorage m_storage;
     AbsLinkLayerListener *m_listener{nullptr};
-    time::TimePoint<time::SystemClock> m_nextBeacon; ///< When the next beacon is due
+    act::os::Clock::time_point m_nextBeacon; ///< When the next beacon is due
     LinkLayerCounters m_counters{};
 };
 

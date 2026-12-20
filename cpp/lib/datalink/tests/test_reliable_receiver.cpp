@@ -359,6 +359,7 @@ namespace
         // A backend of a table of two places, one stream received, heard by the drone and by the
         // gateway on one shared link.
         TestNode<1, 2, RELAY_RECEIVED> smallGround{
+            m_clocks,
             m_time,
             {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
             {{{.address = GROUND_ADDRESS}}}};
@@ -367,7 +368,7 @@ namespace
         const GroundReceived received{smallGround.manager, buffers.streams()};
         MemoryLink::Join(smallGround.link(), m_drone.link());
         MemoryLink::Join(smallGround.link(), m_gateway.link(1));
-        settleAlso(smallGround.driver);
+        settleAlso(smallGround.thread);
         ReliableSenderBuffers<1, 1> droneSlots;
         OneOfTypeSender<datalink_test_TestGround> droneSender{m_drone.manager,
                                                               NodeType::BACKEND,

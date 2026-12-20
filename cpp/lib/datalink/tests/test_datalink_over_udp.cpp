@@ -3,7 +3,6 @@
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
-#include "datalink/linux/thread_datalink_driver.hpp"
 #include "datalink/linux/udp_link.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/destination.hpp"
@@ -12,6 +11,7 @@
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/services/message_watch.hpp"
 #include "datalink/services/node_watch.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/services/abs_log_sink.hpp"
@@ -19,6 +19,10 @@
 #include "test_messages.pb.h"
 #include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/active_object.hpp>
+#include <act_timer/timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -171,20 +175,29 @@ namespace
     class UdpNode
     {
       public:
-        UdpNode(time::TimeManager &time, std::uint16_t discoveryPort, NodeIdentity self)
+        UdpNode(time::Clocks clocks,
+                time::TimeManager &time,
+                std::uint16_t discoveryPort,
+                NodeIdentity self)
             : m_diag(time, m_sink),
               m_link(m_diag, discoveryPort),
-              m_manager(time, m_diag, m_driver, m_links, self, m_buffers.storage()),
+              m_manager(clocks, time, m_diag, m_thread, m_links, self, m_buffers.storage()),
               m_started(m_diag.init() && m_manager.init()),
               m_drones(m_manager, NodeType::FLIGHT_CONTROLLER),
               m_backends(m_manager, NodeType::BACKEND),
               m_receiver(m_manager)
         {
+            // As a program does: once datalink started.
+            if (m_started)
+            {
+                m_thread.start(m_manager, {.name = "datalink"});
+            }
         }
 
         ~UdpNode()
         {
             m_manager.stop();
+            m_thread.stop();
         }
 
         UdpNode(const UdpNode &) = delete;
@@ -221,7 +234,8 @@ namespace
       private:
         NullLogSink m_sink;
         diag::DiagManager m_diag;
-        ThreadDatalinkDriver m_driver;
+        /** @brief Before the manager, which posts to it */
+        act::ao::ActiveObject<DatalinkWakeUp, DatalinkManager::QUEUE_CAPACITY> m_thread;
         UdpLink m_link;
         std::array<LinkConfig, 1> m_links{{{.link = &m_link, .timing = UDP_TIMING}}};
         DatalinkBuffers<1, NODES, NEIGHBOURS, NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR, RECEIVED>
@@ -233,24 +247,33 @@ namespace
         Receiver m_receiver;
     };
 
-    /** @brief The time of the nodes: both clocks real time */
+    /** @brief The time of the nodes: both clocks real time; made before the nodes */
     class RealTime
     {
       public:
         RealTime()
         {
             EXPECT_TRUE(m_time.init());
+            m_timers.start({.name = "timers"});
         }
 
+        /** @return The time of the logs */
         time::TimeManager &time()
         {
             return m_time;
+        }
+
+        /** @return The clocks of datalink: one manager for both */
+        time::Clocks timers()
+        {
+            return {.system = m_timers, .logical = m_timers};
         }
 
       private:
         time::SteadyClockDriver m_system;
         time::SteadyClockDriver m_logical;
         time::TimeManager m_time{m_system, m_logical};
+        act::timer::TimerManager m_timers;
     };
 
     /** @brief What a drone is to the others */
@@ -274,10 +297,11 @@ namespace
         ASSERT_NE(port, 0);
 
         // No address is given to either: each finds the other by its beacon.
-        UdpNode ground{clocks.time(),
+        UdpNode ground{clocks.timers(),
+                       clocks.time(),
                        port,
                        {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START}};
-        UdpNode drone{clocks.time(), port, droneOf(0, FIRST_DRONE_START)};
+        UdpNode drone{clocks.timers(), clocks.time(), port, droneOf(0, FIRST_DRONE_START)};
         ASSERT_TRUE(ground.started());
         ASSERT_TRUE(drone.started());
 
@@ -294,19 +318,20 @@ namespace
         RealTime clocks;
         const std::uint16_t port = freeUdpPort();
         ASSERT_NE(port, 0);
-        UdpNode ground{clocks.time(),
+        UdpNode ground{clocks.timers(),
+                       clocks.time(),
                        port,
                        {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START}};
         ASSERT_TRUE(ground.started());
         std::optional<UdpNode> drone;
-        drone.emplace(clocks.time(), port, droneOf(0, FIRST_DRONE_START));
+        drone.emplace(clocks.timers(), clocks.time(), port, droneOf(0, FIRST_DRONE_START));
         ASSERT_TRUE(drone->started());
         ASSERT_TRUE(ground.drones().waitAppeared(FIRST_DRONE_ID, 1, within(1s)));
 
         // Stopped and made again: a new start, and a new socket of the data, on a port the system
         // picks again.
         drone.reset();
-        drone.emplace(clocks.time(), port, droneOf(0, FIRST_DRONE_START + 1));
+        drone.emplace(clocks.timers(), clocks.time(), port, droneOf(0, FIRST_DRONE_START + 1));
         ASSERT_TRUE(drone->started());
 
         EXPECT_TRUE(ground.drones().waitAppeared(FIRST_DRONE_ID,
@@ -323,7 +348,8 @@ namespace
         RealTime clocks;
         const std::uint16_t port = freeUdpPort();
         ASSERT_NE(port, 0);
-        UdpNode ground{clocks.time(),
+        UdpNode ground{clocks.timers(),
+                       clocks.time(),
                        port,
                        {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START}};
         ASSERT_TRUE(ground.started());
@@ -331,7 +357,11 @@ namespace
         std::list<UdpNode> drones;
         for (std::size_t i = 0; i < DRONES; ++i)
         {
-            ASSERT_TRUE(drones.emplace_back(clocks.time(), port, droneOf(i, FIRST_DRONE_START + i))
+            ASSERT_TRUE(drones
+                            .emplace_back(clocks.timers(),
+                                          clocks.time(),
+                                          port,
+                                          droneOf(i, FIRST_DRONE_START + i))
                             .started());
         }
 

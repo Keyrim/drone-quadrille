@@ -1,7 +1,8 @@
 #pragma once
 
 #include "datalink/constants/datalink_constants.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <array>
 #include <cstddef>
@@ -19,7 +20,7 @@ struct ReliableRecordSlot
     bool used{false};       ///< The place holds a record
     bool sent{false};       ///< It was sent since it was pushed, or since the target last appeared
     std::uint32_t number{}; ///< Its number, from 1
-    time::TimePoint<time::SystemClock> lastSent;               ///< When it was sent last
+    act::os::Clock::time_point lastSent;                       ///< When it was sent last
     std::array<std::uint8_t, RELIABLE_PAYLOAD_SIZE> payload{}; ///< The encoded message
     std::size_t size{}; ///< How many bytes of payload are used
 };

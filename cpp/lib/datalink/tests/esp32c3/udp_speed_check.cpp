@@ -8,19 +8,21 @@
 
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/esp32c3/esp_udp_link.hpp"
+#include "time/types/clocks.hpp"
 
 #include <cstdint>
 
 namespace quadrille::datalink
 {
 
-bool runUdpSpeedTest()
+bool runUdpSpeedTest(time::Clocks clocks)
 {
     // Static, never destroyed: the link keeps running once the test is over. Made at the call, so
     // that a program that runs another check of a link does not hold it.
     static EspUdpLink link{checkDiag(), QUADRILLE_DATALINK_PORT, SPEED_TEST_DATAGRAM_SIZE};
     // No UART on the path: no theoretical throughput.
     return runModuleSpeedTest(
+        clocks,
         link,
         []() -> std::uint32_t { return link.minimumFreeStackBytes(); },
         SpeedTestPath::WIFI,

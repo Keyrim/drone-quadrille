@@ -8,7 +8,8 @@
 #include "datalink/services/reliable_stream.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -210,7 +211,7 @@ class ReliableSenderBase : public AbsDatalinkService
     [[nodiscard]] bool onMessage(NodeId source,
                                  std::uint32_t messageId,
                                  std::span<const std::uint8_t> payload,
-                                 time::TimePoint<time::SystemClock> now) override;
+                                 act::os::Clock::time_point now) override;
 
     /**
      * @brief Makes every record held for the node due at once, if it is a target
@@ -231,7 +232,7 @@ class ReliableSenderBase : public AbsDatalinkService
     /**
      * @brief Offers the due records of each open stream whose target is heard
      */
-    void process(time::TimePoint<time::SystemClock> now) override;
+    void process(act::os::Clock::time_point now) override;
 
   private:
     /** @brief pushTo(), the lock held */
@@ -241,7 +242,7 @@ class ReliableSenderBase : public AbsDatalinkService
     /** @brief Send a record to a target, if the first hop towards it has room; the lock held */
     [[nodiscard]] bool sendRecord(NodeId target,
                                   const ReliableRecordView &record,
-                                  time::TimePoint<time::SystemClock> now);
+                                  act::os::Clock::time_point now);
 
     DatalinkManager &m_manager;
     AbsDatalinkServicePort &m_port;

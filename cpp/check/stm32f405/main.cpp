@@ -11,11 +11,14 @@
 #include "time/services/time_manager.hpp"
 #include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
+#include "time/stm32f405/tim5_timer_manager.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
 #include <portmacro.h>
 #include <task.h>
+
+#include <act_os/thread.hpp>
 
 #include <array>
 #include <cstddef>
@@ -27,9 +30,15 @@ namespace
  *         which encodes a record and a frame on it; the test logs what is left */
 constexpr std::size_t CHECK_STACK_DEPTH = 1024;
 
-/** @brief The priority of the task of the checks: below the task of datalink, so that a check
+/** @brief The priority of the task of the checks: below the object of datalink, so that a check
  *         never starves the link */
 constexpr UBaseType_t CHECK_PRIORITY = configMAX_PRIORITIES - 4U;
+
+/** @brief The priority of the thread of the timers: the highest, as their calls only post */
+constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
+
+/** @brief The size of the stack of the thread of the timers, in bytes */
+constexpr std::size_t TIMERS_STACK_BYTES = 1024;
 
 // The program lives as long as the board runs: its objects are static, made before the
 // scheduler starts.
@@ -40,6 +49,8 @@ quadrille::time::FreeRtosClockDriver systemClockDriver{timeCounter,
 quadrille::time::FreeRtosClockDriver logicalClockDriver{timeCounter,
                                                         quadrille::time::Tim5Counter::Channel::CH2};
 quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
+quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
+act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
 quadrille::diag::RttLogSink logSink;
 quadrille::diag::DiagManager diagManager{timeManager, logSink};
 std::array<StackType_t, CHECK_STACK_DEPTH> checkStack{};
@@ -50,7 +61,10 @@ StaticTask_t checkTaskBuffer{};
  *         verdict, then blocks for ever, while the link of the speed test keeps running */
 void checkTask(void * /*unused*/)
 {
-    const bool speedPassed = quadrille::datalink::runUartSpeedTest(timeManager, diagManager);
+    const bool speedPassed =
+        quadrille::datalink::runUartSpeedTest({.system = timers, .logical = timers},
+                                              timeManager,
+                                              diagManager);
     diagManager.rootLogger().info() << "board check: " << (speedPassed ? "PASSED" : "FAILED");
     for (;;)
     {
@@ -63,13 +77,14 @@ void checkTask(void * /*unused*/)
 int main()
 {
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21).
+    // (CPP-21). The timers before the scheduler: their calls come once it runs.
     if (!timeManager.init() || !diagManager.init())
     {
         for (;;)
         {
         }
     }
+    timers.start({.name = "timers", .priority = TIMERS_PRIORITY, .stack = timersStack});
     diagManager.rootLogger().info() << "board check: start";
     xTaskCreateStatic(&checkTask,
                       "check",

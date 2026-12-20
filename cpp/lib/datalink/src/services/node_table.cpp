@@ -3,7 +3,8 @@
 #include "datalink/models/route.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -19,12 +20,13 @@ NodeTable::NodeTable(std::span<NodeEntry> entries)
     std::ranges::fill(m_entries, NodeEntry{});
 }
 
-NodeTable::AnnounceOutcome NodeTable::onAnnouncement(NodeId id,
-                                                     std::uint32_t start,
-                                                     NodeType type,
-                                                     std::optional<time::Duration> displayOffset,
-                                                     Route from,
-                                                     time::TimePoint<time::SystemClock> now)
+NodeTable::AnnounceOutcome NodeTable::onAnnouncement(
+    NodeId id,
+    std::uint32_t start,
+    NodeType type,
+    std::optional<act::os::Clock::duration> displayOffset,
+    Route from,
+    act::os::Clock::time_point now)
 {
     AnnounceOutcome outcome;
     NodeEntry *entry = findMutable(id);
@@ -80,7 +82,7 @@ NodeTable::AnnounceOutcome NodeTable::onAnnouncement(NodeId id,
     return outcome;
 }
 
-bool NodeTable::onHeard(NodeId id, Route from, time::TimePoint<time::SystemClock> now)
+bool NodeTable::onHeard(NodeId id, Route from, act::os::Clock::time_point now)
 {
     NodeEntry *entry = findMutable(id);
     if (entry == nullptr || entry->lost)

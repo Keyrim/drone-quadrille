@@ -7,7 +7,8 @@
 #include "datalink/services/reliable_receive_streams.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <span>
@@ -100,11 +101,11 @@ class ReliableReceiver final : public AbsDatalinkService
     [[nodiscard]] bool onMessage(NodeId source,
                                  std::uint32_t messageId,
                                  std::span<const std::uint8_t> payload,
-                                 time::TimePoint<time::SystemClock> now) override;
+                                 act::os::Clock::time_point now) override;
     void onNodeAppeared(NodeId node, NodeType type) override;
     void onNodeLost(NodeId node, NodeType type) override;
     void onNodeForgotten(NodeId node) override;
-    void process(time::TimePoint<time::SystemClock> now) override;
+    void process(act::os::Clock::time_point now) override;
 
     /** @brief Send the acknowledgement of a stream to its sender; the lock held */
     void sendAck(NodeId source,
@@ -112,7 +113,7 @@ class ReliableReceiver final : public AbsDatalinkService
                  std::uint32_t messageId,
                  std::uint32_t upTo,
                  std::uint64_t above,
-                 time::TimePoint<time::SystemClock> now);
+                 act::os::Clock::time_point now);
 
     DatalinkManager &m_manager;
     AbsDatalinkServicePort &m_port;

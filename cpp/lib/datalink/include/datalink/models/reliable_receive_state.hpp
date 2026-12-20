@@ -1,7 +1,8 @@
 #pragma once
 
 #include "datalink/types/node_id.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -22,7 +23,7 @@ struct ReliableReceiveState
     std::uint32_t upTo{};        ///< Every record up to this number is taken
     std::uint64_t above{};       ///< Bit i set: the record upTo + 1 + i is taken
     bool ackDue{false};          ///< A record was taken, or came again, since the last ack
-    std::optional<time::TimePoint<time::SystemClock>> lastAck; ///< When the last ack was sent
+    std::optional<act::os::Clock::time_point> lastAck; ///< When the last ack was sent
 };
 
 } // namespace quadrille::datalink

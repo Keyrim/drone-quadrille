@@ -13,6 +13,8 @@
 #include "time_check.hpp"
 #include "wifi_check.hpp"
 
+#include "time/types/clocks.hpp"
+
 #include <act_os/thread.hpp>
 #include <act_timer/timer_manager.hpp>
 #include <freertos/FreeRTOS.h>
@@ -47,10 +49,12 @@ act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
  */
 bool runPathChecks()
 {
+    // The timers of the program: the real time is the one clock of the module, for both uses.
+    const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
     if constexpr (SPEED_TEST_PATH == SpeedTestPath::UART)
     {
-        const bool datalinkPassed = quadrille::datalink::runBoardCheck();
-        const bool speedPassed = quadrille::datalink::runUartSpeedTest();
+        const bool datalinkPassed = quadrille::datalink::runBoardCheck(clocks);
+        const bool speedPassed = quadrille::datalink::runUartSpeedTest(clocks);
         return datalinkPassed && speedPassed;
     }
     else
@@ -64,19 +68,18 @@ bool runPathChecks()
             return false;
         }
         // The Wi-Fi first: it starts lwIP, which EspUdpLink needs.
-        if (!quadrille::wifi::startCheckWifi({.system = timers, .logical = timers},
-                                             quadrille::datalink::checkDiag()))
+        if (!quadrille::wifi::startCheckWifi(clocks, quadrille::datalink::checkDiag()))
         {
             std::printf("board check: no Wi-Fi, the test of the path does not run  FAILED\n");
             return false;
         }
         if constexpr (SPEED_TEST_PATH == SpeedTestPath::WIFI)
         {
-            return quadrille::datalink::runUdpSpeedTest();
+            return quadrille::datalink::runUdpSpeedTest(clocks);
         }
         else
         {
-            return quadrille::datalink::runRelay();
+            return quadrille::datalink::runRelay(clocks);
         }
     }
 }

@@ -3,7 +3,8 @@
 #include "datalink/models/reliable_record_view.hpp"
 #include "datalink/services/reliable_stream.hpp"
 #include "datalink/types/node_id.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -22,7 +23,7 @@ namespace
 {
 
     using std::chrono_literals::operator""ms;
-    using Now = time::TimePoint<time::SystemClock>;
+    using Now = act::os::Clock::time_point;
 
     constexpr std::uint32_t MESSAGE_ID = FIRST_TEST_MESSAGE_ID;
     constexpr std::uint32_t OWN_START = 7;
