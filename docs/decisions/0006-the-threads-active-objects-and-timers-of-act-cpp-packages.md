@@ -113,18 +113,9 @@ on the clock of its timers.
 ## Decision
 
 `cpp/` replaces its bricks with `act_os`, `act_ao` and `act_timer`, and
-keeps of its own only the time of the board.
-
-- The board has `Tim5TimerManager`, on TIM5, for both clocks. In
-  simulation, the logical clock is a `ManualTimerManager` that `sim` moves
-  on to the time of Gazebo, and the system clock is the `TimerManager` of
-  the library. The managers of each program are in
-  [time](../architecture/components/time.md#the-managers-of-each-program).
-- `datalink` keeps its lock, an `act::os::Mutex`, and its thread becomes an
-  active object that only receives a wake-up (A). The model C comes in its
-  own step, with its own design.
-- The submodule is pinned to the commit of the move. If that commit is gone
-  once the branch is merged, it takes `master` of the library.
+keeps of its own only the time of the board, as
+[decided by the owner](#decided-by-the-owner), with the
+[calls made without the owner](#calls-made-without-the-owner).
 
 ### Decided by the owner
 
@@ -136,14 +127,18 @@ keeps of its own only the time of the board.
   `ManualTimerManager` for the logical clock, so that it follows Gazebo,
   paused or accelerated, and the `TimerManager` for the system clock, so
   that `datalink` keeps its real pace. Where both clocks are real time, one
-  manager is given for both.
-- On the board, a manager of our own on TIM5, rather than the tick of
-  FreeRTOS at 1 ms.
-- `datalink`: A in this step, then C. B is not followed.
+  manager is given for both. The managers of each program are in
+  [time](../architecture/components/time.md#the-managers-of-each-program).
+- On the board, a manager of our own on TIM5, `Tim5TimerManager`, for the
+  system and the logical clock, rather than the tick of FreeRTOS at 1 ms.
+- `datalink`: A in this step, then C, in its own step, with its own design.
+  B is not followed.
 - The patterns of needleless: messages as a `std::variant`, the capacity of
   each queue computed and checked by a `static_assert`, an interrupt that
   posts a wake-up guarded by a flag, a callback of a timer that posts its
   `StartId`.
+- The submodule is pinned to the commit of the move. If that commit is gone
+  once the branch is merged, it takes `master` of the library.
 
 ### Calls made without the owner
 
@@ -158,8 +153,8 @@ The owner reviews these.
 - `wifi` gets no active object: its callbacks come from one task already.
 - The receive tasks of the links are unchanged.
 - The guard of `i2c` is replaced by an `act::os::CriticalSection` only
-  under two conditions: a section is never taken inside another, and
-  nothing posts, notifies or touches a timer while it is held.
+  under two conditions: a section is never taken twice, one inside the
+  other, and nothing posts, notifies or touches a timer while it is held.
 - The program owns, starts and stops each active object, and gives its
   name, priority and stack
   ([CPP-10](../../rules/coding-rules/cpp.md#cpp-10-no-preprocessor-condition-on-a-node-or-a-variant));
@@ -185,8 +180,8 @@ The owner reviews these.
   [FreeRTOSConfig.h](../../cpp/node/stm32f405/freertos/FreeRTOSConfig.h) and
   [sdkconfig.defaults](../../cpp/node/esp32c3/sdkconfig.defaults). The last
   notification of each task is the library's: no code of `cpp/` uses it.
-- On the board, one task and one stack less than two clocks on two drivers,
-  and no timer waits on the tick.
+- On the board, the two clocks and their drivers give way to the one
+  manager of [time](../architecture/components/time.md#the-manager-of-the-board).
 - The library moves under us until it reaches `master`.
 - `Tim5TimerManager` is code of our own on the protected part of
   `AbsTimerManager`: a change of that part in the library breaks it, and
@@ -201,12 +196,17 @@ The owner reviews these.
   does not check.
 - `datalink` keeps its lock until the model C
   ([datalink](../architecture/components/datalink.md#the-thread-and-the-lock)).
-- The bench: the board check of the timers on the board and on the module
-  gives every figure in range. The checks of `imu` and `baro` on the board,
-  of `datalink` on the board and the module, of the UART link, of the whole
-  chain and of the simulation pass. The figures are in the docs of
-  [time](../architecture/components/time.md),
-  [imu](../architecture/components/imu.md),
-  [baro](../architecture/components/baro.md),
-  [datalink](../architecture/components/datalink.md#limitations) and
-  [sim](../architecture/components/sim.md).
+- The bench ran on commit `03ec876`:
+  - the board check of the timers, on the board and on the module, every
+    value in range;
+  - `imu-board-check` and `baro-board-check`, on the board;
+  - the checks of `datalink`, on the board and on the module, and the speed
+    test of the UART link, passing;
+  - the whole chain, the board, `gateway` on the Wi-Fi and `backend`, for
+    4 minutes, with no node lost;
+  - the simulation on Gazebo, paused, then run at about 4 times real time.
+
+  The figures are in [datalink](../architecture/components/datalink.md#variants),
+  for its stacks, and in [tests](../process/tests.md#manual-tests), for the
+  bench of `imu` and `baro`. Not run: the rejoin of the Wi-Fi module once its
+  network drops, left to the bench of the owner.
