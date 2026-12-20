@@ -11,7 +11,7 @@ add_library(quadrille-time STATIC
 )
 target_include_directories(quadrille-time PUBLIC include)
 target_link_libraries(quadrille-time
-    PUBLIC act_foundation
+    PUBLIC act_foundation act_timer
     PRIVATE quadrille-warnings
 )
 
