@@ -4,10 +4,14 @@
 
 #include "diag/services/diag_manager.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
 #include "wifi/models/wifi_status.hpp"
 #include "wifi/services/abs_wifi_listener.hpp"
 #include "wifi/services/wifi_manager.hpp"
 #include "wifi/types/wifi_state.hpp"
+
+#include <act_foundation/pointer_callback.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -23,6 +27,9 @@ namespace quadrille::wifi
 {
 namespace
 {
+
+    /** @brief An action that a timer manager runs once, at one of its hooks */
+    using Action = act::foundation::PointerCallback<>;
 
     constexpr std::uint32_t ADDRESS = 0xC0A8012A; // 192.168.1.42
     constexpr std::int8_t RSSI = -55;
@@ -68,20 +75,24 @@ namespace
             return count;
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        /** @brief The clocks of diag only, which reads the time of the old TimeManager */
+        time::ManualClockDriver m_diagSystem;
+        time::ManualClockDriver m_diagLogical;
+        time::TimeManager m_time{m_diagSystem, m_diagLogical};
         diag::CaptureLogSink m_sink;
         diag::DiagManager m_diag{m_time, m_sink};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
+        time::Clocks m_clocks{.system = m_system, .logical = m_logical};
         FakeWifiDriver m_driver;
         RecordingListener m_first;
         RecordingListener m_second;
-        WifiManager m_manager{m_time, m_diag, m_driver, {.ssid = SSID, .password = PASSWORD}};
+        WifiManager m_manager{m_clocks, m_diag, m_driver, {.ssid = SSID, .password = PASSWORD}};
     };
 
     TEST_F(WifiManagerTest, AnEmptySsidLeavesTheWifiOff)
     {
-        WifiManager manager{m_time, m_diag, m_driver, {.ssid = "", .password = PASSWORD}};
+        WifiManager manager{m_clocks, m_diag, m_driver, {.ssid = "", .password = PASSWORD}};
 
         EXPECT_TRUE(manager.init());
 
@@ -151,6 +162,21 @@ namespace
         m_system.advance(std::chrono::milliseconds(1));
         EXPECT_EQ(m_driver.joins.size(), 2U);
         EXPECT_EQ(m_driver.joins[1].ssid, SSID);
+    }
+
+    TEST_F(WifiManagerTest, ARejoinCallOfAStartStoppedSinceAsksNoJoin)
+    {
+        ASSERT_TRUE(m_manager.init());
+        m_driver.connected(ADDRESS, RSSI, CHANNEL);
+        m_driver.disconnected(NOT_AUTHENTICATED);
+        ASSERT_EQ(m_driver.joins.size(), 1U);
+        // The pass has taken the call when the address comes, which stops the rejoin.
+        m_system.beforeNextCall(Action::Of([this] { m_driver.connected(ADDRESS, RSSI, CHANNEL); }));
+
+        m_system.advance(WifiManager::RECONNECT_DELAY);
+
+        EXPECT_EQ(m_driver.joins.size(), 1U);
+        EXPECT_EQ(m_manager.status().state, WifiState::CONNECTED);
     }
 
     TEST_F(WifiManagerTest, AFailedJoinIsTriedAgainForEver)

@@ -9,7 +9,7 @@ include(${PROJECT_SOURCE_DIR}/cmake/wifi_values.cmake)
 add_library(quadrille-wifi STATIC src/services/wifi_manager.cpp)
 target_include_directories(quadrille-wifi PUBLIC include)
 target_link_libraries(quadrille-wifi
-    PUBLIC quadrille-time quadrille-diag act_foundation
+    PUBLIC quadrille-time quadrille-diag act_foundation act_timer
     PRIVATE quadrille-warnings
 )
 

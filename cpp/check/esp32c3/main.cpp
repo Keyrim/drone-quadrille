@@ -64,7 +64,7 @@ bool runPathChecks()
             return false;
         }
         // The Wi-Fi first: it starts lwIP, which EspUdpLink needs.
-        if (!quadrille::wifi::startCheckWifi(quadrille::datalink::checkTime(),
+        if (!quadrille::wifi::startCheckWifi({.system = timers, .logical = timers},
                                              quadrille::datalink::checkDiag()))
         {
             std::printf("board check: no Wi-Fi, the test of the path does not run  FAILED\n");
