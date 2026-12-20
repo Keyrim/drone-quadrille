@@ -5,14 +5,13 @@
 // line every second, whatever the state of the link (the valid frames a second, the counters of the
 // backend since the power-up, the longest gap between two valid frames on the system clock, the
 // stack left free in the object of rc at its last data), each counts line over the span since the
-// one before. With no
-// valid frame, the counts line still shows what reaches the line: a receiver not set to iBUS, a
-// wire on the wrong pin, or frames that all fail their checksum show as skipped bytes, line errors,
-// overruns or dropped frames.
+// one before. With no valid frame, the counts line still shows what reaches the line: a receiver
+// not set to iBUS, a wire on the wrong pin, or frames that all fail their checksum show as skipped
+// bytes, line errors, overruns or dropped frames.
 // Move the sticks and the arm switch to see the values follow; switch the transmitter off to see
 // the link lost after 200 ms, then on to see it receive again. The frames a second read about 140
-// (one frame every 7 ms) and the longest gap about 7 ms; dropped frames, skipped bytes, overruns
-// and line errors should stay at 0, else the wiring or the receiver is at fault.
+// (one frame every 7 ms) and the longest gap about 7 ms; dropped frames, skipped bytes, overruns,
+// line errors and laps of the ring should stay at 0, else the wiring or the receiver is at fault.
 
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
@@ -170,8 +169,9 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
         m_logger.info() << "rc: " << rate << " frames/s, " << counters.validFrames << " valid, "
                         << counters.droppedFrames << " dropped, " << counters.skippedBytes
                         << " skipped bytes, " << counters.overruns << " overruns, "
-                        << counters.lineErrors << " line errors, longest gap " << longestGap
-                        << " us, " << m_stackFree.load() << " words of stack free";
+                        << counters.lineErrors << " line errors, " << counters.laps
+                        << " laps of the ring, longest gap " << longestGap << " us, "
+                        << m_stackFree.load() << " words of stack free";
     }
 
   private:

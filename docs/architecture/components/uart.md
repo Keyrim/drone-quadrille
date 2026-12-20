@@ -30,10 +30,8 @@ USART of the board.
 It is a low layer, with no task
 ([ADR-0002](../../decisions/0002-freertos-on-the-flight-controller.md)): its
 interrupts only tell that bytes came, and its user takes them in its own
-thread: the active object of [rc](rc.md#the-active-object), or the one of
-[datalink](datalink.md#the-thread-and-the-lock) for `Usart1Link`. The
-program makes the port, with its rings, and gives it to the code that uses
-it, by reference. `AbsUartPort`
+thread. The program makes the port, with its rings, and gives it to the
+code that uses it, by reference. `AbsUartPort`
 ([abs_uart_port.hpp](../../../cpp/lib/uart/include/uart/services/abs_uart_port.hpp))
 is that interface:
 
@@ -48,7 +46,8 @@ is that interface:
   them.
 - `counters()` gives what the line counted, `UartCounters`
   ([uart_counters.hpp](../../../cpp/lib/uart/include/uart/models/uart_counters.hpp)):
-  the overruns, and the bytes received with a framing or a noise error.
+  the overruns, the bytes received with a framing or a noise error, and the
+  laps of the receive ring ([The interrupts](#the-interrupts)).
 - `stop()` stops the USART, and drops the bytes not sent yet.
 
 The listener, `AbsUartListener`
@@ -76,6 +75,10 @@ The portable pieces, unit tested on the laptop:
 - `ring::received()`
   ([ring_read.hpp](../../../cpp/lib/uart/include/uart/utilities/ring_read.hpp)):
   the bytes a DMA wrote into a circular buffer between two positions;
+- `ring::LapWatch`
+  ([ring_read.hpp](../../../cpp/lib/uart/include/uart/utilities/ring_read.hpp)):
+  whether the DMA lapped the reader of a circular buffer, from the marks
+  of its half and of its end that came between two reads;
 - `usart::divider()` and `usart::actualBaud()`
   ([usart_divider.hpp](../../../cpp/lib/uart/include/uart/utilities/usart_divider.hpp)):
   the divider of a baud rate, and the baud rate a divider gives.
@@ -159,6 +162,15 @@ may post to an active object.
 The interrupt of the USART counts the overruns and the bytes received with
 a framing or a noise error, and tells the listener when the line goes idle.
 
+The interrupt of the receive stream, at the half and at the end of the
+ring, tells the listener, and marks it in a `ring::LapWatch`. A reader that
+keeps up sees two marks at most between two reads: the DMA wrote less than
+the whole ring. So `takeReceived()` counts a lap, in `laps`, when it finds
+more: the DMA wrote over bytes not read yet. One count stands for a lap or
+more. A lap by less than half the ring is not seen, and a read within a
+byte of a lap may be counted as one, as a mark may count with the read
+before or after its bytes.
+
 ### The baud rate
 
 `start()` sets the divider of the baud rate, `usart::divider()`, from the
@@ -194,7 +206,9 @@ None.
   another, answers `BUSY`: one port of a USART at once.
 - A port made with an empty send ring only receives: its `send()` answers
   `FAILED`, whatever it is given.
-- The DMA writes over the receive ring when its user is too late, and
-  nothing counts it: only the bytes the user finds, cut, show it.
+- The DMA writes over the receive ring when its user is too late. The port
+  counts it in `laps`, but for a lap by less than half the ring, which only
+  the bytes the user finds, cut, show
+  ([The interrupts](#the-interrupts)).
 - The receive stream stops for good on a transfer error of the DMA: its
   error interrupt is not enabled.

@@ -326,6 +326,8 @@ UsartPort::StartResult UsartPort::start(AbsUartListener &listener)
     // The user reads from the start of the ring, which the DMA writes from its start.
     m_listener = &listener;
     m_readPosition = 0;
+    // The marks of a run before: its interrupts are off.
+    static_cast<void>(m_lapWatch.takeLapped());
 
     taskENTER_CRITICAL();
     m_counts = {};
@@ -405,6 +407,12 @@ ring::Pieces UsartPort::takeReceived()
     __DMB();
     const ring::Pieces pieces = ring::received(m_receiveRing, m_readPosition, position);
     m_readPosition = position;
+    if (m_lapWatch.takeLapped())
+    {
+        taskENTER_CRITICAL();
+        ++m_counts.laps;
+        taskEXIT_CRITICAL();
+    }
     return pieces;
 }
 
@@ -471,6 +479,7 @@ void UsartPort::onUsartInterrupt()
 void UsartPort::onReceiveDmaInterrupt()
 {
     clearFlags(dmaOf(m_resources), m_resources.receiveStream, HALF_TRANSFER | TRANSFER_COMPLETE);
+    m_lapWatch.onMark();
     m_listener->onReceivedFromInterrupt();
 }
 

@@ -130,9 +130,11 @@ TEST_F(IbusBackendTest, CountersAddThoseOfThePort)
 {
     m_port.counts.overruns = 4;
     m_port.counts.lineErrors = 5;
+    m_port.counts.laps = 6;
     const RcBackendCounters counters = m_backend.counters();
     EXPECT_EQ(counters.overruns, 4U);
     EXPECT_EQ(counters.lineErrors, 5U);
+    EXPECT_EQ(counters.laps, 6U);
     EXPECT_EQ(counters.validFrames, 0U);
 }
 

@@ -199,7 +199,8 @@ writes over them.
 - `skippedBytes`, the bytes outside any checked frame, skipped while a
   header is searched: garbage, or what is left of a frame whose header was
   lost. The bytes of a dropped frame count in `droppedFrames` only;
-- `overruns` and `lineErrors`, those of the port.
+- `overruns`, `lineErrors` and `laps`, those of the port
+  ([uart](uart.md#the-interrupts)).
 
 ### The link and its loss
 
@@ -246,10 +247,12 @@ clear the flag, so that the next ones are posted.
 
 On the flight controller board, the object is an
 `act::ao::ActiveObject<RcEvent, RcManager::QUEUE_CAPACITY>`, with the
-priority and the stack that the task of `rc` had before it: the priority of the object of
-[baro](baro.md#the-active-object), just below the one of
+priority and the stack that the task of `rc` had before it: the priority
+of the object of [baro](baro.md#the-active-object), just below the one of
 [imu](imu.md#the-active-object), as its work is short, a frame every 7 ms;
-a stack of 4 KB, of which the task used at most 356 words on the bench.
+a stack of 4 KB, of which `RC_STACK_BYTES` of
+[rc-board-check](../../../cpp/lib/rc/tests/stm32f405/main.cpp) gives what
+the task used on the bench.
 `rc-board-check` sets both, as `rc` is in no other program yet. Which of
 `rc` and the control loop goes first is decided with the control loop, when
 `rc` joins `flight-controller`.
@@ -305,6 +308,7 @@ once too, as a noisy line at power-up is a failure. The state is named by
   ([tests](../../process/tests.md#manual-tests)). A failsafe set on a
   channel of the radio could make the receiver go on sending: its frames
   would never stop, and `rc` would never lose the link.
-- Bytes that the DMA writes over before the thread takes them are not
-  counted ([uart](uart.md#risks)): they show as frames dropped or missing.
+- A lap of the receive ring by the DMA before the thread takes it is
+  counted in `laps`, but for a lap by less than half the ring
+  ([uart](uart.md#risks)), which shows only as frames dropped or missing.
 - The object of `rc` adds its stack to the RAM of the board.

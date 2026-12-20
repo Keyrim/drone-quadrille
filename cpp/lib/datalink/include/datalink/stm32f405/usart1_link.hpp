@@ -107,10 +107,11 @@ class Usart1Link final : public AbsLink, private uart::AbsUartListener
 
     /**
      * @brief Get what the link dropped or lost before it gave a block
-     * @note lostBytes counts the overruns of the port, lineErrors the bytes received with a
-     *       framing or a noise error. A ring the DMA wrote over before the thread read it shows
-     *       only in the frames it cut. The counts of the decoder are those of its last read of the
-     *       ring.
+     * @note lostBytes counts the overruns of the port and the laps of its receive ring, the
+     *       bytes the DMA wrote over before the thread read them; lineErrors the bytes received
+     *       with a framing or a noise error. A lap by less than half the ring is not counted, and
+     *       shows only in the frames it cut. The counts of the decoder are those of its last read
+     *       of the ring.
      * @return The counts since start()
      */
     [[nodiscard]] TransportCounters counters() const override;

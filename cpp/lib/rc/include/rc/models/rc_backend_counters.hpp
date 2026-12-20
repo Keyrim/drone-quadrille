@@ -7,9 +7,8 @@ namespace quadrille::rc
 
 /**
  * @brief What the backend of the radio counts since the power-up
- * @note overruns and lineErrors are those of the port. Bytes that the DMA wrote over in the receive
- *       ring before the thread of rc took them are not counted: they show as frames dropped or
- * missing.
+ * @note overruns, lineErrors and laps are those of the port. A lap of the receive ring by less
+ *       than half of it is not counted: it shows as frames dropped or missing.
  */
 struct RcBackendCounters
 {
@@ -18,6 +17,7 @@ struct RcBackendCounters
     std::uint32_t skippedBytes{};  ///< The bytes before a header, not of a frame
     std::uint32_t overruns{};      ///< The overruns of the USART, each a loss of one byte or more
     std::uint32_t lineErrors{};    ///< The bytes received with a framing or a noise error
+    std::uint32_t laps{};          ///< The reads that found the receive ring lapped by the DMA
 };
 
 } // namespace quadrille::rc
