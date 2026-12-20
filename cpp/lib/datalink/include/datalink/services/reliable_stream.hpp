@@ -5,7 +5,8 @@
 #include "datalink/models/reliable_record_slot.hpp"
 #include "datalink/models/reliable_record_view.hpp"
 #include "datalink/types/node_id.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -127,7 +128,7 @@ class ReliableStream
      *        the next call, and nothing is counted. It must not call this stream.
      */
     template <class TTrySend>
-    void process(time::TimePoint<time::SystemClock> now, bool targetHeard, TTrySend trySend)
+    void process(act::os::Clock::time_point now, bool targetHeard, TTrySend trySend)
     {
         if (!m_open || !targetHeard)
         {

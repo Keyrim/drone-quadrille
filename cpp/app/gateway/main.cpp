@@ -3,7 +3,6 @@
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
-#include "datalink/esp32c3/esp_datalink_driver.hpp"
 #include "datalink/esp32c3/esp_uart_link.hpp"
 #include "datalink/esp32c3/esp_udp_link.hpp"
 #include "datalink/esp32c3/hardware_identity.hpp"
@@ -12,6 +11,7 @@
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/services/datalink_manager.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/esp32c3/usb_serial_jtag_log_sink.hpp"
@@ -28,6 +28,7 @@
 #include "wifi/types/wifi_state.hpp"
 #include "wifi/wifi_values.hpp"
 
+#include <act_ao/active_object.hpp>
 #include <act_os/thread.hpp>
 #include <act_timer/timer_manager.hpp>
 #include <esp_system.h>
@@ -43,6 +44,14 @@ namespace
 constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 3U;
 /** @brief The size of the stack of the thread of the timers, in bytes */
 constexpr std::size_t TIMERS_STACK_BYTES = 3072;
+
+/** @brief The priority of the object of datalink: below the receive task of the UART link, which
+ *         must never be late behind its work, and below the thread of the timers */
+constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 5U;
+
+/** @brief The size of the stack of the object of datalink, in bytes, as the task of datalink had
+ *         before it */
+constexpr std::size_t DATALINK_STACK_BYTES = 3584;
 
 /** @brief The nodes the table holds: the backend, the flight controller board, and room to
  *         spare */
@@ -68,6 +77,7 @@ quadrille::diag::UsbSerialJtagLogSink logSink;
 quadrille::diag::DiagManager diagManager{timeManager, logSink};
 act::timer::TimerManager timers;
 act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+act::os::ThreadStack<DATALINK_STACK_BYTES> datalinkStack;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 } // namespace
@@ -119,26 +129,34 @@ extern "C" void app_main()
     }
 
     // datalink over two links, each with the default window of LinkConfig: the UART towards the
-    // flight controller board, and UDP, on the port of the discovery, towards the ground.
+    // flight controller board, and UDP, on the port of the discovery, towards the ground. Its
+    // object is made before it, which posts to it, and started once it started.
     static quadrille::datalink::EspUartLink uartLink{QUADRILLE_DATALINK_UART_BAUD};
     static quadrille::datalink::EspUdpLink udpLink{diagManager, QUADRILLE_DATALINK_PORT};
-    static quadrille::datalink::EspDatalinkDriver datalinkDriver;
+    static act::ao::ActiveObject<quadrille::datalink::DatalinkWakeUp,
+                                 quadrille::datalink::DatalinkManager::QUEUE_CAPACITY>
+        datalinkThread;
     static quadrille::datalink::DatalinkBuffers<2, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     const std::array<quadrille::datalink::LinkConfig, 2> links{{
         {.link = &uartLink, .timing = quadrille::datalink::UART_TIMING},
         {.link = &udpLink, .timing = quadrille::datalink::UDP_TIMING},
     }};
-    static quadrille::datalink::DatalinkManager datalink{timeManager,
-                                                         diagManager,
-                                                         datalinkDriver,
-                                                         links,
-                                                         self,
-                                                         buffers.storage()};
+    static quadrille::datalink::DatalinkManager datalink{
+        quadrille::time::Clocks{.system = timers, .logical = timers},
+        timeManager,
+        diagManager,
+        datalinkThread,
+        links,
+        self,
+        buffers.storage()};
     if (!datalink.init())
     {
         logger.error() << "datalink did not start: nothing relayed, the lines stay on the USB port";
         return;
     }
+    datalinkThread.start(
+        datalink,
+        {.name = "datalink", .priority = DATALINK_PRIORITY, .stack = datalinkStack});
 
     // The lines go to the backend too, kept until it acknowledges them. Without the sink,
     // datalink runs on: it relays the drone data.

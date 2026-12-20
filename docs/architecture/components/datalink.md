@@ -106,39 +106,49 @@ relay, through the node layer.
 
 ## Variants
 
-What differs between the nodes is the driver of `datalink`, its thread and
-its lock, behind `AbsDatalinkDriver`, and its links to the neighbours,
-behind `AbsLink`. Each is in the target of its node, which the program
-links; the layers, in `quadrille-datalink`, are the same on every node.
+What differs between the nodes is the links to the neighbours, behind
+`AbsLink`. Each is in the target of its node, which the program links; the
+layers, in `quadrille-datalink`, are the same on every node. So is the
+thread: an active object of `act_ao`, which the program makes, gives the
+manager and starts, with the name, the priority and the stack of its node
+([The thread and the lock](#the-thread-and-the-lock)).
 
-| Piece                    | Target                         | What it is                                                                                                                                                                                                                         |
-| ------------------------ | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ThreadDatalinkDriver`   | `quadrille-datalink-linux`     | A thread of the OS, woken by a condition variable; a `std::mutex`.                                                                                                                                                                 |
-| `UdpLink`                | `quadrille-datalink-linux`     | UDP on the laptop: a socket of the discovery, on a shared port, one of the data, on a port the system picks; a sender of the laptop named `127.0.0.1`. Received in a thread of its own.                                            |
-| `FreeRtosDatalinkDriver` | `quadrille-datalink-stm32f405` | A FreeRTOS task, woken by a task notification; a static FreeRTOS mutex.                                                                                                                                                            |
-| `Usart1Link`             | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, through the DMA both ways; received in a FreeRTOS task of its own.                                                                                                                          |
-| `EspDatalinkDriver`      | `quadrille-datalink-esp32c3`   | A task of the FreeRTOS of ESP-IDF, woken by a task notification; a static mutex.                                                                                                                                                   |
-| `EspUartLink`            | `quadrille-datalink-esp32c3`   | UART_NUM_1 of the Wi-Fi module, over the UART driver of ESP-IDF; received in a FreeRTOS task of its own.                                                                                                                           |
-| `EspUdpLink`             | `quadrille-datalink-esp32c3`   | UDP on the Wi-Fi module, over the sockets of lwIP, as `UdpLink`: the two sockets, both with `SO_BROADCAST` (the laptop sets it on its data socket only); a broadcast to `255.255.255.255`. Received in a FreeRTOS task of its own. |
-| `MemoryLink`             | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may frame its blocks as a byte stream does, and flip a bit of one frame in n. For the unit tests and the checks on the boards.                                         |
+| Piece         | Target                         | What it is                                                                                                                                                                                                                         |
+| ------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UdpLink`     | `quadrille-datalink-linux`     | UDP on the laptop: a socket of the discovery, on a shared port, one of the data, on a port the system picks; a sender of the laptop named `127.0.0.1`. Received in a thread of its own.                                            |
+| `Usart1Link`  | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, through the DMA both ways; received in a FreeRTOS task of its own.                                                                                                                          |
+| `EspUartLink` | `quadrille-datalink-esp32c3`   | UART_NUM_1 of the Wi-Fi module, over the UART driver of ESP-IDF; received in a FreeRTOS task of its own.                                                                                                                           |
+| `EspUdpLink`  | `quadrille-datalink-esp32c3`   | UDP on the Wi-Fi module, over the sockets of lwIP, as `UdpLink`: the two sockets, both with `SO_BROADCAST` (the laptop sets it on its data socket only); a broadcast to `255.255.255.255`. Received in a FreeRTOS task of its own. |
+| `MemoryLink`  | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may frame its blocks as a byte stream does, and flip a bit of one frame in n. For the unit tests and the checks on the boards.                                         |
 
-Each node has its own code, as in [time](time.md#variants), by the
-owner's choice: the drivers of the two boards share nothing, with each
-other nor with the drivers of `time`. On a board, the receive task of a
-link has the priority below the tasks of the clocks, and the task of
-`datalink` the priority below it: the receive task empties a ring that the
-hardware fills, or the mailbox of a socket that lwIP fills, and is never
-preempted by the work of `datalink`, which never delays a clock; it waits
-at most a turn of `datalink` for its lock, under priority inheritance.
-The task of `datalink` has a stack sized so that a quarter of it stays
-free. The check of each board measures it:
+Each link has its own code for its node, as in [time](time.md#variants),
+by the owner's choice. On a board, the receive task of a link has the
+priority below the thread of the timers, and the object of `datalink` the
+priority below it: the receive task empties a ring that the hardware
+fills, or the mailbox of a socket that lwIP fills, and is never preempted
+by the work of `datalink`, which never delays a timer; it waits at most a
+turn of `datalink` for its lock, under priority inheritance. The object of
+`datalink` has a stack sized so that a quarter of it stays free:
 
-| Board                   | Stack of the task of `datalink` | Left free, at the least                 | A quarter |
-| ----------------------- | ------------------------------- | --------------------------------------- | --------- |
-| Flight controller board | 1024 words                      | `gateway` 419, drone 447, ground 489    | 256       |
-| Wi-Fi module            | 3584 bytes                      | drone 1328, `gateway` 1340, ground 1352 | 896       |
+| Node                    | Thread of the timers                                       | Object of `datalink`                               |
+| ----------------------- | ---------------------------------------------------------- | -------------------------------------------------- |
+| Flight controller board | `Tim5TimerManager`, `configMAX_PRIORITIES - 1`, 1024 bytes | `configMAX_PRIORITIES - 3`, 4096 bytes, 1024 words |
+| Wi-Fi module            | `TimerManager`, `configMAX_PRIORITIES - 3`, 3072 bytes     | `configMAX_PRIORITIES - 5`, 3584 bytes             |
+| Laptop                  | `TimerManager`, named `timers`                             | Named `datalink`                                   |
 
-Each driver of a board is checked on its board, by the scenario of
+The check of each board measures the stack the object leaves free, with a
+`StackProbe`, a service of the tests that reads it at each turn
+([stack_probe.hpp](../../../cpp/lib/datalink/tests/stack_probe.hpp)). The
+figures below were measured on threads of `datalink` of the same stacks,
+before the active object; TBD: measured again on the objects, on the
+bench:
+
+| Board                   | Stack of `datalink` | Left free, at the least                 | A quarter |
+| ----------------------- | ------------------- | --------------------------------------- | --------- |
+| Flight controller board | 1024 words          | `gateway` 419, drone 447, ground 489    | 256       |
+| Wi-Fi module            | 3584 bytes          | drone 1328, `gateway` 1340, ground 1352 | 896       |
+
+`datalink` is checked on each board by the scenario of
 [board_scenario.hpp](../../../cpp/lib/datalink/tests/board_scenario.hpp),
 which also runs on the laptop as a unit test: three nodes, a drone, a
 `gateway` and a ground, over two pairs of `MemoryLink` framed as on a
@@ -148,8 +158,8 @@ messages, then records of the reliable delivery, through a
 is down for 2 s; every one arrives once. Each line of log of the three
 nodes goes to the ground too, through a second `OneOfTypeSender` of the
 drone, as the sink of [diag](diag.md#the-log-of-the-ground) does: the
-stacks measured hold the deepest chain of the task of `datalink`, a log of
-its own encoded into a record.
+stacks measured hold the deepest chain of the thread of `datalink`, a log
+of its own encoded into a record.
 [Build](../../process/build.md#commands) says how each check runs.
 
 The whole link is measured by the speed test of
@@ -626,10 +636,18 @@ telemetry; decided with the telemetry.
 
 ### The thread and the lock
 
-`DatalinkManager` does all its work in the thread of its driver.
+`DatalinkManager` does all its work in the thread of an active object of
+`act_ao`, which the program owns: the manager is given it as an
+`act::ao::AbsActiveObject<DatalinkWakeUp>`, of which it is the handler, as
+[imu](imu.md#the-active-object) and [baro](baro.md#the-active-object) are.
+The one message, `DatalinkWakeUp`, carries nothing: each `handle()` is a
+turn
+([datalink_wake_up.hpp](../../../cpp/lib/datalink/include/datalink/types/datalink_wake_up.hpp)).
 `send()`, a send of a reliable sender and a block from a link only queue
 what they bring and wake the thread: they return at once, whatever the
-links. A `Timer` of the system clock wakes it every `TICK_PERIOD` too.
+links. The `act::timer::Timer` of the tick, on the system clock the
+manager is given, wakes it every `TICK_PERIOD` too.
+
 Each turn gives the blocks received to their link layer, the messages
 sent to the node layer, a turn to each service, where the reliable
 delivery sends its records due and its acknowledgements, then runs every
@@ -637,9 +655,17 @@ layer: the header of the manager says the order. The thread wakes at each
 tick, not at the next time the layers return: a deadline waits at most
 one tick.
 
-The lock of the driver guards what the thread shares with the other
-threads. The thread holds it while it runs the layers and the services,
-and releases it around each call out of `datalink`: a block given to a
+One wake-up at most waits in the object. A wake-up sets an atomic flag and
+posts only when the flag was clear; the turn clears it first, so a wake-up
+during a turn makes exactly one more turn, and the wake-ups before a turn
+make that one turn. The object holds `DatalinkManager::QUEUE_CAPACITY`
+messages, two: the one handled and the one that waits. A post refused,
+which the object counts, clears the flag again, so the next wake-up posts
+and `datalink` does not stall.
+
+The lock, an `act::os::Mutex`, guards what the thread shares with the
+other threads. The thread holds it while it runs the layers and the
+services, and releases it around each call out of `datalink`: a block given to a
 link, a log, a watch, a call of a service out of `datalink`. So a watch
 may use the manager, and a log of `datalink` in its own thread goes
 through the sink of `diag` that sends to the ground, back into a sender
@@ -660,14 +686,23 @@ releases the lock and wakes the thread. The port says where each of its
 calls may be made
 ([abs_datalink_service_port.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_datalink_service_port.hpp)).
 
+The program makes the object before the manager, which posts to it until
+its tick is gone, and destroys it after. `init()` starts the links, then
+the tick, then wakes the thread once; the program starts the object once
+`init()` succeeded. An object that does not start is the failure of the
+program, not of `init()`: on the laptop, its `start()` throws
+`std::system_error`, which the program catches in its own file. The
+layers start in the first turn, and their first beacons find the links
+started. A block a link gives before that turn is queued for it.
+
 A watch or a service may be in a call of the thread with the lock
-released, so the thread cannot wait for one that is being destroyed:
-`stop()` comes before their owners are destroyed, and is never called
-from the thread, so never from a watch. The layers start in the first
-turn of the thread. `init()` starts the links, then the driver, then the
-tick: on a board, the task of the driver may run the first turn before
-its start returns, and its first beacons find the links started. A block
-a link gives before that turn is queued for it.
+released, so the thread cannot wait for one that is being destroyed.
+The program stops the manager, then the object, before their owners are
+destroyed, and never from the thread, so never from a watch. `stop()`
+stops the tick, then the links; the stop of the object then runs the
+turn already asked, on links stopped, which refuse what it sends, and
+returns once the thread ended. On the laptop, a `UdpLink` stopped logs
+that refusal once.
 
 ### The memory
 
@@ -719,11 +754,13 @@ measured:
 | `DatalinkBuffers<1, 16, 1, 16, 32>`: 16 nodes, 32 blocks received, 16 outgoing, 16 in flight, 1 neighbour | 19 400 B     |
 | The 64 slots of the lines of its `GroundLogSink`, and its stream                                          | 13 896 B     |
 | `Usart1Link`: its 2 KB task stack, its rings, its decoder                                                 | 8 504 B      |
-| `FreeRtosDatalinkDriver`, with its 4 KB stack                                                             | 4 344 B      |
+| The active object of `datalink`, with its 4 KB stack                                                      | 4 344 B      |
 | `DatalinkManager`                                                                                         | about 1.2 KB |
 
-So the node of one link, its buffers, link, driver and manager, takes
-about 33.5 KB. The program takes 68 856 bytes of flash.
+So the node of one link, its buffers, link, object and manager, takes
+about 33.5 KB. These figures were measured with the task that ran
+`datalink` before the active object, of the same stack; TBD: measured
+again. The program takes 68 856 bytes of flash.
 
 The program of the Wi-Fi module, `gateway`, runs the buffers of two
 links, 16 nodes, 4 neighbours each, a window of 16 on both links, and 64
@@ -1118,10 +1155,6 @@ layer of the module:
 
 ## Debt
 
-- The thread and the lock are written for each node, in `datalink` as in
-  `time`, rather than on the active object that
-  [technology](../technology.md#choices) leaves TBD. They move to it once
-  it is made, which is the owner's choice.
 - Some drops are not counted: a message of an id no watch takes, or of
   the id 0; a message refused by a second sender of a type; a message too
   large for the reliable delivery. They get a counter when the counts are

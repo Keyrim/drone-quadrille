@@ -9,8 +9,8 @@
 # groundDuplicates 0, ackedReceived 50, ackedDuplicates 0, refusedFull 0, logReceived at least 1,
 # backendLost at least 1 (the hop to the ground went down); relayDropped and drainMs are measured, with nothing
 # expected; scenario.droneStackFree, gatewayStackLeftWords and groundStackLeftWords each at least
-# 256, a quarter of the 1024 words of the stack of a task of datalink; scenarioStackLeftWords at
-# least 192, a quarter of its 768.
+# 256, a quarter of the 1024 words of the stack of the object of a node, measured by its
+# StackProbe; scenarioStackLeftWords at least 192, a quarter of its 768.
 
 target remote localhost:2331
 monitor reset

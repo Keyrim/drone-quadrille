@@ -13,8 +13,8 @@
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
 
+#include <act_os/clock.hpp>
 #include <pb.h>
 #include <pb_decode.h>
 #include <pb_encode.h>
@@ -77,7 +77,7 @@ ReliableCounters ReliableReceiver::counters() const
 bool ReliableReceiver::onMessage(NodeId source,
                                  std::uint32_t messageId,
                                  std::span<const std::uint8_t> payload,
-                                 time::TimePoint<time::SystemClock> now)
+                                 act::os::Clock::time_point now)
 {
     if (messageId != RELIABLE_RECORD_ID)
     {
@@ -163,7 +163,7 @@ void ReliableReceiver::onNodeForgotten(NodeId node)
     m_streams.forget(node);
 }
 
-void ReliableReceiver::process(time::TimePoint<time::SystemClock> now)
+void ReliableReceiver::process(act::os::Clock::time_point now)
 {
     // The lock is released while an ack goes to a link; the streams are written by this thread
     // only, so the walk goes on unchanged.
@@ -182,7 +182,7 @@ void ReliableReceiver::sendAck(NodeId source,
                                std::uint32_t messageId,
                                std::uint32_t upTo,
                                std::uint64_t above,
-                               time::TimePoint<time::SystemClock> now)
+                               act::os::Clock::time_point now)
 {
     datalink_ReliableAck ack = datalink_ReliableAck_init_zero;
     ack.sender_start = senderStart;

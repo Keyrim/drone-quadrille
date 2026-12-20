@@ -6,11 +6,12 @@
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
-#include "datalink/linux/thread_datalink_driver.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
+#include "datalink/services/datalink_manager.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
@@ -19,6 +20,10 @@
 #include "diag/services/diag_manager.hpp"
 #include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/active_object.hpp>
+#include <act_timer/timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -44,6 +49,8 @@ namespace
 {
 
     using Clock = std::chrono::steady_clock;
+    /** @brief The thread of datalink of a node */
+    using Thread = act::ao::ActiveObject<DatalinkWakeUp, DatalinkManager::QUEUE_CAPACITY>;
 
     constexpr NodeId FLIGHT_CONTROLLER_ID = 0xF1;
     constexpr NodeId GATEWAY_ID = 0xC1;
@@ -163,16 +170,36 @@ namespace
     template <class TTest = LinkSpeedTest>
     struct Node
     {
-        Node(time::TimeManager &time, AbsLink &link, const LinkSpeedTestOptions &options)
+        Node(time::Clocks clocks,
+             time::TimeManager &time,
+             AbsLink &link,
+             const LinkSpeedTestOptions &options)
             : diag(time, sink),
-              test(time, diag, driver, link, options)
+              test(clocks, time, diag, thread, link, options)
         {
         }
 
-        LinesSink sink;              ///< The lines of the node, its report among them
-        diag::DiagManager diag;      ///< The logs of the node
-        ThreadDatalinkDriver driver; ///< The thread of its datalink
-        TTest test;                  ///< The test, made last: stopped first
+        /** @brief Start the test, then its thread, as a program does, then run the test */
+        LinkSpeedTestResult run()
+        {
+            if (test.start())
+            {
+                thread.start(test.manager(), {.name = "datalink"});
+            }
+            return test.run(&sleepMs);
+        }
+
+        /** @brief Stop the test, then its thread */
+        void stop()
+        {
+            test.stop();
+            thread.stop();
+        }
+
+        LinesSink sink;         ///< The lines of the node, its report among them
+        diag::DiagManager diag; ///< The logs of the node
+        Thread thread;          ///< The thread of its datalink
+        TTest test;             ///< The test, made last: gone first
     };
 
     /** @brief The relay of the module, on the threads of the laptop: its logs, its thread and its
@@ -180,13 +207,15 @@ namespace
      *         towards the ground */
     struct Relay
     {
-        Relay(time::TimeManager &time,
+        Relay(time::Clocks clocks,
+              time::TimeManager &time,
               MemoryLink &towardsFlightController,
               MemoryLink &towardsGround)
             : diag(time, sink),
-              node(time,
+              node(clocks,
+                   time,
                    diag,
-                   driver,
+                   thread,
                    {{{.link = &towardsFlightController, .timing = UART_TIMING},
                      {.link = &towardsGround, .timing = UDP_TIMING}}},
                    {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = GATEWAY_START},
@@ -194,10 +223,27 @@ namespace
         {
         }
 
-        LinesSink sink;              ///< The lines of the relay, its report among them
-        diag::DiagManager diag;      ///< The logs of the relay
-        ThreadDatalinkDriver driver; ///< The thread of its datalink
-        LinkRelayNode node;          ///< The relay, made last: stopped first
+        /** @brief Start the relay, then its thread, as a program does, then run the relay */
+        LinkRelayResult run()
+        {
+            if (node.start())
+            {
+                thread.start(node.manager(), {.name = "datalink"});
+            }
+            return node.run(&sleepMs);
+        }
+
+        /** @brief Stop the relay, then its thread */
+        void stop()
+        {
+            node.stop();
+            thread.stop();
+        }
+
+        LinesSink sink;         ///< The lines of the relay, its report among them
+        diag::DiagManager diag; ///< The logs of the relay
+        Thread thread;          ///< The thread of its datalink
+        LinkRelayNode node;     ///< The relay, made last: gone first
     };
 
     /**
@@ -356,8 +402,8 @@ namespace
     /**
      * @brief Run the path CHAIN on the threads of the laptop: the flight controller - the relay
      *        over a pair framed as on a UART, one frame in ten damaged on each end; the relay - the
-     *        ground over a pair as over UDP; each node in its own ThreadDatalinkDriver and run() in
-     *        a thread of its own, both ends sending
+     *        ground over a pair as over UDP; each node in its own active object and run() in a
+     *        thread of its own, both ends sending
      * @param run Where what each node gave is written
      */
     void runChain(ChainRun &run)
@@ -366,6 +412,9 @@ namespace
         time::SteadyClockDriver logical;
         time::TimeManager time{system, logical};
         ASSERT_TRUE(time.init());
+        act::timer::TimerManager timers;
+        timers.start({.name = "timers"});
+        const time::Clocks clocks{.system = timers, .logical = timers};
         MemoryLink flightControllerEnd{FLIGHT_CONTROLLER_ADDRESS};
         MemoryLink relayUartEnd{GATEWAY_ADDRESS};
         MemoryLink relayUdpEnd{GATEWAY_GROUND_SIDE};
@@ -378,33 +427,31 @@ namespace
             end->flipBitEvery(DAMAGE_ONE_FRAME_IN);
         }
         // On the heap: the memory of three nodes is large for the stack of a test.
-        const auto relay = std::make_unique<Relay>(time, relayUartEnd, relayUdpEnd);
+        const auto relay = std::make_unique<Relay>(clocks, time, relayUartEnd, relayUdpEnd);
         const auto flightController =
-            std::make_unique<Node<>>(time,
+            std::make_unique<Node<>>(clocks,
+                                     time,
                                      flightControllerEnd,
                                      chainOptionsOf(NodeType::FLIGHT_CONTROLLER));
         const auto ground =
-            std::make_unique<Node<>>(time, groundEnd, chainOptionsOf(NodeType::BACKEND));
+            std::make_unique<Node<>>(clocks, time, groundEnd, chainOptionsOf(NodeType::BACKEND));
         ASSERT_TRUE(relay->diag.init());
         ASSERT_TRUE(flightController->diag.init());
         ASSERT_TRUE(ground->diag.init());
 
         // Each end meets the other through the relay, whatever starts first: the beacons come
         // again.
-        std::thread relayThread([&] { run.relay = relay->node.run(&sleepMs); });
+        std::thread relayThread([&] { run.relay = relay->run(); });
         std::thread flightControllerThread(
-            [&] { run.flightController.result = flightController->test.run(&sleepMs); });
-        std::thread groundThread([&] { run.ground.result = ground->test.run(&sleepMs); });
+            [&] { run.flightController.result = flightController->run(); });
+        std::thread groundThread([&] { run.ground.result = ground->run(); });
         flightControllerThread.join();
         groundThread.join();
         relayThread.join();
-        // The threads first, so that none sends to an end while its listener is taken away.
-        flightController->driver.stop();
-        ground->driver.stop();
-        relay->driver.stop();
-        flightController->test.stop();
-        ground->test.stop();
-        relay->node.stop();
+        // Every node is stopped before any goes: a turn that ends sends to ends that stay.
+        flightController->stop();
+        ground->stop();
+        relay->stop();
 
         run.flightController.lines = flightController->sink.lines();
         run.ground.lines = ground->sink.lines();
@@ -417,7 +464,7 @@ namespace
     /**
      * @brief The two boards, on the threads of the laptop: a flight controller and a gateway over
      *        a pair of MemoryLink framed as on a UART, one frame in ten damaged on each end, each
-     *        in its own ThreadDatalinkDriver and run() in a thread of its own
+     *        in its own active object and run() in a thread of its own
      */
     class LinkSpeedTestPair : public ::testing::Test
     {
@@ -425,6 +472,7 @@ namespace
         void SetUp() override
         {
             ASSERT_TRUE(m_time.init());
+            m_timers.start({.name = "timers"});
             MemoryLink::Connect(m_flightControllerEnd, m_gatewayEnd);
             for (MemoryLink *end : {&m_flightControllerEnd, &m_gatewayEnd})
             {
@@ -471,8 +519,9 @@ namespace
         {
             // On the heap: the memory of two nodes is large for the stack of a test.
             const auto gateway =
-                std::make_unique<Node<TTest>>(m_time, m_gatewayLink, gatewayOptions);
-            const auto flightController = std::make_unique<Node<TTest>>(m_time,
+                std::make_unique<Node<TTest>>(m_clocks, m_time, m_gatewayLink, gatewayOptions);
+            const auto flightController = std::make_unique<Node<TTest>>(m_clocks,
+                                                                        m_time,
                                                                         m_flightControllerEnd,
                                                                         flightControllerOptions);
             ASSERT_TRUE(gateway->diag.init());
@@ -481,7 +530,7 @@ namespace
             const Clock::time_point start = Clock::now();
             std::atomic<bool> gatewayReturned{false};
             std::thread gatewayThread([&] {
-                m_gateway.result = gateway->test.run(&sleepMs);
+                m_gateway.result = gateway->run();
                 m_gateway.endMs = msSince(start);
                 gatewayReturned.store(true);
             });
@@ -492,17 +541,15 @@ namespace
                 sleepMs(1);
             }
             std::thread flightControllerThread([&] {
-                m_flightController.result = flightController->test.run(&sleepMs);
+                m_flightController.result = flightController->run();
                 m_flightController.endMs = msSince(start);
             });
             flightControllerThread.join();
             gatewayThread.join();
-            // Once both returned: each acknowledged the last records of the other meanwhile. The
-            // threads first, so that none sends to an end while its listener is taken away.
-            flightController->driver.stop();
-            gateway->driver.stop();
-            flightController->test.stop();
-            gateway->test.stop();
+            // Once both returned: each acknowledged the last records of the other meanwhile. Both
+            // are stopped before either goes: a turn that ends sends to an end that stays.
+            flightController->stop();
+            gateway->stop();
 
             m_flightController.lines = flightController->sink.lines();
             m_gateway.lines = gateway->sink.lines();
@@ -513,6 +560,8 @@ namespace
         time::SteadyClockDriver m_system;
         time::SteadyClockDriver m_logical;
         time::TimeManager m_time{m_system, m_logical};
+        act::timer::TimerManager m_timers;                              ///< Started by SetUp()
+        time::Clocks m_clocks{.system = m_timers, .logical = m_timers}; ///< Both clocks
         MemoryLink m_flightControllerEnd{FLIGHT_CONTROLLER_ADDRESS};
         MemoryLink m_gatewayEnd{GATEWAY_ADDRESS};
         StartedLink m_gatewayLink{m_gatewayEnd};
@@ -644,10 +693,13 @@ namespace
         time::SteadyClockDriver logical;
         time::TimeManager time{system, logical};
         ASSERT_TRUE(time.init());
+        act::timer::TimerManager timers;
+        timers.start({.name = "timers"});
         // An end joined to nothing: the beacons of the node go nowhere.
         MemoryLink alone{FLIGHT_CONTROLLER_ADDRESS};
         const auto node =
-            std::make_unique<Node<>>(time,
+            std::make_unique<Node<>>(time::Clocks{.system = timers, .logical = timers},
+                                     time,
                                      alone,
                                      optionsOf(NodeType::FLIGHT_CONTROLLER,
                                                speedTestSends(NodeType::FLIGHT_CONTROLLER),
@@ -656,9 +708,9 @@ namespace
         ASSERT_TRUE(node->diag.init());
 
         const Clock::time_point start = Clock::now();
-        const LinkSpeedTestResult result = node->test.run(&sleepMs);
+        const LinkSpeedTestResult result = node->run();
         const std::int64_t elapsedMs = msSince(start);
-        node->test.stop();
+        node->stop();
 
         EXPECT_FALSE(result.peerMet);
         EXPECT_FALSE(result.passed);

@@ -2,7 +2,6 @@
 
 #include "capture_log_sink.hpp"
 #include "manual_clock_driver.hpp"
-#include "manual_datalink_driver.hpp"
 #include "memory_link.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
@@ -11,13 +10,19 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/link_timing.hpp"
 #include "datalink/models/node_identity.hpp"
+#include "datalink/services/abs_datalink_service_port.hpp"
 #include "datalink/services/datalink_manager.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -32,12 +37,16 @@ namespace quadrille::datalink
 
 /**
  * @brief Three nodes over links in memory, run in the thread of the test: a drone, a ground and a
- *        gateway, on one time whose system clock moves only when the test says
+ *        gateway, on clocks that move only when the test says
  *
  * The drone and the ground are joined by a link; the gateway has a link towards each, joined by
  * connectThroughGateway() in place of the link between them. The managers are started by SetUp(),
  * and nothing runs until the test settles them or moves the time: a test makes its watches
  * first, then lets the nodes greet and announce each other.
+ *
+ * The thread of each node is an act::ao::ManualActiveObject, run by settle(); the clocks of
+ * datalink are two act::timer::ManualTimerManager. The time of the logs is a TimeManager of
+ * ManualClockDriver, moved with them.
  */
 class DatalinkFixture : public ::testing::Test
 {
@@ -89,25 +98,37 @@ class DatalinkFixture : public ::testing::Test
     {
         /**
          * @brief Constructor; nothing is started
-         * @param time The time of the node; must outlive it
+         * @param clocks The clocks of datalink; must outlive the node
+         * @param time The time of the logs, and its display offset; must outlive the node
          * @param self What the node is
          * @param ends The ends of its links, in their order
+         * @param capacity The wake-ups its thread holds
          */
-        TestNode(time::TimeManager &time, NodeIdentity self, const std::array<LinkEnd, LINKS> &ends)
+        TestNode(time::Clocks clocks,
+                 time::TimeManager &time,
+                 NodeIdentity self,
+                 const std::array<LinkEnd, LINKS> &ends,
+                 std::size_t capacity = DatalinkManager::QUEUE_CAPACITY)
             : diag(time, sink),
+              thread(capacity),
               links(MakeLinks(ends)),
               configs(MakeConfigs(links)),
-              manager(time, diag, driver, configs, self, buffers.storage())
+              manager(clocks, time, diag, thread, configs, self, buffers.storage())
         {
         }
 
         /**
-         * @brief Start the logs then datalink
-         * @return True if both started
+         * @brief Start the logs, then datalink, then its thread, as a program does
+         * @return True if the logs and datalink started
          */
         [[nodiscard]] bool start()
         {
-            return diag.init() && manager.init();
+            if (!diag.init() || !manager.init())
+            {
+                return false;
+            }
+            thread.start(manager);
+            return true;
         }
 
         /**
@@ -120,9 +141,10 @@ class DatalinkFixture : public ::testing::Test
             return *links.at(index);
         }
 
-        diag::CaptureLogSink sink;                            ///< The logs of the node
-        diag::DiagManager diag;                               ///< The diag of the node
-        ManualDatalinkDriver driver;                          ///< The thread, run by the test
+        diag::CaptureLogSink sink; ///< The logs of the node
+        diag::DiagManager diag;    ///< The diag of the node
+        /** @brief The thread, run by the test; before the manager, which posts to it */
+        act::ao::ManualActiveObject<DatalinkWakeUp> thread;
         std::array<std::unique_ptr<MemoryLink>, LINKS> links; ///< Its links
         std::array<LinkConfig, LINKS> configs;                ///< Its links, for the manager
         /** @brief The memory of datalink */
@@ -177,24 +199,40 @@ class DatalinkFixture : public ::testing::Test
         MemoryLink::Connect(m_gateway.link(1), m_ground.link());
     }
 
+    /** @brief The thread of a node, as settle() runs it */
+    using Thread = act::ao::ManualActiveObject<DatalinkWakeUp>;
+
     /**
      * @brief Run the thread of a node in settle() too, from now to the end of the test
-     * @param driver The driver of the node; must outlive the test, or be stopped
+     * @param thread The thread of the node, started; must outlive the test, or its manager be
+     *               stopped and nothing posted to it after
      */
-    void settleAlso(ManualDatalinkDriver &driver)
+    void settleAlso(Thread &thread)
     {
-        m_drivers.push_back(&driver);
+        m_threads.push_back(&thread);
     }
 
-    /** @brief Run the work asked of each node, until none is asked */
+  public:
+    /**
+     * @brief Wake the thread of a node up, as a service does: through runLocked(), with nothing to
+     *        run
+     * @param manager The manager of the node
+     */
+    static void WakeUp(AbsDatalinkServicePort &manager)
+    {
+        manager.runLocked(nullptr, [](void * /*context*/) {});
+    }
+
+  protected:
+    /** @brief Run the turns asked of each node, one per node and round, until none is asked */
     void settle()
     {
         for (int round = 0; round < MAX_SETTLE_ROUNDS; ++round)
         {
             bool ran = false;
-            for (ManualDatalinkDriver *driver : m_drivers)
+            for (Thread *thread : m_threads)
             {
-                ran = driver->runPending() || ran;
+                ran = thread->runOne() || ran;
             }
             if (!ran)
             {
@@ -205,31 +243,42 @@ class DatalinkFixture : public ::testing::Test
     }
 
     /**
-     * @brief Move the system clock, by steps of TICK_PERIOD, settling the nodes after each
-     * @param duration How far the clock moves, rounded up to a step
+     * @brief Move the clocks, by steps of TICK_PERIOD, settling the nodes after each
+     * @param duration How far the clocks move, rounded up to a step
      */
-    void advance(time::Duration duration)
+    void advance(act::os::Clock::duration duration)
     {
-        for (time::Duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
+        for (act::os::Clock::duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
         {
+            m_diagSystem.advance(TICK_PERIOD);
             m_system.advance(TICK_PERIOD);
             settle();
         }
     }
 
-    time::ManualClockDriver m_system;              ///< The system clock of every node
-    time::ManualClockDriver m_logical;             ///< The logical clock of every node
-    time::TimeManager m_time{m_system, m_logical}; ///< The time of every node
+    /** @brief The system clock of the logs, moved with m_system */
+    time::ManualClockDriver m_diagSystem;
+    /** @brief The logical clock of the logs; it does not move */
+    time::ManualClockDriver m_diagLogical;
+    /** @brief The time of the logs of every node, and its display offset */
+    time::TimeManager m_time{m_diagSystem, m_diagLogical};
+    act::timer::ManualTimerManager m_system; ///< The system clock of datalink, of every node
+    act::timer::ManualTimerManager
+        m_logical; ///< The logical clock of every node; datalink has none
+    time::Clocks m_clocks{.system = m_system, .logical = m_logical}; ///< Both clocks
     /** @brief The drone, joined to the ground, or to the gateway */
-    DroneNode m_drone{m_time,
+    DroneNode m_drone{m_clocks,
+                      m_time,
                       {.id = DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = FIRST_START},
                       {{{.address = DRONE_ADDRESS}}}};
     /** @brief The ground */
-    GroundNode m_ground{m_time,
+    GroundNode m_ground{m_clocks,
+                        m_time,
                         {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
                         {{{.address = GROUND_ADDRESS}}}};
     /** @brief The gateway: link 0 towards the drone, link 1 towards the ground */
-    GatewayNode m_gateway{m_time,
+    GatewayNode m_gateway{m_clocks,
+                          m_time,
                           {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = GATEWAY_START},
                           {{{.address = GROUND_ADDRESS}, {.address = GATEWAY_GROUND_SIDE}}}};
     /**
@@ -238,10 +287,9 @@ class DatalinkFixture : public ::testing::Test
      *        whose hop to the ground is the quicker. In the other order, every other window the
      *        drone sends finds the window of the gateway to the ground full, and is dropped there
      *        (NodeLayerCounters::linkRefused), to come again after RELIABLE_RETRY. A real gateway
-     * gives no such order: a test that depends on it sets m_drivers to the other order too.
+     * gives no such order: a test that depends on it sets m_threads to the other order too.
      */
-    std::vector<ManualDatalinkDriver *> m_drivers{
-        &m_drone.driver, &m_gateway.driver, &m_ground.driver};
+    std::vector<Thread *> m_threads{&m_drone.thread, &m_gateway.thread, &m_ground.thread};
 };
 
 } // namespace quadrille::datalink

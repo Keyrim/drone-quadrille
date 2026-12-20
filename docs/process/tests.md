@@ -98,9 +98,12 @@ blocked by the design of the simulation, not done yet.
   board: `SteadyClockDriver` for the clocks.
 - A double written in the `tests/` of the library, when the test drives
   what the driver would: `ManualClockDriver`, whose time moves only when
-  the test says so; `ManualDatalinkDriver`, whose thread is the test;
-  `MemoryLink`, the links of `datalink` in memory, which lose or damage
-  the frames the test says.
+  the test says so; `MemoryLink`, the links of `datalink` in memory, which
+  lose or damage the frames the test says.
+- The doubles of the bricks of `act`: `act::ao::ManualActiveObject`, whose
+  thread is the test, which runs each message it asks; and
+  `act::timer::ManualTimerManager`, whose time moves only when the test
+  says so.
 - The test itself in the place of Gazebo, for `sim`.
 
 No mocking framework: every double is written by hand.

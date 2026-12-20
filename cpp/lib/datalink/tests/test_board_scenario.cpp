@@ -1,10 +1,15 @@
 #include "board_scenario.hpp"
 
-#include "datalink/linux/thread_datalink_driver.hpp"
+#include "datalink/services/datalink_manager.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/active_object.hpp>
+#include <act_timer/timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -18,6 +23,9 @@ namespace quadrille::datalink
 {
 namespace
 {
+
+    /** @brief The thread of a node of the scenario */
+    using Thread = act::ao::ActiveObject<DatalinkWakeUp, DatalinkManager::QUEUE_CAPACITY>;
 
     /** @brief Waits in the thread of the test */
     void sleepMs(std::uint32_t milliseconds)
@@ -37,15 +45,30 @@ namespace
         diag::DiagManager diag{time, sink};
         ASSERT_TRUE(diag.init());
         // Made before the scenario, so they outlive it.
-        ThreadDatalinkDriver drone;
-        ThreadDatalinkDriver gateway;
-        ThreadDatalinkDriver ground;
+        act::timer::TimerManager timers;
+        timers.start({.name = "timers"});
+        Thread drone;
+        Thread gateway;
+        Thread ground;
         // On the heap: the memory of three nodes is too large for the stack of a test.
-        const auto scenario = std::make_unique<BoardScenario>(time, diag, drone, gateway, ground);
+        const auto scenario =
+            std::make_unique<BoardScenario>(time::Clocks{.system = timers, .logical = timers},
+                                            time,
+                                            diag,
+                                            drone,
+                                            gateway,
+                                            ground);
         BoardScenarioResults results{};
 
+        ASSERT_TRUE(scenario->start());
+        drone.start(scenario->drone(), {.name = "drone"});
+        gateway.start(scenario->gateway(), {.name = "gateway"});
+        ground.start(scenario->ground(), {.name = "ground"});
         scenario->run(&sleepMs, results);
         scenario->stop();
+        drone.stop();
+        gateway.stop();
+        ground.stop();
 
         EXPECT_EQ(results.done, 1U);
         EXPECT_EQ(results.groundReceived, BoardScenario::RELIABLE_MESSAGES);

@@ -5,7 +5,8 @@
 #include "datalink/models/route.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -57,9 +58,9 @@ class NodeTable
     AnnounceOutcome onAnnouncement(NodeId id,
                                    std::uint32_t start,
                                    NodeType type,
-                                   std::optional<time::Duration> displayOffset,
+                                   std::optional<act::os::Clock::duration> displayOffset,
                                    Route from,
-                                   time::TimePoint<time::SystemClock> now);
+                                   act::os::Clock::time_point now);
 
     /**
      * @brief Takes a message heard from a node into account
@@ -69,7 +70,7 @@ class NodeTable
      * @return True when the node is known and not lost; its route and its last time heard are
      *         then refreshed
      */
-    [[nodiscard]] bool onHeard(NodeId id, Route from, time::TimePoint<time::SystemClock> now);
+    [[nodiscard]] bool onHeard(NodeId id, Route from, act::os::Clock::time_point now);
 
     /**
      * @brief Marks lost each node not heard for LOST_AFTER or more
@@ -78,7 +79,7 @@ class NodeTable
      * @param onLost Called once for each node that becomes lost
      */
     template <class TOnLost>
-    void collectLost(time::TimePoint<time::SystemClock> now, TOnLost onLost)
+    void collectLost(act::os::Clock::time_point now, TOnLost onLost)
     {
         for (NodeEntry &entry : m_entries)
         {

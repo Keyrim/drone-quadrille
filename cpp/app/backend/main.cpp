@@ -2,12 +2,12 @@
 
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
-#include "datalink/linux/thread_datalink_driver.hpp"
 #include "datalink/linux/udp_link.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/services/datalink_manager.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/linux/file_log_sink.hpp"
@@ -17,6 +17,10 @@
 #include "diag/services/log_receiver.hpp"
 #include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/active_object.hpp>
+#include <act_timer/timer_manager.hpp>
 
 // The POSIX signals, which <csignal> does not declare.
 #include <signal.h> // NOLINT(modernize-deprecated-headers,hicpp-deprecated-headers)
@@ -27,6 +31,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <iostream>
 #include <span>
 #include <string>
 #include <system_error>
@@ -64,7 +69,19 @@ int main(int argc, char **argv)
     const sigset_t stopSignals = blockStopSignals();
 
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). Both clocks are real time.
+    // (CPP-21). Both clocks are real time. The timers first, the one clock of datalink, for both
+    // uses: a thread that does not start is the one exception of the laptop (CPP-5).
+    act::timer::TimerManager timers;
+    try
+    {
+        timers.start({.name = "timers"});
+    }
+    catch (const std::system_error &)
+    {
+        // No logs yet: they read the time.
+        std::cerr << "backend: the thread of the timers did not start\n";
+        return EXIT_FAILURE;
+    }
     quadrille::time::SteadyClockDriver systemClockDriver;
     quadrille::time::SteadyClockDriver logicalClockDriver;
     quadrille::time::TimeManager time{systemClockDriver, logicalClockDriver};
@@ -110,16 +127,19 @@ int main(int argc, char **argv)
     }
 
     // The data link: one link, on the port of the discovery, where the drones and the backend
-    // find each other by their beacons.
-    quadrille::datalink::ThreadDatalinkDriver driver;
+    // find each other by their beacons. Its thread is made before it, which posts to it.
+    act::ao::ActiveObject<quadrille::datalink::DatalinkWakeUp,
+                          quadrille::datalink::DatalinkManager::QUEUE_CAPACITY>
+        thread;
     quadrille::datalink::UdpLink link{diag, QUADRILLE_DATALINK_PORT};
     const std::array<quadrille::datalink::LinkConfig, 1> links{
         {{.link = &link, .timing = quadrille::datalink::UDP_TIMING}}};
     quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     quadrille::datalink::DatalinkManager datalink{
+        quadrille::time::Clocks{.system = timers, .logical = timers},
         time,
         diag,
-        driver,
+        thread,
         links,
         {.id = id,
          .type = quadrille::datalink::NodeType::BACKEND,
@@ -127,6 +147,16 @@ int main(int argc, char **argv)
         buffers.storage()};
     if (!datalink.init())
     {
+        return EXIT_FAILURE;
+    }
+    try
+    {
+        thread.start(datalink, {.name = "datalink"});
+    }
+    catch (const std::system_error &)
+    {
+        datalink.stop();
+        diag.rootLogger().error() << "the thread of datalink did not start";
         return EXIT_FAILURE;
     }
     // The lines of the nodes: each one acknowledged is in the file. One stream per node that may
@@ -138,10 +168,12 @@ int main(int argc, char **argv)
     diag.rootLogger().info() << "backend started, identity "
                              << quadrille::datalink::NodeIdText{id}.text() << ", log file " << path;
 
-    // The threads of the clocks and of the data link do the work, until SIGINT or SIGTERM.
+    // The threads of the timers and of the data link do the work, until SIGINT or SIGTERM.
     int signal = 0;
     sigwait(&stopSignals, &signal);
     diag.rootLogger().info() << "backend stopping";
+    // datalink, then its thread: a turn asked runs, on links stopped.
     datalink.stop();
+    thread.stop();
     return EXIT_SUCCESS;
 }

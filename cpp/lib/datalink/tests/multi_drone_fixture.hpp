@@ -54,10 +54,10 @@ class MultiDroneFixture : public DatalinkFixture
         {
             MemoryLink::Join(m_ground.link(), drone(i).link());
         }
-        m_drivers = {&m_drone.driver,
-                     &m_secondDrone.driver,
-                     &m_thirdDrone.driver,
-                     &m_ground.driver};
+        m_threads = {&m_drone.thread,
+                     &m_secondDrone.thread,
+                     &m_thirdDrone.thread,
+                     &m_ground.thread};
     }
 
     /**
@@ -90,11 +90,13 @@ class MultiDroneFixture : public DatalinkFixture
 
     /** @brief The second drone */
     DroneNode m_secondDrone{
+        m_clocks,
         m_time,
         {.id = SECOND_DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = SECOND_DRONE_START},
         {{{.address = SECOND_DRONE_ADDRESS}}}};
     /** @brief The third drone */
     DroneNode m_thirdDrone{
+        m_clocks,
         m_time,
         {.id = THIRD_DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = THIRD_DRONE_START},
         {{{.address = THIRD_DRONE_ADDRESS}}}};

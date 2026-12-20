@@ -8,18 +8,20 @@
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/esp32c3/esp_uart_link.hpp"
+#include "time/types/clocks.hpp"
 
 #include <cstdint>
 
 namespace quadrille::datalink
 {
 
-bool runUartSpeedTest()
+bool runUartSpeedTest(time::Clocks clocks)
 {
     // Static, never destroyed: the link keeps running once the test is over. Made at the call, so
     // that a program that runs another check of a link does not hold it.
     static EspUartLink link{SPEED_TEST_BAUD};
     return runModuleSpeedTest(
+        clocks,
         link,
         []() -> std::uint32_t { return link.minimumFreeStackBytes(); },
         SpeedTestPath::UART,

@@ -3,7 +3,8 @@
 #include "datalink/models/service_link.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <span>
@@ -57,7 +58,7 @@ class ServiceList
     [[nodiscard]] bool offer(NodeId source,
                              std::uint32_t messageId,
                              std::span<const std::uint8_t> payload,
-                             time::TimePoint<time::SystemClock> now);
+                             act::os::Clock::time_point now);
 
     /**
      * @brief Tell each service that a node appeared
@@ -83,7 +84,7 @@ class ServiceList
      * @brief Give each service its turn
      * @param now The time of the turn
      */
-    void process(time::TimePoint<time::SystemClock> now);
+    void process(act::os::Clock::time_point now);
 
   private:
     ServiceLink *m_first{nullptr};

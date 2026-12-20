@@ -3,12 +3,12 @@
 
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
-#include "datalink/linux/thread_datalink_driver.hpp"
 #include "datalink/linux/udp_link.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/services/datalink_manager.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
@@ -17,6 +17,10 @@
 #include "sim/services/sim_manager.hpp"
 #include "time/linux/steady_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/active_object.hpp>
+#include <act_timer/timer_manager.hpp>
 
 // The POSIX signals, which <csignal> does not declare.
 #include <signal.h> // NOLINT(modernize-deprecated-headers,hicpp-deprecated-headers)
@@ -27,6 +31,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
+#include <iostream>
+#include <system_error>
 
 namespace
 {
@@ -69,7 +75,19 @@ int main()
 
     // The managers in the order of their dependencies, each used once its init() succeeded
     // (CPP-21). The logical clock is the simulated time of Gazebo; the system clock stays real
-    // time.
+    // time. The timers of the system clock first: a thread that does not start is the one
+    // exception of the laptop (CPP-5).
+    act::timer::TimerManager timers;
+    try
+    {
+        timers.start({.name = "timers"});
+    }
+    catch (const std::system_error &)
+    {
+        // No logs yet: they read the time.
+        std::cerr << "flight-controller-sim: the thread of the timers did not start\n";
+        return EXIT_FAILURE;
+    }
     quadrille::sim::SimManager sim;
     if (!sim.init())
     {
@@ -92,41 +110,59 @@ int main()
     }
 
     // The data link: one link, on the port of the discovery, where the backend and the other
-    // drones are found by their beacons: no address is known in advance.
-    quadrille::datalink::ThreadDatalinkDriver driver;
+    // drones are found by their beacons: no address is known in advance. Its thread is made
+    // before it, which posts to it.
+    act::ao::ActiveObject<quadrille::datalink::DatalinkWakeUp,
+                          quadrille::datalink::DatalinkManager::QUEUE_CAPACITY>
+        thread;
     quadrille::datalink::UdpLink link{diag, QUADRILLE_DATALINK_PORT};
     const std::array<quadrille::datalink::LinkConfig, 1> links{
         {{.link = &link, .timing = quadrille::datalink::UDP_TIMING}}};
     quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     const std::uint64_t id = quadrille::datalink::drawRandomNumber();
     quadrille::datalink::DatalinkManager datalink{
+        quadrille::time::Clocks{.system = timers, .logical = sim.logicalTimers()},
         time,
         diag,
-        driver,
+        thread,
         links,
         {.id = id,
          .type = quadrille::datalink::NodeType::FLIGHT_CONTROLLER,
          .start = static_cast<std::uint32_t>(quadrille::datalink::drawRandomNumber())},
         buffers.storage()};
+    // From here on, each way out stops the time of Gazebo first, then what started.
     if (!datalink.init())
     {
+        sim.stop();
+        return EXIT_FAILURE;
+    }
+    try
+    {
+        thread.start(datalink, {.name = "datalink"});
+    }
+    catch (const std::system_error &)
+    {
+        sim.stop();
+        datalink.stop();
+        diag.rootLogger().error() << "the thread of datalink did not start";
         return EXIT_FAILURE;
     }
 
-    // The logs go to the backend too, kept until it acknowledges them. datalink is stopped
-    // before the sink goes, and nothing logs once it is stopped.
+    // The logs go to the backend too, kept until it acknowledges them. datalink and its thread
+    // are stopped before the sink goes, and nothing logs once they are stopped.
     quadrille::datalink::ReliableSenderBuffers<1, KEPT_LINES> lines;
     quadrille::diag::GroundLogSink groundSink{time, datalink, lines.storage()};
     if (diag.addSink(groundSink) != quadrille::diag::DiagManager::AddSinkResult::OK)
     {
         sim.stop();
         datalink.stop();
+        thread.stop();
         return EXIT_FAILURE;
     }
     diag.rootLogger().info() << "flight-controller-sim started, identity "
                              << quadrille::datalink::NodeIdText{id}.text();
 
-    // The threads of the clocks and of the data link do the work, until SIGINT or SIGTERM.
+    // The threads of the timers and of the data link do the work, until SIGINT or SIGTERM.
     const timespec heartbeat{.tv_sec = HEARTBEAT_SECONDS, .tv_nsec = 0};
     std::uint32_t beats = 0;
     while (sigtimedwait(&stopSignals, nullptr, &heartbeat) < 0)
@@ -137,8 +173,10 @@ int main()
             diag.rootLogger().info() << "heartbeat " << beats;
         }
     }
-    // The time of Gazebo first: no timer of the logical clock is called once the rest stops.
+    // The time of Gazebo first: no timer of the logical clock is called once the rest stops. Then
+    // datalink, then its thread: a turn asked runs, on links stopped.
     sim.stop();
     datalink.stop();
+    thread.stop();
     return EXIT_SUCCESS;
 }

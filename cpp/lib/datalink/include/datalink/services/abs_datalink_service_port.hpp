@@ -5,7 +5,8 @@
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <span>
@@ -69,7 +70,7 @@ class AbsDatalinkServicePort
         std::uint32_t messageId,
         Delivery delivery,
         std::span<const std::uint8_t> payload,
-        time::TimePoint<time::SystemClock> now) = 0;
+        act::os::Clock::time_point now) = 0;
 
     /**
      * @brief Tell whether an ACKED message to a node would be taken by the first hop now

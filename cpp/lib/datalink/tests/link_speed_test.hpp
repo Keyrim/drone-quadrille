@@ -13,13 +13,13 @@
 #include "datalink/models/reliable_counters.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
-#include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/services/node_watch.hpp"
 #include "datalink/services/one_of_type_sender.hpp"
 #include "datalink/services/reliable_receiver.hpp"
 #include "datalink/services/reliable_sender_base.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
@@ -29,6 +29,10 @@
 #include "test_messages.pb.h"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
+
+#include <act_ao/abs_active_object.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/abs_timer_manager.hpp>
 
 #include <algorithm>
 #include <array>
@@ -87,14 +91,15 @@ struct LinkSpeedTestResult
 
 /**
  * @brief The speed test of a path: one node of datalink at an end of it, over the link given,
- *        under the time and the diag given, which sends its records to its peer, at the other end,
+ *        under the clocks, the time and the diag given, which sends its records to its peer, at the
+ *        other end,
  *        near or behind a relay (LinkRelayNode), as fast as the reliable delivery takes them,
  *        takes those of its peer, and logs what it measured
  *
- * run():
- * 1. starts a manager over the link, timed by options.timing, and waits for a node of the type of
- *    the peer, logging a line every WAIT_LINE_MS; past peerWaitMs, unless it is 0, it reports no
- *    peer;
+ * start() starts a manager over the link, timed by options.timing; the program then starts its
+ * object. run():
+ * 1. waits for a node of the type of the peer, logging a line every WAIT_LINE_MS; past peerWaitMs,
+ *    unless it is 0, it reports no peer;
  * 2. once the peer appeared, a node that sends sends RECORDS TestSpeed, full
  * (speed::fullMessage()), through a OneOfTypeSender to the type of the peer: a send refused, the
  * stream full, is tried again after a sleep of RETRY_MS, and counted;
@@ -119,9 +124,9 @@ struct LinkSpeedTestResult
  *         the UART links, for the RAM of the boards; up to MAX_WINDOW for a test of any window.
  *
  * @note No GoogleTest and no allocation: the programs of the boards run it, as the unit test does
- *       on the laptop. run() is called once, and returns with the manager still running: the peer
- *       may wait for the acknowledgement of its last records. stop(), or the destructor, stops it;
- *       on a board, a static of the program, never destroyed.
+ *       on the laptop. start() and run() are called once, and run() returns with the manager still
+ *       running: the peer may wait for the acknowledgement of its last records. stop(), then the
+ *       stop of the object, stops it; on a board, a static of the program, never destroyed.
  */
 template <std::size_t LARGEST_WINDOW = std::max(SPEED_TEST_UDP_WINDOW, MAX_IN_FLIGHT_PER_NEIGHBOUR)>
 class BasicLinkSpeedTest
@@ -144,29 +149,33 @@ class BasicLinkSpeedTest
 
   public:
     /**
-     * @brief Constructor; nothing runs until run()
-     * @param time The time, started before run(); must outlive the test
-     * @param diag The logs, started before run(); must outlive the test
-     * @param driver The driver of datalink of the node; must outlive the test
+     * @brief Constructor; nothing runs until start()
+     * @param clocks The clocks of datalink, started before start(); each must outlive the test
+     * @param time The time of the logs, started before start(); must outlive the test
+     * @param diag The logs, started before start(); must outlive the test
+     * @param thread The thread of datalink of the node, started by the program once start()
+     *               succeeded; must outlive the test
      * @param link The link towards the peer, a UART at options.baud or a link with none; must
      *             outlive the test
      * @param options How the test runs; its window is 1 to LARGEST_WINDOW
      */
-    BasicLinkSpeedTest(time::TimeManager &time,
+    BasicLinkSpeedTest(time::Clocks clocks,
+                       time::TimeManager &time,
                        diag::DiagManager &diag,
-                       AbsDatalinkDriver &driver,
+                       act::ao::AbsActiveObject<DatalinkWakeUp> &thread,
                        AbsLink &link,
                        LinkSpeedTestOptions options)
-        : m_time(time),
+        : m_system(clocks.system),
           m_options(options),
           m_logger(diag.createLogger("speed-test")),
           m_links{{{.link = &link, .timing = options.timing, .window = options.window}}},
-          m_manager(time, diag, driver, m_links, options.self, m_buffers.storage())
+          m_manager(clocks, time, diag, thread, m_links, options.self, m_buffers.storage())
     {
         assert(options.window >= 1 && options.window <= LARGEST_WINDOW);
     }
 
-    /** @brief Stop the manager, then the watches and the sender go */
+    /** @brief Stop the manager, then the watches and the sender go; the object is stopped
+     *         before */
     ~BasicLinkSpeedTest()
     {
         stop();
@@ -179,7 +188,29 @@ class BasicLinkSpeedTest
 
   public:
     /**
-     * @brief Run the test, then log its report; called once
+     * @brief Start the manager; called once, before the object starts
+     * @return True when it started; else the reason is logged
+     */
+    [[nodiscard]] bool start()
+    {
+        // Before the thread of datalink starts, which reads it.
+        m_origin = m_system.now();
+        m_started = m_manager.init();
+        if (!m_started)
+        {
+            m_logger.error() << "speed test: datalink did not start";
+        }
+        return m_started;
+    }
+
+    /** @return The manager, the handler of the object */
+    [[nodiscard]] DatalinkManager &manager()
+    {
+        return m_manager;
+    }
+
+    /**
+     * @brief Run the test, then log its report; called once, once the object is started
      * @param sleep Blocks the calling task until a later tick of the scheduler, about the time
      *              asked, and for at least one tick for any time not zero, so that the tasks of
      *              lower priority run (datalink, the receive of the link). A refused send is tried
@@ -187,17 +218,14 @@ class BasicLinkSpeedTest
      *              on the ESP32-C3 whose tick is 100 Hz, so a longer sleep means more refusedFull
      *              but the same run
      * @return What it measured, and whether it passed; all false and zero when datalink did not
-     *         start, the reason logged
+     *         start
      */
     [[nodiscard]] LinkSpeedTestResult run(void (*sleep)(std::uint32_t milliseconds))
     {
         m_sleep = sleep;
         LinkSpeedTestResult result{};
-        // Before the thread of datalink starts, which reads it.
-        m_origin = m_time.now<time::SystemClock>();
-        if (!m_manager.init())
+        if (!m_started)
         {
-            m_logger.error() << "speed test: datalink did not start";
             return result;
         }
         Watches &watches = m_watches.emplace(*this);
@@ -232,7 +260,8 @@ class BasicLinkSpeedTest
         return result;
     }
 
-    /** @brief Stop the manager; the watches may then go. Nothing when not started */
+    /** @brief Stop the manager; once the object is stopped, the watches may go. Nothing when not
+     *         started */
     void stop()
     {
         m_manager.stop();
@@ -305,7 +334,7 @@ class BasicLinkSpeedTest
      * is full, until the bound of the run
      * @param sender The sender of the records
      * @param result Where taken and refusedFull are counted
-     * @param endMs The bound of the run, from the start of run()
+     * @param endMs The bound of the run, from start()
      */
     void sendRecords(OneOfTypeSender<datalink_test_TestSpeed> &sender,
                      LinkSpeedTestResult &result,
@@ -340,8 +369,8 @@ class BasicLinkSpeedTest
      *        run() says, or the bound of the run
      * @param sender The sender of the records
      * @param result Where sendMs is written
-     * @param metMs When the peer appeared and the first record went, from the start of run()
-     * @param endMs The bound of the run, from the start of run()
+     * @param metMs When the peer appeared and the first record went, from start()
+     * @param endMs The bound of the run, from start()
      */
     void waitForTheEnd(const OneOfTypeSender<datalink_test_TestSpeed> &sender,
                        LinkSpeedTestResult &result,
@@ -496,14 +525,14 @@ class BasicLinkSpeedTest
     }
 
     /**
-     * @brief Get the time since the start of run()
+     * @brief Get the time since start()
      * @return The milliseconds, on the system clock
      */
     [[nodiscard]] std::uint32_t elapsedMs() const
     {
-        return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                              m_time.now<time::SystemClock>() - m_origin)
-                                              .count());
+        return static_cast<std::uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(m_system.now() - m_origin)
+                .count());
     }
 
     /** @brief A node of the type of the peer appears: the first is the peer; in the thread of
@@ -553,7 +582,7 @@ class BasicLinkSpeedTest
         return TakeResult::OK;
     }
 
-    time::TimeManager &m_time;
+    act::timer::AbsTimerManager &m_system; ///< The system clock
     const LinkSpeedTestOptions m_options;
     diag::Logger m_logger;
     std::array<LinkConfig, 1> m_links;
@@ -563,8 +592,9 @@ class BasicLinkSpeedTest
     ReliableReceiverBuffers<SENDERS> m_streams; ///< The stream of the receiver
     /** @brief Given to run(), used by its thread only */
     void (*m_sleep)(std::uint32_t milliseconds){nullptr};
-    /** @brief The start of run(): written before the thread of datalink starts, read by both */
-    time::TimePoint<time::SystemClock> m_origin;
+    /** @brief The time of start(): written before the thread of datalink starts, read by both */
+    act::os::Clock::time_point m_origin;
+    bool m_started{false};              ///< The manager started: used by the task of the test only
     std::bitset<RECORDS> m_seen;        ///< Used by the thread of datalink only
     std::atomic<bool> m_peerMet{false}; ///< Written by the thread of datalink
     /** @brief Written by the thread of datalink once, before m_peerMet; read once it is true */
