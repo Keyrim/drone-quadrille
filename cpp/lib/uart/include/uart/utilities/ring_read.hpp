@@ -32,7 +32,9 @@ struct Pieces
  *       the whole buffer. A third one means that it wrote over bytes not read yet. A lap by less
  *       than half the buffer is not seen; a read within a byte of a lap may be taken for one, as a
  *       mark may count with the read before or after its bytes. One mark from the interrupt and one
- *       read at once: the count is atomic.
+ *       read at once: the count is atomic. The marks passed while the interrupt cannot run, the
+ *       core held by a debugger as it attaches, give one call of it: the laps they hide are not
+ *       seen (rc-board-check, 2026-12-21: a hold of 314 ms, 0 laps counted).
  */
 class LapWatch
 {
