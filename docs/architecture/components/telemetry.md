@@ -376,11 +376,14 @@ by a flag, and a call of a timer stopped since is dropped. The store posts
 its start when it is made; the file posts its start in `start()`, after its
 first read. `pollOnce()` stays public, for the tests. The store keeps its
 own mutex, a `std::mutex` of the laptop, which guards the configuration and
-the drones against `set()` and the watch of `datalink`.
+the drones against `set()` and the watch of `datalink`. It logs and sends
+with that mutex held: the lock of `datalink` and the sink of the logs come
+after it, and neither calls the store.
 
 The `backend` stops the file, then its object, then the store, then its
 object, before `datalink`: a poll or a retry posted before the stop is
-dropped, its timer stopped, and neither sends any more.
+dropped, its timer stopped. The file reads no more, and the store sends only
+to a drone that appears, until `datalink` stops.
 
 ### The receiver
 

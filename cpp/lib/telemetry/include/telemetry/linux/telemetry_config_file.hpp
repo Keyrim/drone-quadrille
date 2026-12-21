@@ -73,8 +73,9 @@ class TelemetryConfigFile final : public act::ao::AbsActiveObjectHandler<ConfigF
      * @brief Read the file and handle its content at once, then post the start, so that the
      *        object calls pollOnce() every CONFIG_POLL_PERIOD
      * @note A file missing is logged once, as a warning, and sets an empty configuration. A file
-     *       that does not parse is logged, and the store keeps its configuration. Does nothing
-     *       when started already. Never called from the thread of the object.
+     *       that does not parse is logged, and the store keeps its configuration. Called once,
+     *       before its object starts; does nothing when started already. Never called from the
+     *       thread of the object.
      */
     void start();
 
