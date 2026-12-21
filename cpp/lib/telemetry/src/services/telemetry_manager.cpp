@@ -10,6 +10,7 @@
 #include "telemetry/models/telemetry_stats.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/config_assembler.hpp"
+#include "telemetry/services/sample_queue.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/types/telemetry_event.hpp"
@@ -189,18 +190,18 @@ void TelemetryManager::take(const TelemetryConfigWhole & /*whole*/)
     pass();
 }
 
-void TelemetryManager::push(const QueuedSample &sample)
+std::span<std::int16_t> TelemetryManager::reserve(act::os::Clock::time_point time,
+                                                  std::uint8_t group,
+                                                  std::uint8_t channels)
 {
-    SampleQueue &queue = m_queues.at(m_filling);
-    if (queue.count >= SAMPLE_QUEUE)
+    const std::span<std::int16_t> counts = m_queues.at(m_filling).add(time, group, channels);
+    if (counts.empty())
     {
         ++m_stats.queueDropped;
         ++m_stats.samplesLost;
         ++m_pendingLost;
-        return;
     }
-    queue.samples.at(queue.count) = sample;
-    ++queue.count;
+    return counts;
 }
 
 void TelemetryManager::countLost(std::uint32_t samples)
@@ -336,11 +337,12 @@ void TelemetryManager::logConfig()
 void TelemetryManager::packQueue(std::size_t queue)
 {
     SampleQueue &packing = m_queues.at(queue);
-    for (std::size_t i = 0; i < packing.count; ++i)
+    std::size_t position = 0;
+    while (const std::optional<QueuedSample> sample = packing.next(position))
     {
-        pack(packing.samples.at(i));
+        pack(*sample);
     }
-    packing.count = 0;
+    packing.clear();
 }
 
 void TelemetryManager::pack(const QueuedSample &sample)

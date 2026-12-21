@@ -1,11 +1,11 @@
 #include "capture_log_sink.hpp"
+#include "owned_sample.hpp"
 #include "recording_sample_sink.hpp"
 
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/models/channel_spec.hpp"
-#include "telemetry/models/queued_sample.hpp"
 #include "telemetry/models/rate_entry.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
@@ -87,12 +87,12 @@ namespace
             ASSERT_TRUE(m_diag.init());
         }
 
-        /** @brief The times of the samples pushed, in milliseconds */
-        [[nodiscard]] std::vector<std::int64_t> pushedTimesUs() const
+        /** @brief The times of the samples kept, in milliseconds */
+        [[nodiscard]] std::vector<std::int64_t> keptTimesUs() const
         {
             std::vector<std::int64_t> times;
             times.reserve(m_sink.samples.size());
-            for (const QueuedSample &sample : m_sink.samples)
+            for (const OwnedSample &sample : m_sink.samples)
             {
                 times.push_back(sample.time.time_since_epoch().count());
             }
@@ -292,7 +292,7 @@ namespace
             gyro.publish(at(ms * MS), {0.0F, 0.0F, 0.0F});
         }
 
-        EXPECT_EQ(pushedTimesUs(), (std::vector<std::int64_t>{0, 4 * MS, 8 * MS}));
+        EXPECT_EQ(keptTimesUs(), (std::vector<std::int64_t>{0, 4 * MS, 8 * MS}));
     }
 
     TEST_F(TelemetryTreeTest, TwoGroupsAtOneRateKeepTheSameTimes)
@@ -310,7 +310,7 @@ namespace
 
         std::vector<std::int64_t> firstTimes;
         std::vector<std::int64_t> secondTimes;
-        for (const QueuedSample &sample : m_sink.samples)
+        for (const OwnedSample &sample : m_sink.samples)
         {
             (sample.group == first.index() ? firstTimes : secondTimes)
                 .push_back(sample.time.time_since_epoch().count());
@@ -335,7 +335,7 @@ namespace
 
         std::vector<std::int64_t> slowTimes;
         std::vector<std::int64_t> fastTimes;
-        for (const QueuedSample &sample : m_sink.samples)
+        for (const OwnedSample &sample : m_sink.samples)
         {
             (sample.group == slow.index() ? slowTimes : fastTimes)
                 .push_back(sample.time.time_since_epoch().count());
@@ -358,7 +358,7 @@ namespace
         {
             gyro.publish(at(FAR_US + (ms * MS)), {0.0F});
         }
-        EXPECT_EQ(pushedTimesUs(),
+        EXPECT_EQ(keptTimesUs(),
                   (std::vector<std::int64_t>{FAR_US, FAR_US + (4 * MS), FAR_US + (8 * MS)}));
 
         m_sink.samples.clear();
@@ -366,7 +366,7 @@ namespace
         {
             gyro.publish(at(ms * MS), {0.0F});
         }
-        EXPECT_EQ(pushedTimesUs(), (std::vector<std::int64_t>{-12 * MS, -8 * MS, -4 * MS}));
+        EXPECT_EQ(keptTimesUs(), (std::vector<std::int64_t>{-12 * MS, -8 * MS, -4 * MS}));
     }
 
     TEST_F(TelemetryTreeTest, ValuesBecomeCounts)
@@ -378,11 +378,11 @@ namespace
         gyro.publish(at(0), {1.23F, -0.5F, 0.0F});
 
         ASSERT_EQ(m_sink.samples.size(), 1U);
-        const QueuedSample &sample = m_sink.samples.front();
+        const OwnedSample &sample = m_sink.samples.front();
         EXPECT_EQ(sample.counts[0], 123);
         EXPECT_EQ(sample.counts[1], -50);
         EXPECT_EQ(sample.counts[2], 0);
-        EXPECT_EQ(sample.channels, 3);
+        EXPECT_EQ(sample.counts.size(), 3U);
         EXPECT_EQ(sample.group, gyro.index());
     }
 

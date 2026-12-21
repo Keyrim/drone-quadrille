@@ -9,6 +9,7 @@
 #include "telemetry/models/rate_entry.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/config_assembler.hpp"
+#include "telemetry/services/sample_queue.hpp"
 #include "telemetry/services/samples_reader.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
@@ -53,6 +54,14 @@ namespace
 
     constexpr std::array<ChannelSpec, 2> PAIR{
         {{.name = "x", .unit = "m", .scale = 0.01F}, {.name = "y", .unit = "m", .scale = 0.01F}}};
+
+    constexpr std::array<ChannelSpec, 5> FIVE{{{.name = "a", .unit = "m", .scale = 0.01F},
+                                               {.name = "b", .unit = "m", .scale = 0.01F},
+                                               {.name = "c", .unit = "m", .scale = 0.01F},
+                                               {.name = "d", .unit = "m", .scale = 0.01F},
+                                               {.name = "e", .unit = "m", .scale = 0.01F}}};
+
+    constexpr std::array<ChannelSpec, 1> ONE{{{.name = "a", .unit = "m", .scale = 0.01F}}};
 
     act::os::Clock::time_point at(std::int64_t us)
     {
@@ -339,7 +348,10 @@ namespace
     TEST_F(TelemetryManagerTest, AQueueFullIsCountedLost)
     {
         apply(1, {entry("imu", 1000)});
-        Publish(m_gyro, 0, SAMPLE_QUEUE + 1);
+        constexpr std::size_t FIT =
+            SAMPLE_QUEUE_SIZE / (SampleQueue::HEADER_SIZE + (2 * PAIR.size()));
+        static_assert(FIT == 82);
+        Publish(m_gyro, 0, FIT + 1);
         pass();
         passAfter(FLUSH_PERIOD);
 
@@ -353,6 +365,40 @@ namespace
         EXPECT_EQ(m_uplink.samples[0].lost, 1U);
         EXPECT_EQ(m_manager.stats().queueDropped, 1U);
         EXPECT_EQ(m_manager.stats().samplesLost, 1U);
+    }
+
+    TEST_F(TelemetryManagerTest, AWideSampleRefusedLeavesPlaceForASmallOne)
+    {
+        constexpr std::size_t FIT =
+            SAMPLE_QUEUE_SIZE / (SampleQueue::HEADER_SIZE + (2 * FIVE.size()));
+        TelemetryGroup five{m_imu.createGroup("five", NATURAL_HZ, FIVE)};
+        TelemetryGroup one{m_imu.createGroup("one", NATURAL_HZ, ONE)};
+        apply(1, {entry("imu", 1000)});
+        for (std::size_t i = 0; i <= FIT; ++i)
+        {
+            five.publish(at(static_cast<std::int64_t>(i) * MS), {1.0F, 2.0F, 3.0F, 4.0F, 5.0F});
+        }
+        one.publish(at(0), {1.0F});
+        pass();
+        passAfter(FLUSH_PERIOD);
+
+        EXPECT_EQ(m_manager.stats().queueDropped, 1U);
+        EXPECT_EQ(m_manager.stats().samplesLost, 1U);
+        const std::array<std::uint8_t, 4> channels{2, 2, FIVE.size(), ONE.size()};
+        std::size_t fives = 0;
+        std::size_t ones = 0;
+        for (const telemetry_Samples &record : m_uplink.samples)
+        {
+            SamplesReader reader{record, channels};
+            DecodedRow row;
+            while (reader.next(row) == SamplesReader::ReadResult::OK)
+            {
+                fives += (row.mask >> five.index()) & 1U;
+                ones += (row.mask >> one.index()) & 1U;
+            }
+        }
+        EXPECT_EQ(fives, FIT);
+        EXPECT_EQ(ones, 1U);
     }
 
     TEST_F(TelemetryManagerTest, AWrongCountOfValuesIsCountedLost)

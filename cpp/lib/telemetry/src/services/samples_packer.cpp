@@ -51,7 +51,7 @@ SamplesPacker::AddResult SamplesPacker::add(const QueuedSample &sample)
 {
     const std::int64_t timeUs = sample.time.time_since_epoch().count();
     const std::uint32_t bit = 1U << sample.group;
-    const std::size_t channels = std::min<std::size_t>(sample.channels, MAX_CHANNELS);
+    const std::size_t channels = std::min(sample.counts.size(), MAX_CHANNELS);
     const bool joins = m_rowOpen && m_rowTimeUs == timeUs && (m_mask & bit) == 0U;
 
     // The bytes of the row the sample joins or opens, with the sample in it.

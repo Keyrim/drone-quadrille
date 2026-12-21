@@ -1,4 +1,5 @@
 #include "datalink_fixture.hpp"
+#include "owned_sample.hpp"
 
 #include "capture_log_sink.hpp"
 #include "fake_uplink.hpp"
@@ -16,7 +17,6 @@
 #include "datalink/types/take_result.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "telemetry.pb.h"
-#include "telemetry/models/queued_sample.hpp"
 #include "telemetry/models/rate_entry.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
@@ -217,17 +217,17 @@ namespace
             return made;
         }
 
-        /** @brief The counts of the first sample of a group, in the order pushed */
+        /** @brief The counts of the first sample of a group, in the order kept */
         [[nodiscard]] std::vector<std::int16_t> countsOf(std::uint8_t group,
                                                          std::size_t channels) const
         {
             std::vector<std::int16_t> counts;
-            for (const QueuedSample &sample : m_sink.samples)
+            for (const OwnedSample &sample : m_sink.samples)
             {
                 if (sample.group == group)
                 {
                     counts.push_back(sample.counts.at(0));
-                    EXPECT_EQ(sample.channels, channels);
+                    EXPECT_EQ(sample.counts.size(), channels);
                 }
             }
             return counts;
@@ -303,8 +303,8 @@ namespace
         counts.publish(at(0), datalink::DatalinkCounters{}, logs, samples);
 
         ASSERT_EQ(m_sink.samples.size(), 4U);
-        const QueuedSample &reliable = m_sink.samples.back();
-        EXPECT_EQ(reliable.channels, 2U);
+        const OwnedSample &reliable = m_sink.samples.back();
+        EXPECT_EQ(reliable.counts.size(), 2U);
         EXPECT_EQ(reliable.counts.at(0), 3);
         EXPECT_EQ(reliable.counts.at(1), 4);
     }

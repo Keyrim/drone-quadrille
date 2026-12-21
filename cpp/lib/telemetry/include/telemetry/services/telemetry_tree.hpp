@@ -51,7 +51,7 @@ class TelemetryTree
     /**
      * @brief Constructor: make the root
      * @param logger The logger of telemetry, where a refused group is logged as an error
-     * @param sink Where the groups push their samples
+     * @param sink Where the groups put their samples
      * @param mutex The lock of telemetry, which guards the count of the groups; must outlive the
      *        tree
      */

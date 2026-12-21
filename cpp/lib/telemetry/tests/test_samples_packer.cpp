@@ -1,5 +1,6 @@
+#include "owned_sample.hpp"
+
 #include "telemetry/constants/telemetry_constants.hpp"
-#include "telemetry/models/queued_sample.hpp"
 #include "telemetry/services/samples_packer.hpp"
 #include "telemetry/services/samples_reader.hpp"
 #include "telemetry/utilities/counts.hpp"
@@ -49,18 +50,17 @@ namespace
         4242; ///< A time                  ///< A count of samples lost
 
     /** @brief A sample of group `group` at `timeUs`, its counts `base`, `base + 1`... */
-    QueuedSample makeSample(std::uint8_t group,
-                            std::uint8_t channels,
-                            std::int64_t timeUs,
-                            std::int16_t base = 0)
+    OwnedSample makeSample(std::uint8_t group,
+                           std::uint8_t channels,
+                           std::int64_t timeUs,
+                           std::int16_t base = 0)
     {
-        QueuedSample sample;
-        sample.time = act::os::Clock::time_point{microseconds{timeUs}};
-        sample.group = group;
-        sample.channels = channels;
+        OwnedSample sample{.time = act::os::Clock::time_point{microseconds{timeUs}},
+                           .group = group,
+                           .counts = {}};
         for (std::uint8_t channel = 0; channel < channels; ++channel)
         {
-            sample.counts.at(channel) = static_cast<std::int16_t>(base + channel);
+            sample.counts.push_back(static_cast<std::int16_t>(base + channel));
         }
         return sample;
     }
@@ -75,7 +75,8 @@ namespace
     /** @brief Add the sample of the cursor, and move the cursor on when it is accepted */
     bool addAtCursor(SamplesPacker &packer, Cursor &cursor)
     {
-        if (packer.add(makeSample(cursor.group, SPLIT_CHANNELS.at(cursor.group), cursor.timeUs)) !=
+        if (packer.add(
+                makeSample(cursor.group, SPLIT_CHANNELS.at(cursor.group), cursor.timeUs).view()) !=
             SamplesPacker::AddResult::OK)
         {
             return false;
@@ -156,8 +157,10 @@ namespace
     TEST_F(TelemetrySamplesPackerTest, SamplesOfOneTimeMakeOneRow)
     {
         m_packer.begin(1, 1);
-        ASSERT_EQ(m_packer.add(makeSample(0, 3, STEP_US, BASE_A)), SamplesPacker::AddResult::OK);
-        ASSERT_EQ(m_packer.add(makeSample(1, 3, STEP_US, BASE_B)), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(0, 3, STEP_US, BASE_A).view()),
+                  SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(1, 3, STEP_US, BASE_B).view()),
+                  SamplesPacker::AddResult::OK);
         const telemetry_Samples &record = m_packer.finish(0);
 
         const std::array<std::uint8_t, 2> channels{3, 3};
@@ -176,8 +179,9 @@ namespace
     TEST_F(TelemetrySamplesPackerTest, AGroupTwiceStartsANewRow)
     {
         m_packer.begin(1, 1);
-        ASSERT_EQ(m_packer.add(makeSample(0, 2, STEP_US, 1)), SamplesPacker::AddResult::OK);
-        ASSERT_EQ(m_packer.add(makeSample(0, 2, STEP_US, BASE_C)), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(0, 2, STEP_US, 1).view()), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(0, 2, STEP_US, BASE_C).view()),
+                  SamplesPacker::AddResult::OK);
         const std::array<std::uint8_t, 1> channels{2};
         const auto rows = readAll(m_packer.finish(0), channels);
         ASSERT_EQ(rows.size(), 2U);
@@ -190,8 +194,8 @@ namespace
     TEST_F(TelemetrySamplesPackerTest, TimesGoingBackwardsAreRead)
     {
         m_packer.begin(1, 1);
-        ASSERT_EQ(m_packer.add(makeSample(0, 1, LATER_US)), SamplesPacker::AddResult::OK);
-        ASSERT_EQ(m_packer.add(makeSample(0, 1, EARLIER_US)), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(0, 1, LATER_US).view()), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(0, 1, EARLIER_US).view()), SamplesPacker::AddResult::OK);
         const std::array<std::uint8_t, 1> channels{1};
         const auto rows = readAll(m_packer.finish(0), channels);
         ASSERT_EQ(rows.size(), 2U);
@@ -202,8 +206,8 @@ namespace
     TEST_F(TelemetrySamplesPackerTest, TimesFarFromZeroOrNegativeAreRead)
     {
         m_packer.begin(1, 1);
-        ASSERT_EQ(m_packer.add(makeSample(0, 1, -FAR_US)), SamplesPacker::AddResult::OK);
-        ASSERT_EQ(m_packer.add(makeSample(0, 1, FAR_US)), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(0, 1, -FAR_US).view()), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(0, 1, FAR_US).view()), SamplesPacker::AddResult::OK);
         const telemetry_Samples &record = m_packer.finish(0);
         EXPECT_EQ(record.first_time_us, -FAR_US);
         const std::array<std::uint8_t, 1> channels{1};
@@ -217,7 +221,8 @@ namespace
     {
         m_packer.begin(START, CONFIG);
         EXPECT_TRUE(m_packer.empty());
-        ASSERT_EQ(m_packer.add(makeSample(0, 1, FIRST_TIME_US)), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(0, 1, FIRST_TIME_US).view()),
+                  SamplesPacker::AddResult::OK);
         EXPECT_FALSE(m_packer.empty());
         EXPECT_EQ(m_packer.samples(), 1U);
         const telemetry_Samples &record = m_packer.finish(LOST);
@@ -230,7 +235,7 @@ namespace
     TEST_F(TelemetrySamplesPackerTest, BeginEmptiesTheRecord)
     {
         m_packer.begin(1, 1);
-        ASSERT_EQ(m_packer.add(makeSample(0, 1, 100)), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(0, 1, 100).view()), SamplesPacker::AddResult::OK);
         m_packer.begin(2, 1);
         EXPECT_TRUE(m_packer.empty());
         EXPECT_EQ(m_packer.samples(), 0U);
@@ -275,7 +280,7 @@ namespace
         m_packer.begin(1, 1);
         std::int64_t timeUs = STEP_US;
         std::uint8_t group = 0;
-        while (m_packer.add(makeSample(group, MAX_CHANNELS, timeUs)) ==
+        while (m_packer.add(makeSample(group, MAX_CHANNELS, timeUs).view()) ==
                SamplesPacker::AddResult::OK)
         {
             if (++group == FEW_GROUPS)
@@ -286,7 +291,7 @@ namespace
         }
         const std::uint32_t samples = m_packer.samples();
         // Asking again changes nothing.
-        EXPECT_EQ(m_packer.add(makeSample(group, MAX_CHANNELS, timeUs)),
+        EXPECT_EQ(m_packer.add(makeSample(group, MAX_CHANNELS, timeUs).view()),
                   SamplesPacker::AddResult::FULL);
         EXPECT_EQ(m_packer.samples(), samples);
     }
@@ -296,7 +301,7 @@ namespace
         m_packer.begin(UINT32_MAX, UINT32_MAX);
         std::uint8_t group = 0;
         std::int64_t timeUs = -FAR_US;
-        while (m_packer.add(makeSample(group, MAX_CHANNELS, timeUs, LOW_COUNT)) ==
+        while (m_packer.add(makeSample(group, MAX_CHANNELS, timeUs, LOW_COUNT).view()) ==
                SamplesPacker::AddResult::OK)
         {
             group = static_cast<std::uint8_t>((group + 1) % MAX_GROUPS);
@@ -315,7 +320,7 @@ namespace
     {
         SamplesPacker packer;
         packer.begin(1, 1);
-        ASSERT_EQ(packer.add(makeSample(0, 3, STEP_US)), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(packer.add(makeSample(0, 3, STEP_US).view()), SamplesPacker::AddResult::OK);
         telemetry_Samples record = packer.finish(0);
         --record.rows.size;
         const std::array<std::uint8_t, 1> channels{3};
@@ -329,7 +334,7 @@ namespace
     {
         SamplesPacker packer;
         packer.begin(1, 1);
-        ASSERT_EQ(packer.add(makeSample(1, 3, STEP_US)), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(packer.add(makeSample(1, 3, STEP_US).view()), SamplesPacker::AddResult::OK);
         const telemetry_Samples &record = packer.finish(0);
         const std::array<std::uint8_t, 2> channels{3, 0};
         SamplesReader reader{record, channels};

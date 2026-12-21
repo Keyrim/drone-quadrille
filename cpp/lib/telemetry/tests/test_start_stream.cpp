@@ -1,4 +1,5 @@
 #include "capture_log_sink.hpp"
+#include "owned_sample.hpp"
 #include "recording_writer.hpp"
 
 #include "datalink/types/node_id.hpp"
@@ -9,7 +10,6 @@
 #include "telemetry/linux/abs_telemetry_writer.hpp"
 #include "telemetry/linux/start_info.hpp"
 #include "telemetry/linux/start_stream.hpp"
-#include "telemetry/models/queued_sample.hpp"
 #include "telemetry/services/samples_packer.hpp"
 
 #include <act_os/clock.hpp>
@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -87,12 +88,11 @@ namespace
         packer.begin(START, config);
         for (const Sample &sample : samples)
         {
-            QueuedSample queued;
-            queued.time = act::os::Clock::time_point{microseconds{sample.timeUs}};
-            queued.counts = sample.counts;
-            queued.group = sample.group;
-            queued.channels = sample.channels;
-            EXPECT_EQ(packer.add(queued), SamplesPacker::AddResult::OK);
+            const auto counts = std::span{sample.counts}.first(sample.channels);
+            const OwnedSample owned{.time = act::os::Clock::time_point{microseconds{sample.timeUs}},
+                                    .group = sample.group,
+                                    .counts = {counts.begin(), counts.end()}};
+            EXPECT_EQ(packer.add(owned.view()), SamplesPacker::AddResult::OK);
         }
         return packer.finish(lost);
     }

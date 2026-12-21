@@ -35,7 +35,7 @@ class SamplesPacker
 
     /**
      * @brief Add a sample
-     * @param sample The sample; its group is below MAX_GROUPS and its channels at most MAX_CHANNELS
+     * @param sample The sample; its group is below MAX_GROUPS and its counts at most MAX_CHANNELS
      * @return OK, or FULL: the row being made is then closed in the record, which the caller sends
      *         with finish(), then begins another and adds the sample again
      */
