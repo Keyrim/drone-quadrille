@@ -1,13 +1,14 @@
 // rc-board-check: rc of the flight controller board, run alone on the iBUS receiver of UART4 (PA1
 // RX) and watched on RTT. It logs each change of state of the link (receiving, lost), two values
 // lines every 35 valid frames (about 4 times a second: the 14 channels in microseconds, then the
-// four sticks and the arm switch; one line would be over diag::LINE_SIZE, and cut), and a counts
-// line every second, whatever the state of the link (the valid frames a second, the counters of the
-// backend since the power-up, the longest gap between two valid frames on the system clock, the
-// stack left free in the object of rc at its last data), each counts line over the span since the
-// one before. With no valid frame, the counts line still shows what reaches the line: a receiver
-// not set to iBUS, a wire on the wrong pin, or frames that all fail their checksum show as skipped
-// bytes, line errors, overruns or dropped frames.
+// four sticks and the arm switch; one line would be over diag::LINE_SIZE, and cut), and two counts
+// lines every second, whatever the state of the link, for the same reason: the first gives the
+// valid frames a second, the longest gap between two valid frames on the system clock, and the
+// stack left free in the object of rc at its last data, over the span since the lines before; the
+// second gives the counters of the backend since the power-up. With no valid frame, the second
+// line still shows what reaches the line: a receiver not set to iBUS, a wire on the wrong pin, or
+// frames that all fail their checksum show as skipped bytes, line errors, overruns or dropped
+// frames.
 // Move the sticks and the arm switch to see the values follow; switch the transmitter off to see
 // the link lost after 200 ms, then on to see it receive again. The frames a second read about 140
 // (one frame every 7 ms) and the longest gap about 7 ms; dropped frames, skipped bytes, overruns,
@@ -66,15 +67,15 @@ constexpr std::size_t TIMERS_STACK_BYTES = 1024;
 constexpr UBaseType_t RC_PRIORITY = configMAX_PRIORITIES - 3U;
 
 /** @brief The size of the stack of the object of rc, in bytes: 4 KB, as the task of rc had before
- *         it; that task used at most 356 words on the bench (668 free, 376 s), with this listener
- *         formatting its values in it; kept so because the listener of the flight runs in it too.
- *         The counts line logs what is left */
+ *         it; the object used at most 364 words on the bench (660 free, 258 s, 2026-12-21), with
+ *         this listener formatting its values in it; kept so because the listener of the flight
+ *         runs in it too. The counts lines log what is left */
 constexpr std::size_t RC_STACK_BYTES = 4096;
 
-/** @brief The depth of the stack of the task of the counts line, in words: 4 KB */
+/** @brief The depth of the stack of the task of the counts lines, in words: 4 KB */
 constexpr std::size_t COUNTS_STACK_DEPTH = 1024;
 
-/** @brief The priority of the task of the counts line: below the object of rc */
+/** @brief The priority of the task of the counts lines: below the object of rc */
 constexpr UBaseType_t COUNTS_PRIORITY = configMAX_PRIORITIES - 4U;
 
 /** @brief The stack free in the object of rc before its first data: none measured */
@@ -83,16 +84,16 @@ constexpr std::uint32_t NO_STACK_MEASURED = 0;
 /** @brief The valid frames between two logs of the values: about 4 a second */
 constexpr std::uint32_t VALUES_EVERY = 35;
 
-/** @brief The time between two counts lines, in milliseconds */
+/** @brief The time between two pairs of counts lines, in milliseconds */
 constexpr std::uint32_t COUNTS_PERIOD_MS = 1000;
 
 /**
- * @brief The listener of rc, and its counts line
+ * @brief The listener of rc, and its counts lines
  *
  * In the thread of the object of rc, onRcData() logs the changes of state and, every VALUES_EVERY
  * valid frames counted from the last RECEIVING, the values; it counts the valid frames and the
  * longest gap between two of them, and keeps the stack left free in that thread. In the task of the
- * counts line, logCounts() logs it. The two share the counts of the span through atomics only.
+ * counts lines, logCounts() logs them. The two share the counts of the span through atomics only.
  */
 class RcCheckListener final : public quadrille::rc::AbsRcListener
 {
@@ -149,8 +150,8 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
     }
 
     /**
-     * @brief Log the counts line, over the span since the last call, and start the next span
-     * @note In the task of the counts line, while the object of rc runs onRcData().
+     * @brief Log the two counts lines, over the span since the last call, and start the next span
+     * @note In the task of the counts lines, while the object of rc runs onRcData().
      * @param span The time since the last call, or since rc started, on the system clock
      */
     void logCounts(std::chrono::duration<float> span)
@@ -166,19 +167,21 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
         // only the thread of rc writes, each read whole by the Cortex-M4, and a count one frame
         // behind another does not matter in a line read by a person.
         const quadrille::rc::RcBackendCounters counters = m_backend.counters();
-        m_logger.info() << "rc: " << rate << " frames/s, " << counters.validFrames << " valid, "
-                        << counters.droppedFrames << " dropped, " << counters.skippedBytes
+        // Two lines: one would be over diag::LINE_SIZE, and cut.
+        m_logger.info() << "rc: " << rate << " frames/s, " << counters.validFrames
+                        << " valid, longest gap " << longestGap << " us, " << m_stackFree.load()
+                        << " words of stack free";
+        m_logger.info() << "rc: " << counters.droppedFrames << " dropped, " << counters.skippedBytes
                         << " skipped bytes, " << counters.overruns << " overruns, "
                         << counters.lineErrors << " line errors, " << counters.laps
-                        << " laps of the ring, longest gap " << longestGap << " us, "
-                        << m_stackFree.load() << " words of stack free";
+                        << " laps of the ring";
     }
 
   private:
     /** @brief Keep a gap when it is the longest of the span, in the thread of rc */
     void keepLongestGap(std::uint32_t gap)
     {
-        // Compared and set at once: the task of the counts line may start the next span in
+        // Compared and set at once: the task of the counts lines may start the next span in
         // between.
         std::uint32_t longest = m_longestGap.load();
         while (gap > longest && !m_longestGap.compare_exchange_weak(longest, gap))
@@ -221,8 +224,8 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
     std::optional<act::os::Clock::time_point> m_lastFrame;
 
     // Shared by the two.
-    std::atomic<std::uint32_t> m_framesInSpan{0}; ///< The valid frames since the last counts line
-    std::atomic<std::uint32_t> m_longestGap{0};   ///< In microseconds, since the last counts line
+    std::atomic<std::uint32_t> m_framesInSpan{0}; ///< The valid frames since the last counts lines
+    std::atomic<std::uint32_t> m_longestGap{0};   ///< In microseconds, since the last counts lines
     /** @brief The stack left free in the thread of rc, in words, at its last data */
     std::atomic<std::uint32_t> m_stackFree{NO_STACK_MEASURED};
 };
@@ -258,7 +261,7 @@ std::array<StackType_t, COUNTS_STACK_DEPTH> countsStack{};
 StaticTask_t countsTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
-/** @brief The task of the counts line: logs it every COUNTS_PERIOD_MS, whatever the state of the
+/** @brief The task of the counts lines: logs them every COUNTS_PERIOD_MS, whatever the state of the
  *         link; never returns */
 [[noreturn]] void logCountsForEver(void * /*unused*/)
 {
@@ -285,7 +288,7 @@ StaticTask_t countsTaskBuffer{};
 int main()
 {
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). Then the object of rc, the timers, the task of the counts line, and the scheduler
+    // (CPP-21). Then the object of rc, the timers, the task of the counts lines, and the scheduler
     // last: a static active object is started before the scheduler, which leaves the interrupts
     // masked until then.
     // The counter of the time first, which the timers would start only later: the logs read it
