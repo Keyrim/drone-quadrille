@@ -13,6 +13,7 @@ after the owner's approval.
 - [Message ids](#message-ids)
 - [Targets](#targets)
 - [Commands](#commands)
+- [Compiler cache](#compiler-cache)
 - [Third-party dependencies](#third-party-dependencies)
 - [Artefacts](#artefacts)
 - [Secrets](#secrets)
@@ -51,7 +52,9 @@ ESP-IDF builds only the components that
 require; none is fetched from the registry of components. What the
 project sets in the configuration of ESP-IDF, and why, is in
 [sdkconfig.defaults](../../cpp/node/esp32c3/sdkconfig.defaults); the rest
-keeps the defaults of ESP-IDF.
+keeps the defaults of ESP-IDF. A change to `sdkconfig.defaults` reaches
+the build only once `cpp/build/esp32c3` is removed: ESP-IDF keeps the
+values of the `sdkconfig` it generated there.
 
 Every preset builds in Debug, at `-Og`: the binaries keep their debug
 information, and are optimised only as far as debugging stays easy.
@@ -160,16 +163,29 @@ and run with:
 ctest --preset linux
 ```
 
+The preset runs several tests at once, as many as
+[CMakePresets.json](../../cpp/CMakePresets.json) says: the longest ones
+wait on real time more than they compute. A test shares nothing with the
+others, neither a port nor a file.
+
 A library with code for the flight controller board may also have a check
 of that code on the board, `<library>-board-check`, built by the
-`stm32f405` preset and run with the J-Link and a debugger: the
-`check.gdb` next to its sources says how. They are `time-board-check` and
-`datalink-board-check`; `telemetry-board-check` is a program of its own, which
-logs its results, as `telemetry` says.
+`stm32f405` preset:
+
+- `time-board-check` and `datalink-board-check`, read with the J-Link and
+  a debugger: the `check.gdb` next to their sources says how;
+- `imu-board-check`, `baro-board-check`, `rc-board-check` and
+  `telemetry-board-check`, test programs that log over RTT, read as the
+  [logs](setup.md#logs) of the board are, and run as their
+  [manual tests](tests.md#manual-tests) say: `imu` on the GY-86; `imu` and
+  `baro` together on the shared I2C1 bus; `rc` alone, on UART4; `telemetry`
+  with a Wi-Fi module and `telemetry-ground-check`, as
+  [telemetry](../architecture/components/telemetry.md#the-test-programs)
+  says.
 
 Beside them, the flight controller board has a test program,
-`stm32f405-board-check`, for the checks that log their results rather
-than being read with a debugger: the speed test of
+`stm32f405-board-check`, for the checks that log their results and are
+not a program of their own: the speed test of
 [datalink](../architecture/components/datalink.md#variants) over its UART
 link, on the paths that reach the board, `UART` and `CHAIN`. It runs them
 in a task and logs each result over RTT, read as its
@@ -203,9 +219,19 @@ image of one program per build, the `gateway`: this target configures
 `cpp/` a second time, in a folder of `build/esp32c3/board-check/`, where
 ESP-IDF makes the check program instead
 ([CMakeLists.txt](../../cpp/CMakeLists.txt)). It is left
-out of the build of every target, and out of the CI: it doubles the time
-of the `esp32c3` build. The check of each library is a library of the
-`esp32c3` preset, built with every target: the CI still compiles it.
+out of the build of every target, whose time it doubles; the CI builds it
+by its name, after every target, and the cache of the compiler
+([below](#compiler-cache)) makes it cheap. The check of each library is a
+library of the `esp32c3` preset, built with every target.
+
+## Compiler cache
+
+The CI compiles through ccache, which is in the image, and keeps its cache
+from run to run: a fresh checkout compiles only what changed. CMake takes
+it from the environment, `CMAKE_C_COMPILER_LAUNCHER` and
+`CMAKE_CXX_COMPILER_LAUNCHER`, set by
+[ci.yml](../../.github/workflows/ci.yml): no preset sets it, so a build by
+hand compiles without it unless the shell sets them.
 
 ## Third-party dependencies
 

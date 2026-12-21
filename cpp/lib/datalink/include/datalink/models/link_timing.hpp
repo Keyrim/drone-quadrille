@@ -1,6 +1,6 @@
 #pragma once
 
-#include "time/types/clocks.hpp"
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 
@@ -13,11 +13,14 @@ namespace quadrille::datalink
  */
 struct LinkTiming
 {
-    time::Duration ackTimeout;         ///< The wait for the ACK of a DATA before it is sent again
-    std::uint8_t retries;              ///< The most times a DATA is sent again
-    time::Duration keepaliveAfter;     ///< The silence towards a neighbour up before a KEEPALIVE
-    time::Duration neighbourLostAfter; ///< The silence from a neighbour up before it is down
-    time::Duration beaconPeriod; ///< The period of the beacon, whether the neighbours are up or not
+    act::os::Clock::duration ackTimeout; ///< The wait for the ACK of a DATA before it is sent again
+    std::uint8_t retries;                ///< The most times a DATA is sent again
+    act::os::Clock::duration
+        keepaliveAfter; ///< The silence towards a neighbour up before a KEEPALIVE
+    act::os::Clock::duration
+        neighbourLostAfter; ///< The silence from a neighbour up before it is down
+    act::os::Clock::duration
+        beaconPeriod; ///< The period of the beacon, whether the neighbours are up or not
 
     /**
      * @brief Tell whether the times hold together

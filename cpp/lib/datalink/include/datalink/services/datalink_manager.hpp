@@ -11,7 +11,6 @@
 #include "datalink/models/reliable_record_view.hpp"
 #include "datalink/models/service_link.hpp"
 #include "datalink/models/transport_counters.hpp"
-#include "datalink/services/abs_datalink_driver_listener.hpp"
 #include "datalink/services/abs_datalink_service_port.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
@@ -24,21 +23,27 @@
 #include "datalink/services/node_watch.hpp"
 #include "datalink/services/reliable_receiver.hpp"
 #include "datalink/services/service_list.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
 #include "datalink/types/take_result.hpp"
 #include "diag/services/logger.hpp"
-#include "time/services/timer.hpp"
 #include "time/types/clocks.hpp"
 
+#include <act_ao/abs_active_object.hpp>
+#include <act_ao/abs_active_object_handler.hpp>
 #include <act_foundation/services/abs_manager.hpp>
+#include <act_os/clock.hpp>
+#include <act_os/mutex.hpp>
+#include <act_timer/timer.hpp>
 #include <pb.h>
 #include <pb_decode.h>
 #include <pb_encode.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -58,36 +63,46 @@ class DiagManager;
 namespace quadrille::datalink
 {
 
-class AbsDatalinkDriver;
-
 /**
  * @brief The messages between the nodes, over the links of this node: the link layer of each
  *        link, the node layer above them, the services and the reliable delivery on top, and the
  *        watches of the components (docs/architecture/components/datalink.md)
  *
- * One thread does all the work, the one of the driver, and is the only caller of the layers. At
- * each turn it tells the new node watches of the nodes heard, gives each block received to the
- * link layer of its link, gives each message sent to the node layer, runs process() of each
- * service; then it runs process() of every layer. A Timer of the system clock wakes it every
- * TICK_PERIOD; a block received, a message sent or a call of runLocked() wake it at once. The
- * methods of the watches and of the services are called in it.
+ * One thread does all the work, the one of the active object it is given, and is the only caller
+ * of the layers. At each turn it has each link receive (AbsLink::receivePending()): a link with no
+ * thread of its own gives its blocks there. Then it tells the new node watches of the nodes heard,
+ * gives each block received to the link layer of its link, gives each message sent to the node
+ * layer, runs process() of each service; then it runs process() of every layer. A Timer of the
+ * system clock wakes it every TICK_PERIOD; a block received, a link that asks to receive
+ * (AbsLinkListener::onReceiveDue(), from an interrupt too), a message sent or a call of
+ * runLocked() wake it at once. The methods of the watches and of the services are called in it.
  *
  * The services (AbsDatalinkService) are offered the messages of the ids reserved to datalink,
  * other than the announcement, in the order they were linked, until one takes it; they are told
  * of the nodes after the node watches. The manager serves them as their AbsDatalinkServicePort.
  *
- * @note The lock of the driver guards what the other threads share with the thread: the queues,
- *       the lists of the watches and of the services, and the layers. The thread holds it while it
- *       runs the layers and the services, and releases it around each call out of datalink: a
- *       block given to a link, a log, a watch, AbsDatalinkServicePort::callUnlocked(). So a watch
- * may use the manager, and a log may come back into a reliable sender through a sink that sends to
- * another node.
+ * @note A wake-up is a DatalinkWakeUp posted to the object, one at most waiting: a turn takes all
+ *       that is queued for it. One that comes during a turn makes one more turn.
+ * @note The lock, an act::os::Mutex, guards what the other threads share with the thread: the
+ *       queues, the lists of the watches and of the services, and the layers. The thread holds it
+ *       while it runs the layers and the services, and releases it around each call out of
+ *       datalink: a block given to a link, a log, a watch, AbsDatalinkServicePort::callUnlocked().
+ *       So a watch may use the manager, and a log may come back into a reliable sender through a
+ *       sink that sends to another node.
+ * @note The program declares the object before the manager, which posts to it until the tick is
+ *       gone, and starts it once init() succeeded. It stops the manager, then the object, before
+ *       either goes.
  */
 class DatalinkManager : public act::foundation::AbsManager,
-                        public AbsDatalinkDriverListener,
+                        public act::ao::AbsActiveObjectHandler<DatalinkWakeUp>,
                         public AbsDatalinkServicePort,
                         private AbsNodeLayerListener
 {
+  public:
+    /** @brief The wake-ups the object of datalink holds: the one of the turn that runs, and one
+     *         more; a program declares its object with it */
+    static constexpr std::size_t QUEUE_CAPACITY = 2;
+
   public:
     /** @brief Why send() failed */
     enum class SendResult : std::uint8_t
@@ -108,23 +123,27 @@ class DatalinkManager : public act::foundation::AbsManager,
   public:
     /**
      * @brief Constructor; nothing runs until init()
-     * @param time The time, whose system clock times datalink; must outlive the manager
+     * @param clocks The timer managers: the system clock times datalink; it must outlive the
+     *               manager
+     * @param time The time, for its display offset only; must outlive the manager
      * @param diag The logs, which gives the logger `datalink`; must outlive the manager
-     * @param driver The thread and the lock of the node; must outlive the manager
+     * @param thread The active object whose handler is the manager, of QUEUE_CAPACITY at least,
+     *               started by the program once init() succeeded; must outlive the manager
      * @param links The links of the node, 1 to MAX_LINKS, in the order of storage.links; read
      *              here only. A link must outlive the manager; its timing is consistent.
      * @param self What this node is to the others
      * @param storage The memory of the manager, with the places of each link layer of links;
      *                must outlive it
      */
-    DatalinkManager(time::TimeManager &time,
+    DatalinkManager(time::Clocks clocks,
+                    time::TimeManager &time,
                     diag::DiagManager &diag,
-                    AbsDatalinkDriver &driver,
+                    act::ao::AbsActiveObject<DatalinkWakeUp> &thread,
                     std::span<const LinkConfig> links,
                     NodeIdentity self,
                     DatalinkStorage storage);
 
-    /** @brief Stop, so that nothing calls the manager once it is gone */
+    /** @brief Stop the tick and the links; the program stops the object before */
     ~DatalinkManager() override;
 
     DatalinkManager(const DatalinkManager &) = delete;
@@ -134,20 +153,20 @@ class DatalinkManager : public act::foundation::AbsManager,
 
   public:
     /**
-     * @brief Start the links, the thread and the tick; the first turn of the thread starts the
+     * @brief Start the links and the tick, and wake the thread up: its first turn starts the
      *        layers, which broadcast their first beacon
-     * @note The links first: the first turn may run before the start of the thread returns. A
-     *       block a link gives before the thread runs is queued for it.
+     * @note Called before the object starts. A block a link gives before the thread runs is
+     *       queued for it.
      * @return true if all started, false otherwise, the reason logged, and the links started
      *         stopped: the links or their storage given to the constructor are not valid, or a
-     *         link or the thread did not start
+     *         link did not start
      */
     bool init() override;
 
     /**
-     * @brief Stop the tick, the thread, then the links; nothing when not started
-     * @note A link may still give a block between the stop of the thread and its own: it is
-     *       queued, and taken by no thread.
+     * @brief Stop the tick, then the links; nothing when not started
+     * @note The program then stops the object: a turn already asked runs before it ends, and the
+     *       links stopped refuse what it sends.
      * @note Never called from the thread of datalink, so never from a watch.
      */
     void stop();
@@ -321,7 +340,7 @@ class DatalinkManager : public act::foundation::AbsManager,
      * @return The offset of its last announcement; none when it does not know it, or when the
      *         node is not in the table
      */
-    [[nodiscard]] std::optional<time::Duration> displayOffsetOf(NodeId node) const;
+    [[nodiscard]] std::optional<act::os::Clock::duration> displayOffsetOf(NodeId node) const;
 
     /**
      * @brief Get the type of a node
@@ -344,13 +363,29 @@ class DatalinkManager : public act::foundation::AbsManager,
     [[nodiscard]] DatalinkCounters counters() const;
 
     /**
-     * @brief Do the work of a turn: tell the new node watches, give the blocks received to their
-     *        link layer, the messages sent to the node layer, run process() of each service, then
-     *        run process() of every layer; called by the driver, in its thread
+     * @brief Do the work of a turn: have each link receive, the lock released; tell the new node
+     *        watches, give the blocks received to their link layer, the messages sent to the node
+     *        layer, run process() of each service, then run process() of every layer; called by
+     *        the object, in its thread
+     * @note The wake-up is cleared first: one that comes during the turn makes one more turn. A
+     *       block a link gives in its receivePending() wakes the thread again, so it makes one
+     *       more turn, which finds the queue taken.
      * @note Takes at most RECEIVED_FRAMES blocks and OUTGOING_FRAMES messages, so that blocks
      *       that keep coming leave room for the rest; with some left, it asks another turn.
+     * @param wakeUp The wake-up
      */
-    void onWakeUp() override;
+    void handle(const DatalinkWakeUp &wakeUp) override;
+
+    /**
+     * @brief Nothing: the first turn, which init() asks, starts the layers
+     * @note Defined here, through the one of the base, so that each file that includes this
+     *       header instantiates the base's: a virtual function of a template left uninstantiated
+     *       differs between compilers (portability-template-virtual-member-function).
+     */
+    void onStart() override
+    {
+        act::ao::AbsActiveObjectHandler<DatalinkWakeUp>::onStart();
+    }
 
   private:
     friend class MessageWatch;
@@ -360,8 +395,9 @@ class DatalinkManager : public act::foundation::AbsManager,
      * @brief A link as its link layer sees it, and the listener of the link: it releases the lock
      *        of the manager around each block sent, and queues each block received for the
      *        thread with the index of its link
-     * @note Bound once, by the constructor of the manager. The manager starts and stops the link
-     *       itself, with the port as its listener: start() and stop() of the port are not used.
+     * @note Bound once, by the constructor of the manager. The manager starts, stops and has the
+     *       link receive itself, with the port as its listener: start(), stop() and
+     *       receivePending() of the port are not used.
      */
     class LinkPort final : public AbsLink, public AbsLinkListener
     {
@@ -387,6 +423,9 @@ class DatalinkManager : public act::foundation::AbsManager,
         /** @brief Not used: stops nothing */
         void stop() override;
 
+        /** @brief Not used: receives nothing */
+        void receivePending() override;
+
         /** @brief Gives the block to the link, the lock of the manager released meanwhile */
         [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
 
@@ -402,6 +441,10 @@ class DatalinkManager : public act::foundation::AbsManager,
 
         /** @brief Queues the block for the thread, with the index of the link */
         void onFrame(Neighbour from, std::span<const std::uint8_t> frame) override;
+
+        /** @brief Wakes the thread, which has the link receive in its next turn; from an
+         *         interrupt too */
+        void onReceiveDue() override;
 
         /**
          * @brief Get the link
@@ -428,8 +471,13 @@ class DatalinkManager : public act::foundation::AbsManager,
     /** @brief Queue a block received by a link for the thread; from its port */
     void receive(std::uint8_t link, Neighbour from, std::span<const std::uint8_t> block);
 
-    /** @brief Called by the Timer, in the context of the time: wakes the thread up */
-    void onTick();
+    /**
+     * @brief Wake the thread up, from any thread, or from an interrupt whose priority allows calls
+     *        to the OS: post a wake-up unless one waits
+     * @note A wake-up refused is counted by the object, and the next one is posted: datalink does
+     *       not stall.
+     */
+    void wakeUp();
 
     /** @brief Link a message watch, unless its type is watched; from its constructor */
     void linkWatch(MessageWatch &watch);
@@ -443,18 +491,17 @@ class DatalinkManager : public act::foundation::AbsManager,
     /** @brief Tell each node watch made since the last turn of the nodes of its type heard */
     void introduceNodeWatches();
     /** @brief Start the layers, at the first turn; the lock held */
-    void startLayers(time::TimePoint<time::SystemClock> now);
+    void startLayers(act::os::Clock::time_point now);
     /** @brief Give the blocks queued to their link layer; true when some may be left */
-    [[nodiscard]] bool receiveBlocks(time::TimePoint<time::SystemClock> now);
+    [[nodiscard]] bool receiveBlocks(act::os::Clock::time_point now);
     /** @brief Give the messages queued to the node layer; true when some may be left */
-    [[nodiscard]] bool sendMessages(time::TimePoint<time::SystemClock> now);
+    [[nodiscard]] bool sendMessages(act::os::Clock::time_point now);
     // AbsDatalinkServicePort: see where each may be called there.
-    [[nodiscard]] NodeLayer::SendResult sendFromService(
-        const Destination &destination,
-        std::uint32_t messageId,
-        Delivery delivery,
-        std::span<const std::uint8_t> payload,
-        time::TimePoint<time::SystemClock> now) override;
+    [[nodiscard]] NodeLayer::SendResult sendFromService(const Destination &destination,
+                                                        std::uint32_t messageId,
+                                                        Delivery delivery,
+                                                        std::span<const std::uint8_t> payload,
+                                                        act::os::Clock::time_point now) override;
     [[nodiscard]] bool hasRoomTowards(NodeId node) const override;
     [[nodiscard]] bool isHeard(NodeId node) const override;
     void callUnlocked(void *context, CallOut call) override;
@@ -469,7 +516,7 @@ class DatalinkManager : public act::foundation::AbsManager,
     void onMessage(NodeId source,
                    std::uint32_t messageId,
                    std::span<const std::uint8_t> payload,
-                   time::TimePoint<time::SystemClock> now) override;
+                   act::os::Clock::time_point now) override;
     void onAppeared(NodeId node, NodeType type) override;
     void onLost(NodeId node, NodeType type) override;
     void onForgotten(NodeId node) override;
@@ -484,8 +531,14 @@ class DatalinkManager : public act::foundation::AbsManager,
     void notifyNodeWatches(NodeType type, NodeId node, bool appeared);
 
   private:
+    time::Clocks m_clocks;
     time::TimeManager &m_time;
-    AbsDatalinkDriver &m_driver;
+    act::ao::AbsActiveObject<DatalinkWakeUp> &m_thread;
+    /** @brief The lock; taken by the const methods too */
+    mutable act::os::Mutex m_mutex;
+    /** @brief Whether a wake-up waits in the queue: set by wakeUp(), cleared when a turn starts or
+     *         when the post is refused */
+    std::atomic<bool> m_wakeUpWaits{false};
     const NodeIdentity m_self;
     diag::Logger m_logger;
     /** @brief The links used: those given, or none when they are not valid */
@@ -523,8 +576,9 @@ class DatalinkManager : public act::foundation::AbsManager,
     bool m_tableFullLogged{false};
     /** @brief Used by the thread only: a node told lost as it restarted, logged when it appears */
     std::optional<NodeId> m_restarting;
-    /** @brief Last: stopped first when the manager goes */
-    time::Timer m_tick;
+    /** @brief TICK_PERIOD, on the system clock; its call wakes the thread up. Last: destroyed
+     *         first, once its call in progress returns */
+    act::timer::Timer m_tick;
 };
 
 } // namespace quadrille::datalink

@@ -275,6 +275,10 @@ void UdpLink::stop()
     ::close(data);
 }
 
+void UdpLink::receivePending()
+{
+}
+
 AbsLink::SendResult UdpLink::send(Neighbour to, std::span<const std::uint8_t> block)
 {
     if (block.empty())

@@ -4,7 +4,8 @@
 #include "datalink/models/reliable_receive_state.hpp"
 #include "datalink/models/reliable_record_view.hpp"
 #include "datalink/types/node_id.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -94,7 +95,7 @@ ReliableReceiveStreams::Accept ReliableReceiveStreams::accept(NodeId source,
 
 void ReliableReceiveStreams::markTaken(NodeId source,
                                        const ReliableRecordView &record,
-                                       time::TimePoint<time::SystemClock> /*now*/)
+                                       act::os::Clock::time_point /*now*/)
 {
     ReliableReceiveState *state = findOfRecord(source, record);
     if (state == nullptr || record.number <= state->upTo)
@@ -113,7 +114,7 @@ void ReliableReceiveStreams::markTaken(NodeId source,
 
 void ReliableReceiveStreams::markDuplicate(NodeId source,
                                            const ReliableRecordView &record,
-                                           time::TimePoint<time::SystemClock> /*now*/)
+                                           act::os::Clock::time_point /*now*/)
 {
     ReliableReceiveState *state = findOfRecord(source, record);
     if (state != nullptr)

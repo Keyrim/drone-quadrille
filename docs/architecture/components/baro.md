@@ -14,7 +14,7 @@ approval.
   - [The state machine](#the-state-machine)
   - [The public state](#the-public-state)
   - [The backend](#the-backend)
-  - [The task](#the-task)
+  - [The active object](#the-active-object)
   - [The logs](#the-logs)
 - [Debt](#debt)
 - [Rules not followed](#rules-not-followed)
@@ -32,7 +32,7 @@ which receives one model, `BaroData`
 ([baro_data.hpp](../../../cpp/lib/baro/include/baro/models/baro_data.hpp)):
 
 - the [public state](#the-public-state);
-- the logical time of the sample: the one when the task of `baro` takes the
+- the logical time of the sample: the one when the thread of `baro` takes the
   read due, after the [beat](#the-beat) asked it;
 - the pressure in Pa and the temperature in °C, each a `float` in a
   `std::optional`, empty when it was not measured: the barometer is not
@@ -45,14 +45,15 @@ When the listener is called, and why a call is short, is the contract of
 `AbsBaroListener`, in
 [abs_baro_listener.hpp](../../../cpp/lib/baro/include/baro/services/abs_baro_listener.hpp).
 
-`BaroManager::init()` returns `true` once its task and its periodic call are
-set up, whatever the chip answers. A barometer missing at power-up is `LOST`,
-then tried again until it answers. It returns `false` only on what a retry
-cannot mend: no task.
+`BaroManager::init()` posts the start to its
+[active object](#the-active-object), then starts the backend, and returns
+`true`, whatever the chip answers. A barometer missing at power-up is `LOST`,
+then tried again until it answers. Nothing that a retry cannot mend can fail
+in it, so it always returns `true`.
 
 ## Variants
 
-`baro` is made of the three layers of [imu](imu.md#variants), so that the
+`baro` is made of the two layers of [imu](imu.md#variants), so that the
 barometer can change with nothing above it changing:
 
 - `BaroManager` and `BaroStateMachine`, generic, built on every node: they
@@ -60,9 +61,10 @@ barometer can change with nothing above it changing:
 - A backend, behind `AbsBaroBackend`
   ([abs_baro_backend.hpp](../../../cpp/lib/baro/include/baro/services/abs_baro_backend.hpp)):
   the chip of one barometer.
-- A driver, behind `AbsBaroDriver`
-  ([abs_baro_driver.hpp](../../../cpp/lib/baro/include/baro/services/abs_baro_driver.hpp)):
-  the task of `baro`, one per node.
+
+What differs between the nodes is given by the program: the thread of
+`baro`, an [active object](#the-active-object), and the timer managers of its
+two clocks, `time::Clocks` ([time](time.md)).
 
 | Backend         | What it is                                                                                                                                       |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -70,11 +72,12 @@ barometer can change with nothing above it changing:
 | TBD             | The virtual backend, which plays the errors of the real one in simulation; blocked by the model of a drone for Gazebo, which does not exist yet. |
 
 On the flight controller board, the program gives `Bmp581Backend` a port of
-the shared bus, `I2cBusPort`, and the manager a `FreeRtosBaroDriver`. In
+the shared bus, `I2cBusPort`, and the manager an `act::ao::ActiveObject` and
+the timer manager of the board, for both clocks. In
 `baro-board-check` the port of [imu](imu.md) is made first, so that it goes
 first when both wait ([i2c](i2c.md#the-shared-bus)).
-`FreeRtosBaroDriver` is the code of the board, in `stm32f405/`; the rest
-builds on every node and is tested on the laptop. The program makes the
+`baro` holds no code of the board: it builds on every node and is tested on
+the laptop. The program makes the
 shared bus and its ports before `baro`, and does not start without it
 ([i2c](i2c.md#the-shared-bus)).
 
@@ -87,20 +90,23 @@ component uses it, `attitude-estimation`. It runs in its test program,
 
 ### The beat
 
-No INT pin of the BMP581 is wired: `baro` reads on a timer. The manager asks
-`time` for a periodic call, every `READ_PERIOD`, on the logical clock, so that
-a paused or accelerated simulation paces the reads as it paces the flight.
+No INT pin of the BMP581 is wired: `baro` reads on a timer. The manager has
+an `act::timer::Timer` of the logical clock, started periodic, every
+`READ_PERIOD`, when the machine starts, so that a paused or accelerated
+simulation paces the reads as it paces the flight.
 
-1. The periodic call posts that a read is due, and wakes the task of `baro`.
-   The task takes the logical time then: it is the time of the sample.
-2. If the machine is measuring, the task asks the backend to read. The read
-   runs on the bus and ends in an interrupt, which wakes the task again.
-3. In the task, the state machine takes the result, and the manager calls the
-   listener with the data.
+1. The call of the timer posts that a read is due to the active object of
+   `baro`. Its thread takes the logical time then: it is the time of the
+   sample.
+2. If the machine is measuring, the thread asks the backend to read. The read
+   runs on the bus and ends in an interrupt, which posts the end of the step.
+3. In the thread, the state machine takes the result, and the manager calls
+   the listener with the data.
 
-As for `imu`, the calls of the backend, of the countdowns and of the periodic
-call only post their event and wake the task up; the task feeds the events to
-the state machine and applies the actions it answers.
+As for `imu`, the interrupt of the backend, the calls of the timers and
+`init()` only post their event; the thread of the object feeds the events to
+the state machine, in the order they came, and applies the actions it
+answers.
 
 A call that comes while a read still runs makes no second read: the sample is
 counted as missed (`missedSamples()` of the manager).
@@ -135,7 +141,11 @@ again after `RETRY_DELAY`, as `imu`. The values are in
 `READ_PERIOD` is on the logical clock; `STEP_DEADLINE` and `RETRY_DELAY`,
 which time the bus, are on the system clock
 ([time](time.md), [concepts](../concepts.md#time)). A step that was aborted
-and whose end comes late is dropped, as for `imu`.
+and whose end comes late is dropped, as for `imu`: the end carries the number
+of its step, which moves on at each step and at each abort, and a call of a
+timer stopped or started again since is dropped too, as it carries the number
+of its start, which is no longer current
+([imu](imu.md#the-state-machine)).
 
 ### The public state
 
@@ -187,7 +197,7 @@ For `Bmp581Backend`
   of `attitude-estimation`), the oversampling, then the normal mode at 50 Hz;
 - read gets 6 bytes, the temperature then the pressure. The raw bytes are kept
   by the interrupt of the end of the transfer; `measures()` converts them in
-  the task. A temperature or a pressure of three bytes `0x7F` is a chip that
+  the thread of `baro`. A temperature or a pressure of three bytes `0x7F` is a chip that
   was reset, or has not measured yet: the read fails with `NO_DATA`. That
   shows for the first reads after a configure, or after a reset quicker than
   `READ_FAILURES` reads.
@@ -203,14 +213,33 @@ The oversampling and the rate are those of ArduPilot, constants for now until
 `params` exists. A read every 20 ms of a chip that measures every 20 ms, with
 no data ready, gets a sample sometimes twice, or skips one ([risks](#risks)).
 
-### The task
+### The active object
 
-`baro` has a task of its own, `FreeRtosBaroDriver`
-([freertos_baro_driver.hpp](../../../cpp/lib/baro/include/baro/stm32f405/freertos_baro_driver.hpp)),
-woken by a task notification, written by hand until the active object is
-chosen ([debt](#debt)), as the one of [imu](imu.md#the-task). Its priority is
-just below the one of the task of `imu`: the reads of the IMU are the ones
-that pace the control loop.
+`baro` runs in the thread of an active object of `act_ao`, which the program
+owns, and starts once `init()` succeeded: the manager is given it as an
+`act::ao::AbsActiveObject<BaroEvent>`, of which it is the handler, as
+[imu](imu.md#the-active-object). The events, `BaroEvent`
+([baro_event.hpp](../../../cpp/lib/baro/include/baro/types/baro_event.hpp)), are
+a `std::variant`: the start, the end of a step with the number of its step,
+and the calls of the read timer, of the step deadline and of the retry, each
+with the number of its start. The timers are `act::timer::Timer` of the clocks
+the manager is given, each the one that [the state machine](#the-state-machine)
+names.
+
+The object holds `BaroManager::QUEUE_CAPACITY` events: two of each kind, the
+call of a timer stopped since and the current one, while the handler keeps
+up ([risks](#risks)). A `static_assert` checks
+that it holds one of each kind, plus the one handled. A post refused is an
+assertion, but for the read due: it is a wake-up, and a flag keeps one at
+most waiting, so that a handler late by many periods does not fill the queue.
+A read due refused is counted by the object, and clears the flag, so that the
+next one is posted; the handling of the read due clears the flag, then takes
+the logical time of the moment.
+
+On the flight controller board, the object is an
+`act::ao::ActiveObject<BaroEvent, BaroManager::QUEUE_CAPACITY>`, with a stack
+of 4 KB. Its priority is just below the one of the object of `imu`: the reads
+of the IMU are the ones that pace the control loop.
 
 ### The logs
 
@@ -254,15 +283,13 @@ after a configure, or after a reset quicker than `READ_FAILURES` reads.
   alone when the IMU is lost). TBD; blocked by the measure of the delay that
   the sharing costs `imu` ([imu](imu.md#risks)), which `baro-board-check` gives
   on the bench.
-- The task is written for the board rather than on the active object, as for
-  [imu](imu.md#debt).
 
 ## Rules not followed
 
 - [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
   the backend logs nothing: its steps end in interrupts, where nothing can be
   logged. It returns the failure of each step, and the manager, which detects
-  it in the task, logs it.
+  it in the thread of its object, logs it.
 
 ## Risks
 
@@ -281,4 +308,9 @@ after a configure, or after a reset quicker than `READ_FAILURES` reads.
   ([i2c](i2c.md#risks)).
 - A read of `baro` delays a read of the MPU-6050: the cost is in the risks of
   [imu](imu.md#risks).
-- The task of `baro` adds its stack to the RAM of the board.
+- The queue of the object holds two events of each kind only while the
+  handler keeps up within `STEP_DEADLINE`, the shortest delay of its timers
+  ([the active object](#the-active-object)): a handler later than that may
+  find more calls of one timer waiting than the queue holds, and the post
+  refused fails its assertion.
+- The object of `baro` adds its stack to the RAM of the board.

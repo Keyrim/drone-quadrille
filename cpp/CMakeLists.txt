@@ -34,6 +34,9 @@ include(node/${QUADRILLE_NODE}/node.cmake)
 
 # The libraries of ACT-Cpp-Packages the code of cpp/ links, each built with its own flags.
 add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_foundation libs/act_foundation)
+add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_os libs/act_os)
+add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_ao libs/act_ao)
+add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_timer libs/act_timer)
 
 # The unit tests run on the laptop only: GoogleTest, one test program per library of cpp/,
 # discovered by CTest (docs/process/build.md).
@@ -79,6 +82,10 @@ add_custom_target(quadrille-nanopb)
 # protobuf: the Python of ESP-IDF, first on the path on esp32c3, has not. --cpp-descriptors adds
 # the nanopb::MessageDescriptor of each message. A .options file next to the .proto, of the same
 # name, is read by the generator. The target quadrille-nanopb makes them too.
+#
+# NANOPB_PB2_TEMP_DIR: the generator first makes a Python module of its own, nanopb_pb2.py. Without
+# it, every generator writes that module at the same place in libs/nanopb, and one of those that
+# ninja runs at once may read it half written. With it, each makes its own, in a folder it removes.
 function(quadrille_nanopb target)
     cmake_parse_arguments(arg "" "" "PROTOS" ${ARGN})
     set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/${target}-nanopb)
@@ -94,7 +101,8 @@ function(quadrille_nanopb target)
         endif()
         add_custom_command(
             OUTPUT ${out_dir}/${name}.pb.c ${out_dir}/${name}.pb.h
-            COMMAND /usr/bin/python3 ${nanopb_dir}/generator/nanopb_generator.py --cpp-descriptors
+            COMMAND ${CMAKE_COMMAND} -E env NANOPB_PB2_TEMP_DIR=${CMAKE_BINARY_DIR}
+                /usr/bin/python3 ${nanopb_dir}/generator/nanopb_generator.py --cpp-descriptors
                 -I ${proto_dir} -D ${out_dir} ${proto_path}
             DEPENDS ${depends} ${nanopb_dir}/generator/nanopb_generator.py
             COMMENT "nanopb: ${name}.proto"
@@ -109,10 +117,13 @@ function(quadrille_nanopb target)
 endfunction()
 
 # The libraries of cpp/, built on every node.
+add_subdirectory(lib/chip)
 add_subdirectory(lib/time)
 add_subdirectory(lib/i2c)
+add_subdirectory(lib/uart)
 add_subdirectory(lib/imu)
 add_subdirectory(lib/baro)
+add_subdirectory(lib/rc)
 add_subdirectory(lib/diag)
 add_subdirectory(lib/wifi)
 add_subdirectory(lib/datalink)
@@ -145,8 +156,8 @@ elseif(QUADRILLE_NODE STREQUAL "esp32c3")
         include(app/gateway/CMakeLists.txt)
 
         # The board check of the Wi-Fi module: cpp/ configured a second time, in board-check/ of
-        # this build, for the check program. Out of the build of every target, and of the CI: it
-        # builds ESP-IDF a second time (docs/process/build.md).
+        # this build, for the check program. Out of the build of every target: it builds ESP-IDF
+        # a second time. The CI builds it by name (docs/process/build.md).
         include(ExternalProject)
         ExternalProject_Add(esp32c3-board-check
             SOURCE_DIR ${CMAKE_SOURCE_DIR}

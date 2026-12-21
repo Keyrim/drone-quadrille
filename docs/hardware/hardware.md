@@ -141,12 +141,27 @@ blocked by a measurement on the bench.
 
 ## RC receiver and FPV radio
 
-The receiver outputs iBUS on a UART. Sources: its
-[datasheet](https://evelta.com/content/datasheets/450-FS-A8S.pdf).
+The receiver outputs iBUS on a UART, once set to it, as its manual says.
+It is wired to `uart4` ([wiring](#wiring)), and read by
+[rc](../architecture/components/rc.md), which only listens to it. Sources:
+its [datasheet](https://evelta.com/content/datasheets/450-FS-A8S.pdf).
 
 The radio, over USB, is a standard HID joystick with 6 axes and 10 buttons.
 Sources: its
 [manual](https://www.rccorner.ae/media/descriptions/20151222032156FS-i6S-User-Manual.pdf).
+
+The settings of the radio and of the receiver that `rc` expects:
+
+- the receiver bound to the radio, its output set to iBUS;
+- the channels in the order `rc` reads them, the order of FlySky by
+  default, and the arm switch, switch A, on the channel `rc` reads it
+  ([rc](../architecture/components/rc.md#the-scaling));
+- each stick going the way `rc` expects
+  ([rc](../architecture/components/rc.md#what-it-gives)): a stick that goes
+  the wrong way is reversed on the radio, not in the software. On the
+  FS-i6S, the roll and the yaw, channels 1 and 4, are reversed;
+- the failsafe off on every channel, so that the receiver falls silent when
+  the radio is off, which `rc` sees as a loss of the link.
 
 ## Laptop
 
@@ -167,9 +182,7 @@ each connector are in the description of its schematic.
 | Barometer          | `sensor_board`, its I2C pins                             |
 | GPS                | `GPS?`                                                   |
 | Wi-Fi module       | `uart1`, USART1, crossed with `UART_NUM_1` of the module |
-| RC receiver        | TBD: `uart3` or `uart4`                                  |
-
-The TBD is blocked by the owner's choice of a UART for it.
+| RC receiver        | `uart4`, UART4, its iBUS output on PA1                   |
 
 The UARTs of the Wi-Fi module and of the board are crossed, the TX of each
 on the RX of the other: PB6 goes to GPIO3, GPIO4 to PB7. The grounds are

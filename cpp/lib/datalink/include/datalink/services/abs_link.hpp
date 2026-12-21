@@ -20,6 +20,9 @@ class AbsLinkListener;
  * @note One implementation per transport, each in its own files: the target of the program picks
  *       the ones it links (rules/coding-rules/cpp.md, CPP-10).
  * @note The listener is called only between start() and the return of stop().
+ * @note A link that receives in a thread of its own gives each block from it. A link that has no
+ *       thread, whose bytes an interrupt only signals, tells the listener so with onReceiveDue(),
+ *       and gives the blocks in the thread of the listener, which calls receivePending().
  */
 class AbsLink
 {
@@ -57,6 +60,14 @@ class AbsLink
      *       started.
      */
     virtual void stop() = 0;
+
+    /**
+     * @brief Give the listener the blocks received since the last call, in the thread of the
+     *        caller; does nothing for a link that receives in a thread of its own
+     * @note Called by the thread of the listener: after each AbsLinkListener::onReceiveDue(), and
+     *       at each of its turns. Never at once with itself, nor from an interrupt.
+     */
+    virtual void receivePending() = 0;
 
     /**
      * @brief Send a block to a neighbour; never waits for it

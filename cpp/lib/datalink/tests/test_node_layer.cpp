@@ -14,7 +14,8 @@
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
 #include "datalink/utilities/envelope_codec.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -156,7 +157,7 @@ namespace
         EXPECT_FALSE(entry->lost);
         EXPECT_EQ(entry->start, 1U);
         EXPECT_EQ(entry->route, (Route{.link = 0, .neighbour = nodes.a.link(0).address}));
-        EXPECT_EQ(entry->displayOffset, std::optional<time::Duration>{DISPLAY_OFFSET});
+        EXPECT_EQ(entry->displayOffset, std::optional<act::os::Clock::duration>{DISPLAY_OFFSET});
     }
 
     TEST(NodeLayer, ANodeIsLostAfterLostAfter)

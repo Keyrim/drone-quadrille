@@ -13,7 +13,8 @@
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <array>
 #include <cstdint>
@@ -90,7 +91,7 @@ class NodeLayer final : public AbsLinkLayerListener
                                   std::uint32_t messageId,
                                   Delivery delivery,
                                   std::span<const std::uint8_t> payload,
-                                  time::TimePoint<time::SystemClock> now);
+                                  act::os::Clock::time_point now);
 
     /**
      * @brief Tell whether a message to a node would be taken by the link layer now, ACKED
@@ -106,8 +107,8 @@ class NodeLayer final : public AbsLinkLayerListener
      * @param displayOffset The display offset of this node, if known, put in its announcements
      * @return The next time something is due: the next announcement, or a node to lose
      */
-    [[nodiscard]] time::TimePoint<time::SystemClock> process(
-        time::TimePoint<time::SystemClock> now, std::optional<time::Duration> displayOffset);
+    [[nodiscard]] act::os::Clock::time_point process(
+        act::os::Clock::time_point now, std::optional<act::os::Clock::duration> displayOffset);
 
     /**
      * @brief Get the table of the nodes
@@ -129,12 +130,12 @@ class NodeLayer final : public AbsLinkLayerListener
                     Neighbour from,
                     Delivery delivery,
                     std::span<const std::uint8_t> envelope,
-                    time::TimePoint<time::SystemClock> now) override;
+                    act::os::Clock::time_point now) override;
 
     /** @brief Announces this node to the neighbour, at once */
     void onNeighbourUp(std::uint8_t link,
                        Neighbour neighbour,
-                       time::TimePoint<time::SystemClock> now) override;
+                       act::os::Clock::time_point now) override;
 
     /** @brief Loses the nodes whose route is the neighbour, at once */
     void onNeighbourDown(std::uint8_t link, Neighbour neighbour) override;
@@ -149,14 +150,14 @@ class NodeLayer final : public AbsLinkLayerListener
      */
     [[nodiscard]] bool onAnnouncement(const Envelope &envelope,
                                       Route from,
-                                      time::TimePoint<time::SystemClock> now);
+                                      act::os::Clock::time_point now);
     /** @brief Relays a message for another node to the route of its destination, counted in
      *         relayed */
     void relayToNode(NodeId destination,
                      std::uint8_t link,
                      Delivery delivery,
                      std::span<const std::uint8_t> envelope,
-                     time::TimePoint<time::SystemClock> now);
+                     act::os::Clock::time_point now);
     /**
      * @brief Relays a message for a type to the routes of its nodes on the other links, each
      *        route counted in relayed
@@ -167,16 +168,16 @@ class NodeLayer final : public AbsLinkLayerListener
                      std::uint8_t link,
                      Delivery delivery,
                      std::span<const std::uint8_t> envelope,
-                     time::TimePoint<time::SystemClock> now);
+                     act::os::Clock::time_point now);
     /** @brief Sends the announcement of this node to a neighbour, NO_ACK */
-    void announceTo(Route route, time::TimePoint<time::SystemClock> now);
+    void announceTo(Route route, act::os::Clock::time_point now);
     /** @brief Encodes m_outgoing in m_encoded, and gives the bytes */
     [[nodiscard]] std::span<const std::uint8_t> encodeOutgoing();
     /** @brief Gives an envelope to the link layer of a route; a refusal is counted */
     void sendTo(Route route,
                 Delivery delivery,
                 std::span<const std::uint8_t> envelope,
-                time::TimePoint<time::SystemClock> now);
+                act::os::Clock::time_point now);
     /** @brief Tells whether the link layer of a route has room towards its neighbour */
     [[nodiscard]] bool routeHasRoom(Route route) const;
     /** @brief The link layer of an index, or nullptr */
@@ -186,8 +187,8 @@ class NodeLayer final : public AbsLinkLayerListener
     std::span<LinkLayer *const> m_links;
     NodeTable m_table;
     AbsNodeLayerListener *m_listener{nullptr};
-    std::optional<time::TimePoint<time::SystemClock>> m_nextAnnounce; ///< None: due at once
-    std::optional<time::Duration> m_displayOffset; ///< As last given to process()
+    std::optional<act::os::Clock::time_point> m_nextAnnounce; ///< None: due at once
+    std::optional<act::os::Clock::duration> m_displayOffset;  ///< As last given to process()
     NodeLayerCounters m_counters{};
     Envelope m_outgoing{};                                              ///< The envelope being sent
     std::array<std::uint8_t, LinkLayer::MAX_ENVELOPE_SIZE> m_encoded{}; ///< Its bytes

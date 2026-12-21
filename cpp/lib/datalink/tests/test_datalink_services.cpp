@@ -1,10 +1,11 @@
 #include "datalink_fixture.hpp"
-#include "manual_datalink_driver.hpp"
 #include "recording_service.hpp"
+#include "stack_probe.hpp"
 #include "test_messages.hpp" // IWYU pragma: keep
 
 #include "datalink.pb.h"
 #include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/datalink_counters.hpp"
 #include "datalink/models/destination.hpp"
 #include "datalink/models/envelope.hpp"
 #include "datalink/models/service_claim.hpp"
@@ -12,6 +13,7 @@
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/services/message_watch.hpp"
 #include "datalink/services/node_layer.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
@@ -19,7 +21,9 @@
 #include "datalink/types/node_type.hpp"
 #include "datalink/utilities/envelope_codec.hpp"
 #include "test_messages.pb.h"
-#include "time/types/clocks.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 #include <pb.h>
@@ -27,10 +31,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <future>
+#include <initializer_list>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -42,8 +50,9 @@ namespace quadrille::datalink
 namespace
 {
 
-    using SysTime = time::TimePoint<time::SystemClock>;
+    using SysTime = act::os::Clock::time_point;
     using LinkServiceResult = DatalinkManager::LinkServiceResult;
+    using std::chrono_literals::operator""ms;
 
     constexpr std::uint32_t VALUE = 7;
     constexpr std::uint32_t OTHER_ID = 5;
@@ -57,6 +66,8 @@ namespace
     constexpr NodeId SECOND_STRANGER_ID = 0xE2;
     constexpr std::size_t START_BYTES = 4;
     constexpr unsigned BYTE_BITS = 8;
+    /** @brief How long another thread waits on the lock, to tell it is held */
+    constexpr auto LOCK_WAIT = 10ms;
 
     /** @brief A message of the tests sent with an acknowledgement */
     datalink_test_TestAcked acked(std::uint32_t value)
@@ -149,16 +160,38 @@ namespace
         MessageWatch m_watch;
     };
 
-    /** @brief Wake a thread and run its turn, a number of times; returns the turns run */
-    std::size_t runTurns(ManualDatalinkDriver &driver, std::size_t turns)
+    /** @brief Wake a node and run its turn, a number of times; returns the turns run */
+    std::size_t runTurns(DatalinkManager &manager,
+                         act::ao::ManualActiveObject<DatalinkWakeUp> &thread,
+                         std::size_t turns)
     {
         std::size_t run = 0;
         for (std::size_t i = 0; i < turns; ++i)
         {
-            driver.wakeUp();
-            run += driver.runPending() ? 1 : 0;
+            DatalinkFixture::WakeUp(manager);
+            run += thread.runOne() ? 1 : 0;
         }
         return run;
+    }
+
+    /**
+     * @brief Take the lock of a manager from another thread
+     * @param manager The manager
+     * @return What its counters() returns, once the lock is free
+     */
+    std::future<DatalinkCounters> takeTheLockElsewhere(const DatalinkManager &manager)
+    {
+        return std::async(std::launch::async, [&manager] { return manager.counters(); });
+    }
+
+    /**
+     * @brief Tell whether another thread waits on the lock
+     * @param taken What takeTheLockElsewhere() returned
+     * @return True when it is not ready after LOCK_WAIT
+     */
+    bool isWaitingOnTheLock(const std::future<DatalinkCounters> &taken)
+    {
+        return taken.wait_for(LOCK_WAIT) == std::future_status::timeout;
     }
 
     /** @brief The drone's service sends PAYLOAD as id MESSAGE_ID to the ground at its next turn */
@@ -182,7 +215,7 @@ namespace
 
         std::optional<NodeLayer::SendResult> sent;
         sendToGroundAtNextTurn(droneService, sent);
-        m_drone.driver.wakeUp();
+        WakeUp(m_drone.manager);
         settle();
 
         EXPECT_EQ(sent, NodeLayer::SendResult::OK);
@@ -199,7 +232,7 @@ namespace
 
         std::optional<NodeLayer::SendResult> sent;
         sendToGroundAtNextTurn(droneService, sent);
-        m_drone.driver.wakeUp();
+        WakeUp(m_drone.manager);
         settle();
 
         EXPECT_EQ(sent, NodeLayer::SendResult::OK);
@@ -219,7 +252,7 @@ namespace
 
         std::optional<NodeLayer::SendResult> sent;
         sendToGroundAtNextTurn(droneService, sent);
-        m_drone.driver.wakeUp();
+        WakeUp(m_drone.manager);
         settle();
 
         // A claim of another kind is not the same claim.
@@ -243,12 +276,13 @@ namespace
 
         // A table of one place: the node lost is forgotten for the next one.
         TestNode<1, 1> smallNode{
+            m_clocks,
             m_time,
             {.id = SMALL_NODE_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
             {{{.address = SMALL_NODE_ADDRESS}}}};
         const RecordingService smallService{smallNode.manager};
         ASSERT_TRUE(smallNode.start());
-        settleAlso(smallNode.driver);
+        settleAlso(smallNode.thread);
         smallNode.link().inject(STRANGER_ADDRESS, hello(STRANGER_START));
         smallNode.link().inject(STRANGER_ADDRESS, announcementOf(FIRST_STRANGER_ID));
         advance(LOST_AFTER + TICK_PERIOD);
@@ -273,7 +307,7 @@ namespace
 
         std::optional<NodeLayer::SendResult> sent;
         sendToGroundAtNextTurn(droneService, sent);
-        m_drone.driver.wakeUp();
+        WakeUp(m_drone.manager);
         settle();
 
         EXPECT_EQ(first.linked, LinkServiceResult::OK);
@@ -296,18 +330,24 @@ namespace
         advance(ANNOUNCE_PERIOD);
 
         std::optional<DatalinkManager::SendResult> sent;
+        // Each future outlives the turn: it waits for the lock, which the turn holds.
+        std::future<DatalinkCounters> takenBefore;
+        std::future<DatalinkCounters> takenAfter;
         bool lockedBefore = false;
         bool lockedAfter = false;
         std::function<void()> callOut = [this, &sent] {
-            EXPECT_FALSE(m_drone.driver.isLocked());
+            // Takes the lock: the mutex asserts if this thread holds it.
+            static_cast<void>(m_drone.manager.counters());
             sent = m_drone.manager.send(Destination::ToNode(GROUND_ID), acked(VALUE));
         };
         droneService.nextProcess = [&](AbsDatalinkServicePort &port, SysTime /*now*/) {
-            lockedBefore = m_drone.driver.isLocked();
+            takenBefore = takeTheLockElsewhere(m_drone.manager);
+            lockedBefore = isWaitingOnTheLock(takenBefore);
             port.callUnlocked(&callOut, &runFunction);
-            lockedAfter = m_drone.driver.isLocked();
+            takenAfter = takeTheLockElsewhere(m_drone.manager);
+            lockedAfter = isWaitingOnTheLock(takenAfter);
         };
-        m_drone.driver.wakeUp();
+        WakeUp(m_drone.manager);
         settle();
 
         EXPECT_TRUE(lockedBefore);
@@ -320,19 +360,106 @@ namespace
     {
         const RecordingService droneService{m_drone.manager};
         settle();
-        ASSERT_FALSE(m_drone.driver.isPending());
+        ASSERT_EQ(m_drone.thread.pending(), 0U);
         const std::size_t processesBefore = droneService.processes;
 
+        std::future<DatalinkCounters> taken;
         bool locked = false;
-        std::function<void()> call = [this, &locked] { locked = m_drone.driver.isLocked(); };
+        std::function<void()> call = [this, &taken, &locked] {
+            taken = takeTheLockElsewhere(m_drone.manager);
+            locked = isWaitingOnTheLock(taken);
+        };
         AbsDatalinkServicePort &port = m_drone.manager;
         port.runLocked(&call, &runFunction);
 
         EXPECT_TRUE(locked);
-        EXPECT_FALSE(m_drone.driver.isLocked());
-        EXPECT_TRUE(m_drone.driver.isPending());
-        EXPECT_TRUE(m_drone.driver.runPending());
+        // Released: the other thread takes it, and so does this one, which the mutex asserts if
+        // it still holds it.
+        taken.wait();
+        static_cast<void>(m_drone.manager.counters());
+        EXPECT_EQ(m_drone.thread.pending(), 1U);
+        EXPECT_TRUE(m_drone.thread.runOne());
         EXPECT_EQ(droneService.processes, processesBefore + 1);
+    }
+
+    TEST_F(DatalinkFixture, WakeUpsBeforeATurnMakeOneTurn)
+    {
+        settle();
+        ASSERT_EQ(m_drone.thread.pending(), 0U);
+
+        WakeUp(m_drone.manager);
+        WakeUp(m_drone.manager);
+
+        EXPECT_EQ(m_drone.thread.pending(), 1U);
+        EXPECT_EQ(m_drone.thread.refusedCount(), 0U);
+    }
+
+    TEST_F(DatalinkFixture, AWakeUpDuringATurnMakesOneMoreTurn)
+    {
+        RecordingService droneService{m_drone.manager};
+        settle();
+        const std::size_t processesBefore = droneService.processes;
+
+        // Twice in the turn, the lock released as a service calls out: one more turn only.
+        AbsDatalinkServicePort &port = m_drone.manager;
+        std::function<void()> wakeUpTwice = [&port] {
+            WakeUp(port);
+            WakeUp(port);
+        };
+        droneService.nextProcess = [&wakeUpTwice](AbsDatalinkServicePort &turnPort,
+                                                  SysTime /*now*/) {
+            turnPort.callUnlocked(&wakeUpTwice, &runFunction);
+        };
+        WakeUp(m_drone.manager);
+        ASSERT_TRUE(m_drone.thread.runOne());
+        EXPECT_EQ(m_drone.thread.pending(), 1U);
+
+        EXPECT_TRUE(m_drone.thread.runOne());
+        EXPECT_EQ(droneService.processes, processesBefore + 2);
+        EXPECT_EQ(m_drone.thread.pending(), 0U);
+        EXPECT_EQ(m_drone.thread.refusedCount(), 0U);
+    }
+
+    TEST_F(DatalinkFixture, ARefusedWakeUpDoesNotStallTheThread)
+    {
+        // A thread that holds the turn that runs only: a wake-up in the turn is refused.
+        DroneNode lone{m_clocks,
+                       m_time,
+                       {.id = SMALL_NODE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = 1},
+                       {{{.address = SMALL_NODE_ADDRESS}}},
+                       1};
+        RecordingService service{lone.manager};
+        ASSERT_TRUE(lone.start());
+        ASSERT_TRUE(lone.thread.runOne());
+        AbsDatalinkServicePort &port = lone.manager;
+        std::function<void()> wakeUp = [&port] { WakeUp(port); };
+        service.nextProcess = [&wakeUp](AbsDatalinkServicePort &turnPort, SysTime /*now*/) {
+            turnPort.callUnlocked(&wakeUp, &runFunction);
+        };
+        WakeUp(lone.manager);
+        ASSERT_TRUE(lone.thread.runOne());
+        ASSERT_EQ(lone.thread.refusedCount(), 1U);
+        ASSERT_EQ(lone.thread.pending(), 0U);
+
+        // The next wake-up is posted.
+        WakeUp(lone.manager);
+        EXPECT_EQ(lone.thread.pending(), 1U);
+        lone.manager.stop();
+    }
+
+    TEST_F(DatalinkFixture, TheTickWakesUpEachPeriod)
+    {
+        settle();
+        ASSERT_EQ(m_drone.thread.pending(), 0U);
+
+        m_system.advance(TICK_PERIOD - std::chrono::microseconds{1});
+        EXPECT_EQ(m_drone.thread.pending(), 0U);
+        m_system.advance(std::chrono::microseconds{1});
+        EXPECT_EQ(m_drone.thread.pending(), 1U);
+
+        settle();
+        m_system.advance(TICK_PERIOD);
+        EXPECT_EQ(m_drone.thread.pending(), 1U);
     }
 
     TEST_F(DatalinkFixture, AServiceProcessesOncePerTurn)
@@ -352,11 +479,11 @@ namespace
         };
         EXPECT_EQ(m_drone.manager.send(Destination::ToNode(GROUND_ID), acked(VALUE)),
                   DatalinkManager::SendResult::OK);
-        EXPECT_TRUE(m_drone.driver.runPending());
+        EXPECT_TRUE(m_drone.thread.runOne());
         EXPECT_EQ(dataAtProcess, dataBefore + 1);
         EXPECT_EQ(droneService.processes, processesBefore + 1);
 
-        EXPECT_EQ(runTurns(m_drone.driver, 2), 2U);
+        EXPECT_EQ(runTurns(m_drone.manager, m_drone.thread, 2), 2U);
         EXPECT_EQ(droneService.processes, processesBefore + 3);
     }
 
@@ -420,7 +547,7 @@ namespace
 
         GroundSeen seen;
         askAtNextTurn(droneService, seen);
-        m_drone.driver.wakeUp();
+        WakeUp(m_drone.manager);
         settle();
         EXPECT_TRUE(seen.known);
         EXPECT_TRUE(seen.heard);
@@ -431,7 +558,7 @@ namespace
         m_drone.link().setDown(true);
         advance(TIMING.neighbourLostAfter + LOST_AFTER + TICK_PERIOD);
         askAtNextTurn(droneService, seen);
-        m_drone.driver.wakeUp();
+        WakeUp(m_drone.manager);
         settle();
         EXPECT_TRUE(seen.known);
         EXPECT_FALSE(seen.heard);
@@ -448,7 +575,7 @@ namespace
         droneService.nextProcess = [](AbsDatalinkServicePort &port, SysTime /*now*/) {
             port.countMalformed();
         };
-        m_drone.driver.wakeUp();
+        WakeUp(m_drone.manager);
         settle();
 
         EXPECT_EQ(m_drone.manager.counters().node.malformed, before + 1);
@@ -465,13 +592,42 @@ namespace
         m_ground.manager.unlinkService(groundService.link());
         std::optional<NodeLayer::SendResult> sent;
         sendToGroundAtNextTurn(droneService, sent);
-        m_drone.driver.wakeUp();
+        WakeUp(m_drone.manager);
         advance(ANNOUNCE_PERIOD);
 
         EXPECT_EQ(sent, NodeLayer::SendResult::OK);
         EXPECT_EQ(groundService.processes, processes);
         EXPECT_TRUE(groundService.messages.empty());
         EXPECT_EQ(m_ground.manager.counters().notTaken, 1U);
+    }
+
+    /** @return The stack the probe of the test reads, set by the test */
+    std::uint32_t &stackLeft()
+    {
+        static std::uint32_t LEFT = 0;
+        return LEFT;
+    }
+
+    /** @brief What the probe of the test reads in the thread of the drone */
+    std::uint32_t readStackLeft()
+    {
+        return stackLeft();
+    }
+
+    TEST_F(DatalinkFixture, AStackProbeKeepsTheLeastStackLeftOfTheTurns)
+    {
+        const StackProbe probe{m_drone.manager, &readStackLeft};
+        // No turn yet.
+        EXPECT_EQ(probe.leastFree(), std::numeric_limits<std::uint32_t>::max());
+
+        for (const std::uint32_t left : {300U, 200U, 250U})
+        {
+            stackLeft() = left;
+            WakeUp(m_drone.manager);
+            settle();
+        }
+
+        EXPECT_EQ(probe.leastFree(), 200U);
     }
 
 } // namespace

@@ -1,0 +1,154 @@
+#include "rc/services/rc_manager.hpp"
+
+#include "diag/services/diag_manager.hpp"
+#include "rc/constants/rc_constants.hpp"
+#include "rc/models/rc_channels.hpp"
+#include "rc/models/rc_data.hpp"
+#include "rc/services/abs_rc_backend.hpp"
+#include "rc/services/abs_rc_listener.hpp"
+#include "rc/types/rc_event.hpp"
+#include "rc/types/rc_state.hpp"
+#include "rc/utilities/rc_scaling.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/abs_active_object.hpp>
+#include <act_os/assert.hpp>
+#include <act_timer/timer.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <span>
+#include <variant>
+
+namespace quadrille::rc
+{
+
+RcManager::RcManager(time::Clocks clocks,
+                     diag::DiagManager &diag,
+                     act::ao::AbsActiveObject<RcEvent> &events,
+                     AbsRcBackend &backend,
+                     std::span<AbsRcListener *const> listeners)
+    : m_clocks(clocks),
+      m_logger(diag.createLogger("rc")),
+      m_events(events),
+      m_backend(backend),
+      m_listeners(listeners),
+      m_lossTimer(clocks.system,
+                  [this](act::timer::Timer::StartId start) { post(RcLossTimeout{start}); })
+{
+}
+
+bool RcManager::init()
+{
+    if (m_backend.start(*this) != AbsRcBackend::StartResult::OK)
+    {
+        m_logger.error() << "not started: no line";
+        return false;
+    }
+    return true;
+}
+
+void RcManager::handle(const RcEvent &event)
+{
+    std::visit([this](const auto &message) { take(message); }, event);
+}
+
+void RcManager::onReceivedFromInterrupt()
+{
+    // A wake-up: one at most waits, and its handling takes every byte that came.
+    if (m_receivedWaits.exchange(true, std::memory_order_acq_rel))
+    {
+        return;
+    }
+    if (!m_events.postEvent(RcReceived{}))
+    {
+        // Refused, and counted by the object: the next bytes are posted, so that rc does not
+        // stall.
+        m_receivedWaits.exchange(false, std::memory_order_acq_rel);
+    }
+}
+
+void RcManager::post(const RcEvent &event)
+{
+    // Out of the assertion, whose condition a build without assertions does not evaluate.
+    [[maybe_unused]] const bool isAccepted = m_events.postEvent(event);
+    ACT_OS_ASSERT(isAccepted && "the queue of rc holds every event that can wait");
+}
+
+void RcManager::take(const RcReceived & /*received*/)
+{
+    // Cleared first: bytes that come from now on are posted, and taken in a turn of their own.
+    m_receivedWaits.exchange(false, std::memory_order_acq_rel);
+    m_backend.take();
+}
+
+void RcManager::take(const RcLossTimeout &timeout)
+{
+    // The frames first, as the bytes that came before this event may still wait behind it: a frame
+    // taken now keeps the link up, and starts the timer again, so that this call is dropped.
+    m_backend.take();
+    if (!m_lossTimer.isCurrent(timeout.start) || m_state != RcState::RECEIVING)
+    {
+        return;
+    }
+    const auto silence =
+        std::chrono::duration_cast<std::chrono::milliseconds>(m_clocks.system.now() - m_lastFrame);
+    m_logger.warning() << "lost: no valid frame for " << silence.count() << " ms, "
+                       << m_droppedSinceFrame << " frames dropped since";
+    change(RcState::LOST);
+}
+
+void RcManager::onFrame(const RcChannels &channels)
+{
+    m_lastFrame = m_clocks.system.now();
+    m_droppedSinceFrame = 0;
+    m_lossTimer.startOnce(LOSS_TIMEOUT);
+    if (m_state != RcState::RECEIVING)
+    {
+        if (m_state == RcState::LOST)
+        {
+            m_logger.info() << "receiving again";
+        }
+        else
+        {
+            m_logger.info() << "receiving";
+        }
+        m_dropLogged = false;
+        change(RcState::RECEIVING);
+    }
+    tell({.state = RcState::RECEIVING,
+          .time = m_clocks.logical.now(),
+          .commands = scaling::commandsOf(channels),
+          .channels = channels});
+}
+
+void RcManager::onFrameDropped()
+{
+    ++m_droppedSinceFrame;
+    if (!m_dropLogged)
+    {
+        // At the rate of the frames, a noisy line would flood the link of the logs: only the
+        // first frame dropped since the start, or since the link last came up, is logged; the
+        // others are counted by the backend.
+        m_dropLogged = true;
+        m_logger.warning()
+            << "frame dropped: wrong checksum; the next ones are counted, not logged, until the "
+               "link next comes up";
+    }
+}
+
+void RcManager::change(RcState state)
+{
+    m_state = state;
+    tell({.state = state, .time = m_clocks.logical.now(), .commands = {}, .channels = {}});
+}
+
+void RcManager::tell(const RcData &data)
+{
+    for (AbsRcListener *const listener : m_listeners)
+    {
+        listener->onRcData(data);
+    }
+}
+
+} // namespace quadrille::rc

@@ -185,6 +185,10 @@ void EspUartLink::stop()
     owner.store(nullptr);
 }
 
+void EspUartLink::receivePending()
+{
+}
+
 AbsLink::SendResult EspUartLink::send(Neighbour /*to*/, std::span<const std::uint8_t> block)
 {
     xSemaphoreTake(m_sendMutex, portMAX_DELAY);

@@ -99,10 +99,13 @@ namespace
 
 } // namespace
 
-bool startCheckWifi(time::TimeManager &time, diag::DiagManager &diag)
+bool startCheckWifi(time::Clocks clocks, diag::DiagManager &diag)
 {
     driver.emplace(diag);
-    manager.emplace(time, diag, *driver, WifiConfig{.ssid = WIFI_SSID, .password = WIFI_PASSWORD});
+    manager.emplace(clocks,
+                    diag,
+                    *driver,
+                    WifiConfig{.ssid = WIFI_SSID, .password = WIFI_PASSWORD});
     if (!manager->init())
     {
         std::printf("wifi: init FAILED\n");

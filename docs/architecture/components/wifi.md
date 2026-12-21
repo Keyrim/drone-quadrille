@@ -45,7 +45,7 @@ gives DHCP the name that ESP-IDF gives it by default.
 
 ## Inside
 
-`WifiManager` is given the time, the diag, its driver and a `WifiConfig`.
+`WifiManager` is given the clocks, the diag, its driver and a `WifiConfig`.
 It is the listener of its driver (`AbsWifiDriverListener`): the driver
 tells it when the node got an address, lost it, or was disconnected, with
 the reason of the chip, or of the driver for a join refused at once, from
@@ -59,10 +59,13 @@ its own task.
   of that moment. A disconnection from `CONNECTED` goes back to `JOINING`.
   So does the loss of the address, with no new join: the station is still
   associated, and the driver gets an address again or disconnects.
-- **The loop**: each disconnection starts a countdown of the system clock,
-  `RECONNECT_DELAY`, which asks the driver to join again; for ever, with
-  no limit. The driver never waits: its join returns, and tells its
-  outcome later.
+- **The loop**: each disconnection starts a timer of the system clock
+  (`act_timer`), `RECONNECT_DELAY`, which asks the driver to join again;
+  for ever, with no limit. The timer is started from the task of the
+  driver, and stopped there when an address comes; its call runs in the
+  thread of the timer manager, and joins only if the timer was not
+  stopped or started again since (`isCurrent()`). The driver never waits:
+  its join returns, and tells its outcome later.
 - **The status**: `status()` is read from any task, of any priority. The
   four values are kept as a latch of two copies of atomic words, with one
   writer at a time: `init()`, which writes `JOINING` before it starts the
@@ -82,9 +85,11 @@ its own task.
   the reason, as a number: the driver of a node may log its name. The same
   reason failing again is logged once per run of failures; a new reason,
   or a join that succeeded in between, logs again. A join that keeps
-  failing so fills no log. The password is never logged. A failed start
-  of the driver is logged by the driver, with the step that failed, and
-  not again by the manager.
+  failing so fills no log, but for the line in debug that `EspWifiDriver`
+  logs at a join that leaves less stack than every join before
+  ([risks](#risks)). The password is never logged. A
+  failed start of the driver is logged by the driver, with the step that
+  failed, and not again by the manager.
 - **The reason**: one number, of two origins. Below 256, it is a reason of
   the 802.11 disconnection, given by the chip. From 0x101 up, it is an
   error of ESP-IDF on 16 bits (0x3000 and up for the errors of the Wi-Fi),
@@ -110,6 +115,22 @@ its own task.
   (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE`). The check of the module
   prints what is left: 1892 bytes after a join, the logs of the manager
   included. A listener that needs more raises it.
-- A disconnection that arrives while the countdown runs restarts it: a
+- The rejoin runs the join of the driver in the thread of the timers, on
+  its stack. On the Wi-Fi module, `EspWifiDriver` logs in debug the stack
+  its calling task has left, at its first join and then only when that is
+  less than after every join before: the rejoin comes about once a second
+  while the network is away, and a line each time would fill the lines kept
+  for the ground. `esp32c3-board-check` prints what the thread of the timers
+  has left. On the bench of commit `9c87894`, the first join, from the task
+  `main` of 3584 bytes, left 2204 bytes. The stack of the thread of the
+  timers, after the checks, is in
+  [datalink](datalink.md#variants).
+- A call of the rejoin timer may pass the check of `isCurrent()` just
+  before the task of the driver stops the timer on an address: the join
+  then comes once, after the address, on a station that is connected. What
+  ESP-IDF does with it is not checked: if it drops the connection, the
+  driver tells a disconnection and the manager joins again after the
+  delay.
+- A disconnection that arrives while the timer runs restarts it: a
   driver that disconnects more often than `RECONNECT_DELAY` is never
   asked to join again.

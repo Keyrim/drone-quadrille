@@ -1,0 +1,418 @@
+#include "capture_log_sink.hpp"
+#include "fake_rc_backend.hpp"
+#include "recording_rc_listener.hpp"
+
+#include "diag/services/diag_manager.hpp"
+#include "rc/models/rc_channels.hpp"
+#include "rc/models/rc_commands.hpp"
+#include "rc/models/rc_data.hpp"
+#include "rc/services/abs_rc_backend.hpp"
+#include "rc/services/abs_rc_listener.hpp"
+#include "rc/services/rc_manager.hpp"
+#include "rc/types/rc_event.hpp"
+#include "rc/types/rc_state.hpp"
+#include "rc/utilities/rc_scaling.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_foundation/pointer_callback.hpp>
+#include <act_timer/manual_timer_manager.hpp>
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace quadrille::rc
+{
+namespace
+{
+
+    using std::chrono::milliseconds;
+
+    /** @brief An action that a timer manager runs once, at one of its hooks */
+    using Action = act::foundation::PointerCallback<>;
+
+    /** @brief The loss timeout of the spec: pinned here, not read from the constant */
+    constexpr milliseconds LOSS{200};
+    constexpr milliseconds JUST_BEFORE_LOSS{199};
+    constexpr milliseconds ONE_MS{1};
+    constexpr milliseconds SILENCE{10000};
+    constexpr milliseconds FRAME_PERIOD{7};
+    constexpr int FRAMES_IN_A_SECOND = 142;
+    constexpr milliseconds BEFORE_DROPS{50};
+    constexpr milliseconds AFTER_DROPS{150};
+
+    /** @brief Some channels, none at the ends, so that the commands tell them apart */
+    constexpr RcChannels CHANNELS{
+        1500, 1250, 1750, 1500, 2000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000};
+
+    /** @brief A listener that writes what it is told, with itself, to a journal shared by several
+     */
+    class JournalListener final : public AbsRcListener
+    {
+      public:
+        explicit JournalListener(std::vector<std::pair<const AbsRcListener *, RcData>> &journal)
+            : m_journal(journal)
+        {
+        }
+
+        void onRcData(const RcData &data) override
+        {
+            m_journal.emplace_back(this, data);
+        }
+
+      private:
+        std::vector<std::pair<const AbsRcListener *, RcData>> &m_journal;
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class RcManagerTest : public ::testing::Test
+    {
+      protected:
+        /** @param capacity The most events the object of rc holds, the one handled included */
+        explicit RcManagerTest(std::size_t capacity = RcManager::QUEUE_CAPACITY)
+            : m_events(capacity)
+        {
+        }
+
+        void SetUp() override
+        {
+            ASSERT_TRUE(m_diag.init());
+            // The program starts the object, once init() succeeded; here, nothing runs before
+            // pump().
+            m_events.start(m_manager);
+        }
+
+        /** @brief Handle the events posted so far, and those they post, in this thread */
+        void pump()
+        {
+            m_events.runUntilIdle();
+        }
+
+        /** @brief A valid frame, taken */
+        void frame()
+        {
+            m_backend.receive(CHANNELS);
+            pump();
+        }
+
+        /** @brief A frame dropped, taken */
+        void dropped()
+        {
+            m_backend.receiveDropped();
+            pump();
+        }
+
+        /** @brief Let the system clock run, and take what its timers posted */
+        void advance(milliseconds duration)
+        {
+            m_system.advance(duration);
+            pump();
+        }
+
+        /** @brief Start the manager, and receive a first frame: RECEIVING */
+        void receiving()
+        {
+            ASSERT_TRUE(m_manager.init());
+            frame();
+            ASSERT_EQ(m_first.data.back().state, RcState::RECEIVING);
+        }
+
+        /** @brief From RECEIVING, let the loss timeout pass: LOST */
+        void lost()
+        {
+            advance(LOSS);
+            ASSERT_EQ(m_first.data.back().state, RcState::LOST);
+        }
+
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
+        time::Clocks m_clocks{.system = m_system, .logical = m_logical};
+        diag::CaptureLogSink m_sink;
+        diag::DiagManager m_diag{m_clocks, m_sink};
+        act::ao::ManualActiveObject<RcEvent> m_events;
+        FakeRcBackend m_backend;
+        RecordingRcListener m_first;
+        RecordingRcListener m_second;
+        std::array<AbsRcListener *, 2> m_listeners{&m_first, &m_second};
+        RcManager m_manager{m_clocks, m_diag, m_events, m_backend, m_listeners};
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class RcManagerSmallQueueTest : public RcManagerTest
+    {
+      protected:
+        /** @brief The object of rc holds one event: the one handled, or one waiting */
+        RcManagerSmallQueueTest()
+            : RcManagerTest(1)
+        {
+        }
+    };
+
+    TEST_F(RcManagerTest, InitStartsTheBackendAndPostsNothing)
+    {
+        EXPECT_TRUE(m_manager.init());
+
+        EXPECT_EQ(m_backend.starts, 1U);
+        // Nothing is asked of the backend until bytes come.
+        EXPECT_EQ(m_events.pending(), 0U);
+        pump();
+        EXPECT_EQ(m_backend.takes, 0U);
+        EXPECT_TRUE(m_first.data.empty());
+    }
+
+    TEST_F(RcManagerTest, ABackendThatDoesNotStartFailsInit)
+    {
+        m_backend.startResult = AbsRcBackend::StartResult::NO_LINE;
+
+        EXPECT_FALSE(m_manager.init());
+
+        EXPECT_EQ(m_backend.starts, 1U);
+        EXPECT_EQ(m_sink.linesWith({"ERROR", "not started: no line"}), 1U);
+    }
+
+    TEST_F(RcManagerTest, NoFrameStaysStartingAndLogsNothing)
+    {
+        ASSERT_TRUE(m_manager.init());
+
+        advance(SILENCE);
+
+        EXPECT_TRUE(m_first.data.empty());
+        EXPECT_TRUE(m_second.data.empty());
+        // Other components log their own start: only the lines of rc count.
+        EXPECT_EQ(m_sink.linesWith({" rc: "}), 0U);
+    }
+
+    TEST_F(RcManagerTest, TheFirstFrameIsTheChangeThenTheFrame)
+    {
+        ASSERT_TRUE(m_manager.init());
+
+        frame();
+
+        ASSERT_EQ(m_first.data.size(), 2U);
+        EXPECT_EQ(m_first.data[0].state, RcState::RECEIVING);
+        EXPECT_FALSE(m_first.data[0].commands.has_value());
+        EXPECT_FALSE(m_first.data[0].channels.has_value());
+        EXPECT_EQ(m_first.data[1].state, RcState::RECEIVING);
+        ASSERT_TRUE(m_first.data[1].commands.has_value());
+        ASSERT_TRUE(m_first.data[1].channels.has_value());
+        const RcCommands commands = m_first.data[1].commands.value_or(RcCommands{});
+        const RcChannels channels = m_first.data[1].channels.value_or(RcChannels{});
+        const RcCommands expected = scaling::commandsOf(CHANNELS);
+        EXPECT_FLOAT_EQ(commands.roll, expected.roll);
+        EXPECT_FLOAT_EQ(commands.pitch, expected.pitch);
+        EXPECT_FLOAT_EQ(commands.yaw, expected.yaw);
+        EXPECT_FLOAT_EQ(commands.throttle, expected.throttle);
+        EXPECT_EQ(commands.armed, expected.armed);
+        EXPECT_EQ(channels, CHANNELS);
+        EXPECT_EQ(m_sink.linesWith({"INFO", "receiving"}), 1U);
+    }
+
+    TEST_F(RcManagerTest, EveryListenerIsCalledInOrder)
+    {
+        // Two listeners that write to one journal, to see the order across both.
+        std::vector<std::pair<const AbsRcListener *, RcData>> journal;
+        JournalListener first{journal};
+        JournalListener second{journal};
+        std::array<AbsRcListener *, 2> listeners{&first, &second};
+        act::ao::ManualActiveObject<RcEvent> events{RcManager::QUEUE_CAPACITY};
+        RcManager manager{m_clocks, m_diag, events, m_backend, listeners};
+        ASSERT_TRUE(manager.init());
+        events.start(manager);
+
+        m_backend.receive(CHANNELS);
+        events.runUntilIdle();
+
+        // The change to every listener, then the frame to every listener.
+        ASSERT_EQ(journal.size(), 4U);
+        EXPECT_EQ(journal[0].first, &first);
+        EXPECT_FALSE(journal[0].second.commands.has_value());
+        EXPECT_EQ(journal[1].first, &second);
+        EXPECT_FALSE(journal[1].second.commands.has_value());
+        EXPECT_EQ(journal[2].first, &first);
+        EXPECT_TRUE(journal[2].second.commands.has_value());
+        EXPECT_EQ(journal[3].first, &second);
+        EXPECT_TRUE(journal[3].second.commands.has_value());
+    }
+
+    TEST_F(RcManagerTest, LostAfterTheTimeoutAndNotBefore)
+    {
+        receiving();
+        const std::size_t told = m_first.data.size();
+
+        advance(JUST_BEFORE_LOSS);
+        EXPECT_EQ(m_first.data.size(), told);
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
+
+        advance(ONE_MS);
+        ASSERT_EQ(m_first.data.size(), told + 1);
+        EXPECT_EQ(m_first.data.back().state, RcState::LOST);
+        EXPECT_FALSE(m_first.data.back().commands.has_value());
+        EXPECT_FALSE(m_first.data.back().channels.has_value());
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "200 ms"}), 1U);
+
+        // Lost once: nothing more while the radio stays silent.
+        advance(SILENCE);
+        EXPECT_EQ(m_first.data.size(), told + 1);
+    }
+
+    TEST_F(RcManagerTest, FramesKeepTheLinkUp)
+    {
+        receiving();
+
+        for (int i = 0; i < FRAMES_IN_A_SECOND; ++i)
+        {
+            advance(FRAME_PERIOD);
+            frame();
+        }
+
+        EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
+    }
+
+    TEST_F(RcManagerTest, ReceivingAgainAfterALoss)
+    {
+        receiving();
+        lost();
+        const std::size_t told = m_first.data.size();
+
+        frame();
+
+        ASSERT_EQ(m_first.data.size(), told + 2);
+        EXPECT_EQ(m_first.data[told].state, RcState::RECEIVING);
+        EXPECT_FALSE(m_first.data[told].commands.has_value());
+        EXPECT_TRUE(m_first.data[told + 1].commands.has_value());
+        EXPECT_EQ(m_sink.linesWith({"INFO", "receiving again"}), 1U);
+
+        // The timer runs again: a second loss.
+        advance(LOSS);
+        EXPECT_EQ(m_first.data.back().state, RcState::LOST);
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 2U);
+    }
+
+    TEST_F(RcManagerTest, ALossCallAfterAFrameThatCameFirstIsDropped)
+    {
+        receiving();
+        const std::size_t told = m_first.data.size();
+
+        // The timer ends: it posts its call, which the thread has not handled yet.
+        m_system.advance(LOSS);
+        // A frame arrives before the call is handled: posted after it.
+        m_backend.receive(CHANNELS);
+        pump();
+
+        ASSERT_EQ(m_first.data.size(), told + 1);
+        EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
+        EXPECT_TRUE(m_first.data.back().commands.has_value());
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
+
+        // The timer runs again from that frame.
+        advance(JUST_BEFORE_LOSS);
+        EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
+        advance(ONE_MS);
+        EXPECT_EQ(m_first.data.back().state, RcState::LOST);
+    }
+
+    TEST_F(RcManagerTest, TheLostLineCountsTheFramesDropped)
+    {
+        receiving();
+        advance(BEFORE_DROPS);
+        dropped();
+        dropped();
+        dropped();
+
+        advance(AFTER_DROPS);
+
+        EXPECT_EQ(m_first.data.back().state, RcState::LOST);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "200 ms", "3 frames dropped"}), 1U);
+    }
+
+    TEST_F(RcManagerTest, TheFirstDroppedFrameSinceReceivingIsLoggedOnce)
+    {
+        receiving();
+
+        dropped();
+        dropped();
+        dropped();
+        EXPECT_EQ(m_sink.linesWith({"WARN", "frame dropped"}), 1U);
+
+        lost();
+        frame();
+        dropped();
+        EXPECT_EQ(m_sink.linesWith({"WARN", "frame dropped"}), 2U);
+    }
+
+    TEST_F(RcManagerTest, AValidFrameBetweenTwoDropsKeepsTheRunAndStartsTheCountAgain)
+    {
+        receiving();
+        dropped();
+        frame();
+        dropped();
+
+        advance(LOSS);
+
+        EXPECT_EQ(m_first.data.back().state, RcState::LOST);
+        // The run of dropped frames lasts from RECEIVING, not from the last valid frame.
+        EXPECT_EQ(m_sink.linesWith({"WARN", "frame dropped"}), 1U);
+        // The lost line counts the frames dropped since the last valid frame only.
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "200 ms, 1 frames dropped"}), 1U);
+    }
+
+    TEST_F(RcManagerTest, BytesThatComeTwiceBeforeTheThreadAreTakenOnce)
+    {
+        ASSERT_TRUE(m_manager.init());
+
+        // Two interrupts before the thread runs: one event waits, and takes both frames.
+        m_backend.receive(CHANNELS);
+        m_backend.receive(CHANNELS);
+        EXPECT_EQ(m_events.pending(), 1U);
+        pump();
+
+        EXPECT_EQ(m_backend.takes, 1U);
+        // The change, then the two frames.
+        EXPECT_EQ(m_first.data.size(), 3U);
+    }
+
+    TEST_F(RcManagerTest, ALossCallOfAStartStartedAgainSinceIsDropped)
+    {
+        receiving();
+        // The pass has taken the call of the timer when a frame starts it again.
+        m_system.beforeNextCall(Action::Of([this] { frame(); }));
+        m_system.advance(LOSS);
+        pump();
+
+        EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
+    }
+
+    TEST_F(RcManagerSmallQueueTest, BytesRefusedArePostedAtTheNextInterrupt)
+    {
+        ASSERT_TRUE(m_manager.init());
+        m_backend.receive(CHANNELS);
+        pump();
+        ASSERT_EQ(m_first.data.size(), 2U);
+        // The call of the timer fills the queue: the bytes are refused, and counted.
+        m_system.advance(LOSS);
+        m_backend.receive(CHANNELS);
+        EXPECT_EQ(m_events.refusedCount(), 1U);
+
+        // The call takes the frame that came first: the link stays up.
+        pump();
+        EXPECT_EQ(m_first.data.size(), 3U);
+        EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
+
+        // The flag of the bytes refused was cleared: the next bytes are posted, and taken.
+        m_backend.receive(CHANNELS);
+        EXPECT_EQ(m_events.pending(), 1U);
+        pump();
+        EXPECT_EQ(m_first.data.size(), 4U);
+        EXPECT_EQ(m_events.refusedCount(), 1U);
+    }
+
+} // namespace
+} // namespace quadrille::rc

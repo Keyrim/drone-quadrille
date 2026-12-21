@@ -1,7 +1,8 @@
 #pragma once
 
 #include "datalink.pb.h"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -75,22 +76,22 @@ constexpr std::size_t MAX_IN_FLIGHT_PER_NEIGHBOUR = 16;
 constexpr std::size_t MAX_WINDOW = 63;
 
 /** @brief The period of the announcements of a node, on the system clock */
-constexpr time::Duration ANNOUNCE_PERIOD = std::chrono::milliseconds(250);
+constexpr act::os::Clock::duration ANNOUNCE_PERIOD = std::chrono::milliseconds(250);
 
 /** @brief The silence after which a node is lost, on the system clock */
-constexpr time::Duration LOST_AFTER = std::chrono::seconds(1);
+constexpr act::os::Clock::duration LOST_AFTER = std::chrono::seconds(1);
 
 /** @brief The wait before the reliable delivery sends a record again, on the system clock */
-constexpr time::Duration RELIABLE_RETRY = std::chrono::seconds(1);
+constexpr act::os::Clock::duration RELIABLE_RETRY = std::chrono::seconds(1);
 
 /** @brief The period of the acknowledgements of the reliable delivery, on the system clock */
-constexpr time::Duration RELIABLE_ACK_PERIOD = std::chrono::milliseconds(50);
+constexpr act::os::Clock::duration RELIABLE_ACK_PERIOD = std::chrono::milliseconds(50);
 
 /** @brief The records of the reliable delivery in flight at once */
 constexpr std::size_t RELIABLE_WINDOW = 64;
 
 /** @brief The period of the work of the thread of datalink, on the system clock */
-constexpr time::Duration TICK_PERIOD = std::chrono::milliseconds(10);
+constexpr act::os::Clock::duration TICK_PERIOD = std::chrono::milliseconds(10);
 
 /** @brief The blocks received that wait for the thread of datalink by default, and the most
  *         taken in one turn; one more is dropped */

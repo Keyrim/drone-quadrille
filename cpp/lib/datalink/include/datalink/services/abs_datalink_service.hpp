@@ -2,7 +2,8 @@
 
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <span>
@@ -45,7 +46,7 @@ class AbsDatalinkService
     [[nodiscard]] virtual bool onMessage(NodeId source,
                                          std::uint32_t messageId,
                                          std::span<const std::uint8_t> payload,
-                                         time::TimePoint<time::SystemClock> now) = 0;
+                                         act::os::Clock::time_point now) = 0;
 
     /**
      * @brief A node is heard: new, heard again after it was lost, or started again
@@ -74,7 +75,7 @@ class AbsDatalinkService
      *        are given to the node layer, before process() of each layer
      * @param now The time of the turn
      */
-    virtual void process(time::TimePoint<time::SystemClock> now) = 0;
+    virtual void process(act::os::Clock::time_point now) = 0;
 
   protected:
     /** @brief Not destroyed through this interface */

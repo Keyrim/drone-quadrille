@@ -3,7 +3,8 @@
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <span>
@@ -30,7 +31,7 @@ class AbsNodeLayerListener
     virtual void onMessage(NodeId source,
                            std::uint32_t messageId,
                            std::span<const std::uint8_t> payload,
-                           time::TimePoint<time::SystemClock> now) = 0;
+                           act::os::Clock::time_point now) = 0;
 
     /**
      * @brief A node is heard: new, heard again after it was lost, or started again

@@ -3,7 +3,8 @@
 #include "datalink/services/abs_link_layer_listener.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -26,13 +27,13 @@ struct LinkLayerEvent
         INCOMPATIBLE ///< onIncompatible()
     };
 
-    Kind kind{};                             ///< Which call
-    std::uint8_t link{};                     ///< The index of the link layer
-    Neighbour neighbour{};                   ///< The neighbour
-    Delivery delivery{};                     ///< ENVELOPE: how it came
-    std::vector<std::uint8_t> envelope;      ///< ENVELOPE: its bytes
-    std::uint8_t version{};                  ///< INCOMPATIBLE: the version of the neighbour
-    time::TimePoint<time::SystemClock> time; ///< ENVELOPE, UP: the time given
+    Kind kind{};                        ///< Which call
+    std::uint8_t link{};                ///< The index of the link layer
+    Neighbour neighbour{};              ///< The neighbour
+    Delivery delivery{};                ///< ENVELOPE: how it came
+    std::vector<std::uint8_t> envelope; ///< ENVELOPE: its bytes
+    std::uint8_t version{};             ///< INCOMPATIBLE: the version of the neighbour
+    act::os::Clock::time_point time;    ///< ENVELOPE, UP: the time given
 };
 
 /**
@@ -53,7 +54,7 @@ class RecordingLinkLayerListener final : public AbsLinkLayerListener
                     Neighbour from,
                     Delivery delivery,
                     std::span<const std::uint8_t> envelope,
-                    time::TimePoint<time::SystemClock> now) override
+                    act::os::Clock::time_point now) override
     {
         LinkLayerEvent &event = record(LinkLayerEvent::Kind::ENVELOPE, link, from);
         event.delivery = delivery;
@@ -63,7 +64,7 @@ class RecordingLinkLayerListener final : public AbsLinkLayerListener
 
     void onNeighbourUp(std::uint8_t link,
                        Neighbour neighbour,
-                       time::TimePoint<time::SystemClock> now) override
+                       act::os::Clock::time_point now) override
     {
         record(LinkLayerEvent::Kind::UP, link, neighbour).time = now;
     }

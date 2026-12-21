@@ -1,11 +1,13 @@
 #include "capture_log_sink.hpp"
-#include "manual_clock_driver.hpp"
 
 #include "diag/constants/log_constants.hpp"
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/ground_log_writer.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -35,15 +37,20 @@ namespace
         {
             ASSERT_TRUE(m_time.init());
             m_system.advance(1'500'000us);
-            m_time.setDisplayOffset(std::chrono::duration_cast<time::Duration>(1765000000s));
+            m_time.setDisplayOffset(1765000000s);
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
+        time::TimeManager m_time;
         CaptureLogSink m_file;
         CaptureLogSink m_console;
-        GroundLogWriter m_writer{m_time, "backend", SELF_ID, m_file, m_console};
+        GroundLogWriter m_writer{{.system = m_system, .logical = m_logical},
+                                 m_time,
+                                 "backend",
+                                 SELF_ID,
+                                 m_file,
+                                 m_console};
     };
 
     TEST_F(GroundLogWriterTest, StartsTheFile)
@@ -66,8 +73,7 @@ namespace
 
     TEST_F(GroundLogWriterTest, PrefixesAReceivedLineAndWritesItToBoth)
     {
-        const time::DisplayTime displayTime{
-            std::chrono::duration_cast<time::Duration>(1765000002s) + 250'000us};
+        const time::DisplayTime displayTime{act::os::Clock::duration{1765000002s} + 250'000us};
 
         m_writer.writeReceived("flight",
                                OTHER_ID,
@@ -127,7 +133,8 @@ namespace
 
     TEST_F(GroundLogWriterTest, WritesTheLargestDisplayTime)
     {
-        const time::DisplayTime largest{time::Duration{std::numeric_limits<std::int64_t>::max()}};
+        const time::DisplayTime largest{
+            act::os::Clock::duration{std::numeric_limits<std::int64_t>::max()}};
 
         m_writer.writeReceived("n", 0x1, largest, 0us, "x\n");
 
@@ -137,7 +144,7 @@ namespace
 
     TEST_F(GroundLogWriterTest, WritesPlusAndTheSmallestSystemTimeWithNoDisplayTime)
     {
-        const time::Duration smallest{std::numeric_limits<std::int64_t>::min()};
+        const act::os::Clock::duration smallest{std::numeric_limits<std::int64_t>::min()};
 
         m_writer.writeReceived("n", 0x1, std::nullopt, smallest, "x\n");
 

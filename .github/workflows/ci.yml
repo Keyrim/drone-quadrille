@@ -18,14 +18,19 @@
 #   image (scripts/lint-cpp.sh, scripts/lint-message-ids.sh). It runs the tests of the scripts
 #   first (scripts/tests/), and keeps the cache of clang-tidy from run to run in the cache of
 #   GitHub Actions;
-# - cpp (area cpp): builds every target of cpp/, one CMake preset per node, and runs the unit
-#   tests in the linux one (docs/process/build.md);
+# - cpp (area cpp): builds every target of cpp/, one CMake preset per node, and the board check of
+#   the Wi-Fi module in the esp32c3 one; runs the unit tests in the linux one
+#   (docs/process/build.md). It compiles through ccache, whose cache is kept from run to run in
+#   the cache of GitHub Actions, one per preset;
 # - promote: on a push to main only, moves dev to this image;
 # - result: the one check to require on main, since an area job is skipped when its area did
 #   not change. A job added later joins its `needs`.
 #
 # The paths of each area are in the changes job. .github/ and .devcontainer/image/ count for
 # every area: a change to the CI or to the image runs everything.
+#
+# Each job has a timeout, well above its longest normal run: a job that hangs, or a download that
+# crawls, fails instead of holding the run for hours.
 
 name: CI
 
@@ -46,6 +51,7 @@ jobs:
   image:
     name: Toolchain image
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -106,6 +112,7 @@ jobs:
   changes:
     name: Changed areas
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -150,6 +157,7 @@ jobs:
     needs: [image, changes]
     if: needs.changes.outputs.markdown == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: read
@@ -167,6 +175,8 @@ jobs:
     needs: [image, changes]
     if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
+    # Without its cache, clang-tidy alone takes more than 15 minutes.
+    timeout-minutes: 40
     permissions:
       contents: read
       packages: read
@@ -205,6 +215,7 @@ jobs:
     needs: [image, changes]
     if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
@@ -217,10 +228,27 @@ jobs:
       fail-fast: false
       matrix:
         preset: [linux, stm32f405, esp32c3]
+    # CMake reads the launchers when it configures: the board check of the Wi-Fi module too, which
+    # configures cpp/ a second time.
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_MAXSIZE: 200M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+      # In a step, not in env: only a step knows the path of the workspace inside the container.
+      - run: echo "CCACHE_DIR=$GITHUB_WORKSPACE/cpp/build/ccache" >> "$GITHUB_ENV"
+      # The cache of ccache: the last one saved for this preset, from this branch, or else from
+      # main. Each run saves its own, even when the build fails: what compiled is still good.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cpp/build/ccache
+          key: ccache-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.preset }}-
+      # The statistics are in the cache too: from zero, those shown below are of this run alone.
+      - run: ccache --zero-stats
       # The environment of ESP-IDF is loaded for every preset: it only adds to the PATH.
       - shell: bash
         working-directory: cpp
@@ -228,6 +256,20 @@ jobs:
           . "$IDF_PATH/export.sh" > /dev/null
           cmake --preset ${{ matrix.preset }}
           cmake --build --preset ${{ matrix.preset }}
+      # Out of the build of every target: it builds ESP-IDF a second time.
+      - if: matrix.preset == 'esp32c3'
+        shell: bash
+        working-directory: cpp
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          cmake --build --preset esp32c3 --target esp32c3-board-check
+      - run: ccache --show-stats
+        if: ${{ !cancelled() }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: cpp/build/ccache
+          key: ccache-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
       # The unit tests run on the laptop only.
       - if: matrix.preset == 'linux'
         working-directory: cpp
@@ -238,6 +280,7 @@ jobs:
     needs: [image, markdown, lint-cpp, cpp]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       packages: write
     steps:
@@ -257,6 +300,7 @@ jobs:
     needs: [image, changes, markdown, lint-cpp, cpp, promote]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Fail when a job failed or was cancelled
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

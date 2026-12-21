@@ -8,8 +8,9 @@
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/log_line_message.hpp" // IWYU pragma: keep
 #include "log_line.pb.h"
-#include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
+
+#include <act_timer/abs_timer_manager.hpp>
 
 #include <algorithm>
 #include <array>
@@ -39,10 +40,10 @@ namespace
 
 } // namespace
 
-GroundLogSink::GroundLogSink(const time::TimeManager &time,
+GroundLogSink::GroundLogSink(time::Clocks clocks,
                              datalink::DatalinkManager &datalink,
                              datalink::ReliableSenderStorage storage)
-    : m_time(time),
+    : m_clocks(clocks),
       m_lines(datalink, datalink::NodeType::BACKEND, storage)
 {
 }
@@ -83,7 +84,7 @@ datalink::ReliableCounters GroundLogSink::counters() const
 bool GroundLogSink::send(std::string_view text)
 {
     diag_LogLine message = diag_LogLine_init_zero;
-    message.system_time_us = m_time.now<time::SystemClock>().time_since_epoch().count();
+    message.system_time_us = m_clocks.system.now().time_since_epoch().count();
     // text holds LINE_SIZE bytes and the nul: a line is never cut
     const std::string_view kept = text.substr(0, std::min(text.size(), LINE_SIZE));
     std::ranges::copy(kept, std::begin(message.text));

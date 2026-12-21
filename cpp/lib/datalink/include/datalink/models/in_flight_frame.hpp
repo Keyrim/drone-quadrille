@@ -2,7 +2,8 @@
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/types/neighbour.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <array>
 #include <cstddef>
@@ -21,8 +22,8 @@ struct InFlightFrame
     Neighbour to{};                               ///< The neighbour it is sent to
     std::uint8_t id{};                            ///< Its id, the second byte of the block
     std::uint8_t sends{};                         ///< How many times it was sent
-    time::TimePoint<time::SystemClock> firstSent; ///< When it was sent first
-    time::TimePoint<time::SystemClock> lastSent;  ///< When it was sent last
+    act::os::Clock::time_point firstSent;         ///< When it was sent first
+    act::os::Clock::time_point lastSent;          ///< When it was sent last
     std::array<std::uint8_t, BLOCK_SIZE> block{}; ///< The block, as sent
     std::size_t size{};                           ///< How many bytes of block are used
 };

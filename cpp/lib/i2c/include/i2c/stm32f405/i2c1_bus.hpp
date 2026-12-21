@@ -5,6 +5,8 @@
 #include "i2c/services/abs_i2c_bus.hpp"
 #include "i2c/types/transfer_result.hpp"
 
+#include <act_os/critical_section.hpp>
+
 #include <cstddef>
 #include <cstdint>
 
@@ -29,9 +31,11 @@ class AbsI2cListener;
  *       class: one object, made at start-up, never destroyed, used once init() returned OK. Its
  *       interrupts have the priority of the most urgent that may call FreeRTOS.
  * @note The state of a transfer is shared by start(), abort(), recover() and the interrupts.
- *       start(), abort() and recover() change it with the interrupts masked up to the priority of
- *       FreeRTOS (BASEPRI), which holds off the interrupts of the bus, the switch of tasks, and any
- *       interrupt that may call start(); the interrupts of the bus, all at one priority, never
+ *       start(), abort() and recover() change it in a critical section of its own, which masks
+ *       the interrupts up to the priority of FreeRTOS (BASEPRI): it holds off the interrupts of
+ *       the bus, the switch of tasks, and any interrupt that may call start(). Nothing is called
+ *       out of the class inside it. start() may be called inside another critical section of
+ *       act_os, which nests with this one. The interrupts of the bus, all at one priority, never
  *       interrupt one another.
  */
 class I2c1Bus final : public AbsI2cBus
@@ -183,9 +187,12 @@ class I2c1Bus final : public AbsI2cBus
      *         for; guarded as m_phase */
     bool m_stopAsked{false};
 
-    /** @brief Where the transfer is: changed by start(), hold() and release() with the
-     *         interrupts masked, and by the interrupts of the bus */
+    /** @brief Where the transfer is: changed by start(), hold() and release() inside m_section,
+     *         and by the interrupts of the bus */
     Phase m_phase{Phase::IDLE};
+
+    /** @brief The critical section of start(), hold() and release(); its own, never one given */
+    act::os::CriticalSection m_section;
 };
 
 } // namespace quadrille::i2c

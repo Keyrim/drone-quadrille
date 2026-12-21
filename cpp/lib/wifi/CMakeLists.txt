@@ -9,17 +9,17 @@ include(${PROJECT_SOURCE_DIR}/cmake/wifi_values.cmake)
 add_library(quadrille-wifi STATIC src/services/wifi_manager.cpp)
 target_include_directories(quadrille-wifi PUBLIC include)
 target_link_libraries(quadrille-wifi
-    PUBLIC quadrille-time quadrille-diag act_foundation
+    PUBLIC quadrille-time quadrille-diag act_foundation act_timer
     PRIVATE quadrille-warnings
 )
 
 if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(wifi-tests
         SOURCES tests/test_wifi_manager.cpp tests/test_wifi_values.cpp
-        LIBS quadrille-wifi quadrille-time-linux quadrille-diag-linux
+        LIBS quadrille-wifi quadrille-diag-linux
     )
-    # The manual clock of the tests of time and the capture sink of the tests of diag.
-    target_include_directories(wifi-tests PRIVATE ../time/tests ../diag/tests)
+    # The capture sink of the tests of diag.
+    target_include_directories(wifi-tests PRIVATE ../diag/tests)
 
     # The Wi-Fi values of the tests, not those of the configuration: a quote, a backslash, a
     # semicolon and spaces, in bracket arguments so that CMake reads them as written.
@@ -32,7 +32,7 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
     add_library(quadrille-wifi-esp32c3 STATIC src/esp32c3/esp_wifi_driver.cpp)
     target_link_libraries(quadrille-wifi-esp32c3
         PUBLIC quadrille-wifi idf::esp_wifi idf::esp_netif idf::esp_event
-        PRIVATE quadrille-warnings
+        PRIVATE idf::freertos quadrille-warnings
     )
 
     # The check of the Wi-Fi on the module, for the board check of the module: it joins the

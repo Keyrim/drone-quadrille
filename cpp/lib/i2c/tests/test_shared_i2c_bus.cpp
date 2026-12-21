@@ -4,9 +4,11 @@
 #include "i2c/services/shared_i2c_bus.hpp"
 #include "i2c/types/transfer_result.hpp"
 
-#include "fake_bus_guard.hpp"
 #include "fake_i2c_bus.hpp"
 #include "recording_i2c_listener.hpp"
+#include "section_check.hpp"
+
+#include <act_os/critical_section.hpp>
 
 #include <gtest/gtest.h>
 
@@ -31,8 +33,8 @@ namespace
       protected:
         void TearDown() override
         {
-            EXPECT_EQ(m_guard.enters(), m_guard.exits());
-            EXPECT_FALSE(m_guard.held());
+            // Every path gave the section back: the Linux port asserts on one still held.
+            checkFree(m_guard);
         }
 
         /** @brief A transfer to a device, to tell whose it is */
@@ -51,7 +53,7 @@ namespace
         static constexpr std::uint8_t B = 0x20;
         static constexpr std::uint8_t C = 0x30;
 
-        FakeBusGuard m_guard;
+        act::os::CriticalSection m_guard;
         FakeI2cBus m_bus{m_guard};
         SharedI2cBus m_shared{m_bus, m_guard};
         I2cBusPort m_port0{m_shared};
@@ -249,23 +251,29 @@ namespace
         EXPECT_TRUE(m_l2.results().empty());
     }
 
-    TEST_F(SharedI2cBusTest, TheBusIsStartedInsideTheCriticalSection)
-    {
-        // What closes the window between the hold of the bus and its start, in which the abort of
-        // the same port would come: the abort of the port that waits runs in the interrupts and
-        // tasks the section holds off.
-        std::vector<bool> held;
-        m_bus.duringStart = [&held](bool inside) { held.push_back(inside); };
+    /** @brief The cases that stop the test program, run apart by GoogleTest */
+    using SharedI2cBusDeathTest = SharedI2cBusTest;
 
+    // What closes the window between the hold of the bus and its start, in which the abort of the
+    // same port would come: the abort of the port that waits runs in the interrupts and tasks the
+    // section holds off. Taking the section in the start of the bus shows it held there: the Linux
+    // port asserts when a thread takes a section it holds.
+
+    // NOLINTBEGIN(readability-function-cognitive-complexity): only from EXPECT_DEATH
+    TEST_F(SharedI2cBusDeathTest, TheBusIsStartedInsideTheCriticalSection)
+    {
+        m_bus.duringStart = [this] { checkFree(m_guard); };
+        EXPECT_DEATH(static_cast<void>(m_port0.start(To(A), m_l0)), "taken twice");
+    }
+
+    TEST_F(SharedI2cBusDeathTest, AWaitingTransferIsStartedInsideTheCriticalSection)
+    {
         EXPECT_EQ(m_port0.start(To(A), m_l0), START_OK);
         EXPECT_EQ(m_port1.start(To(B), m_l1), START_OK);
-        m_bus.endTransfer(OK); // the start of port 1 from the end of port 0
-        m_port1.abort();
-        EXPECT_EQ(m_bus.aborts(), 1U);
-        EXPECT_TRUE(m_l1.results().empty());
-
-        EXPECT_EQ(held, (std::vector<bool>{true, true}));
+        m_bus.duringStart = [this] { checkFree(m_guard); };
+        EXPECT_DEATH(m_bus.endTransfer(OK), "taken twice");
     }
+    // NOLINTEND(readability-function-cognitive-complexity)
 
     TEST_F(SharedI2cBusTest, APortPastTheMaximumIsAlwaysBusy)
     {

@@ -50,13 +50,12 @@ The bus serves one transfer at a time. Several users share it through
 
 The code of each node, in its own target, which the program links:
 
-| Driver            | Target                    | Bus                                                                |
-| ----------------- | ------------------------- | ------------------------------------------------------------------ |
-| `I2c1Bus`         | `quadrille-i2c-stm32f405` | I2C1 of the flight controller board: PB8 SCL, PB9 SDA.             |
-| `BasepriBusGuard` | `quadrille-i2c-stm32f405` | The critical section of the shared bus of the board, by `BASEPRI`. |
+| Driver    | Target                    | Bus                                                    |
+| --------- | ------------------------- | ------------------------------------------------------ |
+| `I2c1Bus` | `quadrille-i2c-stm32f405` | I2C1 of the flight controller board: PB8 SCL, PB9 SDA. |
 
-The timing of the fast mode, 400 kHz, is computed from the clock of APB1 by
-`i2c::timing::fastMode()`
+The timing of the fast mode, 400 kHz, is computed from the clock of APB1,
+read by [chip](chip.md), by `i2c::timing::fastMode()`
 ([fast_mode.hpp](../../../cpp/lib/i2c/include/i2c/utilities/fast_mode.hpp)),
 portable and unit tested on the laptop. `I2c1Bus::init()` fails if that clock
 does not allow the fast mode; a program whose bus does not start stops.
@@ -79,10 +78,14 @@ follows the sequences of the reference manual of the chip.
   them, by interrupts: the DMA does not end them.
 - A write goes byte by byte in the interrupt, without DMA.
 
-The state of a transfer is guarded by `BASEPRI`, at the level of FreeRTOS, so
-`start()` is safe from a task and from an interrupt at the level of those of
-the bus or less urgent. The interrupts of the bus have the priority of the
-most urgent that may call FreeRTOS.
+The state of a transfer is guarded by a critical section of `I2c1Bus` itself,
+an `act::os::CriticalSection` of
+[act_os](../../../libs/ACT-Cpp-Packages/lib/act_os/README.md). On FreeRTOS it
+masks the interrupts up to the level of the kernel, `BASEPRI` at
+`configMAX_SYSCALL_INTERRUPT_PRIORITY`, so `start()` is safe from a task and
+from an interrupt at the level of those of the bus or less urgent. Nothing is
+called out of `I2c1Bus` inside it. The interrupts of the bus have the priority
+of the most urgent that may call FreeRTOS.
 
 ### Its end
 
@@ -145,16 +148,28 @@ in those two headers; what they do not say is below.
   and answers `OK`: the transfer that runs ends in a failure if a device holds
   the bus, and the next probe recovers it.
 - The state of the arbiter is shared by the tasks of the users and by the
-  interrupts of the bus, so a critical section guards it, `AbsBusGuard`
-  ([abs_bus_guard.hpp](../../../cpp/lib/i2c/include/i2c/services/abs_bus_guard.hpp)),
-  given to it so that it stays portable. On the board it is
-  `BasepriBusGuard`
-  ([basepri_bus_guard.hpp](../../../cpp/lib/i2c/include/i2c/stm32f405/basepri_bus_guard.hpp)):
-  the interrupts masked up to the priority of FreeRTOS, as `I2c1Bus` does for
-  its own state. The arbiter never calls `abort()` or `recover()` of the bus
-  inside it, as they spin up to about 100 µs; it calls `start()` of the bus
-  inside it, so that no task slips between the choice of a transfer and its
-  start.
+  interrupts of the bus, so a critical section guards it: an
+  `act::os::CriticalSection`, which the program gives it. On the board it
+  masks the interrupts up to the priority of FreeRTOS, as the section of
+  `I2c1Bus` does; on Linux, where the unit tests run, it is a mutex that
+  asserts when a thread takes it twice. The arbiter calls no listener inside
+  it, as a listener may post to its component, and no `abort()` or
+  `recover()` of the bus, as they spin up to about 100 µs. It calls `start()`
+  of the bus inside it, in its own `start()` and `startWaiting()`
+  ([shared_i2c_bus.cpp](../../../cpp/lib/i2c/src/services/shared_i2c_bus.cpp)),
+  so that no task slips between the choice of a transfer and its start.
+- There, two sections nest: the one of the arbiter outside, the one of
+  `I2c1Bus::start()` inside. act_os allows a section taken inside another and
+  given back first; only one section taken twice is an error, which its ports
+  assert. On FreeRTOS, in a task, the kernel counts the nested sections and
+  unmasks at the last one; in an interrupt, and before the scheduler starts,
+  each section saves the mask it found and puts it back. So the program gives
+  the arbiter a section of its own, never one that the bus takes; that of
+  `I2c1Bus` is its private member. Nothing posts, notifies, or starts or stops
+  a timer inside either section. No unit test checks the nesting: the Linux
+  port nests two mutexes whatever the code does, and every test that starts a
+  transfer already nests the two sections. The board checks are the test of it
+  on the board.
 
 ## Rules not followed
 

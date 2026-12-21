@@ -2,7 +2,8 @@
 
 #include "baro/models/baro_measures.hpp"
 #include "baro/types/baro_state.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 namespace quadrille::baro
 {
@@ -12,10 +13,10 @@ struct BaroData
 {
     BaroState state{BaroState::STARTING}; ///< The state of the barometer
     /**
-     * @brief A sample: the logical time when the task of baro takes its read due; a change of
-     *        state: the time of the change
+     * @brief On the logical clock: a sample, the time when the thread of baro takes its read due;
+     *        a change of state, the time of the change
      */
-    time::TimePoint<time::LogicalClock> time;
+    act::os::Clock::time_point time;
     /** @brief The values; each empty when not measured: not MEASURING, or the read failed */
     BaroMeasures measures;
 };

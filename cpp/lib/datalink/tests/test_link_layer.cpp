@@ -16,7 +16,8 @@
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -35,7 +36,7 @@ namespace quadrille::datalink
 namespace
 {
 
-    using SysTime = time::TimePoint<time::SystemClock>;
+    using SysTime = act::os::Clock::time_point;
     using Kind = LinkLayerEvent::Kind;
     using std::chrono::milliseconds;
     using std::chrono::seconds;
@@ -979,7 +980,7 @@ namespace
     }
 
     /** @brief How long a DATA lives with no ACK: its first send and its retries */
-    constexpr time::Duration FRAME_LIFE = TIMING.ackTimeout * (TIMING.retries + 1);
+    constexpr act::os::Clock::duration FRAME_LIFE = TIMING.ackTimeout * (TIMING.retries + 1);
 
     /**
      * @brief Sends the envelopes numbered first to first + count - 1 as DATA, all at once
@@ -1159,8 +1160,8 @@ namespace
 
         EXPECT_EQ(pair.linkA.countSent(LinkKind::DATA), 2U);
         EXPECT_EQ(pair.a().counters().roundTrips.count, 0U);
-        EXPECT_EQ(pair.a().counters().roundTrips.shortest, time::Duration{});
-        EXPECT_EQ(pair.a().counters().roundTrips.longest, time::Duration{});
+        EXPECT_EQ(pair.a().counters().roundTrips.shortest, act::os::Clock::duration{});
+        EXPECT_EQ(pair.a().counters().roundTrips.longest, act::os::Clock::duration{});
     }
 
     TEST(LinkLayer, ADataThatFailsIsNotMeasured)
@@ -1356,6 +1357,10 @@ namespace
         }
 
         void stop() override
+        {
+        }
+
+        void receivePending() override
         {
         }
 

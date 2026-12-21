@@ -5,15 +5,11 @@
 #include "datalink/services/one_of_type_sender.hpp"
 #include "diag/services/abs_log_sink.hpp"
 #include "log_line.pb.h"
+#include "time/types/clocks.hpp"
 
 #include <atomic>
 #include <cstdint>
 #include <string_view>
-
-namespace quadrille::time
-{
-class TimeManager;
-} // namespace quadrille::time
 
 namespace quadrille::datalink
 {
@@ -41,13 +37,13 @@ class GroundLogSink : public AbsLogSink
   public:
     /**
      * @brief Constructor
-     * @param time The time, for the system time of each line; must outlive the sink
+     * @param clocks The clocks, the system one for the time of each line; must outlive the sink
      * @param datalink Where the lines are sent; must outlive the sink
      * @param storage One stream and the places of the lines held until the backend acknowledges
      *                them (ReliableSenderBuffers<1, SLOTS>); the places bound the lines held. Must
      *                outlive the sink.
      */
-    GroundLogSink(const time::TimeManager &time,
+    GroundLogSink(time::Clocks clocks,
                   datalink::DatalinkManager &datalink,
                   datalink::ReliableSenderStorage storage);
 
@@ -75,7 +71,7 @@ class GroundLogSink : public AbsLogSink
     [[nodiscard]] bool send(std::string_view text);
 
   private:
-    const time::TimeManager &m_time;
+    time::Clocks m_clocks;
     datalink::OneOfTypeSender<diag_LogLine> m_lines;
     /** @brief The lines that found the slots full, not reported yet */
     std::atomic<std::uint32_t> m_lost{0};

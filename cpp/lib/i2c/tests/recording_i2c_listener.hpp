@@ -1,10 +1,12 @@
 #pragma once
 
-#include "fake_bus_guard.hpp"
 #include "i2c/models/i2c_transfer.hpp"
 #include "i2c/services/abs_i2c_bus.hpp"
 #include "i2c/services/abs_i2c_listener.hpp"
 #include "i2c/types/transfer_result.hpp"
+#include "section_check.hpp"
+
+#include <act_os/critical_section.hpp>
 
 #include <gtest/gtest.h>
 
@@ -14,7 +16,10 @@
 namespace quadrille::i2c
 {
 
-/** @brief A listener for the tests: records each result; may start a transfer at its first end */
+/**
+ * @brief A listener for the tests: records each result; may start a transfer at its first end
+ * @note Each end checks that the critical section of the arbiter is free, by taking it.
+ */
 class RecordingI2cListener final : public AbsI2cListener
 {
   public:
@@ -26,14 +31,15 @@ class RecordingI2cListener final : public AbsI2cListener
     };
 
   public:
-    explicit RecordingI2cListener(const FakeBusGuard &guard)
+    /** @param guard The critical section of the arbiter */
+    explicit RecordingI2cListener(act::os::CriticalSection &guard)
         : m_guard(guard)
     {
     }
 
     void onTransferDone(TransferResult result) override
     {
-        EXPECT_FALSE(m_guard.held());
+        checkFree(m_guard);
         m_results.push_back(result);
         if (chain)
         {
@@ -54,7 +60,7 @@ class RecordingI2cListener final : public AbsI2cListener
     std::optional<Chain> chain;
 
   private:
-    const FakeBusGuard &m_guard;
+    act::os::CriticalSection &m_guard;
     std::vector<TransferResult> m_results;
 };
 

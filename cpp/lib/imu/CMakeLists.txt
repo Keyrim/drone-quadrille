@@ -1,5 +1,5 @@
 # imu: the inertial sensors, read at each data ready through a state machine that starts them,
-# watches them and recovers them (docs/superpowers/specs/2026-12-13-imu-design.md).
+# watches them and recovers them (docs/architecture/components/imu.md).
 #
 # quadrille-imu is the same on every node.
 
@@ -13,7 +13,7 @@ add_library(quadrille-imu STATIC
 )
 target_include_directories(quadrille-imu PUBLIC include)
 target_link_libraries(quadrille-imu
-    PUBLIC quadrille-time quadrille-diag quadrille-i2c
+    PUBLIC quadrille-time quadrille-diag quadrille-i2c act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -23,15 +23,14 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_gy86_backend.cpp
             tests/test_imu_manager.cpp
             tests/test_imu_state_machine.cpp
-        LIBS quadrille-imu quadrille-time-linux quadrille-diag-linux
+        LIBS quadrille-imu quadrille-diag-linux
     )
-    target_include_directories(imu-tests PRIVATE tests ../time/tests ../diag/tests)
+    target_include_directories(imu-tests PRIVATE tests ../diag/tests)
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
-    # The task of imu and the data ready of the flight controller board: PA15 on EXTI15.
+    # The data ready of the flight controller board: PA15 on EXTI15.
     add_library(quadrille-imu-stm32f405 STATIC
-        src/stm32f405/freertos_imu_driver.cpp
         src/stm32f405/pa15_data_ready.cpp
     )
     target_link_libraries(quadrille-imu-stm32f405

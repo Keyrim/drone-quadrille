@@ -4,7 +4,8 @@
 #include "datalink/services/node_table.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -22,7 +23,7 @@ namespace
 
     using std::chrono_literals::operator""ms;
     using Kind = NodeTable::AnnounceOutcome::Kind;
-    using Now = time::TimePoint<time::SystemClock>;
+    using Now = act::os::Clock::time_point;
 
     constexpr NodeId NODE_A = 1;
     constexpr NodeId NODE_B = 2;
@@ -80,7 +81,7 @@ namespace
         const NodeEntry *entry = m_table.find(NODE_A);
         ASSERT_NE(entry, nullptr);
         EXPECT_EQ(entry->route, ROUTE_2);
-        EXPECT_EQ(entry->displayOffset, std::optional<time::Duration>{offset});
+        EXPECT_EQ(entry->displayOffset, std::optional<act::os::Clock::duration>{offset});
         EXPECT_EQ(entry->lastHeard, at(250ms));
     }
 

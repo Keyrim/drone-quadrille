@@ -4,7 +4,8 @@
 #include "datalink/services/service_list.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -21,7 +22,7 @@ namespace quadrille::datalink
 namespace
 {
 
-    using SysTime = time::TimePoint<time::SystemClock>;
+    using SysTime = act::os::Clock::time_point;
     using LinkResult = ServiceList::LinkResult;
 
     constexpr NodeId NODE = 0xD1;

@@ -20,7 +20,8 @@
 #include "datalink/types/take_result.hpp"
 #include "datalink/utilities/envelope_codec.hpp"
 #include "test_messages.pb.h"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 #include <pb.h>
@@ -59,10 +60,10 @@ namespace
     constexpr std::size_t LINK_DOWN_SLOTS = 128;
     constexpr std::size_t LINK_DOWN_FROM = 30; ///< The sends before the hop goes down
     constexpr std::size_t LINK_DOWN_TO = 70;   ///< The sends before it comes back up
-    constexpr time::Duration LINK_DOWN_FOR = 2s;
+    constexpr act::os::Clock::duration LINK_DOWN_FOR = 2s;
     // From the hop back up to the last record received; the records held drain into the window
     // of the first hop at once.
-    constexpr time::Duration LINK_DOWN_DRAIN_BOUND = 15s;
+    constexpr act::os::Clock::duration LINK_DOWN_DRAIN_BOUND = 15s;
     constexpr std::size_t START_BYTES = 4;
     constexpr unsigned BYTE_BITS = 8;
 
@@ -231,12 +232,12 @@ namespace
      * @return The time waited
      */
     template <class TAdvance>
-    time::Duration waitForValues(TAdvance advance,
-                                 const GroundReceived &received,
-                                 std::size_t count,
-                                 time::Duration bound)
+    act::os::Clock::duration waitForValues(TAdvance advance,
+                                           const GroundReceived &received,
+                                           std::size_t count,
+                                           act::os::Clock::duration bound)
     {
-        time::Duration waited{};
+        act::os::Clock::duration waited{};
         while (received.values.size() < count && waited <= bound)
         {
             advance(TICK_PERIOD);
@@ -276,7 +277,7 @@ namespace
         advance(2 * ANNOUNCE_PERIOD);
         ASSERT_EQ(m_ground.manager.typeOf(DRONE_ID), NodeType::FLIGHT_CONTROLLER);
 
-        const auto advanceBy = [this](time::Duration duration) { advance(duration); };
+        const auto advanceBy = [this](act::os::Clock::duration duration) { advance(duration); };
         Sends sends;
         sendEachTick(advanceBy, sender, sends, LINK_DOWN_FROM);
         setHopDown(m_gateway.link(1), m_ground.link(), true);
@@ -285,7 +286,7 @@ namespace
         advance(LINK_DOWN_FOR - static_cast<int>(LINK_DOWN_TO - LINK_DOWN_FROM) * TICK_PERIOD);
         setHopDown(m_gateway.link(1), m_ground.link(), false);
         sendEachTick(advanceBy, sender, sends, LINK_DOWN_SENDS - LINK_DOWN_TO);
-        const time::Duration drained =
+        const act::os::Clock::duration drained =
             waitForValues(advanceBy, received, LINK_DOWN_SENDS, LINK_DOWN_DRAIN_BOUND);
         advance(2 * RELIABLE_RETRY);
 
@@ -356,12 +357,13 @@ namespace
     {
         // A backend of a table of one place, whose sender has one stream, joined to the drone.
         TestNode<1, 1, RELAY_RECEIVED> smallGround{
+            m_clocks,
             m_time,
             {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
             {{{.address = GROUND_ADDRESS}}}};
         ASSERT_TRUE(smallGround.start());
         MemoryLink::Connect(m_drone.link(), smallGround.link());
-        settleAlso(smallGround.driver);
+        settleAlso(smallGround.thread);
         ReliableSenderBuffers<1, SLOTS> senderBuffers;
         ReliableSender<datalink_test_TestGround> sender{smallGround.manager,
                                                         senderBuffers.storage()};
@@ -389,12 +391,13 @@ namespace
     {
         // A backend of a table of one place, whose sender has one stream, joined to the drone.
         TestNode<1, 1, RELAY_RECEIVED> smallGround{
+            m_clocks,
             m_time,
             {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
             {{{.address = GROUND_ADDRESS}}}};
         ASSERT_TRUE(smallGround.start());
         MemoryLink::Connect(m_drone.link(), smallGround.link());
-        settleAlso(smallGround.driver);
+        settleAlso(smallGround.thread);
         ReliableReceiverBuffers<NODES> receiverBuffers;
         const GroundReceived received{m_drone.manager, receiverBuffers.streams()};
         ReliableSenderBuffers<1, SLOTS> senderBuffers;
@@ -447,6 +450,7 @@ namespace
         advance(TICK_PERIOD);
 
         DroneNode newDrone{
+            m_clocks,
             m_time,
             {.id = DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = SECOND_START},
             {{{.address = DRONE_ADDRESS}}}};
@@ -454,7 +458,7 @@ namespace
         ASSERT_TRUE(newDrone.start());
         ReliableReceiverBuffers<NODES> newBuffers;
         const GroundReceived newReceived{newDrone.manager, newBuffers.streams()};
-        settleAlso(newDrone.driver);
+        settleAlso(newDrone.thread);
         // The records go again when the drone appears; the drone drops them while it has not heard
         // the ground yet, and takes them when they come again, after RELIABLE_RETRY.
         advance(2 * RELIABLE_RETRY);

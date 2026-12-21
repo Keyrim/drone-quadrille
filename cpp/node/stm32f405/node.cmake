@@ -32,6 +32,9 @@ add_subdirectory(${libs_dir}/FreeRTOS-Kernel ${CMAKE_BINARY_DIR}/libs/FreeRTOS-K
 target_sources(node-stm32f405 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/freertos/hooks.cpp)
 target_link_libraries(node-stm32f405 PUBLIC freertos_kernel)
 
+# act_os runs on the FreeRTOS of this node.
+set(ACT_OS_PORT act_os_freertos)
+
 # Makes a program of the board: <target>.elf, and <target>.bin, the image to flash at the start
 # of the flash.
 function(quadrille_stm32f405_executable target)

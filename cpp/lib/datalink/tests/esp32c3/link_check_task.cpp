@@ -26,8 +26,8 @@ namespace
     /** @brief The depth of the stack of the task, in bytes, as ESP-IDF counts it */
     constexpr std::size_t TASK_STACK_DEPTH = 4096;
 
-    /** @brief The priority of the task: below the task of datalink, so that a check never starves
-     *         the link */
+    /** @brief The priority of the task: below the object of datalink, so that a check never
+     *         starves the link */
     constexpr UBaseType_t TASK_PRIORITY = configMAX_PRIORITIES - 6U;
 
     /** @brief The longest a report takes, in milliseconds: about 60 lines, each followed by a
@@ -82,6 +82,11 @@ LinkCheckTaskResult runLinkCheckTask(const char *check,
 void sleepInLinkCheck(std::uint32_t milliseconds)
 {
     vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS(milliseconds)));
+}
+
+std::uint32_t linkCheckStackLeftBytes()
+{
+    return uxTaskGetStackHighWaterMark(nullptr);
 }
 
 NodeIdentity drawLinkCheckIdentity(NodeType type)

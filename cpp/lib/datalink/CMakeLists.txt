@@ -1,15 +1,14 @@
 # datalink: the messages between the nodes, the drone and the ground
 # (docs/architecture/components/datalink.md).
 #
-# quadrille-datalink is the same on every node. What differs is the driver of its thread and its
-# lock, and the links, one target per node, which the program links with it
-# (rules/coding-rules/cpp.md, CPP-10). The messages are Protocol Buffers, made by nanopb
+# quadrille-datalink is the same on every node: its thread is an active object of act_ao, which the
+# program makes and starts. What differs is the links, one target per node, which the program
+# links with it (rules/coding-rules/cpp.md, CPP-10). The messages are Protocol Buffers, made by nanopb
 # (docs/process/build.md).
 
 add_library(quadrille-datalink STATIC
     src/models/destination.cpp
     src/services/datalink_manager.cpp
-    src/services/byte_ring.cpp
     src/services/datagram_packer.cpp
     src/services/frame_queue.cpp
     src/services/framing_decoder.cpp
@@ -27,23 +26,20 @@ add_library(quadrille-datalink STATIC
     src/utilities/crc16.cpp
     src/utilities/envelope_codec.cpp
     src/utilities/hardware_identity.cpp
-    src/utilities/ring_read.cpp
     src/utilities/stream_frame.cpp
-    src/utilities/usart_divider.cpp
 )
 quadrille_nanopb(quadrille-datalink PROTOS proto/datalink.proto)
 target_include_directories(quadrille-datalink PUBLIC include)
 target_link_libraries(quadrille-datalink
-    PUBLIC quadrille-time quadrille-diag
+    PUBLIC quadrille-time quadrille-diag act_ao
     PRIVATE quadrille-warnings
 )
 
 if(QUADRILLE_NODE STREQUAL "linux")
-    # The laptop: a thread of the OS, a link over UDP, and a random number from the OS.
+    # The laptop: a link over UDP, and a random number from the OS.
     find_package(Threads REQUIRED)
     add_library(quadrille-datalink-linux STATIC
         src/linux/random_number.cpp
-        src/linux/thread_datalink_driver.cpp
         src/linux/udp_link.cpp
     )
     target_link_libraries(quadrille-datalink-linux
@@ -52,11 +48,11 @@ if(QUADRILLE_NODE STREQUAL "linux")
     )
 
     # What the tests of datalink share with the tests of the components that use it: the messages
-    # of the tests, the test doubles and the fixture of three managers (tests/), with the manual
-    # clock of the tests of time and the capture sink of the tests of diag.
+    # of the tests, the test doubles and the fixture of three managers (tests/), with the capture
+    # sink of the tests of diag.
     add_library(datalink-test-support STATIC)
     quadrille_nanopb(datalink-test-support PROTOS tests/proto/test_messages.proto)
-    target_include_directories(datalink-test-support PUBLIC tests ../time/tests ../diag/tests)
+    target_include_directories(datalink-test-support PUBLIC tests ../diag/tests)
     target_link_libraries(datalink-test-support
         PUBLIC quadrille-datalink GTest::gtest
         PRIVATE quadrille-warnings
@@ -65,12 +61,12 @@ if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(datalink-tests
         SOURCES
             tests/test_board_scenario.cpp
-            tests/test_byte_ring.cpp
             tests/test_crc16.cpp
             tests/test_datagram_frame.cpp
             tests/test_datalink_manager.cpp
             tests/test_datalink_over_udp.cpp
             tests/test_datalink_services.cpp
+            tests/test_datalink_threads.cpp
             tests/test_envelope_codec.cpp
             tests/test_frame_queue.cpp
             tests/test_framing.cpp
@@ -85,14 +81,10 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_reliable_receiver.cpp
             tests/test_reliable_sender.cpp
             tests/test_reliable_stream.cpp
-            tests/test_ring_read.cpp
             tests/test_service_list.cpp
-            tests/test_thread_datalink_driver.cpp
             tests/test_type_senders.cpp
             tests/test_udp_link.cpp
-            tests/test_usart_divider.cpp
-        LIBS datalink-test-support quadrille-datalink-linux quadrille-time-linux
-            quadrille-diag-linux
+        LIBS datalink-test-support quadrille-datalink-linux quadrille-diag-linux
     )
 
     # The speed test of the ground, run by the test program of the laptop, ground-speed-check. It
@@ -111,12 +103,11 @@ endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
     add_library(quadrille-datalink-stm32f405 STATIC
-        src/stm32f405/freertos_datalink_driver.cpp
         src/stm32f405/hardware_identity.cpp
         src/stm32f405/usart1_link.cpp
     )
     target_link_libraries(quadrille-datalink-stm32f405
-        PUBLIC quadrille-datalink freertos_kernel
+        PUBLIC quadrille-datalink quadrille-uart freertos_kernel
         PRIVATE stm32f405-device quadrille-warnings
     )
 
@@ -135,7 +126,7 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
 
     # The speed test of the UART link on the board, run by the test program of the board,
     # stm32f405-board-check. It generates the test messages itself and takes the speed test from
-    # tests/.
+    # tests/. It makes the port of USART1.
     add_library(datalink-stm32f405-check STATIC tests/stm32f405/uart_speed_check.cpp)
     quadrille_nanopb(datalink-stm32f405-check PROTOS tests/proto/test_messages.proto)
     target_include_directories(datalink-stm32f405-check
@@ -144,13 +135,15 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     )
     target_link_libraries(datalink-stm32f405-check
         PUBLIC quadrille-datalink-stm32f405
-        PRIVATE stm32f405-device quadrille-warnings
+        PRIVATE
+            quadrille-uart-stm32f405
+            stm32f405-device
+            quadrille-warnings
     )
 endif()
 
 if(QUADRILLE_NODE STREQUAL "esp32c3")
     add_library(quadrille-datalink-esp32c3 STATIC
-        src/esp32c3/esp_datalink_driver.cpp
         src/esp32c3/esp_uart_link.cpp
         src/esp32c3/esp_udp_link.cpp
         src/esp32c3/hardware_identity.cpp
@@ -182,7 +175,6 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
     target_link_libraries(datalink-esp32c3-check
         PUBLIC quadrille-datalink-esp32c3
         PRIVATE
-            quadrille-time-esp32c3
             quadrille-diag-esp32c3
             idf::esp_hw_support
             idf::esp_system

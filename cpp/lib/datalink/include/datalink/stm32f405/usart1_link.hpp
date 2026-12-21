@@ -3,16 +3,17 @@
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
-#include "datalink/services/byte_ring.hpp"
 #include "datalink/services/framing_decoder.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/utilities/stream_frame.hpp"
+#include "uart/services/abs_uart_listener.hpp"
+#include "uart/services/abs_uart_port.hpp"
 
-#include <FreeRTOS.h>
-#include <semphr.h>
-#include <task.h>
+#include <act_os/critical_section.hpp>
+#include <act_os/mutex.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -23,44 +24,42 @@ namespace quadrille::datalink
 class AbsLinkListener;
 
 /**
- * @brief The UART link of the flight controller board: USART1, TX on PB6 and RX on PB7, 8N1, no
- *        flow control, a byte stream of frames (encodeStreamFrame()) both ways, through the DMA
+ * @brief The UART link of the flight controller board: a byte stream of frames
+ *        (encodeStreamFrame()) both ways, over a port of uart, read in the thread of its listener
  *
- * The DMA 2 receives into a ring, stream 2 in circular mode; its half and its complete transfer,
- * and the idle line of USART1, notify a receive task, which cuts the bytes into blocks with a
- * FramingDecoder and gives each to the listener. send() frames a block into a send ring, which
- * stream 7 empties, one run of bytes after the other.
- * @note USART1, DMA 2 streams 2 and 7, and their interrupts belong to this class: one object,
- *       made at start-up, never destroyed. Its interrupts have the priority of the most urgent
- *       that may call FreeRTOS; its receive task the priority below the tasks of the clocks.
- * @note The interrupts only notify the task and move the send ring: the listener, which takes a
- *       lock, is called by the task only.
+ * The port receives into its ring, and tells the link from an interrupt that bytes came; the link
+ * tells its listener, AbsLinkListener::onReceiveDue(), whose thread then calls receivePending():
+ * the link cuts the bytes into blocks with a FramingDecoder and gives each to the listener there.
+ * send() frames a block into the send ring of the port, which sends it.
+ * @note One object, made at start-up, never destroyed. Its port has the rings of RECEIVE_RING_SIZE
+ *       and SEND_RING_SIZE.
+ * @note The interrupts only tell the listener: the blocks, whose listener takes a lock, are given
+ *       in the thread of the listener only. That thread reads the ring at each half of it at the
+ *       latest, or the DMA writes over it.
  */
-class Usart1Link final : public AbsLink
+class Usart1Link final : public AbsLink, private uart::AbsUartListener
 {
   public:
-    /** @brief The depth of the stack of the receive task, in words: 2 KB, for the decoder and a
-     *         call of the listener, which queues the block; minimumFreeStackWords() measures what
-     *         is left */
-    static constexpr std::size_t STACK_DEPTH = 512;
-
-    /** @brief The bytes of the receive ring. While the bytes come without a pause, the task reads
-     *         them at each half of it, 512 bytes, 5.6 ms at 921600 baud: the most a block waits in
-     *         the ring, and the least the task has to read it before the DMA writes over it */
+    /** @brief The bytes of the receive ring of its port. While the bytes come without a pause, the
+     *         thread of the listener reads them at each half of it, 512 bytes, 5.6 ms at 921600
+     *         baud: the most a block waits in the ring, and the least the thread has to read it
+     *         before the DMA writes over it */
     static constexpr std::size_t RECEIVE_RING_SIZE = 1024;
 
-    /** @brief The bytes of the send ring: the window of the neighbour, MAX_IN_FLIGHT_PER_NEIGHBOUR
-     *         frames of the largest size, and two more for the acknowledgements, the greetings and
-     *         the blocks with no acknowledgement sent among them */
+    /** @brief The bytes of the send ring of its port: the window of the neighbour,
+     *         MAX_IN_FLIGHT_PER_NEIGHBOUR frames of the largest size, and two more for the
+     *         acknowledgements, the greetings and the blocks with no acknowledgement sent among
+     *         them */
     static constexpr std::size_t SEND_RING_SIZE =
         (MAX_IN_FLIGHT_PER_NEIGHBOUR + 2U) * framing::STREAM_FRAME_SIZE;
 
   public:
     /**
-     * @brief Constructor; nothing is touched, the mutex is made
-     * @param baud The baud rate of the line, not 0; set as near as the clock of USART1 allows
+     * @brief Constructor; nothing is touched
+     * @param port The port of the line, with a receive ring of RECEIVE_RING_SIZE and a send ring
+     *        of SEND_RING_SIZE; must outlive the link
      */
-    explicit Usart1Link(std::uint32_t baud);
+    explicit Usart1Link(uart::AbsUartPort &port);
 
     /** @brief Never destroyed: lives as long as the program */
     ~Usart1Link() override = default;
@@ -72,23 +71,28 @@ class Usart1Link final : public AbsLink
 
   public:
     /**
-     * @brief Make the receive task, if not yet, set up USART1 and the DMA, and start receiving
-     * @note Once the clocks of the chip are set: reads SystemCoreClock and the prescaler of APB2.
-     *       Started again after stop(), the link gives the task the new listener, and counts from
-     *       zero.
-     * @return OK if the link runs; NO_CONTEXT when the task could not be made, or when a link of
-     *         USART1, this one or another, is already started
+     * @brief Start the port, and start receiving
+     * @note Once the clocks of the chip are set: the port reads them. Started again after stop(),
+     *       the link gives its blocks to the new listener, and counts from zero.
+     * @return OK if the link runs; NO_CONTEXT when the port is started already, by this link or
+     *         another
      */
     [[nodiscard]] StartResult start(AbsLinkListener &listener) override;
 
     /**
-     * @brief Stop the DMA, the interrupts and USART1; drop the bytes not sent yet
+     * @brief Stop the port; drop the bytes not sent yet
      * @note Returns once no call of the listener runs; nothing when not started.
      */
     void stop() override;
 
     /**
-     * @brief Frame a block into the send ring, and start the DMA on it if it is idle
+     * @brief Give the listener the blocks of the bytes received since the last call, if started
+     * @note In the thread of the listener, never at once with itself.
+     */
+    void receivePending() override;
+
+    /**
+     * @brief Frame a block into the send ring of the port, which sends it
      * @param to Not read: the line has one neighbour
      * @return OK when the frame is in the ring; FAILED when the link is not started, the block is
      *         longer than BLOCK_SIZE, or the ring has no room for the whole frame
@@ -103,70 +107,37 @@ class Usart1Link final : public AbsLink
 
     /**
      * @brief Get what the link dropped or lost before it gave a block
-     * @note lostBytes counts the overruns of USART1, lineErrors the bytes received with a framing
-     *       or a noise error. A ring the DMA wrote over before the task read it shows only in the
-     *       frames it cut. The counts of the decoder are those of its last read of the ring.
+     * @note lostBytes counts the overruns of the port and the laps of its receive ring, the
+     *       bytes the DMA wrote over before the thread read them; lineErrors the bytes received
+     *       with a framing or a noise error. A lap by less than half the ring is not counted, and
+     *       shows only in the frames it cut. The counts of the decoder are those of its last read
+     *       of the ring.
      * @return The counts since start()
      */
     [[nodiscard]] TransportCounters counters() const override;
 
-    /**
-     * @brief Get the least stack the receive task has ever left free
-     * @return The words, 0 when the task is not made
-     */
-    [[nodiscard]] std::uint32_t minimumFreeStackWords() const;
-
-    /** @brief Handle the interrupt of USART1: the idle line, the overrun, framing and noise errors
-     */
-    void onUsartInterrupt();
-
-    /** @brief Handle the interrupt of DMA 2 stream 2: a half of the receive ring is written */
-    void onReceiveDmaInterrupt();
-
-    /** @brief Handle the interrupt of DMA 2 stream 7: a run of the send ring is sent */
-    void onSendDmaInterrupt();
+  private:
+    /** @brief From the interrupt of the port: bytes came; tells the listener, if started */
+    void onReceivedFromInterrupt() override;
 
   private:
-    /** @brief The entry of the receive task, given the link */
-    static void TaskEntry(void *link);
+    uart::AbsUartPort &m_port;
 
-    /** @brief The loop of the receive task: waits for a notification, then reads the ring */
-    [[noreturn]] void run();
+    /** @brief The listener, guarded by m_callMutex; also read by the interrupt of the port, which
+     *         runs only while the port is started, so while it is set */
+    std::atomic<AbsLinkListener *> m_listener{nullptr};
+    /** @brief Held while the bytes are given to the listener, and while it changes */
+    act::os::Mutex m_callMutex;
 
-    /** @brief Give the blocks of the bytes received since the last read to the listener */
-    void readReceived(AbsLinkListener &listener);
-
-    /** @brief Notify the receive task, from an interrupt */
-    void notifyFromInterrupt();
-
-    /** @brief Start the DMA on the oldest run of the send ring, if any; the DMA is idle
-     * @note In a critical section. */
-    void startSendRun();
-
-  private:
-    const std::uint32_t m_baud;
-
-    AbsLinkListener *m_listener{nullptr}; ///< Guarded by m_callMutex
-    StaticSemaphore_t m_callMutexBuffer{};
-    SemaphoreHandle_t m_callMutex{nullptr}; ///< Held by the task while it reads the ring
-    std::array<StackType_t, STACK_DEPTH> m_stack{};
-    StaticTask_t m_taskBuffer{};
-    TaskHandle_t m_task{nullptr}; ///< Made by the first start(), before any interrupt
-
-    /** @brief Written by the DMA; read by the task */
-    std::array<std::uint8_t, RECEIVE_RING_SIZE> m_receiveRing{};
-    std::size_t m_readPosition{0}; ///< Where the task stopped reading; guarded by m_callMutex
     std::array<std::uint8_t, FramingDecoder::DECODER_BUFFER_SIZE> m_decoderBuffer{};
     FramingDecoder m_decoder{m_decoderBuffer}; ///< Guarded by m_callMutex
 
     std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> m_frame{}; ///< send(): one caller at once
-    std::array<std::uint8_t, SEND_RING_SIZE> m_sendBuffer{};
-    ByteRing m_sendRing{m_sendBuffer}; ///< Guarded by a critical section, as the two below
-    std::size_t m_sendRunSize{0};      ///< The bytes the DMA sends; 0 when it is idle
-    bool m_started{false};             ///< send() takes frames
 
-    /** @brief Guarded by a critical section: lostBytes and lineErrors counted by the interrupt of
-     *         USART1, the counts of the decoder copied by the task after each read */
+    /** @brief Guards m_counts: a copy of a few words, which counters() reads from any thread */
+    mutable act::os::CriticalSection m_countsGuard;
+    /** @brief The counts of the decoder, copied after each read; lostBytes and lineErrors are read
+     *         from the port */
     TransportCounters m_counts{};
 };
 

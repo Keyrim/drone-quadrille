@@ -1,13 +1,14 @@
 #pragma once
 
-#include "sim/services/gazebo_clock_driver.hpp"
-#include "time/services/abs_clock_driver.hpp"
-
 #include <act_foundation/services/abs_manager.hpp>
+#include <act_timer/abs_timer_manager.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 #include <gz/msgs/clock.pb.h>
 #include <gz/transport/Node.hh>
 
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -17,8 +18,8 @@ namespace quadrille::sim
 /**
  * @brief What exists on the simulation platform only (docs/architecture/logical-components.md):
  *        today, the time played by Gazebo
- * @note Reads the clock of Gazebo with gz-transport, and gives it to the time as the driver of
- *       the logical clock.
+ * @note Reads the clock of Gazebo with gz-transport, and moves the logical timers to it: the
+ *       calls of a timer run in the thread of gz-transport, one time of Gazebo at a time.
  */
 class SimManager : public act::foundation::AbsManager
 {
@@ -35,7 +36,7 @@ class SimManager : public act::foundation::AbsManager
     explicit SimManager(std::string clockTopic = "/clock",
                         std::chrono::milliseconds firstClockTimeout = DEFAULT_FIRST_CLOCK_TIMEOUT);
 
-    /** @brief Stops reading the clock of Gazebo before its driver is destroyed */
+    /** @brief Stops reading the clock of Gazebo before the logical timers are destroyed */
     ~SimManager() override = default;
 
   public:
@@ -46,20 +47,38 @@ class SimManager : public act::foundation::AbsManager
     bool init() override;
 
     /**
-     * @brief Get the driver of the logical clock, for the time manager
-     * @return The driver, which lives as long as the manager
+     * @brief The timers of the logical clock: the time of Gazebo
+     * @return The manager, which lives as long as this one; its timers are destroyed before it
      */
-    [[nodiscard]] time::AbsClockDriver &logicalClockDriver();
+    [[nodiscard]] act::timer::AbsTimerManager &logicalTimers();
+
+    /**
+     * @brief Take no more time from Gazebo; returns once a time being taken is done
+     * @note The program calls it first when it stops, so no timer of the logical clock is called
+     *       while the components are stopped and destroyed.
+     * @warning Never from a call of a timer of logicalTimers(): the mutex it takes is held while
+     *          the calls of a time are made, so it would block for ever.
+     */
+    void stop();
 
   private:
-    /** @brief Give the simulated time of a message of the clock of Gazebo to the driver */
+    /** @brief Move the logical timers to the simulated time of a message of the clock of Gazebo:
+     *         the first time sets theirs, a later one moves it on, with a call at each deadline in
+     *         the way, an earlier one is ignored */
     void onClock(const gz::msgs::Clock &clock);
 
   private:
     std::string m_clockTopic;
     std::chrono::milliseconds m_firstClockTimeout;
-    GazeboClockDriver m_clockDriver;
-    // Last: destroyed first, so no new message reaches the driver once it is gone; made by
+    act::timer::ManualTimerManager m_logicalTimers;
+    // Held while a time is taken: the passes of the manager never overlap, and stop() waits for
+    // the one in progress.
+    std::mutex m_mutex;
+    // Told when the first time of Gazebo is taken, which init() waits for.
+    std::condition_variable m_firstTime;
+    bool m_hasTime{false};
+    bool m_stopped{false};
+    // Last: destroyed first, so no new message reaches the timers once they are gone; made by
     // init(), where what it throws is caught.
     std::optional<gz::transport::Node> m_node;
 };
