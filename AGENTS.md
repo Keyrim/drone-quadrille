@@ -12,6 +12,10 @@ Claude Code: what the next sessions need is in the repository. To keep a
 fact, propose it to the owner; when it is relevant, decide together where
 it goes in the repository.
 
+Write the specs and plans of superpowers in `.superpowers/specs/` and
+`.superpowers/plans/`, never in `docs/`: they stay local and are not
+committed.
+
 ## By task
 
 Load what the task needs, on top of `rules/global.md`:
