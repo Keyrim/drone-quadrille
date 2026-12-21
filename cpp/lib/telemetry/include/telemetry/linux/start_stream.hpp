@@ -1,0 +1,128 @@
+#pragma once
+
+#include "datalink/types/node_id.hpp"
+#include "diag/services/logger.hpp"
+#include "telemetry.pb.h"
+#include "telemetry/constants/telemetry_constants.hpp"
+#include "telemetry/linux/abs_telemetry_writer.hpp"
+#include "telemetry/linux/row_reorder.hpp"
+#include "telemetry/linux/start_info.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <vector>
+
+namespace quadrille::telemetry
+{
+
+/**
+ * @brief One start of one drone on the ground: keeps its descriptions, then turns its records
+ *        into rows in order of time, and writes them
+ * @note Once every group is described, the writer is opened with the groups, and given the rates
+ *       of each configuration whose descriptions are whole. A record that comes before is held,
+ *       as it came, up to MAX_HELD_RECORDS, then decoded; past that it is dropped, counted and
+ *       logged once. No datalink and no thread: the caller calls it from one thread at a time.
+ */
+class StartStream
+{
+  public:
+    /** @brief The most records of samples held while the description is not whole */
+    static constexpr std::size_t MAX_HELD_RECORDS = 1024;
+
+    /**
+     * @brief Constructor
+     * @param logger The logger of telemetry; must outlive the stream
+     * @param writer Where the rows go; must outlive the stream
+     * @param drone The identity of the drone
+     * @param start The number of its start
+     */
+    StartStream(diag::Logger &logger,
+                AbsTelemetryWriter &writer,
+                datalink::NodeId drone,
+                std::uint32_t start);
+
+  public:
+    /**
+     * @brief Take the description of a group; a description that is broken, or that holds a
+     *        group already described under the same configuration, is dropped
+     * @param description The description
+     */
+    void takeDescription(const telemetry_Description &description);
+
+    /**
+     * @brief Take a record of samples; a record that does not decode is logged once per start,
+     *        and dropped
+     * @param samples The record
+     */
+    void takeSamples(const telemetry_Samples &samples);
+
+    /** @brief Write every row held, and leave the writer open: the drone is lost */
+    void writeHeld();
+
+    /** @brief Write every row held, then close the writer; the stream takes nothing more */
+    void flush();
+
+    /**
+     * @brief Count the records dropped for want of a description
+     * @return The records
+     */
+    [[nodiscard]] std::uint32_t recordsDropped() const;
+
+  private:
+    /** @brief Where the stream is */
+    enum class State : std::uint8_t
+    {
+        WAITING, ///< Not every group is described: the writer is not open
+        OPEN,    ///< The writer is open
+        FAILED,  ///< The writer did not open: the rows are dropped
+        CLOSED   ///< flush() was called
+    };
+
+    /** @brief The rates one configuration applied, as its descriptions tell them */
+    struct ConfigRates
+    {
+        std::vector<std::uint16_t> appliedHz; ///< By group; filled as the descriptions come
+        std::vector<bool> described;          ///< Which groups of the configuration came
+        std::size_t count{0};                 ///< How many came
+        bool given{false};                    ///< The writer was told
+    };
+
+    /** @brief Check a description, and fix the count of groups with the first @return Whether */
+    [[nodiscard]] bool accept(const telemetry_Description &description);
+
+    /** @brief Open the writer when every group is described, and give the configurations whole */
+    void advance();
+
+    /** @brief Open the writer, then decode the records held */
+    void open();
+
+    /** @brief Tell the writer the configurations whole that it was not told */
+    void giveConfigs();
+
+    /** @brief Turn a record into rows, held by the reorder, and write those that are ready */
+    void decode(const telemetry_Samples &samples);
+
+    /** @brief Write rows, logging the first failure */
+    void write(const std::vector<GroundRow> &rows);
+
+  private:
+    diag::Logger &m_logger;
+    AbsTelemetryWriter &m_writer;
+    datalink::NodeId m_drone;
+    std::uint32_t m_start;
+    State m_state{State::WAITING};
+    std::vector<std::optional<GroupInfo>> m_groups; ///< By index; its size is the count of groups
+    std::map<std::uint32_t, ConfigRates> m_configs; ///< By number of configuration
+    std::array<std::uint8_t, MAX_GROUPS> m_channels{}; ///< The channels of each group
+    std::vector<telemetry_Samples> m_held;             ///< The records held, in order of arrival
+    RowReorder m_reorder;
+    std::uint32_t m_carriedLost{0}; ///< Lost of records with no row, for the next row
+    std::uint32_t m_dropped{0};     ///< The records dropped for want of a description
+    bool m_loggedDecode{false};     ///< A record that does not decode was logged
+    bool m_loggedWrite{false};      ///< A failed write was logged
+};
+
+} // namespace quadrille::telemetry

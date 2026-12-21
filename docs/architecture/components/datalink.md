@@ -514,8 +514,9 @@ calls an object half made or half destroyed.
 ### The reliable delivery
 
 What must reach a node after a loss of a link, the log lines of a drone
-to the `backend` ([QG-3](../../specs/context.md#quality-goals)), then the
-telemetry, and what the `backend` sends to one drone, goes through the
+to the `backend` ([QG-3](../../specs/context.md#quality-goals)), the
+records of [telemetry](telemetry.md#the-thread-and-its-pass), and what the
+`backend` sends to one drone, such as its configuration, goes through the
 **reliable delivery**, a service. Each hop retries on its own, but the
 `gateway` acknowledges what it cannot send on while the Wi-Fi is down:
 the reliable delivery keeps each message at its source until its
@@ -674,9 +675,10 @@ Nothing is logged per frame or per message: anything on the network can
 send to the port of the discovery, and a log per frame would flood the
 log and, from a drone, the ground. `datalink` logs a node appeared, lost
 or restarted, a neighbour of another version, the table full, a second
-watch of a type or service of a claim, and what fails at start-up. TBD:
-whether the counts are logged at a period, or sent to the ground with the
-telemetry; decided with the telemetry.
+watch of a type or service of a claim, and what fails at start-up. The
+counts go to the ground with the telemetry, not to the log: the program of the
+drone publishes them as groups of
+[telemetry](telemetry.md#the-counters-of-datalink).
 
 ### The thread and the lock
 
@@ -795,8 +797,9 @@ are estimated from the sizes of the storage, not measured on a board.
 
 On the flight controller board, a record held takes 216 bytes. The
 program of the board, `flight-controller-board`, takes 53 284 bytes of
-RAM (13 952 of `.data`, 39 332 of `.bss`) of its 128 KB. In it, as
-measured, from the sizes of its symbols in the ELF:
+RAM without telemetry (13 952 of `.data`, 39 332 of `.bss`) of its 128 KB;
+[telemetry](telemetry.md#the-memory-on-the-board) says what it adds and the
+total. In those 53 284, as measured, from the sizes of its symbols in the ELF:
 
 | Part                                                                                                      | RAM          |
 | --------------------------------------------------------------------------------------------------------- | ------------ |
@@ -807,8 +810,9 @@ measured, from the sizes of its symbols in the ELF:
 | `DatalinkManager`                                                                                         | 1 328 B      |
 
 So the node of one link, its buffers, link, object and manager, takes
-about 30.7 KB. The program takes 72 404 bytes of flash, the `text` and
-the `data` that `arm-none-eabi-size` prints for its ELF.
+about 30.7 KB. Without telemetry, the program takes 72 404 bytes of flash,
+the `text` and the `data` that `arm-none-eabi-size` prints for its ELF;
+with telemetry, 108 508 bytes.
 
 The program of the Wi-Fi module, `gateway`, runs the buffers of two
 links, 16 nodes, 4 neighbours each, a window of 16 on both links, and 64
@@ -1216,8 +1220,9 @@ layer of the module:
 
 - Some drops are not counted: a message of an id no watch takes, or of
   the id 0; a message refused by a second sender of a type; a message too
-  large for the reliable delivery. They get a counter when the counts are
-  read on the ground.
+  large for the reliable delivery. They get a counter, and a channel in the
+  groups of [telemetry](telemetry.md#the-counters-of-datalink), when one is
+  needed.
 - The discovery and the announcements do not hold the 50 drones of
   [QG-4](../../specs/context.md#quality-goals): every node greets every
   other node it hears, and announces itself to each neighbour up, so 50

@@ -1,0 +1,416 @@
+#include "datalink_fixture.hpp"
+
+#include "recording_writer.hpp"
+
+#include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/reliable_receiver_buffers.hpp"
+#include "datalink/models/reliable_sender_buffers.hpp"
+#include "telemetry.pb.h"
+#include "telemetry/linux/config_store_event.hpp"
+#include "telemetry/linux/ground_config.hpp"
+#include "telemetry/linux/ground_row.hpp"
+#include "telemetry/linux/telemetry_config_store.hpp"
+#include "telemetry/linux/telemetry_receiver.hpp"
+#include "telemetry/models/channel_spec.hpp"
+#include "telemetry/services/datalink_telemetry_uplink.hpp"
+#include "telemetry/services/telemetry_config_receiver.hpp"
+#include "telemetry/services/telemetry_group.hpp"
+#include "telemetry/services/telemetry_manager.hpp"
+#include "telemetry/services/telemetry_node.hpp"
+#include "telemetry/types/telemetry_event.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_os/clock.hpp>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <numeric>
+#include <string>
+#include <vector>
+
+namespace quadrille::telemetry
+{
+namespace
+{
+
+    // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the rates,
+    // the times and the slots of the cases are the data of the tests
+
+    using std::chrono::microseconds;
+    using std::chrono::milliseconds;
+    using std::chrono::seconds;
+
+    constexpr std::size_t DESCRIPTION_SLOTS = 4;
+    constexpr std::size_t SAMPLE_SLOTS = 64;
+    constexpr std::int64_t MS = 1000;
+
+    /** @brief The channels of the group of the tests: the time in ms, its opposite, and 3 */
+    constexpr std::array<ChannelSpec, 3> CHANNELS{{{.name = "ms", .unit = "ms", .scale = 1.0F},
+                                                   {.name = "minus", .unit = "ms", .scale = 1.0F},
+                                                   {.name = "three", .unit = "", .scale = 1.0F}}};
+
+    /** @brief A drone's telemetry with one group, `check.g`, of three channels */
+    struct DroneTelemetry
+    {
+        DroneTelemetry(time::Clocks clocks,
+                       diag::DiagManager &diag,
+                       AbsTelemetryUplink &uplink,
+                       std::uint32_t start,
+                       std::size_t slots)
+            : events(TelemetryManager::QUEUE_CAPACITY),
+              manager(clocks, diag, events, uplink, start, slots),
+              node(manager.createNode("check")),
+              group(node.createGroup("g", 1000, CHANNELS))
+        {
+        }
+
+        /** @brief Start the manager, then its object, as a program does
+         *  @return True if the manager started */
+        [[nodiscard]] bool start()
+        {
+            if (!manager.init())
+            {
+                return false;
+            }
+            events.start(manager);
+            events.runUntilIdle();
+            return true;
+        }
+
+        /** @brief The thread of telemetry, run by the test; before the manager, which posts to
+         *         it */
+        act::ao::ManualActiveObject<TelemetryEvent> events;
+        TelemetryManager manager;
+        TelemetryNode node;
+        TelemetryGroup group;
+    };
+
+    /** @brief Check a row: one group, whose three counts are right, after the row before */
+    void checkRow(const GroundRow &row, std::int64_t beforeUs)
+    {
+        EXPECT_GT(row.timeUs, beforeUs);
+        ASSERT_EQ(row.samples.size(), 1U);
+        const auto &counts = row.samples.at(0);
+        EXPECT_EQ(counts.at(0), row.timeUs / MS);
+        EXPECT_EQ(counts.at(1), -(row.timeUs / MS));
+        EXPECT_EQ(counts.at(2), 3);
+    }
+
+    /** @brief Check the rows of a writer: one per sample kept, in order of time @return The rows */
+    const std::vector<GroundRow> &checkedRows(const RecordingWriter &writer)
+    {
+        std::int64_t beforeUs = -1;
+        for (const GroundRow &row : writer.rows)
+        {
+            checkRow(row, beforeUs);
+            beforeUs = row.timeUs;
+        }
+        return writer.rows;
+    }
+
+    /** @brief The sum of the samples lost that the rows tell */
+    std::uint64_t lostIn(const std::vector<GroundRow> &rows)
+    {
+        return std::accumulate(
+            rows.begin(),
+            rows.end(),
+            std::uint64_t{0},
+            [](std::uint64_t sum, const GroundRow &row) { return sum + row.lost; });
+    }
+
+    /** @brief The ground, the drone's datalink and the means to run the whole path in one thread */
+    class TelemetryPathBase : public datalink::DatalinkFixture
+    {
+      protected:
+        /** @brief Start the nodes, then the object of the store, as the backend does */
+        void SetUp() override
+        {
+            datalink::DatalinkFixture::SetUp();
+            if (HasFatalFailure())
+            {
+                return;
+            }
+            m_storeEvents.start(m_store);
+            m_storeEvents.runUntilIdle();
+        }
+
+        /** @brief Move the system clock by one step, then run the datalink of each node, then the
+         *         thread of telemetry of the drone and of the store, then the datalink again */
+        void tick(DroneTelemetry &drone)
+        {
+            advance(datalink::TICK_PERIOD);
+            drone.events.runUntilIdle();
+            m_storeEvents.runUntilIdle();
+            settle();
+        }
+
+        /** @brief Let time pass with nothing published */
+        void idle(DroneTelemetry &drone, act::os::Clock::duration duration)
+        {
+            for (act::os::Clock::duration elapsed{}; elapsed < duration;
+                 elapsed += datalink::TICK_PERIOD)
+            {
+                tick(drone);
+            }
+        }
+
+        /** @brief Publish one sample a millisecond for a time; the logical time goes on from the
+         *         last call */
+        void publish(DroneTelemetry &drone, std::int64_t ms)
+        {
+            for (std::int64_t done = 0; done < ms; done += 10)
+            {
+                for (int i = 0; i < 10; ++i, ++m_ms)
+                {
+                    const auto value = static_cast<float>(m_ms);
+                    drone.group.publish(act::os::Clock::time_point{microseconds{m_ms * MS}},
+                                        {value, -value, 3.0F});
+                }
+                tick(drone);
+            }
+        }
+
+        /** @brief Set the rate of `check` in the store, and let it reach the drone */
+        void configure(DroneTelemetry &drone, std::uint16_t hz)
+        {
+            ASSERT_EQ(m_store.set(GroundConfig{.entries = {{.path = "check", .hz = hz}}}),
+                      TelemetryConfigStore::SetResult::OK);
+            idle(drone, milliseconds{500});
+        }
+
+        std::int64_t m_ms{0}; ///< The logical time of the next sample, in ms
+
+        datalink::ReliableReceiverBuffers<NODES> m_descriptionStreams;
+        datalink::ReliableReceiverBuffers<NODES> m_sampleStreams;
+        datalink::ReliableSenderBuffers<1, 4> m_configSlots;
+        RecordingWriterFactory m_factory;
+        /** @brief The thread of the store, run by the test; before the store, which posts to it */
+        act::ao::ManualActiveObject<ConfigStoreEvent> m_storeEvents{
+            TelemetryConfigStore::QUEUE_CAPACITY};
+        TelemetryConfigStore m_store{
+            m_clocks, m_ground.manager, m_ground.diag, m_storeEvents, m_configSlots.storage()};
+        TelemetryReceiver m_receiver{m_ground.manager,
+                                     m_ground.diag,
+                                     m_factory,
+                                     m_descriptionStreams.streams(),
+                                     m_sampleStreams.streams()};
+    };
+
+    /** @brief The path with an uplink of `SLOTS` records held for a cut of the link */
+    template <std::size_t SLOTS>
+    class TelemetryPathFixture : public TelemetryPathBase
+    {
+      protected:
+        /** @brief Start the telemetry of the drone, over its configuration receiver, and let the
+         *         nodes appear */
+        void startDrone(std::uint32_t start)
+        {
+            m_first =
+                std::make_unique<DroneTelemetry>(m_clocks, m_drone.diag, m_uplink, start, SLOTS);
+            ASSERT_TRUE(m_first->start());
+            m_configReceiver = std::make_unique<TelemetryConfigReceiver>(m_drone.manager,
+                                                                         m_first->manager,
+                                                                         m_drone.diag,
+                                                                         m_configStreams.streams());
+            advance(datalink::ANNOUNCE_PERIOD);
+        }
+
+        /** @brief Send a record of samples of a start, with no row, and let it reach the ground */
+        void sendRecordOf(std::uint32_t start)
+        {
+            telemetry_Samples record = telemetry_Samples_init_zero;
+            record.start = start;
+            ASSERT_EQ(m_uplink.sendSamples(record), AbsTelemetryUplink::SendResult::OK);
+            idle(*m_first, milliseconds{100});
+        }
+
+        datalink::ReliableReceiverBuffers<NODES> m_configStreams;
+        datalink::ReliableSenderBuffers<1, SLOTS> m_sampleSlots;
+        datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> m_descriptionSlots;
+        DatalinkTelemetryUplink m_uplink{
+            m_drone.manager, m_sampleSlots.storage(), m_descriptionSlots.storage()};
+        std::unique_ptr<TelemetryConfigReceiver> m_configReceiver;
+        std::unique_ptr<DroneTelemetry> m_first;
+    };
+
+    using TelemetryPathTest = TelemetryPathFixture<SAMPLE_SLOTS>;
+    using SmallUplinkPathTest = TelemetryPathFixture<4>;
+
+    TEST_F(TelemetryPathTest, ConfigThenRowsReachTheWriter)
+    {
+        startDrone(1);
+        configure(*m_first, 250);
+
+        publish(*m_first, 1000);
+        idle(*m_first, seconds{1});
+        m_receiver.flush();
+
+        ASSERT_EQ(m_factory.writers.size(), 1U);
+        const RecordingWriter &writer = m_factory.writers.front();
+        ASSERT_EQ(writer.opened.size(), 1U);
+        EXPECT_EQ(writer.opened.front().drone, DRONE_ID);
+        ASSERT_EQ(writer.opened.front().groups.size(), 1U);
+        EXPECT_EQ(writer.opened.front().groups.front().path, "check.g");
+        EXPECT_EQ(writer.opened.front().groups.front().appliedHz, 250);
+        EXPECT_EQ(checkedRows(writer).size(), 250U);
+        EXPECT_EQ(lostIn(writer.rows), 0U);
+        EXPECT_EQ(writer.closes, 1);
+    }
+
+    TEST_F(TelemetryPathTest, AShortCutLeavesNoGap)
+    {
+        startDrone(1);
+        configure(*m_first, 100);
+
+        publish(*m_first, 1000);
+        m_drone.link().setDown(true);
+        publish(*m_first, 2000);
+        m_drone.link().setDown(false);
+        publish(*m_first, 1000);
+        idle(*m_first, seconds{5});
+        m_receiver.flush();
+
+        ASSERT_EQ(m_factory.writers.size(), 1U);
+        EXPECT_EQ(checkedRows(m_factory.writers.front()).size(), 400U);
+        EXPECT_EQ(lostIn(m_factory.writers.front().rows), 0U);
+    }
+
+    TEST_F(SmallUplinkPathTest, ALongCutCountsTheLoss)
+    {
+        startDrone(1);
+        configure(*m_first, 100);
+
+        publish(*m_first, 1000);
+        m_drone.link().setDown(true);
+        publish(*m_first, 10'000);
+        m_drone.link().setDown(false);
+        publish(*m_first, 2000);
+        idle(*m_first, seconds{10});
+        m_receiver.flush();
+
+        ASSERT_EQ(m_factory.writers.size(), 1U);
+        const RecordingWriter &writer = m_factory.writers.front();
+        const std::uint64_t lost = lostIn(checkedRows(writer));
+        // 13 s at 100 Hz: each sample kept is a row, or counted lost
+        EXPECT_GT(lost, 0U);
+        EXPECT_EQ(writer.rows.size() + lost, 1300U);
+    }
+
+    TEST_F(TelemetryPathTest, ANewStartClosesTheOldFile)
+    {
+        startDrone(1);
+        configure(*m_first, 250);
+        publish(*m_first, 1000);
+        idle(*m_first, seconds{1});
+        m_first->manager.stop();
+
+        // The drone starts again: its logical time too
+        m_ms = 0;
+        DroneTelemetry second{m_clocks, m_drone.diag, m_uplink, 2, SAMPLE_SLOTS};
+        ASSERT_TRUE(second.start());
+        telemetry_Config part = telemetry_Config_init_zero;
+        part.number = 1;
+        part.parts = 1;
+        part.entries_count = 1;
+        std::copy_n("check", 6, static_cast<char *>(part.entries[0].path));
+        part.entries[0].rate_hz = 250;
+        second.manager.takeConfigPart(part);
+        idle(second, milliseconds{500});
+        publish(second, 500);
+        idle(second, seconds{1});
+
+        ASSERT_EQ(m_factory.writers.size(), 2U);
+        // The old file holds all of its rows and is closed, the new one is open
+        EXPECT_EQ(m_factory.writers.at(0).closes, 1);
+        EXPECT_EQ(checkedRows(m_factory.writers.at(0)).size(), 250U);
+        EXPECT_EQ(m_factory.writers.at(0).opened.front().start, 1U);
+        EXPECT_EQ(m_factory.writers.at(1).opened.size(), 1U);
+        EXPECT_EQ(m_factory.writers.at(1).opened.front().start, 2U);
+        EXPECT_EQ(m_factory.writers.at(1).closes, 0);
+
+        m_receiver.flush();
+        EXPECT_EQ(checkedRows(m_factory.writers.at(1)).size(), 125U);
+        EXPECT_EQ(m_factory.writers.at(1).closes, 1);
+    }
+
+    TEST_F(TelemetryPathTest, ARecordOfAClosedStartIsDropped)
+    {
+        startDrone(1);
+        sendRecordOf(1);
+        sendRecordOf(2);
+        ASSERT_EQ(m_factory.writers.size(), 2U);
+
+        // Stray records of the start 1, which the start 2 closed
+        sendRecordOf(1);
+        sendRecordOf(1);
+
+        EXPECT_EQ(m_factory.writers.size(), 2U);
+        EXPECT_EQ(m_factory.writers.at(1).closes, 0);
+        EXPECT_EQ(m_receiver.recordsOfClosedStartsDropped(), 2U);
+        // Logged once for the start
+        const auto &lines = m_ground.sink.lines;
+        EXPECT_EQ(std::count_if(lines.begin(),
+                                lines.end(),
+                                [](const std::string &line) {
+                                    return line.find("closed start 1") != std::string::npos;
+                                }),
+                  1);
+    }
+
+    TEST_F(TelemetryPathTest, AFifthStartForgetsTheOldest)
+    {
+        startDrone(1);
+        for (std::uint32_t start = 1; start <= 6; ++start)
+        {
+            sendRecordOf(start);
+        }
+        ASSERT_EQ(m_factory.writers.size(), 6U);
+
+        // The starts 2 to 5 are remembered as closed, the start 1 is not
+        sendRecordOf(2);
+        EXPECT_EQ(m_factory.writers.size(), 6U);
+        EXPECT_EQ(m_receiver.recordsOfClosedStartsDropped(), 1U);
+        sendRecordOf(1);
+        EXPECT_EQ(m_factory.writers.size(), 7U);
+        EXPECT_EQ(m_receiver.recordsOfClosedStartsDropped(), 1U);
+    }
+
+    TEST_F(TelemetryPathTest, ALostDroneKeepsItsFile)
+    {
+        startDrone(1);
+        configure(*m_first, 100);
+        publish(*m_first, 3000);
+        idle(*m_first, milliseconds{300});
+        const RecordingWriter &writer = m_factory.writers.front();
+        // The last two seconds are held for the rows that may come before them
+        EXPECT_LT(writer.rows.size(), 300U);
+
+        m_drone.link().setDown(true);
+        idle(*m_first, seconds{3});
+
+        // Lost: its rows are written, its file stays open
+        EXPECT_EQ(writer.rows.size(), 300U);
+        EXPECT_EQ(writer.closes, 0);
+
+        m_drone.link().setDown(false);
+        publish(*m_first, 1000);
+        idle(*m_first, seconds{1});
+        m_receiver.flush();
+
+        ASSERT_EQ(m_factory.writers.size(), 1U);
+        EXPECT_EQ(writer.opened.size(), 1U);
+        EXPECT_EQ(checkedRows(writer).size(), 400U);
+        EXPECT_EQ(writer.closes, 1);
+    }
+
+    // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
+
+} // namespace
+} // namespace quadrille::telemetry

@@ -1,0 +1,59 @@
+syntax = "proto3";
+
+package telemetry;
+
+// The rate of one group of signals, in a configuration.
+message ConfigEntry {
+  // The path of the group: root, or names joined by dots.
+  string path = 1;
+  // The rate asked, in Hz; 0 turns the group off.
+  uint32 rate_hz = 2;
+}
+
+// Backend to drone: one part of a configuration.
+message Config {
+  // The number the backend gives the configuration.
+  uint32 number = 1;
+  // This part, from 0 to parts - 1.
+  uint32 part = 2;
+  // The count of parts of the configuration.
+  uint32 parts = 3;
+  repeated ConfigEntry entries = 4;
+}
+
+// One signal of a group: its counts are the value divided by scale.
+message Channel {
+  string name = 1;
+  string unit = 2;
+  float scale = 3;
+}
+
+// Drone to backend: one group.
+message Description {
+  // The start of the drone this description belongs to.
+  uint32 start = 1;
+  // The configuration applied when it was made.
+  uint32 config = 2;
+  // The count of groups of the start.
+  uint32 groups = 3;
+  // The index of the group, the bit of its mask in a row.
+  uint32 index = 4;
+  string path = 5;
+  // The rate the group can give, and the rate applied, in Hz.
+  uint32 natural_hz = 6;
+  uint32 applied_hz = 7;
+  repeated Channel channels = 8;
+}
+
+// Drone to backend: rows of samples.
+message Samples {
+  uint32 start = 1;
+  uint32 config = 2;
+  // The samples lost just before this record.
+  uint32 lost = 3;
+  // The logical time of the first row, in microseconds.
+  sint64 first_time_us = 4;
+  // The rows, one after the other: the time since the row before, as a zigzag varint, the mask
+  // of the groups as a varint, then the counts of each group of the mask, lowest first.
+  bytes rows = 5;
+}

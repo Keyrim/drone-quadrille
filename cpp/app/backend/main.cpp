@@ -1,4 +1,8 @@
-// backend: the ground, on the laptop. It gathers the logs of every node in one file.
+// backend: the ground, on the laptop. It gathers the logs of every node in one file, and the
+// telemetry of each drone in one CSV file per start; it sends the drones the rates of its YAML
+// file.
+//
+// Usage: backend [<folder of the logs> [<YAML file of telemetry>]]
 
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
@@ -6,6 +10,7 @@
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
+#include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id_text.hpp"
@@ -15,6 +20,12 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/ground_log_writer.hpp"
 #include "diag/services/log_receiver.hpp"
+#include "telemetry/linux/config_file_event.hpp"
+#include "telemetry/linux/config_store_event.hpp"
+#include "telemetry/linux/csv_writer_factory.hpp"
+#include "telemetry/linux/telemetry_config_file.hpp"
+#include "telemetry/linux/telemetry_config_store.hpp"
+#include "telemetry/linux/telemetry_receiver.hpp"
 #include "time/linux/display_offset_from_os.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
@@ -45,6 +56,10 @@ constexpr std::size_t NEIGHBOURS = 128;
 constexpr std::size_t IN_FLIGHT = 256; ///< The DATA in flight, all its neighbours together
 constexpr std::size_t RECEIVED = 64;   ///< The blocks queued, for the backlog of the drones
 constexpr const char *DEFAULT_LOG_FOLDER = "logs";
+constexpr const char *DEFAULT_TELEMETRY_FILE = "telemetry.yaml";
+/** @brief The places of the sender of the configuration, per drone: 7 parts for a configuration
+ *         of MAX_CONFIG_ENTRIES entries, and room for the one before it */
+constexpr std::size_t CONFIG_SLOTS = 16;
 
 /**
  * @brief Block SIGINT and SIGTERM in this thread, and in each thread it makes from now on, so
@@ -164,15 +179,81 @@ int main(int argc, char **argv)
     quadrille::datalink::ReliableReceiverBuffers<NODES> lineStreams;
     const quadrille::diag::LogReceiver receiver{datalink, writer, lineStreams.streams()};
 
+    // The telemetry of the drones: the descriptions and the records of samples come through two
+    // receivers, one stream per node each; the configuration goes out through a sender with
+    // CONFIG_SLOTS places per drone. datalink is stopped before any of them goes, and the file
+    // and the store first, each with its thread, since they send. Each thread is made before its
+    // handler, which posts to it.
+    quadrille::datalink::ReliableReceiverBuffers<NODES> descriptionStreams;
+    quadrille::datalink::ReliableReceiverBuffers<NODES> sampleStreams;
+    quadrille::datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> configSlots;
+    act::ao::ActiveObject<quadrille::telemetry::ConfigStoreEvent,
+                          quadrille::telemetry::TelemetryConfigStore::QUEUE_CAPACITY>
+        storeThread;
+    quadrille::telemetry::TelemetryConfigStore store{clocks,
+                                                     datalink,
+                                                     diag,
+                                                     storeThread,
+                                                     configSlots.storage()};
+    try
+    {
+        storeThread.start(store, {.name = "config-store"});
+    }
+    catch (const std::system_error &)
+    {
+        datalink.stop();
+        thread.stop();
+        diag.rootLogger().error() << "the thread of the store of telemetry did not start";
+        return EXIT_FAILURE;
+    }
+    quadrille::telemetry::CsvWriterFactory csvFactory{diag, folder};
+    quadrille::telemetry::TelemetryReceiver telemetry{datalink,
+                                                      diag,
+                                                      csvFactory,
+                                                      descriptionStreams.streams(),
+                                                      sampleStreams.streams()};
+    act::ao::ActiveObject<quadrille::telemetry::ConfigFileEvent,
+                          quadrille::telemetry::TelemetryConfigFile::QUEUE_CAPACITY>
+        fileThread;
+    quadrille::telemetry::TelemetryConfigFile configFile{
+        clocks,
+        diag,
+        fileThread,
+        store,
+        args.size() > 2 ? std::filesystem::path{args[2]}
+                        : std::filesystem::path{DEFAULT_TELEMETRY_FILE}};
+    configFile.start();
+    try
+    {
+        fileThread.start(configFile, {.name = "config-file"});
+    }
+    catch (const std::system_error &)
+    {
+        store.stop();
+        storeThread.stop();
+        datalink.stop();
+        thread.stop();
+        diag.rootLogger().error() << "the thread of the file of telemetry did not start";
+        return EXIT_FAILURE;
+    }
+
     diag.rootLogger().info() << "backend started, identity "
                              << quadrille::datalink::NodeIdText{id}.text() << ", log file " << path;
 
-    // The threads of the timers and of the data link do the work, until SIGINT or SIGTERM.
+    // The threads of the timers, of the data link, of the file and of the store do the work, until
+    // SIGINT or SIGTERM.
     int signal = 0;
     sigwait(&stopSignals, &signal);
     diag.rootLogger().info() << "backend stopping";
-    // datalink, then its thread: a turn asked runs, on links stopped.
+    // The file and the store first, since they send, each then its thread, which drops the poll or
+    // the retry of its timer stopped; then datalink, then its thread: a turn asked runs, on links
+    // stopped; then the rows the receiver holds are written.
+    configFile.stop();
+    fileThread.stop();
+    store.stop();
+    storeThread.stop();
     datalink.stop();
     thread.stop();
+    telemetry.flush();
     return EXIT_SUCCESS;
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datalink/models/reliable_counters.hpp"
 #include "datalink/models/reliable_sender_storage.hpp"
 #include "datalink/services/one_of_type_sender.hpp"
 #include "diag/services/abs_log_sink.hpp"
@@ -58,6 +59,12 @@ class GroundLogSink : public AbsLogSink
      * @param line The line, its end of line included; at most LINE_SIZE bytes
      */
     void write(std::string_view line) override;
+
+    /**
+     * @brief Get what the sender of the lines refused or dropped
+     * @return The counters, from any thread
+     */
+    [[nodiscard]] datalink::ReliableCounters counters() const;
 
   private:
     /** @brief Keep a text for the backend with the system time now; true when it is kept */

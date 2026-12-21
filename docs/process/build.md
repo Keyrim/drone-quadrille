@@ -120,7 +120,7 @@ chooses a container or a variant.
 
 The test programs of the boards are targets of their preset too, beside
 the containers: the board checks of [Commands](#commands). The laptop has
-two, of the `linux` preset, built with every target, run by hand as
+four, of the `linux` preset, built with every target, run by hand as
 [tests](tests.md#manual-tests) says:
 
 - `discovery-check`, a node of
@@ -128,7 +128,18 @@ two, of the `linux` preset, built with every target, run by hand as
   UDP that tells the nodes it finds;
 - `ground-speed-check`, the ground end of the speed test of
   [datalink](../architecture/components/datalink.md#variants), on the path
-  of its settings.
+  of its settings;
+- `telemetry-sim-check`, the drone of the checks of
+  [telemetry](../architecture/components/telemetry.md#the-test-programs),
+  which publishes planned data;
+- `telemetry-ground-check`, the ground of those checks, against
+  `telemetry-sim-check` or the board's `telemetry-board-check`.
+
+`telemetry` is built by its own targets, in
+[CMakeLists.txt](../../cpp/lib/telemetry/CMakeLists.txt): `quadrille-telemetry`
+for every preset, `quadrille-telemetry-ground` for the `backend`, on `linux`
+only, and `telemetry-board-check`, the check of the board, of the
+`stm32f405` preset.
 
 ## Commands
 
@@ -162,11 +173,14 @@ of that code on the board, `<library>-board-check`, built by the
 
 - `time-board-check` and `datalink-board-check`, read with the J-Link and
   a debugger: the `check.gdb` next to their sources says how;
-- `imu-board-check`, `baro-board-check` and `rc-board-check`, test
-  programs that log over RTT, read as the [logs](setup.md#logs) of the
-  board are, and run as their [manual tests](tests.md#manual-tests) say:
-  `imu` on the GY-86; `imu` and `baro` together on the shared I2C1 bus;
-  `rc` alone, on UART4.
+- `imu-board-check`, `baro-board-check`, `rc-board-check` and
+  `telemetry-board-check`, test programs that log over RTT, read as the
+  [logs](setup.md#logs) of the board are, and run as their
+  [manual tests](tests.md#manual-tests) say: `imu` on the GY-86; `imu` and
+  `baro` together on the shared I2C1 bus; `rc` alone, on UART4; `telemetry`
+  with a Wi-Fi module and `telemetry-ground-check`, as
+  [telemetry](../architecture/components/telemetry.md#the-test-programs)
+  says.
 
 Beside them, the flight controller board has a test program,
 `stm32f405-board-check`, for the checks that log their results and are
@@ -226,6 +240,11 @@ commit, the C++ libraries the code links against included;
 to the system to be a submodule is in the build image, pinned by the image:
 the toolchains, ESP-IDF, gz-transport, and `protoc` with the Python `protobuf`
 module for nanopb.
+
+yaml-cpp, which parses the YAML file of the rates of
+[telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file),
+is one of those submodules too, built in the `linux` preset only, as a library,
+with its own flags.
 
 nanopb, the Protocol Buffers of the messages between the drone and the
 ground, is one of those submodules. Its generator runs in the build with

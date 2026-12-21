@@ -1,0 +1,81 @@
+#pragma once
+
+#include "datalink/constants/datalink_constants.hpp"
+#include "telemetry.pb.h"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace quadrille::telemetry
+{
+
+/** @name The ids of the messages */
+///@{
+constexpr std::uint32_t CONFIG_ID = 17;      ///< telemetry.Config
+constexpr std::uint32_t DESCRIPTION_ID = 18; ///< telemetry.Description
+constexpr std::uint32_t SAMPLES_ID = 19;     ///< telemetry.Samples
+///@}
+
+/** @brief The most groups a drone has: the groups of a row are a mask of 32 bits */
+constexpr std::size_t MAX_GROUPS = 32;
+
+/** @brief The most channels a group has: the description of a group fits one record */
+constexpr std::size_t MAX_CHANNELS = 5;
+
+/** @brief The size of the name of a channel, in characters */
+constexpr std::size_t NAME_SIZE = 8;
+
+/** @brief The size of the unit of a channel, in characters */
+constexpr std::size_t UNIT_SIZE = 6;
+
+/** @brief The size of the path of a group, in characters: `root`, or names of [a-z0-9_-] joined by
+ *         dots */
+constexpr std::size_t PATH_SIZE = 24;
+
+/** @brief The most entries a configuration has */
+constexpr std::size_t MAX_CONFIG_ENTRIES = 32;
+
+/** @brief The entries of a configuration in one message */
+constexpr std::size_t CONFIG_ENTRIES_PER_PART = 5;
+
+/** @brief The size of the rows in a record, in bytes */
+constexpr std::size_t ROWS_SIZE = 160;
+
+/** @brief The samples each of the two queues of the drone holds */
+constexpr std::size_t SAMPLE_QUEUE = 48;
+
+/** @brief The highest rate of a group, in Hz */
+constexpr std::uint32_t MAX_RATE_HZ = 65'535;
+
+// The sizes above are those of telemetry.options, and the ids those of the generated messages.
+static_assert(sizeof(telemetry_Samples::rows.bytes) == ROWS_SIZE,
+              "telemetry.options: Samples.rows max_size must be ROWS_SIZE");
+static_assert(sizeof(telemetry_Description::channels) / sizeof(telemetry_Channel) == MAX_CHANNELS,
+              "telemetry.options: Description.channels max_count must be MAX_CHANNELS");
+static_assert(sizeof(telemetry_Channel::name) == NAME_SIZE + 1,
+              "telemetry.options: Channel.name max_size must be NAME_SIZE + 1");
+static_assert(sizeof(telemetry_Channel::unit) == UNIT_SIZE + 1,
+              "telemetry.options: Channel.unit max_size must be UNIT_SIZE + 1");
+static_assert(sizeof(telemetry_Description::path) == PATH_SIZE + 1,
+              "telemetry.options: Description.path max_size must be PATH_SIZE + 1");
+static_assert(sizeof(telemetry_ConfigEntry::path) == PATH_SIZE + 1,
+              "telemetry.options: ConfigEntry.path max_size must be PATH_SIZE + 1");
+static_assert(sizeof(telemetry_Config::entries) / sizeof(telemetry_ConfigEntry) ==
+                  CONFIG_ENTRIES_PER_PART,
+              "telemetry.options: Config.entries max_count must be CONFIG_ENTRIES_PER_PART");
+static_assert(nanopb::MessageDescriptor<telemetry_Config>::msgid() == CONFIG_ID,
+              "telemetry.options: Config msgid must be CONFIG_ID");
+static_assert(nanopb::MessageDescriptor<telemetry_Description>::msgid() == DESCRIPTION_ID,
+              "telemetry.options: Description msgid must be DESCRIPTION_ID");
+static_assert(nanopb::MessageDescriptor<telemetry_Samples>::msgid() == SAMPLES_ID,
+              "telemetry.options: Samples msgid must be SAMPLES_ID");
+
+// Each message fits the payload of a record of the reliable delivery.
+static_assert(telemetry_Config_size <= datalink::RELIABLE_PAYLOAD_SIZE,
+              "a Config must fit the payload of a reliable record");
+static_assert(telemetry_Description_size <= datalink::RELIABLE_PAYLOAD_SIZE,
+              "a Description must fit the payload of a reliable record");
+static_assert(telemetry_Samples_size <= datalink::RELIABLE_PAYLOAD_SIZE,
+              "a Samples must fit the payload of a reliable record");
+
+} // namespace quadrille::telemetry

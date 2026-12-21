@@ -1,0 +1,362 @@
+#include "capture_log_sink.hpp"
+#include "recording_writer.hpp"
+
+#include "datalink/types/node_id.hpp"
+#include "diag/services/diag_manager.hpp"
+#include "diag/services/logger.hpp"
+#include "telemetry.pb.h"
+#include "telemetry/constants/telemetry_constants.hpp"
+#include "telemetry/linux/abs_telemetry_writer.hpp"
+#include "telemetry/linux/start_info.hpp"
+#include "telemetry/linux/start_stream.hpp"
+#include "telemetry/models/queued_sample.hpp"
+#include "telemetry/services/samples_packer.hpp"
+
+#include <act_os/clock.hpp>
+#include <act_timer/manual_timer_manager.hpp>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace quadrille::telemetry
+{
+namespace
+{
+
+    // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the times,
+    // the counts and the rates of the cases are the data of the tests
+
+    using std::chrono::microseconds;
+    using WriteResult = AbsTelemetryWriter::WriteResult;
+
+    constexpr datalink::NodeId DRONE = 0xD1;
+    constexpr std::uint32_t START = 9;
+    constexpr std::int64_t SECOND_US = 1'000'000;
+
+    /** @brief A sample of a group, of the counts given */
+    struct Sample
+    {
+        std::int64_t timeUs;
+        std::uint8_t group;
+        std::array<std::int16_t, MAX_CHANNELS> counts;
+        std::uint8_t channels;
+    };
+
+    /** @brief The description of a group of `groups`, with `channels` channels */
+    telemetry_Description description(std::uint32_t config,
+                                      std::uint8_t index,
+                                      std::uint8_t groups,
+                                      std::string_view path,
+                                      std::uint16_t appliedHz,
+                                      std::uint8_t channels)
+    {
+        telemetry_Description made = telemetry_Description_init_zero;
+        made.start = START;
+        made.config = config;
+        made.groups = groups;
+        made.index = index;
+        std::memcpy(made.path, path.data(), path.size());
+        made.natural_hz = 1000;
+        made.applied_hz = appliedHz;
+        made.channels_count = channels;
+        for (std::uint8_t i = 0; i < channels; ++i)
+        {
+            made.channels[i].name[0] = static_cast<char>('a' + i);
+            std::memcpy(made.channels[i].unit, "u", 1);
+            made.channels[i].scale = 0.5F;
+        }
+        return made;
+    }
+
+    /** @brief A record of samples, made by the packer as the drone makes it */
+    telemetry_Samples record(std::uint32_t config,
+                             std::uint32_t lost,
+                             std::initializer_list<Sample> samples)
+    {
+        SamplesPacker packer;
+        packer.begin(START, config);
+        for (const Sample &sample : samples)
+        {
+            QueuedSample queued;
+            queued.time = act::os::Clock::time_point{microseconds{sample.timeUs}};
+            queued.counts = sample.counts;
+            queued.group = sample.group;
+            queued.channels = sample.channels;
+            EXPECT_EQ(packer.add(queued), SamplesPacker::AddResult::OK);
+        }
+        return packer.finish(lost);
+    }
+
+    /** @brief A sample of group 0, which has two channels */
+    Sample gyro(std::int64_t timeUs, std::int16_t first, std::int16_t second = 0)
+    {
+        return Sample{.timeUs = timeUs, .group = 0, .counts = {first, second}, .channels = 2};
+    }
+
+    class StartStreamTest : public ::testing::Test
+    {
+      protected:
+        void SetUp() override
+        {
+            ASSERT_TRUE(m_diag.init());
+        }
+
+        /** @brief Give the two descriptions of a configuration: group 0 of two channels, group 1
+         *         of one */
+        void describeConfig(std::uint32_t config, std::uint16_t hz0, std::uint16_t hz1)
+        {
+            m_stream.takeDescription(description(config, 0, 2, "imu.gyro", hz0, 2));
+            m_stream.takeDescription(description(config, 1, 2, "baro", hz1, 1));
+        }
+
+        /** @brief Count the lines of the log that hold a text */
+        [[nodiscard]] std::size_t logged(std::string_view text) const
+        {
+            return static_cast<std::size_t>(
+                std::ranges::count_if(m_log.lines, [text](const std::string &line) {
+                    return line.find(text) != std::string::npos;
+                }));
+        }
+
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
+        diag::CaptureLogSink m_log;
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_log};
+        diag::Logger m_logger{m_diag.createLogger("telemetry")};
+        RecordingWriter m_writer;
+        StartStream m_stream{m_logger, m_writer, DRONE, START};
+    };
+
+    TEST_F(StartStreamTest, SamplesBeforeTheDescriptionAreHeld)
+    {
+        m_stream.takeSamples(record(1, 0, {gyro(1000, 10, -4)}));
+        m_stream.takeDescription(description(1, 0, 2, "imu.gyro", 250, 2));
+        m_stream.takeSamples(record(1, 0, {gyro(2000, 20)}));
+
+        // One group of two is still missing: nothing is open, nothing is written
+        EXPECT_TRUE(m_writer.opened.empty());
+
+        m_stream.takeDescription(description(1, 1, 2, "baro", 50, 1));
+        m_stream.flush();
+
+        ASSERT_EQ(m_writer.opened.size(), 1U);
+        const StartInfo &start = m_writer.opened.front();
+        EXPECT_EQ(start.drone, DRONE);
+        EXPECT_EQ(start.start, START);
+        ASSERT_EQ(start.groups.size(), 2U);
+        EXPECT_EQ(start.groups.at(0).path, "imu.gyro");
+        EXPECT_EQ(start.groups.at(0).naturalHz, 1000);
+        EXPECT_EQ(start.groups.at(0).appliedHz, 250);
+        ASSERT_EQ(start.groups.at(0).channels.size(), 2U);
+        EXPECT_EQ(start.groups.at(0).channels.at(1).name, "b");
+        EXPECT_EQ(start.groups.at(0).channels.at(1).unit, "u");
+        EXPECT_FLOAT_EQ(start.groups.at(0).channels.at(1).scale, 0.5F);
+        EXPECT_EQ(start.groups.at(1).path, "baro");
+
+        // Both records held are written, in time order, once whole
+        ASSERT_EQ(m_writer.rows.size(), 2U);
+        EXPECT_EQ(m_writer.rows.at(0).timeUs, 1000);
+        EXPECT_EQ(m_writer.rows.at(0).config, 1U);
+        EXPECT_EQ(m_writer.rows.at(0).samples.at(0).at(0), 10);
+        EXPECT_EQ(m_writer.rows.at(0).samples.at(0).at(1), -4);
+        EXPECT_EQ(m_writer.rows.at(1).timeUs, 2000);
+        EXPECT_EQ(m_writer.closes, 1);
+    }
+
+    TEST_F(StartStreamTest, RowsAreWrittenOnceAWindowOlderThanTheNewest)
+    {
+        describeConfig(1, 250, 50);
+
+        m_stream.takeSamples(record(1, 0, {gyro(0, 1), gyro(SECOND_US, 2)}));
+        EXPECT_TRUE(m_writer.rows.empty());
+
+        m_stream.takeSamples(record(1, 0, {gyro(3 * SECOND_US, 3)}));
+
+        // 0 and 1 s are more than 2 s older than 3 s: the row of 1 s is out, at exactly 2 s too
+        ASSERT_EQ(m_writer.rows.size(), 2U);
+        EXPECT_EQ(m_writer.rows.at(0).timeUs, 0);
+        EXPECT_EQ(m_writer.rows.at(1).timeUs, SECOND_US);
+        EXPECT_EQ(m_writer.closes, 0);
+        m_stream.flush();
+        EXPECT_EQ(m_writer.rows.size(), 3U);
+        EXPECT_EQ(m_writer.closes, 1);
+    }
+
+    TEST_F(StartStreamTest, TheLostCountGoesOnTheFirstRowOfItsRecord)
+    {
+        describeConfig(1, 250, 50);
+
+        m_stream.takeSamples(record(1, 5, {gyro(1000, 1), gyro(2000, 2), gyro(3000, 3)}));
+        m_stream.flush();
+
+        ASSERT_EQ(m_writer.rows.size(), 3U);
+        EXPECT_EQ(m_writer.rows.at(0).lost, 5U);
+        EXPECT_EQ(m_writer.rows.at(1).lost, 0U);
+        EXPECT_EQ(m_writer.rows.at(2).lost, 0U);
+    }
+
+    TEST_F(StartStreamTest, ASplitRowIsOneRow)
+    {
+        describeConfig(1, 250, 50);
+        const Sample baro{.timeUs = 1000, .group = 1, .counts = {7}, .channels = 1};
+
+        // The drone closed a row that would not fit, and opened one of the same time
+        m_stream.takeSamples(record(1, 2, {gyro(1000, 1)}));
+        m_stream.takeSamples(record(1, 3, {baro}));
+        m_stream.flush();
+
+        ASSERT_EQ(m_writer.rows.size(), 1U);
+        EXPECT_EQ(m_writer.rows.front().samples.size(), 2U);
+        EXPECT_EQ(m_writer.rows.front().samples.at(0).at(0), 1);
+        EXPECT_EQ(m_writer.rows.front().samples.at(1).at(0), 7);
+        EXPECT_EQ(m_writer.rows.front().lost, 5U);
+    }
+
+    TEST_F(StartStreamTest, ARecordThatDoesNotDecodeIsTaken)
+    {
+        describeConfig(1, 250, 50);
+        telemetry_Samples cut = record(1, 0, {gyro(1000, 1)});
+        cut.rows.size = 2; // the counts of the group are cut off
+        telemetry_Samples unknown = record(1, 0, {gyro(1000, 1)});
+        unknown.rows.bytes[1] = 0x08; // group 3, which no description gave
+
+        m_stream.takeSamples(cut);
+        m_stream.takeSamples(unknown);
+        m_stream.takeSamples(record(1, 0, {gyro(2000, 2)}));
+        m_stream.flush();
+
+        // Logged once for the start, the good record written
+        EXPECT_EQ(logged("does not decode"), 1U);
+        ASSERT_EQ(m_writer.rows.size(), 1U);
+        EXPECT_EQ(m_writer.rows.front().timeUs, 2000);
+    }
+
+    TEST_F(StartStreamTest, TheRatesOfEachConfigAreGiven)
+    {
+        describeConfig(1, 250, 50);
+        describeConfig(2, 100, 0);
+
+        ASSERT_EQ(m_writer.configs.size(), 2U);
+        EXPECT_EQ(m_writer.configs.at(0).first, 1U);
+        EXPECT_EQ(m_writer.configs.at(0).second, (std::vector<std::uint16_t>{250, 50}));
+        EXPECT_EQ(m_writer.configs.at(1).first, 2U);
+        EXPECT_EQ(m_writer.configs.at(1).second, (std::vector<std::uint16_t>{100, 0}));
+        EXPECT_EQ(m_writer.opened.size(), 1U);
+    }
+
+    TEST_F(StartStreamTest, AConfigIsGivenOnceItsDescriptionIsWhole)
+    {
+        m_stream.takeDescription(description(2, 0, 2, "imu.gyro", 100, 2));
+        m_stream.takeDescription(description(1, 1, 2, "baro", 50, 1));
+        // Every group is known, but no configuration is whole
+        EXPECT_EQ(m_writer.opened.size(), 1U);
+        EXPECT_TRUE(m_writer.configs.empty());
+
+        // A description sent twice changes nothing
+        m_stream.takeDescription(description(2, 0, 2, "imu.gyro", 100, 2));
+        m_stream.takeDescription(description(2, 1, 2, "baro", 0, 1));
+
+        ASSERT_EQ(m_writer.configs.size(), 1U);
+        EXPECT_EQ(m_writer.configs.front().first, 2U);
+        EXPECT_EQ(m_writer.configs.front().second, (std::vector<std::uint16_t>{100, 0}));
+    }
+
+    TEST_F(StartStreamTest, PastTheCapRecordsAreDropped)
+    {
+        for (std::int64_t i = 0; i < 1030; ++i)
+        {
+            m_stream.takeSamples(record(1, 0, {gyro(i * 1000, 1)}));
+        }
+        EXPECT_EQ(m_stream.recordsDropped(), 6U);
+        EXPECT_EQ(logged("dropped"), 1U);
+
+        describeConfig(1, 250, 50);
+        m_stream.flush();
+
+        // The first 1024 records are kept, in order
+        ASSERT_EQ(m_writer.rows.size(), 1024U);
+        EXPECT_EQ(m_writer.rows.front().timeUs, 0);
+        EXPECT_EQ(m_writer.rows.back().timeUs, 1023 * 1000);
+    }
+
+    TEST_F(StartStreamTest, ABrokenDescriptionIsDropped)
+    {
+        m_stream.takeDescription(description(1, 5, 2, "imu.gyro", 250, 2)); // index past groups
+        m_stream.takeDescription(description(1, 0, 0, "imu.gyro", 250, 2)); // no group
+        m_stream.takeDescription(description(1, 0, 2, "imu.gyro", 250, 0)); // no channel
+        m_stream.takeDescription(description(1, 0, 2, "imu.gyro", 250, 2));
+        m_stream.takeDescription(description(1, 1, 3, "baro", 50, 1)); // another count of groups
+
+        EXPECT_TRUE(m_writer.opened.empty());
+        EXPECT_GE(logged("description"), 4U);
+    }
+
+    TEST_F(StartStreamTest, AFailedOpeningDropsTheRows)
+    {
+        m_writer.openResult = WriteResult::FAILED;
+        describeConfig(1, 250, 50);
+
+        m_stream.takeSamples(record(1, 0, {gyro(1000, 1)}));
+        m_stream.takeSamples(record(1, 0, {gyro(2000, 2)}));
+        m_stream.flush();
+
+        EXPECT_TRUE(m_writer.rows.empty());
+        EXPECT_EQ(logged("cannot open"), 1U);
+    }
+
+    TEST_F(StartStreamTest, AFailedWriteIsLoggedOnce)
+    {
+        describeConfig(1, 250, 50);
+        m_writer.writeResult = WriteResult::FAILED;
+
+        m_stream.takeSamples(record(1, 0, {gyro(1000, 1), gyro(2000, 2)}));
+        m_stream.flush();
+
+        EXPECT_EQ(m_writer.rows.size(), 2U);
+        EXPECT_EQ(logged("cannot write"), 1U);
+    }
+
+    TEST_F(StartStreamTest, WriteHeldWritesTheRowsAndLeavesTheFileOpen)
+    {
+        describeConfig(1, 250, 50);
+        m_stream.takeSamples(record(1, 0, {gyro(1000, 1)}));
+
+        m_stream.writeHeld();
+
+        EXPECT_EQ(m_writer.rows.size(), 1U);
+        EXPECT_EQ(m_writer.closes, 0);
+
+        // Heard again: it goes on in the same file
+        m_stream.takeSamples(record(1, 0, {gyro(2000, 2)}));
+        m_stream.flush();
+        EXPECT_EQ(m_writer.rows.size(), 2U);
+        EXPECT_EQ(m_writer.opened.size(), 1U);
+        EXPECT_EQ(m_writer.closes, 1);
+    }
+
+    TEST_F(StartStreamTest, AFlushedStreamTakesNothingMore)
+    {
+        describeConfig(1, 250, 50);
+        m_stream.flush();
+
+        m_stream.takeSamples(record(1, 0, {gyro(1000, 1)}));
+        m_stream.flush();
+
+        EXPECT_TRUE(m_writer.rows.empty());
+        EXPECT_EQ(m_writer.closes, 1);
+    }
+
+    // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
+
+} // namespace
+} // namespace quadrille::telemetry
