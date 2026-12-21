@@ -2,16 +2,14 @@
 
 #include "diag/services/diag_manager.hpp"
 #include "telemetry/constants/telemetry_constants.hpp"
+#include "telemetry/linux/csv_field.hpp"
 #include "telemetry/linux/ground_row.hpp"
 #include "telemetry/linux/start_info.hpp"
 #include "telemetry/utilities/counts.hpp"
 
-#include <act_text/csv_util.hpp>
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -159,16 +157,15 @@ CsvTelemetryWriter::WriteResult CsvTelemetryWriter::writeLine(
     const std::vector<std::string> &values)
 {
     std::string line;
-    // act_text allocates the line, and may throw on a memory that is gone (CPP-5). The line it
-    // makes ends with its end of line.
-    try
+    for (std::size_t i = 0; i < values.size(); ++i)
     {
-        line = act::text::CsvUtil::CreateCsvLine(values);
+        if (i > 0)
+        {
+            line += ',';
+        }
+        line += csvField(values.at(i));
     }
-    catch (const std::exception &)
-    {
-        return WriteResult::FAILED;
-    }
+    line += '\n';
     m_file << line;
     m_file.flush();
     return m_file.good() ? WriteResult::OK : WriteResult::FAILED;

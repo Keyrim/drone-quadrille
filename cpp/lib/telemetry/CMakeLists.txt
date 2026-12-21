@@ -50,6 +50,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
     # the records, and the CSV file.
     add_library(quadrille-telemetry-ground STATIC
         src/linux/config_parts.cpp
+        src/linux/csv_field.cpp
         src/linux/csv_telemetry_writer.cpp
         src/linux/csv_writer_factory.cpp
         src/linux/row_reorder.cpp
@@ -61,7 +62,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
     )
     target_link_libraries(quadrille-telemetry-ground
         PUBLIC quadrille-telemetry
-        PRIVATE yaml-cpp::yaml-cpp act_text quadrille-warnings
+        PRIVATE yaml-cpp::yaml-cpp quadrille-warnings
     )
 
     # The checks of telemetry on the laptop: the phases the ground plays, the verdict on its rows,
@@ -85,6 +86,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
         SOURCES
             tests/test_check_groups.cpp
             tests/test_check_scenario.cpp
+            tests/test_csv_field.cpp
             tests/test_csv_telemetry_writer.cpp
             tests/test_datalink_telemetry.cpp
             tests/test_ground_config.cpp

@@ -27,8 +27,8 @@ namespace quadrille::telemetry
  *       `time`, `config`, `lost`, then `<path>.<channel> [<unit>]` for each channel of each
  *       group. A line is a row: the time in seconds with 6 decimals, its sign kept; `lost`
  *       empty when 0; the values of a channel, `count * scale`; the cells of the groups not in
- *       the row empty. Each line is made with act_text, which escapes it, and the file is
- *       flushed after each line. The rates of the configurations are not in the file.
+ *       the row empty. Each cell is escaped by csvField(), and the file is flushed after
+ *       each line. The rates of the configurations are not in the file.
  */
 class CsvTelemetryWriter final : public AbsTelemetryWriter
 {
@@ -68,7 +68,7 @@ class CsvTelemetryWriter final : public AbsTelemetryWriter
     [[nodiscard]] const std::filesystem::path &path() const;
 
   private:
-    /** @brief Write a line of values, made with act_text; the file flushed @return OK, or FAILED */
+    /** @brief Write a line of values, each escaped; the file flushed @return OK, or FAILED */
     [[nodiscard]] WriteResult writeLine(const std::vector<std::string> &values);
 
   private:

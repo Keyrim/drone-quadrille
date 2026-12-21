@@ -72,7 +72,7 @@ each in its own target, which the program links, as in
 The rest of the drone side, `quadrille-telemetry`, is the same on every
 node and builds for every preset, the Wi-Fi module included, which runs no
 telemetry. The ground, `quadrille-telemetry-ground`, builds for the `linux`
-preset only, in `linux/` folders: it links yaml-cpp and `act_text`.
+preset only, in `linux/` folders: it links yaml-cpp.
 
 ## Inside
 
@@ -354,8 +354,9 @@ columns written once with the first description, and never changed. A value is
 the count times the scale, in the unit of the channel, the cell of a group not
 in the row empty; a time is written with its sign. The rates of each
 configuration are in the log of the ground, written by the drone when it
-applies it, not in the file. Each line is made with `act_text`, which escapes
-it as RFC 4180 asks, and the file is flushed after each line.
+applies it, not in the file. Each cell is escaped as RFC 4180 asks, by
+[csv_field.hpp](../../../cpp/lib/telemetry/include/telemetry/linux/csv_field.hpp),
+and the file is flushed after each line.
 
 ## The test programs
 
@@ -425,12 +426,6 @@ on the network, started fresh: the verdict checks one start of one drone.
 
 ## Debt
 
-- `act_text` and `act_files`, of ACT-Cpp-Packages, write the CSV. Their CMake
-  links `act_logger`, which their code never includes. Until
-  ACT-Cpp-Packages drops it, an empty `act_logger` INTERFACE target stands for
-  it in [CMakeLists.txt](../../../cpp/CMakeLists.txt), and `act_logger` is never
-  built. It is removed when the submodule moves to the version that drops the
-  link.
 - The example YAML sets every rate to 0: `imu` and `baro` are in it, but name
   no node, as they are not in the `flight-controller` yet, and the drone logs
   them as ignored. They get their natural rates when `imu` and `baro` enter the

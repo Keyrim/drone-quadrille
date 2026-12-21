@@ -219,12 +219,7 @@ module for nanopb.
 yaml-cpp, which parses the YAML file of the rates of
 [telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file),
 is one of those submodules too, built in the `linux` preset only, as a library,
-with its own flags. So are `act_text` and `act_files` of ACT-Cpp-Packages, which
-write the CSV files of `telemetry`, in the same preset. Debt: their CMake links
-`act_logger`, which their code never includes, and `cpp/CMakeLists.txt` stands
-an empty `act_logger` INTERFACE target in for it, never built; it is removed
-when ACT-Cpp-Packages drops the link
-([telemetry](../architecture/components/telemetry.md#debt)).
+with its own flags.
 
 nanopb, the Protocol Buffers of the messages between the drone and the
 ground, is one of those submodules. Its generator runs in the build with
