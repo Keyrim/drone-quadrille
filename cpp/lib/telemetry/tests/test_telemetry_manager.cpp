@@ -75,9 +75,9 @@ namespace
     }
 
     /** @brief A group that is on */
-    GroupLoad load(std::uint16_t hz, std::uint8_t channels)
+    GroupLoad load(std::uint16_t hz, std::uint8_t channels, std::uint8_t index)
     {
-        return GroupLoad{.hz = hz, .channels = channels};
+        return GroupLoad{.hz = hz, .channels = channels, .index = index};
     }
 
     /** @brief A part of a configuration */
@@ -677,7 +677,7 @@ namespace
 
     TEST(SecondsHeld, ThreeGroupsOfThreeChannels)
     {
-        const std::array<GroupLoad, 3> groups{{load(250, 3), load(250, 3), load(250, 3)}};
+        const std::array<GroupLoad, 3> groups{{load(250, 3, 0), load(250, 3, 1), load(250, 3, 2)}};
 
         const std::optional<float> held = estimateSecondsHeld(groups, 64);
 
@@ -691,14 +691,14 @@ namespace
 
     TEST(SecondsHeld, TheEightGroupsOfTheLoop)
     {
-        const std::array<GroupLoad, 8> groups{{load(250, 3),
-                                               load(250, 3),
-                                               load(250, 3),
-                                               load(250, 3),
-                                               load(250, 3),
-                                               load(250, 3),
-                                               load(250, 3),
-                                               load(250, 6)}};
+        const std::array<GroupLoad, 8> groups{{load(250, 3, 0),
+                                               load(250, 3, 1),
+                                               load(250, 3, 2),
+                                               load(250, 3, 3),
+                                               load(250, 3, 4),
+                                               load(250, 3, 5),
+                                               load(250, 3, 6),
+                                               load(250, 6, 7)}};
 
         const std::optional<float> held = estimateSecondsHeld(groups, 64);
 
@@ -712,7 +712,7 @@ namespace
 
     TEST(SecondsHeld, ALightLoadIsBoundedByTheFlushPeriod)
     {
-        const std::array<GroupLoad, 1> groups{{load(100, 3)}};
+        const std::array<GroupLoad, 1> groups{{load(100, 3, 0)}};
 
         const std::optional<float> held = estimateSecondsHeld(groups, 64);
 
@@ -724,9 +724,48 @@ namespace
         EXPECT_LT(*held, 6.5F);
     }
 
+    TEST(SecondsHeld, AWideGroupFillsARecordAlone)
+    {
+        const std::array<GroupLoad, 1> groups{{load(250, 40, 0)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 64.0F / 250.0F, 0.001F);
+    }
+
+    TEST(SecondsHeld, TheWidestGroupOfTheLastIndex)
+    {
+        const std::array<GroupLoad, 1> groups{{load(50, 75, 31)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 64.0F / 50.0F, 0.001F);
+    }
+
+    TEST(SecondsHeld, ARowOverSeveralRecords)
+    {
+        const std::array<GroupLoad, 3> groups{{load(10, 75, 0), load(10, 75, 1), load(10, 75, 2)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 64.0F / 3.0F / 10.0F, 0.01F);
+    }
+
     TEST(SecondsHeld, NothingOnIsEmpty)
     {
-        const std::array<GroupLoad, 2> off{{load(0, 3), load(0, 3)}};
+        const std::array<GroupLoad, 2> off{{load(0, 3, 0), load(0, 3, 1)}};
 
         EXPECT_FALSE(estimateSecondsHeld(off, 64).has_value());
         EXPECT_FALSE(estimateSecondsHeld({}, 64).has_value());

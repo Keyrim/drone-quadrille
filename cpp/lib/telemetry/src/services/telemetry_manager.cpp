@@ -320,7 +320,8 @@ void TelemetryManager::logConfig()
         m_logger.info() << "config " << m_config << ": " << group->node().path(buffer) << ' '
                         << group->appliedHz() << " Hz";
         loads.at(on) = GroupLoad{.hz = group->appliedHz(),
-                                 .channels = static_cast<std::uint8_t>(group->channels().size())};
+                                 .channels = static_cast<std::uint8_t>(group->channels().size()),
+                                 .index = static_cast<std::uint8_t>(index)};
         ++on;
     }
     const std::optional<float> held = estimateSecondsHeld({loads.data(), on}, m_sampleSlots);
