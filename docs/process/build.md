@@ -137,10 +137,9 @@ four, of the `linux` preset, built with every target, run by hand as
 
 `telemetry` is built by its own targets, in
 [CMakeLists.txt](../../cpp/lib/telemetry/CMakeLists.txt): `quadrille-telemetry`
-for every preset, `quadrille-telemetry-linux` and
-`quadrille-telemetry-stm32f405` for its drivers, `quadrille-telemetry-ground`
-for the `backend`, on `linux` only, and `telemetry-board-check`, the check of
-the board, of the `stm32f405` preset.
+for every preset, `quadrille-telemetry-ground` for the `backend`, on `linux`
+only, and `telemetry-board-check`, the check of the board, of the
+`stm32f405` preset.
 
 ## Commands
 

@@ -14,6 +14,7 @@ approval.
   - [The tree and its paths](#the-tree-and-its-paths)
   - [The rates and the gate](#the-rates-and-the-gate)
   - [Publishing and the queues](#publishing-and-the-queues)
+  - [The active object](#the-active-object)
   - [The thread and its pass](#the-thread-and-its-pass)
   - [The messages and the rows](#the-messages-and-the-rows)
   - [The configuration and its numbers](#the-configuration-and-its-numbers)
@@ -33,9 +34,7 @@ approval.
 
 [`cpp/lib/telemetry`](../../../cpp/lib/telemetry): what the drone
 measures, estimates and decides, sent to the ground live, and written there
-to one CSV file per drone and per start. The design this realises, with the
-choices weighed, is
-[the spec](../../superpowers/specs/2026-12-15-telemetry-design.md).
+to one CSV file per drone and per start.
 
 A component of the drone uses it through `TelemetryManager`
 ([telemetry_manager.hpp](../../../cpp/lib/telemetry/include/telemetry/services/telemetry_manager.hpp)):
@@ -58,21 +57,21 @@ configuration and its YAML file, the receiver, and the CSV writer
 
 ## Variants
 
-The thread and its lock are written for each node, behind
-`AbsTelemetryDriver`
-([abs_telemetry_driver.hpp](../../../cpp/lib/telemetry/include/telemetry/services/abs_telemetry_driver.hpp)),
-each in its own target, which the program links, as in
-[datalink](datalink.md#variants):
+`telemetry` holds no code of a node. What differs between the nodes is
+given by the program, as in [baro](baro.md#variants): the thread of the
+drone side, an [active object](#the-active-object), and the timer managers
+of its two clocks, `time::Clocks` ([time](time.md)). Its lock is an
+`act::os::Mutex`, which `act_os` makes for each node.
 
-| Driver                    | Target                          | Runs                                                                                                                                                           |
-| ------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ThreadTelemetryDriver`   | `quadrille-telemetry-linux`     | A thread of the OS and a mutex, on the laptop.                                                                                                                 |
-| `FreeRtosTelemetryDriver` | `quadrille-telemetry-stm32f405` | A task of FreeRTOS at `configMAX_PRIORITIES - 4`, below the tasks of the sensors and of `datalink`, a stack of its own, and a mutex with priority inheritance. |
+| Program                   | The object of `telemetry` and its clocks                                                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `flight-controller-board` | A task of FreeRTOS at `configMAX_PRIORITIES - 4`, below the object of `datalink`, with a stack of 2 KB; the timer manager of the board for both clocks. |
+| `flight-controller`       | A thread of the laptop; the timers of the laptop for the system clock, those of [sim](sim.md) for the logical clock.                                    |
 
-The rest of the drone side, `quadrille-telemetry`, is the same on every
-node and builds for every preset, the Wi-Fi module included, which runs no
-telemetry. The ground, `quadrille-telemetry-ground`, builds for the `linux`
-preset only, in `linux/` folders: it links yaml-cpp.
+The drone side, `quadrille-telemetry`, is the same on every node and builds
+for every preset, the Wi-Fi module included, which runs no telemetry. The
+ground, `quadrille-telemetry-ground`, builds for the `linux` preset only, in
+`linux/` folders: it links yaml-cpp.
 
 ## Inside
 
@@ -139,12 +138,57 @@ hold of the lock, and a new configuration is committed under the same lock as
 the swap: so every sample lands under the configuration whose rates kept it,
 and a row never mixes two configurations.
 
+### The active object
+
+The drone side of `telemetry` runs in the thread of an active object of
+`act_ao`, which the program owns, and starts once `init()` succeeded: the
+manager is given it as an `act::ao::AbsActiveObject<TelemetryEvent>`, of
+which it is the handler, as [baro](baro.md#the-active-object) and
+[datalink](datalink.md#the-thread-and-the-lock) are. The events,
+`TelemetryEvent`
+([telemetry_event.hpp](../../../cpp/lib/telemetry/include/telemetry/types/telemetry_event.hpp)),
+are a `std::variant`: the start, which `init()` posts; the pass due, which
+the `act::timer::Timer` of the passes posts with the number of its start;
+and the configuration whole, which `takeConfigPart()` posts. The start
+starts the timer, periodic, every `TELEMETRY_PERIOD` on the system clock
+the manager is given; a pass due of a timer stopped since is dropped.
+
+The object holds `TelemetryManager::QUEUE_CAPACITY` events, twice the
+kinds, as the other objects of the drone. A `static_assert` checks that it
+holds one of each kind, plus the one handled. The start refused is an
+assertion. The pass due and the configuration whole are wake-ups: each has
+an atomic flag that keeps one at most waiting, so that a thread late by many
+periods does not fill the queue, and its handling clears the flag first. A
+wake-up refused is counted by the object and clears its flag again: a pass
+due refused is posted at the next call of the timer, and a configuration
+whole refused is applied by the next pass, which finds it whole.
+
+The lock of `telemetry` is an `act::os::Mutex` of the manager, held where
+[Publishing and the queues](#publishing-and-the-queues) and
+[The thread and its pass](#the-thread-and-its-pass) say; on the board, a
+mutex of FreeRTOS with priority inheritance. Nothing posts, logs or calls
+`datalink` with it held: `takeConfigPart()` posts the configuration whole
+once it released it.
+
+The program makes the object before the manager, which posts to it until
+its timer is gone, and destroys it after. It starts the object once
+`init()` succeeded, then makes its groups and the receiver of the
+configuration. An object that does not start is the failure of the
+program: on the laptop, its `start()` throws `std::system_error`, which the
+program catches in its own file. At the end, the program stops the manager,
+which stops the timer, then the object, which handles the events it
+accepted, drops a pass due of the timer stopped, and returns once its thread
+ended. Both stop before `datalink`, which the passes send through, and
+before the groups are destroyed. A configuration whole taken after the
+object stopped is refused, and never applied.
+
 ### The thread and its pass
 
-A timer of the system clock wakes the thread every `TELEMETRY_PERIOD`, and a
+The timer of the passes wakes the thread every `TELEMETRY_PERIOD`, and a
 configuration whole wakes it at once
 ([telemetry_timings.hpp](../../../cpp/lib/telemetry/include/telemetry/constants/telemetry_timings.hpp)).
-At each pass, the thread:
+The time of a record and of a warning is read on the system clock. At each
+pass, the thread:
 
 1. takes the configuration whole, if there is one, and works out the new rates
    outside the lock;
@@ -216,7 +260,9 @@ after.
 ([telemetry_config_receiver.hpp](../../../cpp/lib/telemetry/include/telemetry/services/telemetry_config_receiver.hpp))
 receives the parts of a configuration through a `ReliableReceiver` over a
 stream per node that may send one, and gives each to the manager in the thread
-of `datalink`. `ConfigAssembler` gathers them, in any order, until the
+of `datalink`, through the `callUnlocked()` of the port of the receiver: the
+lock of `datalink` is released while `takeConfigPart()` takes the lock of
+`telemetry`. `ConfigAssembler` gathers them, in any order, until the
 configuration is whole: it is then taken once, the parts forgotten, and a part
 that comes after, of any number, starts a new assembly. A resend of a
 configuration, all its parts, is so applied once; it keeps its number when no
@@ -243,35 +289,41 @@ senders of the logs and of the samples refused. A channel is what its counter
 counted since the sample kept before, saturated at 32 767: the previous values
 move only when the sample passes the gate of its rate, so that at a lower rate
 the delta covers the whole interval. The program of the drone makes it before a
-configuration can come, and publishes it from one task. The counters are
+configuration can come, and publishes it every 100 ms from one thread: on the
+board, the start-up task, which has nothing else to do once it started
+`datalink` and `telemetry`; in simulation, the main loop of the program,
+between two waits for the signal that stops it. The counters are
 [datalink's own](datalink.md#the-counters).
 
 ### The memory on the board
 
-`flight-controller-board` takes 82 416 bytes of RAM, 28 756 of `.data` and
-53 660 of `.bss`, against 56 520 before telemetry: 25 896 bytes more.
-`.data` grows by 14 832 bytes, which are in flash too, and the code by 20 464
-bytes. Its streams of the configuration are as many as the nodes its table
-holds, so that a drone still takes the configuration of a `backend` that
-started again. As measured with `arm-none-eabi-nm --size-sort -S` on the `.elf`:
+`flight-controller-board` takes 79 268 bytes of RAM, 28 784 of `.data` and
+50 484 of `.bss`, as `arm-none-eabi-size` prints them, against 53 284
+without telemetry ([datalink](datalink.md#the-memory)): 25 984 bytes more.
+`.data` grows by 14 832 bytes, which are in flash too, and the code by
+21 272 bytes. Its streams of the configuration are as many as the nodes its
+table holds, so that a drone still takes the configuration of a `backend`
+that started again. As measured with `arm-none-eabi-nm --size-sort -S` on
+the `.elf`:
 
 | Part                                                                                                             | RAM      |
 | ---------------------------------------------------------------------------------------------------------------- | -------- |
 | The 64 slots of the samples, and their stream (`.data`: a stream starts its counters at 1)                       | 13 896 B |
 | The 4 slots of the descriptions, and their stream (`.data`)                                                      | 936 B    |
-| `TelemetryManager`: its two queues of `SAMPLE_QUEUE` samples, 2 304 B, and about 4.5 KB of what the thread holds | 6 776 B  |
-| `FreeRtosTelemetryDriver`: its stack, 2 048 B, and its task and mutex                                            | 2 296 B  |
+| `TelemetryManager`: its two queues of `SAMPLE_QUEUE` samples, 2 304 B, and about 4.5 KB of what the thread holds | 6 864 B  |
+| The active object of `telemetry`, with its 2 KB stack                                                            | 2 280 B  |
 | `DatalinkTelemetry`                                                                                              | 712 B    |
 | `DatalinkTelemetryUplink`, the streams of the configuration and their receiver                                   | 1 280 B  |
 
 The 4.5 KB is the difference: the configuration is held three times, by the
 assembler, by the copy being applied and by the plan, beside the record being
-packed and the tree. The slots are the bulk, and the owner's choice of 64 sets
-what a cut holds ([Risks](#risks)). The stack of the start-up task of the
-program, 1 024 words, is not measured with telemetry started, nor is the
-stack left free in the task of `telemetry`; the longest `publish()` and the
-longest wait of the thread in a send are not measured either: TBD, blocked by
-the run of `telemetry-board-check` on the board.
+packed, the tree, the lock and the timer of the passes. The slots are the
+bulk, and the owner's choice of 64 sets what a cut holds ([Risks](#risks)).
+The stack of the start-up task of the program, 1 024 words, is not measured
+with telemetry started, nor is the stack left free in the thread of
+`telemetry`; the longest `publish()` and the longest wait of the thread in a
+send are not measured either: TBD, blocked by the run of
+`telemetry-board-check` on the board.
 
 ## The ground
 
@@ -290,8 +342,8 @@ the configuration, keeps it, numbers it from 1, and sends it through a
 `ReliableSender` to every flight controller that appeared and is not lost. A
 drone that appears gets the current configuration, and the same one goes to
 every drone. A send that finds the slots of a drone full marks it pending, and
-a thread of the store retries it every second, at the next `set()`, and at its
-next appearance. The `backend` gives it `CONFIG_SLOTS` slots per drone, two whole
+the store retries it every `CONFIG_RETRY_PERIOD`, a second, at the next
+`set()`, and at its next appearance. The `backend` gives it `CONFIG_SLOTS` slots per drone, two whole
 configurations and a margin
 ([main.cpp](../../../cpp/app/backend/main.cpp)). A configuration refused changes nothing and
 sends nothing.
@@ -310,6 +362,25 @@ configuration, every group off. yaml-cpp throws: each call is wrapped in a
 `try` at the call
 ([telemetry_yaml.hpp](../../../cpp/lib/telemetry/include/telemetry/linux/telemetry_yaml.hpp)).
 The example is [telemetry.yaml](../../../cpp/config/telemetry.yaml).
+
+The store and the file each run in the thread of an active object that the
+`backend` owns, of which it is the handler, as the manager of the drone
+([The active object](#the-active-object)): the events, the start and the
+call of its periodic `act::timer::Timer` on the system clock, are in
+[config_store_event.hpp](../../../cpp/lib/telemetry/include/telemetry/linux/config_store_event.hpp)
+and
+[config_file_event.hpp](../../../cpp/lib/telemetry/include/telemetry/linux/config_file_event.hpp).
+The start starts the timer, every `CONFIG_RETRY_PERIOD` for the store and
+every `CONFIG_POLL_PERIOD` for the file; the call is a wake-up kept at one
+by a flag, and a call of a timer stopped since is dropped. The store posts
+its start when it is made; the file posts its start in `start()`, after its
+first read. `pollOnce()` stays public, for the tests. The store keeps its
+own mutex, a `std::mutex` of the laptop, which guards the configuration and
+the drones against `set()` and the watch of `datalink`.
+
+The `backend` stops the file, then its object, then the store, then its
+object, before `datalink`: a poll or a retry posted before the stop is
+dropped, its timer stopped, and neither sends any more.
 
 ### The receiver
 
@@ -360,8 +431,9 @@ and the file is flushed after each line.
 
 ## The test programs
 
-Unit tests run on the laptop with doubles written in `tests/`: a manual driver
-and a recording sink and writer. A test plays a drone and a `backend` in one
+Unit tests run on the laptop with doubles written in `tests/`, a recording
+sink and writer, and with the manual active object and timer manager of
+`act_ao` and `act_timer`, which the test runs by hand. A test plays a drone and a `backend` in one
 process over the links of `datalink` in memory, a clock moved by the test, and
 the scenario of the check programs with its cuts.
 
@@ -385,16 +457,19 @@ on the network, started fresh: the verdict checks one start of one drone.
 
 - [CPP-22](../../../rules/coding-rules/cpp.md#cpp-22-the-logical-time-is-never-compared-by-hand):
   `SampleGate` computes the period of a sample from its time on the logical
-  clock. The times are those of the samples, which the periods must follow so
-  that groups at one rate keep the same times, not a wait made with `time`.
+  clock, and waits for no timer on `clocks.logical`. The times are those of
+  the samples, which the periods must follow so that groups at one rate keep
+  the same times: a timer waits for a duration, and gives no period to a
+  time it is given.
 - [CPP-22](../../../rules/coding-rules/cpp.md#cpp-22-the-logical-time-is-never-compared-by-hand):
-  `RowReorder` compares the time of a row with the newest of its start to hold
-  it for `REORDER_WINDOW`. The times are those of the drone, which orders
-  its rows, and no timer of `time` knows them.
+  `RowReorder` holds a row for `REORDER_WINDOW` by comparing its time with
+  the newest of its start. The times are those of the drone, read on the
+  ground from its rows, where no timer of `act_timer` runs on its logical
+  clock.
 - [CPP-22](../../../rules/coding-rules/cpp.md#cpp-22-the-logical-time-is-never-compared-by-hand):
   `CheckVerdict`, of the check programs, computes from the times of the rows
   the times each rate keeps, to find a sample that is missing or at the wrong
-  time: that is what it checks, and a countdown cannot give it.
+  time: that is what it checks, and a timer cannot give it.
 
 ## Risks
 
