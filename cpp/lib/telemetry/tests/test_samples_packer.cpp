@@ -123,6 +123,13 @@ namespace
         EXPECT_FLOAT_EQ(fromCount(-5, 2.0F), -10.0F);
     }
 
+    /** @brief The counts of a group of a row, to compare them */
+    std::vector<std::int16_t> countsOf(const DecodedRow &row, std::size_t group)
+    {
+        const std::span<const std::int16_t> counts = row.countsOf(group);
+        return {counts.begin(), counts.end()};
+    }
+
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class TelemetrySamplesPackerTest : public ::testing::Test
     {
@@ -169,11 +176,31 @@ namespace
         ASSERT_EQ(reader.next(row), SamplesReader::ReadResult::OK);
         EXPECT_EQ(row.timeUs, STEP_US);
         EXPECT_EQ(row.mask, 0b11U);
-        EXPECT_EQ(row.counts.at(0).at(0), BASE_A);
-        EXPECT_EQ(row.counts.at(0).at(2), BASE_A + 2);
-        EXPECT_EQ(row.counts.at(1).at(0), BASE_B);
-        EXPECT_EQ(row.counts.at(1).at(2), BASE_B + 2);
+        EXPECT_EQ(row.countsOf(0)[0], BASE_A);
+        EXPECT_EQ(row.countsOf(0)[2], BASE_A + 2);
+        EXPECT_EQ(row.countsOf(1)[0], BASE_B);
+        EXPECT_EQ(row.countsOf(1)[2], BASE_B + 2);
         EXPECT_EQ(reader.next(row), SamplesReader::ReadResult::END);
+    }
+
+    TEST_F(TelemetrySamplesPackerTest, SamplesOfARowComeInAnyOrderOfGroups)
+    {
+        m_packer.begin(1, 1);
+        ASSERT_EQ(m_packer.add(makeSample(2, 3, STEP_US, 30).view()), SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(0, 2, STEP_US, BASE_A).view()),
+                  SamplesPacker::AddResult::OK);
+        ASSERT_EQ(m_packer.add(makeSample(1, 1, STEP_US, BASE_B).view()),
+                  SamplesPacker::AddResult::OK);
+
+        const std::array<std::uint8_t, 3> channels{2, 1, 3};
+        const auto rows = readAll(m_packer.finish(0), channels);
+        ASSERT_EQ(rows.size(), 1U);
+        const DecodedRow &row = rows.front();
+        EXPECT_EQ(row.mask, 0b111U);
+        EXPECT_EQ(countsOf(row, 0), (std::vector<std::int16_t>{10, 11}));
+        EXPECT_EQ(countsOf(row, 1), (std::vector<std::int16_t>{20}));
+        EXPECT_EQ(countsOf(row, 2), (std::vector<std::int16_t>{30, 31, 32}));
+        EXPECT_TRUE(row.countsOf(3).empty());
     }
 
     TEST_F(TelemetrySamplesPackerTest, AGroupTwiceStartsANewRow)
@@ -187,8 +214,8 @@ namespace
         ASSERT_EQ(rows.size(), 2U);
         EXPECT_EQ(rows.at(0).timeUs, STEP_US);
         EXPECT_EQ(rows.at(1).timeUs, STEP_US);
-        EXPECT_EQ(rows.at(0).counts.at(0).at(0), 1);
-        EXPECT_EQ(rows.at(1).counts.at(0).at(0), BASE_C);
+        EXPECT_EQ(rows.at(0).countsOf(0)[0], 1);
+        EXPECT_EQ(rows.at(1).countsOf(0)[0], BASE_C);
     }
 
     TEST_F(TelemetrySamplesPackerTest, TimesGoingBackwardsAreRead)

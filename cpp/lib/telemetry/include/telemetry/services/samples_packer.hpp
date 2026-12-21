@@ -5,6 +5,7 @@
 #include "telemetry/models/queued_sample.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace quadrille::telemetry
@@ -66,7 +67,10 @@ class SamplesPacker
     std::int64_t m_previousTimeUs{};                          ///< The time of the row before
     std::uint32_t m_mask{};                                   ///< The groups of the open row
     std::array<std::uint8_t, MAX_GROUPS> m_channels{};        ///< The channels of each group
-    std::array<std::array<std::int16_t, MAX_CHANNELS>, MAX_GROUPS> m_counts{}; ///< Their counts
+    std::array<std::uint8_t, MAX_GROUPS> m_first{}; ///< Where the counts of each group start
+    /** @brief The counts of the open row, in the order its samples were added */
+    std::array<std::int16_t, ROWS_SIZE / 2> m_counts{};
+    std::size_t m_countsUsed{}; ///< The counts of the open row
 };
 
 } // namespace quadrille::telemetry

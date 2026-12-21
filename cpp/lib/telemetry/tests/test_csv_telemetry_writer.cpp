@@ -114,6 +114,21 @@ namespace
         writer.close();
     }
 
+    TEST_F(CsvTelemetryWriterTest, ASampleShortOfCountsLeavesItsLastCellsEmpty)
+    {
+        CsvTelemetryWriter writer{m_diag, m_folder};
+        ASSERT_EQ(writer.open(startInfo()), WriteResult::OK);
+        GroundRow row;
+        row.timeUs = 1;
+        row.config = 1;
+        row.samples[0] = {5};
+
+        ASSERT_EQ(writer.write(row), WriteResult::OK);
+
+        EXPECT_NE(Read(writer.path()).find("0.000001,1,,1.25,,\n"), std::string::npos);
+        writer.close();
+    }
+
     TEST_F(CsvTelemetryWriterTest, TheLostCountIsWritten)
     {
         CsvTelemetryWriter writer{m_diag, m_folder};

@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -217,7 +218,8 @@ void StartStream::decode(const telemetry_Samples &samples)
         {
             if (((decoded.mask >> group) & 1U) != 0U)
             {
-                row.samples[static_cast<std::uint8_t>(group)] = decoded.counts.at(group);
+                const std::span<const std::int16_t> counts = decoded.countsOf(group);
+                row.samples[static_cast<std::uint8_t>(group)].assign(counts.begin(), counts.end());
             }
         }
         m_reorder.add(std::move(row));

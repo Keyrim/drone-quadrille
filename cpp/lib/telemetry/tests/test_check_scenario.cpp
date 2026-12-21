@@ -26,6 +26,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -279,6 +280,24 @@ namespace
 
         TamperingWriterFactory m_tamperingWriters{m_verdict};
     };
+
+    TEST(CheckVerdictTest, ASampleNotOfTheChannelsOfItsGroupIsOneWrongValue)
+    {
+        CheckVerdict verdict;
+        StartInfo start;
+        start.groups.push_back(GroupInfo{.path = std::string{CheckGroups::SLOW_PATH},
+                                         .naturalHz = CheckGroups::SLOW_HZ,
+                                         .appliedHz = CheckGroups::SLOW_HZ,
+                                         .channels = {ChannelInfo{}, ChannelInfo{}}});
+        ASSERT_EQ(verdict.open(start), AbsTelemetryWriter::WriteResult::OK);
+        verdict.onConfig(1, std::array<std::uint16_t, 1>{CheckGroups::SLOW_HZ});
+        GroundRow row;
+        row.config = 1;
+        row.samples[0] = {expectedCount(CheckGroups::SLOW_PATH, 0, 0)}; // one count short
+        ASSERT_EQ(verdict.write(row), AbsTelemetryWriter::WriteResult::OK);
+
+        EXPECT_EQ(verdict.report().wrongValues, 1U);
+    }
 
     TEST_F(CheckScenarioTest, TheScenarioPasses)
     {
