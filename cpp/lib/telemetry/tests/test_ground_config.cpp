@@ -12,11 +12,17 @@
 #include "datalink/types/take_result.hpp"
 #include "telemetry.pb.h"
 #include "telemetry/constants/telemetry_constants.hpp"
+#include "telemetry/constants/telemetry_timings.hpp"
+#include "telemetry/linux/config_file_event.hpp"
 #include "telemetry/linux/config_parts.hpp"
+#include "telemetry/linux/config_store_event.hpp"
 #include "telemetry/linux/ground_config.hpp"
 #include "telemetry/linux/telemetry_config_file.hpp"
 #include "telemetry/linux/telemetry_config_store.hpp"
 #include "telemetry/linux/telemetry_yaml.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -27,14 +33,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <ios>
 #include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -51,8 +55,6 @@ namespace
 
     constexpr std::size_t SLOTS = 8;
     constexpr std::size_t DRONES = MultiDroneFixture::DRONES;
-    constexpr std::chrono::seconds WAIT_AT_MOST{2};
-    constexpr std::chrono::milliseconds WAIT_STEP{10};
 
     /** @brief The text of the example of the spec */
     constexpr std::string_view EXAMPLE =
@@ -362,21 +364,43 @@ namespace
         DroneConfigs m_third{drone(2).manager, m_receiverBuffers.at(2).streams()};
     };
 
-    /** @brief The drones, and a store on the ground that holds SLOTS records for each */
+    /** @brief The drones, and a store on the ground that holds SLOTS records for each; the
+     *         object of the store is not run unless a test runs it */
     class GroundConfigStoreTest : public GroundConfigDrones
     {
       protected:
         datalink::ReliableSenderBuffers<DRONES, SLOTS> m_senderBuffers;
-        TelemetryConfigStore m_store{m_ground.manager, m_ground.diag, m_senderBuffers.storage()};
+        /** @brief The thread of the store; before the store, which posts to it */
+        act::ao::ManualActiveObject<ConfigStoreEvent> m_storeEvents{
+            TelemetryConfigStore::QUEUE_CAPACITY};
+        TelemetryConfigStore m_store{
+            m_clocks, m_ground.manager, m_ground.diag, m_storeEvents, m_senderBuffers.storage()};
     };
 
-    /** @brief The drones, and a store whose drones hold a few records only */
+    /** @brief The drones, and a store whose drones hold a few records only; the object of the
+     *         store is not run unless a test runs it */
     class GroundConfigFewSlotsTest : public GroundConfigDrones
     {
       protected:
+        /** @brief Make the first drone full: it takes two parts of three, the third pending */
+        void fillTheFirst()
+        {
+            advance(datalink::ANNOUNCE_PERIOD);
+            // The drone takes nothing and acknowledges nothing, but is not yet lost.
+            drone(0).link().setDown(true);
+            ASSERT_EQ(m_store.set(makeConfig(11)), SetResult::OK); // 3 parts, 2 places
+            drone(0).link().setDown(false);
+            advance(datalink::RELIABLE_RETRY);
+            ASSERT_EQ(m_first.parts.size(), 2U);
+        }
+
         static constexpr std::size_t FEW_SLOTS = 2;
         datalink::ReliableSenderBuffers<DRONES, FEW_SLOTS> m_senderBuffers;
-        TelemetryConfigStore m_store{m_ground.manager, m_ground.diag, m_senderBuffers.storage()};
+        /** @brief The thread of the store; before the store, which posts to it */
+        act::ao::ManualActiveObject<ConfigStoreEvent> m_storeEvents{
+            TelemetryConfigStore::QUEUE_CAPACITY};
+        TelemetryConfigStore m_store{
+            m_clocks, m_ground.manager, m_ground.diag, m_storeEvents, m_senderBuffers.storage()};
     };
 
     TEST_F(GroundConfigStoreTest, ASetReachesEveryDrone)
@@ -558,6 +582,39 @@ namespace
         EXPECT_EQ(m_first.parts.back().entries_count, 4U);
     }
 
+    TEST_F(GroundConfigFewSlotsTest, TheObjectRetriesEveryPeriod)
+    {
+        m_storeEvents.start(m_store);
+        m_storeEvents.runUntilIdle();
+        fillTheFirst();
+
+        // The timer posts the retry, and the object runs it: the third part goes.
+        advance(CONFIG_RETRY_PERIOD);
+        m_storeEvents.runUntilIdle();
+        advance(datalink::RELIABLE_RETRY);
+
+        ASSERT_EQ(m_first.parts.size(), 3U);
+        EXPECT_EQ(m_first.parts.at(2).part, 2U);
+    }
+
+    TEST_F(GroundConfigFewSlotsTest, AStoppedStoreRetriesNoMore)
+    {
+        m_storeEvents.start(m_store);
+        m_storeEvents.runUntilIdle();
+        fillTheFirst();
+        advance(CONFIG_RETRY_PERIOD);
+        ASSERT_EQ(m_storeEvents.pending(), 1U);
+
+        // Stopped once the retry was posted: the retry is stale, and none comes after.
+        m_store.stop();
+        m_storeEvents.runUntilIdle();
+        advance(CONFIG_RETRY_PERIOD + datalink::RELIABLE_RETRY);
+        m_storeEvents.runUntilIdle();
+
+        EXPECT_EQ(m_storeEvents.pending(), 0U);
+        EXPECT_EQ(m_first.parts.size(), 2U);
+    }
+
     /** @brief A folder under the temporary directory, removed with the test */
     class GroundConfigFileTest : public datalink::DatalinkFixture
     {
@@ -585,29 +642,33 @@ namespace
             file << text;
         }
 
-        /** @brief Read the file twice, as the thread does: a content that stays is taken */
+        /** @brief Read the file twice, as the object does: a content that stays is taken */
         void pollTwice()
         {
             m_file.pollOnce();
             m_file.pollOnce();
         }
 
-        /** @brief Wait for a condition, at most WAIT_AT_MOST */
-        static bool WaitFor(const std::function<bool()> &condition)
+        /** @brief Start the file, then its object, as the backend does, and run the start */
+        void startFile()
         {
-            const auto end = std::chrono::steady_clock::now() + WAIT_AT_MOST;
-            while (!condition())
-            {
-                if (std::chrono::steady_clock::now() > end)
-                {
-                    return false;
-                }
-                std::this_thread::sleep_for(WAIT_STEP);
-            }
-            return true;
+            m_file.start();
+            m_fileEvents.start(m_file);
+            m_fileEvents.runUntilIdle();
         }
 
-        /** @brief Count the lines logged that hold a text; the file must be stopped */
+        /** @brief Let time pass, the object of the file run at each step of the system clock */
+        void elapse(act::os::Clock::duration duration)
+        {
+            for (act::os::Clock::duration elapsed{}; elapsed < duration;
+                 elapsed += datalink::TICK_PERIOD)
+            {
+                advance(datalink::TICK_PERIOD);
+                m_fileEvents.runUntilIdle();
+            }
+        }
+
+        /** @brief Count the lines logged that hold a text */
         [[nodiscard]] std::size_t logged(std::string_view text) const
         {
             return static_cast<std::size_t>(
@@ -627,8 +688,15 @@ namespace
         std::filesystem::path m_folder{UniqueFolder()};
         std::filesystem::path m_path{m_folder / "telemetry.yaml"};
         datalink::ReliableSenderBuffers<1, SLOTS> m_senderBuffers;
-        TelemetryConfigStore m_store{m_ground.manager, m_ground.diag, m_senderBuffers.storage()};
-        TelemetryConfigFile m_file{m_ground.diag, m_store, m_path};
+        /** @brief The thread of the store, not run: nothing is pending */
+        act::ao::ManualActiveObject<ConfigStoreEvent> m_storeEvents{
+            TelemetryConfigStore::QUEUE_CAPACITY};
+        TelemetryConfigStore m_store{
+            m_clocks, m_ground.manager, m_ground.diag, m_storeEvents, m_senderBuffers.storage()};
+        /** @brief The thread of the file, run by elapse(); before the file, which posts to it */
+        act::ao::ManualActiveObject<ConfigFileEvent> m_fileEvents{
+            TelemetryConfigFile::QUEUE_CAPACITY};
+        TelemetryConfigFile m_file{m_clocks, m_ground.diag, m_fileEvents, m_store, m_path};
     };
 
     TEST_F(GroundConfigFileTest, TheFileIsReadAtStart)
@@ -645,15 +713,50 @@ namespace
     TEST_F(GroundConfigFileTest, ASaveIsTakenWithinASecond)
     {
         save("imu: 10\n");
-        m_file.start();
+        startFile();
         ASSERT_EQ(m_store.current().entries.size(), 1U);
 
         save("imu: 10\nbaro: 20\n");
+        elapse(std::chrono::seconds{1});
 
-        EXPECT_TRUE(WaitFor([this] { return m_store.current().entries.size() == 2; }));
-        m_file.stop();
+        ASSERT_EQ(m_store.current().entries.size(), 2U);
         EXPECT_EQ(m_store.current().entries.at(1).path, "baro");
         EXPECT_EQ(m_store.current().entries.at(1).hz, 20);
+    }
+
+    TEST_F(GroundConfigFileTest, ThePollsStartWithTheObject)
+    {
+        save("imu: 10\n");
+        m_file.start();
+        save("imu: 10\nbaro: 20\n");
+
+        // The start waits for the object: no poll is due before it runs.
+        advance(std::chrono::seconds{1});
+        EXPECT_EQ(m_fileEvents.pending(), 1U);
+        EXPECT_EQ(m_store.current().entries.size(), 1U);
+
+        m_fileEvents.start(m_file);
+        m_fileEvents.runUntilIdle();
+        elapse(std::chrono::seconds{1});
+        EXPECT_EQ(m_store.current().entries.size(), 2U);
+    }
+
+    TEST_F(GroundConfigFileTest, AStoppedFileIsPolledNoMore)
+    {
+        save("imu: 10\n");
+        startFile();
+        save("imu: 10\nbaro: 20\n");
+        // One poll reads the new content: the next one would take it.
+        elapse(CONFIG_POLL_PERIOD);
+
+        // Stopped once the next poll is posted: it is stale, and none runs from now on.
+        advance(CONFIG_POLL_PERIOD);
+        ASSERT_EQ(m_fileEvents.pending(), 1U);
+        m_file.stop();
+        elapse(std::chrono::seconds{2});
+
+        EXPECT_EQ(m_fileEvents.pending(), 0U);
+        EXPECT_EQ(m_store.current().entries.size(), 1U);
     }
 
     TEST_F(GroundConfigFileTest, AStableSaveIsTakenAtTheSecondPoll)

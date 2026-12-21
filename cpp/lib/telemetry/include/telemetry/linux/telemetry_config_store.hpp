@@ -6,14 +6,21 @@
 #include "datalink/types/node_id.hpp"
 #include "diag/services/logger.hpp"
 #include "telemetry.pb.h"
+#include "telemetry/linux/config_store_event.hpp"
 #include "telemetry/linux/ground_config.hpp"
+#include "time/types/clocks.hpp"
 
+#include <act_ao/abs_active_object.hpp>
+#include <act_ao/abs_active_object_handler.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/timer.hpp>
+
+#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
-#include <thread>
+#include <variant>
 #include <vector>
 
 namespace quadrille::datalink
@@ -30,17 +37,28 @@ namespace quadrille::telemetry
 {
 
 /** @brief The time between two retries of the drones that could not take the whole
- *         configuration; real time of the laptop */
-inline constexpr std::chrono::seconds CONFIG_RETRY_PERIOD{1};
+ *         configuration; on the system clock of the laptop */
+inline constexpr act::os::Clock::duration CONFIG_RETRY_PERIOD{std::chrono::seconds{1}};
 
 /**
  * @brief The configuration of telemetry on the ground, behind a single entry point: checks it,
  *        keeps it, numbers it and sends it to every drone that appeared
  * @note Made at start-up, once datalink is started. Not destroyed while datalink runs: its
- *       thread calls it when a drone appears.
+ *       thread calls it when a drone appears. The handler of an active object it is given: a
+ *       periodic timer of the system clock posts a retry every CONFIG_RETRY_PERIOD, which the
+ *       thread of the object runs.
  */
-class TelemetryConfigStore
+class TelemetryConfigStore final : public act::ao::AbsActiveObjectHandler<ConfigStoreEvent>
 {
+  public:
+    /** @brief The events the object of the store holds: twice the kinds, as the objects of the
+     *         drone. The retry due is a wake-up, kept at one by a flag, and the start comes once;
+     *         a program declares its object with it */
+    static constexpr std::size_t QUEUE_CAPACITY = 2 * std::variant_size_v<ConfigStoreEvent>;
+
+    // One event of each kind may wait, plus the one handled.
+    static_assert(QUEUE_CAPACITY >= std::variant_size_v<ConfigStoreEvent> + 1);
+
   public:
     /** @brief What set() did */
     enum class SetResult : std::uint8_t
@@ -52,20 +70,26 @@ class TelemetryConfigStore
     };
 
     /**
-     * @brief Constructor
+     * @brief Constructor: posts the start, so that the retries start with the object
+     * @param clocks The timer managers: the system clock times the retries; must outlive the
+     *        store
      * @param datalink The datalink that tells the drones and sends them; must outlive the store
      * @param diag The logs, which gives the logger `telemetry`; must outlive the store
+     * @param events The active object whose handler is the store, of QUEUE_CAPACITY, started by
+     *        the program once the store is made; must outlive the store
      * @param storage The streams and the places of the records of the sender, one stream per
      *                drone at once (see ReliableSenderBuffers); must outlive the store. The
      *                backend gives it 16 places per drone: a configuration of
      *                MAX_CONFIG_ENTRIES entries is 7 parts.
      */
-    TelemetryConfigStore(datalink::DatalinkManager &datalink,
+    TelemetryConfigStore(time::Clocks clocks,
+                         datalink::DatalinkManager &datalink,
                          diag::DiagManager &diag,
+                         act::ao::AbsActiveObject<ConfigStoreEvent> &events,
                          datalink::ReliableSenderStorage storage);
 
-    /** @brief Stop the thread that retries, as stop() does */
-    ~TelemetryConfigStore();
+    /** @brief Nothing special: the timer waits for its call in progress */
+    ~TelemetryConfigStore() = default;
 
     TelemetryConfigStore(const TelemetryConfigStore &) = delete;
     TelemetryConfigStore(TelemetryConfigStore &&) = delete;
@@ -74,9 +98,10 @@ class TelemetryConfigStore
 
   public:
     /**
-     * @brief Stop the thread that retries, once the retry in progress ends, and join it
-     * @note Nothing is retried after; set() and the drones that appear still send. Nothing when
-     *       stopped already.
+     * @brief Stop the timer of the retries
+     * @note The program then stops the object: a retry already posted is dropped, the timer
+     *       being stopped, and nothing is retried after; set() and the drones that appear still
+     *       send. Nothing when stopped already. Never called from the thread of the object.
      */
     void stop();
 
@@ -94,7 +119,7 @@ class TelemetryConfigStore
     /**
      * @brief Send again to the drones that had no place for the whole configuration, the parts
      *        they have not taken
-     * @note Called by the thread of the store every CONFIG_RETRY_PERIOD, from any thread.
+     * @note Called by the thread of the object every CONFIG_RETRY_PERIOD, from any thread.
      */
     void retryPending();
 
@@ -103,6 +128,25 @@ class TelemetryConfigStore
      * @return It; empty until the first set()
      */
     [[nodiscard]] GroundConfig current() const;
+
+    /**
+     * @brief Handle an event, in the thread of the object
+     * @note A retry due of a timer stopped since is dropped.
+     * @param event The event
+     */
+    void handle(const ConfigStoreEvent &event) override;
+
+    /**
+     * @brief Nothing: the start event, posted before the object starts, starts the timer
+     * @note Defined here, through the one of the base, so that each file that includes this
+     *       header instantiates the base's: a virtual function of a template left uninstantiated
+     *       differs between compilers (portability-template-virtual-member-function), as in
+     *       datalink.
+     */
+    void onStart() override
+    {
+        act::ao::AbsActiveObjectHandler<ConfigStoreEvent>::onStart();
+    }
 
   private:
     /** @brief Send the current configuration to a drone that appeared, in the thread of
@@ -113,8 +157,23 @@ class TelemetryConfigStore
      *         appears again */
     void onDroneLost(datalink::NodeId node);
 
-    /** @brief The loop of the thread: retries the drones pending, every CONFIG_RETRY_PERIOD */
-    void run();
+    /**
+     * @brief From the call of the timer: post the retry due unless one waits
+     * @note A wake-up: a refusal is counted by the object, and clears the flag, so that the next
+     *       retry due is posted.
+     * @param start The number of the start of the call
+     */
+    void postRetryDue(act::timer::Timer::StartId start);
+
+    /** @brief Start the periodic timer of the retries @param start The start, posted by the
+     *         constructor */
+    void take(const ConfigStoreStart &start);
+
+    /**
+     * @brief Retry the drones pending, unless the timer was stopped or started again since
+     * @param retryDue The call of the timer, with the number of its start
+     */
+    void take(const ConfigRetryDue &retryDue);
 
     /** @brief A drone that appeared */
     struct Drone
@@ -134,15 +193,19 @@ class TelemetryConfigStore
 
   private:
     diag::Logger m_logger;
+    act::ao::AbsActiveObject<ConfigStoreEvent> &m_events;
     datalink::ReliableSender<telemetry_Config> m_sender;
-    mutable std::mutex m_mutex;       ///< Guards what follows
-    GroundConfig m_config;            ///< The configuration kept
-    std::uint32_t m_number{0};        ///< Its number; 0 before the first set()
-    std::vector<Drone> m_drones;      ///< The drones that appeared, and are not forgotten
-    std::condition_variable m_wakeUp; ///< Wakes the thread to stop
-    bool m_stopping{false};           ///< Guarded by m_mutex
-    std::thread m_thread;             ///< Retries the drones pending
-    datalink::NodeWatch m_watch;      ///< Last: it calls the methods above
+    mutable std::mutex m_mutex;  ///< Guards what follows
+    GroundConfig m_config;       ///< The configuration kept
+    std::uint32_t m_number{0};   ///< Its number; 0 before the first set()
+    std::vector<Drone> m_drones; ///< The drones that appeared, and are not forgotten
+    /** @brief Whether a retry due waits in the queue: set by the call of the timer, cleared when
+     *         it is handled or refused */
+    std::atomic<bool> m_retryDueWaits{false};
+    // The timer and the watch last: destroyed first, each waiting for its call in progress, before
+    // what the calls use.
+    act::timer::Timer m_retry;   ///< CONFIG_RETRY_PERIOD, on the system clock
+    datalink::NodeWatch m_watch; ///< Last: it calls the methods above
 };
 
 } // namespace quadrille::telemetry

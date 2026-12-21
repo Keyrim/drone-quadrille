@@ -1,5 +1,4 @@
 #include "capture_log_sink.hpp"
-#include "manual_clock_driver.hpp"
 #include "recording_writer.hpp"
 
 #include "datalink/types/node_id.hpp"
@@ -12,8 +11,9 @@
 #include "telemetry/linux/start_stream.hpp"
 #include "telemetry/models/queued_sample.hpp"
 #include "telemetry/services/samples_packer.hpp"
-#include "time/services/time_manager.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -88,7 +88,7 @@ namespace
         for (const Sample &sample : samples)
         {
             QueuedSample queued;
-            queued.time = time::TimePoint<time::LogicalClock>{microseconds{sample.timeUs}};
+            queued.time = act::os::Clock::time_point{microseconds{sample.timeUs}};
             queued.counts = sample.counts;
             queued.group = sample.group;
             queued.channels = sample.channels;
@@ -108,7 +108,6 @@ namespace
       protected:
         void SetUp() override
         {
-            ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
         }
 
@@ -129,11 +128,10 @@ namespace
                 }));
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
         diag::CaptureLogSink m_log;
-        diag::DiagManager m_diag{m_time, m_log};
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_log};
         diag::Logger m_logger{m_diag.createLogger("telemetry")};
         RecordingWriter m_writer;
         StartStream m_stream{m_logger, m_writer, DRONE, START};

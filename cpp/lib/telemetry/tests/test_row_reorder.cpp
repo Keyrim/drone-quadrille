@@ -1,7 +1,7 @@
 #include "telemetry/linux/ground_row.hpp"
 #include "telemetry/linux/row_reorder.hpp"
 
-#include "time/types/clocks.hpp"
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -17,7 +17,7 @@ namespace
     // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the times and
     // the values of the cases are the data of the tests
 
-    constexpr time::Duration WINDOW{std::chrono::seconds{2}};
+    constexpr act::os::Clock::duration WINDOW{std::chrono::seconds{2}};
     constexpr std::int64_t SECOND_US = 1'000'000;
 
     /** @brief A row at a time, with one group and its first count */

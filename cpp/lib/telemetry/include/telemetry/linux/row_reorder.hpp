@@ -1,7 +1,8 @@
 #pragma once
 
 #include "telemetry/linux/ground_row.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <map>
@@ -27,7 +28,7 @@ class RowReorder
      * @param window How much older than the newest row a row waits to be ready; a time of the
      *               drone
      */
-    explicit RowReorder(time::Duration window);
+    explicit RowReorder(act::os::Clock::duration window);
 
     /**
      * @brief Hold a row

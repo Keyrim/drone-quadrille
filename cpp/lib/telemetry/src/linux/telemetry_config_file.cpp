@@ -2,76 +2,97 @@
 
 #include "diag/services/diag_manager.hpp"
 #include "telemetry/constants/telemetry_timings.hpp"
+#include "telemetry/linux/config_file_event.hpp"
 #include "telemetry/linux/ground_config.hpp"
 #include "telemetry/linux/telemetry_config_store.hpp"
 #include "telemetry/linux/telemetry_yaml.hpp"
+#include "time/types/clocks.hpp"
 
+#include <act_ao/abs_active_object.hpp>
+#include <act_os/assert.hpp>
+#include <act_timer/timer.hpp>
+
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iterator>
-#include <mutex>
 #include <optional>
 #include <string>
-#include <system_error>
-#include <thread>
 #include <utility>
+#include <variant>
 
 namespace quadrille::telemetry
 {
 
-TelemetryConfigFile::TelemetryConfigFile(diag::DiagManager &diag,
+TelemetryConfigFile::TelemetryConfigFile(time::Clocks clocks,
+                                         diag::DiagManager &diag,
+                                         act::ao::AbsActiveObject<ConfigFileEvent> &events,
                                          TelemetryConfigStore &store,
                                          std::filesystem::path path)
-    : m_store(store),
+    : m_events(events),
+      m_store(store),
       m_logger(diag.createLogger("telemetry")),
-      m_path(std::move(path))
+      m_path(std::move(path)),
+      m_poll(clocks.system, [this](act::timer::Timer::StartId start) { postPollDue(start); })
 {
-}
-
-TelemetryConfigFile::~TelemetryConfigFile()
-{
-    stop();
 }
 
 void TelemetryConfigFile::start()
 {
-    if (m_thread.joinable())
+    if (m_started)
     {
         return;
     }
-    {
-        const std::scoped_lock guard{m_mutex};
-        m_stopping = false;
-    }
+    m_started = true;
     const std::optional<std::string> content = read();
-    handle(content);
+    handleContent(content);
     m_previous = content;
     m_hasPrevious = true;
-    // std::thread throws when the OS cannot make a thread (CPP-5): logged, the file is read once.
-    try
-    {
-        m_thread = std::thread{[this] { run(); }};
-    }
-    catch (const std::system_error &error)
-    {
-        m_logger.error() << "the file " << m_path.string()
-                         << " is read once, no thread to watch it: " << error.what();
-    }
+    // Out of the assertion, whose condition a build without assertions does not evaluate.
+    [[maybe_unused]] const bool isAccepted = m_events.postEvent(ConfigFileStart{});
+    ACT_OS_ASSERT(isAccepted && "the queue of the file holds a start");
 }
 
 void TelemetryConfigFile::stop()
 {
-    if (!m_thread.joinable())
+    m_started = false;
+    m_poll.stop();
+}
+
+void TelemetryConfigFile::handle(const ConfigFileEvent &event)
+{
+    std::visit([this](const auto &message) { take(message); }, event);
+}
+
+void TelemetryConfigFile::postPollDue(act::timer::Timer::StartId start)
+{
+    // A wake-up: one at most waits, and its poll reads the file when it runs.
+    if (m_pollDueWaits.exchange(true, std::memory_order_acq_rel))
     {
         return;
     }
+    if (!m_events.postEvent(ConfigPollDue{start}))
     {
-        const std::scoped_lock guard{m_mutex};
-        m_stopping = true;
+        // Refused, and counted by the object: the next poll due is posted.
+        m_pollDueWaits.exchange(false, std::memory_order_acq_rel);
     }
-    m_wakeUp.notify_one();
-    m_thread.join();
+}
+
+void TelemetryConfigFile::take(const ConfigFileStart & /*start*/)
+{
+    m_poll.startPeriodic(CONFIG_POLL_PERIOD);
+}
+
+void TelemetryConfigFile::take(const ConfigPollDue &pollDue)
+{
+    // Cleared first: a poll due from now on is posted.
+    m_pollDueWaits.exchange(false, std::memory_order_acq_rel);
+    // A call that a pass of the timers had taken when the timer was stopped or started again.
+    if (m_poll.isCurrent(pollDue.start))
+    {
+        pollOnce();
+    }
 }
 
 void TelemetryConfigFile::pollOnce()
@@ -82,19 +103,7 @@ void TelemetryConfigFile::pollOnce()
     m_hasPrevious = true;
     if (stable && (!m_hasHandled || content != m_handled))
     {
-        handle(content);
-    }
-}
-
-void TelemetryConfigFile::run()
-{
-    std::unique_lock lock{m_mutex};
-    // The period is real time of the laptop, not the clocks of the program.
-    while (!m_wakeUp.wait_for(lock, CONFIG_POLL_PERIOD, [this] { return m_stopping; }))
-    {
-        lock.unlock();
-        pollOnce();
-        lock.lock();
+        handleContent(content);
     }
 }
 
@@ -111,7 +120,7 @@ std::optional<std::string> TelemetryConfigFile::read() const
                        std::istreambuf_iterator<char>{}};
 }
 
-void TelemetryConfigFile::handle(const std::optional<std::string> &content)
+void TelemetryConfigFile::handleContent(const std::optional<std::string> &content)
 {
     m_handled = content;
     m_hasHandled = true;

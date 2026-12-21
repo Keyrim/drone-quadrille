@@ -1,7 +1,8 @@
 #include "telemetry/linux/row_reorder.hpp"
 
 #include "telemetry/linux/ground_row.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -11,7 +12,7 @@
 namespace quadrille::telemetry
 {
 
-RowReorder::RowReorder(time::Duration window)
+RowReorder::RowReorder(act::os::Clock::duration window)
     : m_windowUs(static_cast<std::uint64_t>(
           std::chrono::duration_cast<std::chrono::microseconds>(window).count()))
 {

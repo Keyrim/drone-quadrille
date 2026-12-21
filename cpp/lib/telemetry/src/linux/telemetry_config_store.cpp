@@ -9,59 +9,84 @@
 #include "telemetry.pb.h"
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/linux/config_parts.hpp"
+#include "telemetry/linux/config_store_event.hpp"
 #include "telemetry/linux/ground_config.hpp"
 #include "telemetry/utilities/telemetry_path.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/abs_active_object.hpp>
+#include <act_os/assert.hpp>
+#include <act_timer/timer.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iterator>
 #include <mutex>
 #include <set>
 #include <string>
-#include <system_error>
-#include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace quadrille::telemetry
 {
 
-TelemetryConfigStore::TelemetryConfigStore(datalink::DatalinkManager &datalink,
+TelemetryConfigStore::TelemetryConfigStore(time::Clocks clocks,
+                                           datalink::DatalinkManager &datalink,
                                            diag::DiagManager &diag,
+                                           act::ao::AbsActiveObject<ConfigStoreEvent> &events,
                                            datalink::ReliableSenderStorage storage)
     : m_logger(diag.createLogger("telemetry")),
+      m_events(events),
       m_sender(datalink, storage),
+      m_retry(clocks.system, [this](act::timer::Timer::StartId start) { postRetryDue(start); }),
       m_watch(datalink.watchNodes<&TelemetryConfigStore::onDroneAppeared,
                                   &TelemetryConfigStore::onDroneLost>(
           *this, datalink::NodeType::FLIGHT_CONTROLLER))
 {
-    // std::thread throws when the OS cannot make a thread (CPP-5): logged, the drones pending are
-    // then retried at the next set() or appearance only.
-    try
-    {
-        m_thread = std::thread{[this] { run(); }};
-    }
-    catch (const std::system_error &error)
-    {
-        m_logger.error() << "no thread to retry the drones that are full: " << error.what();
-    }
-}
-
-TelemetryConfigStore::~TelemetryConfigStore()
-{
-    stop();
+    // Out of the assertion, whose condition a build without assertions does not evaluate.
+    [[maybe_unused]] const bool isAccepted = m_events.postEvent(ConfigStoreStart{});
+    ACT_OS_ASSERT(isAccepted && "the queue of the store is empty before its start");
 }
 
 void TelemetryConfigStore::stop()
 {
+    m_retry.stop();
+}
+
+void TelemetryConfigStore::handle(const ConfigStoreEvent &event)
+{
+    std::visit([this](const auto &message) { take(message); }, event);
+}
+
+void TelemetryConfigStore::postRetryDue(act::timer::Timer::StartId start)
+{
+    // A wake-up: one at most waits, and its retry takes the drones pending when it runs.
+    if (m_retryDueWaits.exchange(true, std::memory_order_acq_rel))
     {
-        const std::scoped_lock guard{m_mutex};
-        m_stopping = true;
+        return;
     }
-    m_wakeUp.notify_one();
-    if (m_thread.joinable())
+    if (!m_events.postEvent(ConfigRetryDue{start}))
     {
-        m_thread.join();
+        // Refused, and counted by the object: the next retry due is posted.
+        m_retryDueWaits.exchange(false, std::memory_order_acq_rel);
+    }
+}
+
+void TelemetryConfigStore::take(const ConfigStoreStart & /*start*/)
+{
+    m_retry.startPeriodic(CONFIG_RETRY_PERIOD);
+}
+
+void TelemetryConfigStore::take(const ConfigRetryDue &retryDue)
+{
+    // Cleared first: a retry due from now on is posted.
+    m_retryDueWaits.exchange(false, std::memory_order_acq_rel);
+    // A call that a pass of the timers had taken when the timer was stopped.
+    if (m_retry.isCurrent(retryDue.start))
+    {
+        retryPending();
     }
 }
 
@@ -154,18 +179,6 @@ void TelemetryConfigStore::onDroneLost(datalink::NodeId node)
         // What it was sent stays held by datalink; the current one goes when it appears again.
         known->lost = true;
         known->pending = false;
-    }
-}
-
-void TelemetryConfigStore::run()
-{
-    std::unique_lock lock{m_mutex};
-    // The period is real time of the laptop, not the clocks of the program.
-    while (!m_wakeUp.wait_for(lock, CONFIG_RETRY_PERIOD, [this] { return m_stopping; }))
-    {
-        lock.unlock();
-        retryPending();
-        lock.lock();
     }
 }
 

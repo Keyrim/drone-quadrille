@@ -4,7 +4,6 @@
 #include "check_phases.hpp"
 #include "check_verdict.hpp"
 #include "check_writer_factory.hpp"
-#include "manual_telemetry_driver.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
@@ -12,6 +11,7 @@
 #include "telemetry/constants/telemetry_timings.hpp"
 #include "telemetry/linux/abs_telemetry_writer.hpp"
 #include "telemetry/linux/abs_telemetry_writer_factory.hpp"
+#include "telemetry/linux/config_store_event.hpp"
 #include "telemetry/linux/ground_row.hpp"
 #include "telemetry/linux/start_info.hpp"
 #include "telemetry/linux/telemetry_config_store.hpp"
@@ -19,7 +19,10 @@
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
-#include "time/types/clocks.hpp"
+#include "telemetry/types/telemetry_event.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -44,12 +47,12 @@ namespace
     /** @brief The places of the sender of the configuration per drone, as the backend */
     constexpr std::size_t CONFIG_SLOTS = 16;
     /** @brief The longest a configuration takes from its setting to its description */
-    constexpr time::Duration APPLIED_WITHIN = std::chrono::seconds{1};
+    constexpr act::os::Clock::duration APPLIED_WITHIN = std::chrono::seconds{1};
     /** @brief The cycles of the check in a step of datalink: one a millisecond */
     constexpr std::int64_t CYCLES_PER_STEP =
         std::chrono::duration_cast<std::chrono::milliseconds>(datalink::TICK_PERIOD).count();
     /** @brief The time of the cycle 0: a whole second */
-    constexpr time::TimePoint<time::LogicalClock> ORIGIN{};
+    constexpr act::os::Clock::time_point ORIGIN{};
 
     /** @brief Write a report, for a failure */
     std::string describe(const CheckVerdict::Report &report)
@@ -136,12 +139,20 @@ namespace
         void SetUp() override
         {
             DatalinkFixture::SetUp();
+            if (HasFatalFailure())
+            {
+                return;
+            }
+            m_storeEvents.start(m_store);
+            m_storeEvents.runUntilIdle();
             m_receiver.emplace(m_ground.manager,
                                m_ground.diag,
                                writers(),
                                m_descriptionStreams.streams(),
                                m_sampleStreams.streams());
             ASSERT_TRUE(m_telemetry.init());
+            m_events.start(m_telemetry);
+            m_events.runUntilIdle();
             m_configReceiver.emplace(m_drone.manager,
                                      m_telemetry,
                                      m_drone.diag,
@@ -165,7 +176,8 @@ namespace
                 ++m_cycle;
             }
             advance(datalink::TICK_PERIOD);
-            m_driver.runPending();
+            m_events.runUntilIdle();
+            m_storeEvents.runUntilIdle();
             settle();
         }
 
@@ -173,16 +185,18 @@ namespace
          * @brief Step through a phase, its configuration set, the link of the drone cut as it says
          * @return When the rates of the phase were described, from its start; none if never
          */
-        std::optional<time::Duration> run(const CheckPhase &phase)
+        std::optional<act::os::Clock::duration> run(const CheckPhase &phase)
         {
-            std::optional<time::Duration> appliedAfter;
-            for (time::Duration elapsed{}; elapsed < phase.length; elapsed += datalink::TICK_PERIOD)
+            std::optional<act::os::Clock::duration> appliedAfter;
+            for (act::os::Clock::duration elapsed{}; elapsed < phase.length;
+                 elapsed += datalink::TICK_PERIOD)
             {
                 if (!appliedAfter.has_value() && m_verdict.lastApplied() == phase.applied)
                 {
                     appliedAfter = elapsed;
                 }
-                m_drone.link().setDown(phase.cutFor > time::Duration{} && elapsed >= phase.cutAt &&
+                m_drone.link().setDown(phase.cutFor > act::os::Clock::duration{} &&
+                                       elapsed >= phase.cutAt &&
                                        elapsed < phase.cutAt + phase.cutFor);
                 step();
             }
@@ -197,7 +211,7 @@ namespace
             const std::uint32_t lostBefore = m_verdict.report().lost;
             const std::uint32_t droneLostBefore = m_telemetry.stats().samplesLost;
             ASSERT_EQ(m_store.set(phase.config), TelemetryConfigStore::SetResult::OK);
-            const std::optional<time::Duration> appliedAfter = run(phase);
+            const std::optional<act::os::Clock::duration> appliedAfter = run(phase);
             if (!appliedAfter.has_value())
             {
                 FAIL() << "the configuration is never described";
@@ -213,7 +227,7 @@ namespace
         /** @brief Let the rows held come, the drone still publishing, then write them all */
         void finish()
         {
-            for (time::Duration elapsed{}; elapsed < REORDER_WINDOW;
+            for (act::os::Clock::duration elapsed{}; elapsed < REORDER_WINDOW;
                  elapsed += datalink::TICK_PERIOD)
             {
                 step();
@@ -226,13 +240,15 @@ namespace
         }
 
         // The drone
-        ManualTelemetryDriver m_driver;
+        /** @brief The thread of telemetry, run by the test; before the manager, which posts to
+         *         it */
+        act::ao::ManualActiveObject<TelemetryEvent> m_events{TelemetryManager::QUEUE_CAPACITY};
         datalink::ReliableSenderBuffers<1, SAMPLE_SLOTS> m_sampleSlots;
         datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> m_descriptionSlots;
         DatalinkTelemetryUplink m_uplink{
             m_drone.manager, m_sampleSlots.storage(), m_descriptionSlots.storage()};
         TelemetryManager m_telemetry{
-            m_time, m_drone.diag, m_driver, m_uplink, FIRST_START, SAMPLE_SLOTS};
+            m_clocks, m_drone.diag, m_events, m_uplink, FIRST_START, SAMPLE_SLOTS};
         CheckGroups m_groups{m_telemetry.root()};
         std::uint32_t m_cycle{0}; ///< The next cycle published
         datalink::ReliableReceiverBuffers<NODES> m_configStreams;
@@ -242,7 +258,11 @@ namespace
         datalink::ReliableReceiverBuffers<NODES> m_descriptionStreams;
         datalink::ReliableReceiverBuffers<NODES> m_sampleStreams;
         datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> m_configSlots;
-        TelemetryConfigStore m_store{m_ground.manager, m_ground.diag, m_configSlots.storage()};
+        /** @brief The thread of the store, run by the test; before the store, which posts to it */
+        act::ao::ManualActiveObject<ConfigStoreEvent> m_storeEvents{
+            TelemetryConfigStore::QUEUE_CAPACITY};
+        TelemetryConfigStore m_store{
+            m_clocks, m_ground.manager, m_ground.diag, m_storeEvents, m_configSlots.storage()};
         CheckVerdict m_verdict;
         CheckWriterFactory m_checkWriters{m_verdict, m_ground.diag, std::nullopt};
         std::optional<TelemetryReceiver> m_receiver;

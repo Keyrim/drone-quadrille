@@ -1,12 +1,12 @@
 #include "datalink_fixture.hpp"
 
-#include "manual_telemetry_driver.hpp"
 #include "recording_writer.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
 #include "telemetry.pb.h"
+#include "telemetry/linux/config_store_event.hpp"
 #include "telemetry/linux/ground_config.hpp"
 #include "telemetry/linux/ground_row.hpp"
 #include "telemetry/linux/telemetry_config_store.hpp"
@@ -17,7 +17,11 @@
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
 #include "telemetry/services/telemetry_node.hpp"
+#include "telemetry/types/telemetry_event.hpp"
 #include "time/types/clocks.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -55,18 +59,34 @@ namespace
     /** @brief A drone's telemetry with one group, `check.g`, of three channels */
     struct DroneTelemetry
     {
-        DroneTelemetry(time::TimeManager &time,
+        DroneTelemetry(time::Clocks clocks,
                        diag::DiagManager &diag,
                        AbsTelemetryUplink &uplink,
                        std::uint32_t start,
                        std::size_t slots)
-            : manager(time, diag, driver, uplink, start, slots),
+            : events(TelemetryManager::QUEUE_CAPACITY),
+              manager(clocks, diag, events, uplink, start, slots),
               node(manager.createNode("check")),
               group(node.createGroup("g", 1000, CHANNELS))
         {
         }
 
-        ManualTelemetryDriver driver;
+        /** @brief Start the manager, then its object, as a program does
+         *  @return True if the manager started */
+        [[nodiscard]] bool start()
+        {
+            if (!manager.init())
+            {
+                return false;
+            }
+            events.start(manager);
+            events.runUntilIdle();
+            return true;
+        }
+
+        /** @brief The thread of telemetry, run by the test; before the manager, which posts to
+         *         it */
+        act::ao::ManualActiveObject<TelemetryEvent> events;
         TelemetryManager manager;
         TelemetryNode node;
         TelemetryGroup group;
@@ -109,19 +129,33 @@ namespace
     class TelemetryPathBase : public datalink::DatalinkFixture
     {
       protected:
+        /** @brief Start the nodes, then the object of the store, as the backend does */
+        void SetUp() override
+        {
+            datalink::DatalinkFixture::SetUp();
+            if (HasFatalFailure())
+            {
+                return;
+            }
+            m_storeEvents.start(m_store);
+            m_storeEvents.runUntilIdle();
+        }
+
         /** @brief Move the system clock by one step, then run the datalink of each node, then the
-         *         thread of telemetry of the drone, then the datalink again */
+         *         thread of telemetry of the drone and of the store, then the datalink again */
         void tick(DroneTelemetry &drone)
         {
             advance(datalink::TICK_PERIOD);
-            drone.driver.runPending();
+            drone.events.runUntilIdle();
+            m_storeEvents.runUntilIdle();
             settle();
         }
 
         /** @brief Let time pass with nothing published */
-        void idle(DroneTelemetry &drone, time::Duration duration)
+        void idle(DroneTelemetry &drone, act::os::Clock::duration duration)
         {
-            for (time::Duration elapsed{}; elapsed < duration; elapsed += datalink::TICK_PERIOD)
+            for (act::os::Clock::duration elapsed{}; elapsed < duration;
+                 elapsed += datalink::TICK_PERIOD)
             {
                 tick(drone);
             }
@@ -136,9 +170,8 @@ namespace
                 for (int i = 0; i < 10; ++i, ++m_ms)
                 {
                     const auto value = static_cast<float>(m_ms);
-                    drone.group.publish(
-                        time::TimePoint<time::LogicalClock>{microseconds{m_ms * MS}},
-                        {value, -value, 3.0F});
+                    drone.group.publish(act::os::Clock::time_point{microseconds{m_ms * MS}},
+                                        {value, -value, 3.0F});
                 }
                 tick(drone);
             }
@@ -158,7 +191,11 @@ namespace
         datalink::ReliableReceiverBuffers<NODES> m_sampleStreams;
         datalink::ReliableSenderBuffers<1, 4> m_configSlots;
         RecordingWriterFactory m_factory;
-        TelemetryConfigStore m_store{m_ground.manager, m_ground.diag, m_configSlots.storage()};
+        /** @brief The thread of the store, run by the test; before the store, which posts to it */
+        act::ao::ManualActiveObject<ConfigStoreEvent> m_storeEvents{
+            TelemetryConfigStore::QUEUE_CAPACITY};
+        TelemetryConfigStore m_store{
+            m_clocks, m_ground.manager, m_ground.diag, m_storeEvents, m_configSlots.storage()};
         TelemetryReceiver m_receiver{m_ground.manager,
                                      m_ground.diag,
                                      m_factory,
@@ -176,8 +213,8 @@ namespace
         void startDrone(std::uint32_t start)
         {
             m_first =
-                std::make_unique<DroneTelemetry>(m_time, m_drone.diag, m_uplink, start, SLOTS);
-            ASSERT_TRUE(m_first->manager.init());
+                std::make_unique<DroneTelemetry>(m_clocks, m_drone.diag, m_uplink, start, SLOTS);
+            ASSERT_TRUE(m_first->start());
             m_configReceiver = std::make_unique<TelemetryConfigReceiver>(m_drone.manager,
                                                                          m_first->manager,
                                                                          m_drone.diag,
@@ -276,8 +313,8 @@ namespace
 
         // The drone starts again: its logical time too
         m_ms = 0;
-        DroneTelemetry second{m_time, m_drone.diag, m_uplink, 2, SAMPLE_SLOTS};
-        ASSERT_TRUE(second.manager.init());
+        DroneTelemetry second{m_clocks, m_drone.diag, m_uplink, 2, SAMPLE_SLOTS};
+        ASSERT_TRUE(second.start());
         telemetry_Config part = telemetry_Config_init_zero;
         part.number = 1;
         part.parts = 1;

@@ -1,5 +1,4 @@
 #include "capture_log_sink.hpp"
-#include "manual_clock_driver.hpp"
 
 #include "datalink/types/node_id.hpp"
 #include "diag/services/diag_manager.hpp"
@@ -8,7 +7,8 @@
 #include "telemetry/linux/csv_writer_factory.hpp"
 #include "telemetry/linux/ground_row.hpp"
 #include "telemetry/linux/start_info.hpp"
-#include "time/services/time_manager.hpp"
+
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -64,7 +64,6 @@ namespace
                        ("quadrille-csv-test-" + std::to_string(::getpid()) + "-" +
                         ::testing::UnitTest::GetInstance()->current_test_info()->name());
             std::filesystem::remove_all(m_folder);
-            ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
         }
 
@@ -81,11 +80,10 @@ namespace
         }
 
         std::filesystem::path m_folder;
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
         diag::CaptureLogSink m_log;
-        diag::DiagManager m_diag{m_time, m_log};
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_log};
     };
 
     TEST_F(CsvTelemetryWriterTest, TheHeaderNamesEveryChannel)
