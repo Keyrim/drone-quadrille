@@ -5,12 +5,12 @@
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/models/queued_sample.hpp"
 #include "telemetry/services/abs_sample_sink.hpp"
-#include "telemetry/services/abs_telemetry_driver.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/services/telemetry_tree.hpp"
 #include "telemetry/utilities/counts.hpp"
 #include "telemetry/utilities/telemetry_path.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <algorithm>
 #include <array>
@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <mutex>
 #include <span>
 #include <string_view>
 
@@ -152,8 +153,7 @@ bool TelemetryGroup::check() const
     return true;
 }
 
-bool TelemetryGroup::publish(time::TimePoint<time::LogicalClock> time,
-                             std::span<const float> values)
+bool TelemetryGroup::publish(act::os::Clock::time_point time, std::span<const float> values)
 {
     if (!m_valid || m_appliedHz.load(std::memory_order_relaxed) == 0)
     {
@@ -161,14 +161,11 @@ bool TelemetryGroup::publish(time::TimePoint<time::LogicalClock> time,
     }
     // The sample is decided and queued under one hold of the lock: a configuration is set under
     // the lock too, so that the sample is kept by the rates of the configuration it is queued in.
-    m_tree.m_driver.lock();
-    const bool kept = publishLocked(time, values);
-    m_tree.m_driver.unlock();
-    return kept;
+    const std::lock_guard lock{m_tree.m_mutex};
+    return publishLocked(time, values);
 }
 
-bool TelemetryGroup::publishLocked(time::TimePoint<time::LogicalClock> time,
-                                   std::span<const float> values)
+bool TelemetryGroup::publishLocked(act::os::Clock::time_point time, std::span<const float> values)
 {
     if (!m_gate.keep(time, m_appliedHz.load(std::memory_order_relaxed), m_naturalHz))
     {
@@ -192,8 +189,7 @@ bool TelemetryGroup::publishLocked(time::TimePoint<time::LogicalClock> time,
     return true;
 }
 
-bool TelemetryGroup::publish(time::TimePoint<time::LogicalClock> time,
-                             std::initializer_list<float> values)
+bool TelemetryGroup::publish(act::os::Clock::time_point time, std::initializer_list<float> values)
 {
     return publish(time, std::span<const float>{values.begin(), values.size()});
 }

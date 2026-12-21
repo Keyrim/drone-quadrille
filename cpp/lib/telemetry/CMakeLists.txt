@@ -1,7 +1,9 @@
 # telemetry: groups of signals published by the drone, sent to the ground at the rates the backend
-# sets (docs/superpowers/specs/2026-12-15-telemetry-design.md).
+# sets (docs/architecture/components/telemetry.md).
 #
-# quadrille-telemetry is the same on every node.
+# quadrille-telemetry is the same on every node: its thread is an active object of act_ao, which the
+# program makes and starts. The ground, the receiver of the records and the configuration, is
+# quadrille-telemetry-ground, on the laptop only.
 
 add_library(quadrille-telemetry STATIC
     src/services/config_assembler.cpp
@@ -22,7 +24,7 @@ add_library(quadrille-telemetry STATIC
 quadrille_nanopb(quadrille-telemetry PROTOS proto/telemetry.proto)
 target_include_directories(quadrille-telemetry PUBLIC include PRIVATE src)
 target_link_libraries(quadrille-telemetry
-    PUBLIC quadrille-datalink quadrille-time quadrille-diag act_foundation
+    PUBLIC quadrille-datalink quadrille-time quadrille-diag act_foundation act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -38,16 +40,10 @@ if(QUADRILLE_NODE STREQUAL "linux" OR QUADRILLE_NODE STREQUAL "stm32f405")
 endif()
 
 if(QUADRILLE_NODE STREQUAL "linux")
-    # The laptop: a thread of the OS.
-    find_package(Threads REQUIRED)
-    add_library(quadrille-telemetry-linux STATIC src/linux/thread_telemetry_driver.cpp)
-    target_link_libraries(quadrille-telemetry-linux
-        PUBLIC quadrille-telemetry Threads::Threads
-        PRIVATE quadrille-warnings
-    )
-
     # The ground: the configuration, its YAML file and what sends it to the drones; the receiver of
-    # the records, and the CSV file.
+    # the records, and the CSV file. The file and the store each run in an active object of their
+    # own, which the program makes and starts.
+    find_package(Threads REQUIRED)
     add_library(quadrille-telemetry-ground STATIC
         src/linux/config_parts.cpp
         src/linux/csv_field.cpp
@@ -61,7 +57,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
         src/linux/telemetry_yaml.cpp
     )
     target_link_libraries(quadrille-telemetry-ground
-        PUBLIC quadrille-telemetry
+        PUBLIC quadrille-telemetry Threads::Threads
         PRIVATE yaml-cpp::yaml-cpp quadrille-warnings
     )
 
@@ -78,7 +74,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
     )
     target_include_directories(telemetry-linux-check PUBLIC tests/linux)
     target_link_libraries(telemetry-linux-check
-        PUBLIC telemetry-check quadrille-telemetry-ground quadrille-telemetry-linux
+        PUBLIC telemetry-check quadrille-telemetry-ground
         PRIVATE quadrille-datalink-linux quadrille-time-linux quadrille-diag-linux quadrille-warnings
     )
 
@@ -96,8 +92,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_telemetry_manager.cpp
             tests/test_telemetry_path.cpp
             tests/test_telemetry_tree.cpp
-        LIBS quadrille-telemetry quadrille-telemetry-ground quadrille-telemetry-linux quadrille-time-linux quadrille-diag-linux datalink-test-support
-            telemetry-linux-check
+        LIBS quadrille-telemetry quadrille-telemetry-ground quadrille-time-linux quadrille-diag-linux
+            datalink-test-support telemetry-linux-check
     )
     # The example of the YAML file, which a test reads.
     target_compile_definitions(telemetry-tests
@@ -105,12 +101,6 @@ if(QUADRILLE_NODE STREQUAL "linux")
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
-    add_library(quadrille-telemetry-stm32f405 STATIC src/stm32f405/freertos_telemetry_driver.cpp)
-    target_link_libraries(quadrille-telemetry-stm32f405
-        PUBLIC quadrille-telemetry freertos_kernel
-        PRIVATE quadrille-warnings
-    )
-
     # The test program of the board: the flight controller, its groups those of the check,
     # published each millisecond, towards telemetry-ground-check through the gateway; its counts on
     # RTT.
@@ -118,8 +108,8 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     target_link_libraries(telemetry-board-check
         PRIVATE
             telemetry-check
-            quadrille-telemetry-stm32f405
             quadrille-datalink-stm32f405
+            quadrille-uart-stm32f405
             quadrille-time-stm32f405
             quadrille-diag-stm32f405
     )

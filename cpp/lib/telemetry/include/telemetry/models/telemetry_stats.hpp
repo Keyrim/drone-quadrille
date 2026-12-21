@@ -1,6 +1,6 @@
 #pragma once
 
-#include "time/types/clocks.hpp"
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 
@@ -14,7 +14,8 @@ struct TelemetryStats
     std::uint32_t samplesLost{};  ///< Since the start, every cause
     std::uint32_t queueDropped{}; ///< Of samplesLost: dropped by the queue full
     std::uint32_t recordsSent{};  ///< The records the uplink took
-    time::Duration longestSend{}; ///< The longest call of sendSamples()
+    act::os::Clock::duration longestSend{}; ///< The longest call of sendSamples(), on the system
+                                            ///< clock
 };
 
 } // namespace quadrille::telemetry

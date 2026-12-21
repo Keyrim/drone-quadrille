@@ -1,6 +1,6 @@
 #pragma once
 
-#include "time/types/clocks.hpp"
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 
@@ -17,7 +17,7 @@ class SampleGate
   public:
     /**
      * @brief Decide if a sample is kept
-     * @param time The time of the sample
+     * @param time The time of the sample, on the logical clock
      * @param appliedHz The rate of the group; 0 keeps nothing
      * @param naturalHz The rate at which the group is published
      * @return True at or above the natural rate; false at 0 Hz; below, true for the first sample
@@ -25,7 +25,7 @@ class SampleGate
      *         (floor division, so a negative time falls in its period)
      * @note A new appliedHz starts the periods again.
      */
-    [[nodiscard]] bool keep(time::TimePoint<time::LogicalClock> time,
+    [[nodiscard]] bool keep(act::os::Clock::time_point time,
                             std::uint16_t appliedHz,
                             std::uint16_t naturalHz);
 

@@ -6,7 +6,8 @@
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <array>
 #include <cstddef>
@@ -54,12 +55,12 @@ class DatalinkTelemetry
      * @brief Publish the counters: each channel is its counter minus its value at the sample
      *        kept before, saturated at 32 767; the first sample is the counter since datalink
      *        started
-     * @param time The time of the sample
+     * @param time The time of the sample, on the logical clock
      * @param counters What datalink counts
      * @param logs What the sender of the logs refused
      * @param samples What the sender of the samples refused
      */
-    void publish(time::TimePoint<time::LogicalClock> time,
+    void publish(act::os::Clock::time_point time,
                  const datalink::DatalinkCounters &counters,
                  const datalink::ReliableCounters &logs,
                  const datalink::ReliableCounters &samples);

@@ -9,7 +9,7 @@ namespace quadrille::telemetry
 
 /**
  * @brief Where the groups push the samples they keep
- * @note Both methods are called with the lock of the driver held, by the group that decided the
+ * @note Both methods are called with the lock of telemetry held, by the group that decided the
  *       sample under that same hold: they take no lock.
  */
 class AbsSampleSink

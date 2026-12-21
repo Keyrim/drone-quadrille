@@ -2,8 +2,6 @@
 
 #include "capture_log_sink.hpp"
 #include "fake_uplink.hpp"
-#include "manual_clock_driver.hpp"
-#include "manual_telemetry_driver.hpp"
 #include "recording_sample_sink.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
@@ -18,11 +16,8 @@
 #include "datalink/types/take_result.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "telemetry.pb.h"
-#include "telemetry/linux/thread_telemetry_driver.hpp"
 #include "telemetry/models/queued_sample.hpp"
 #include "telemetry/models/rate_entry.hpp"
-#include "telemetry/services/abs_telemetry_driver.hpp"
-#include "telemetry/services/abs_telemetry_driver_listener.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
@@ -30,20 +25,21 @@
 #include "telemetry/services/telemetry_manager.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/services/telemetry_tree.hpp"
-#include "time/types/clocks.hpp"
+#include "telemetry/types/telemetry_event.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_os/clock.hpp>
+#include <act_os/mutex.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
 #include <array>
-#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <mutex>
 #include <span>
-#include <thread>
 #include <vector>
 
 namespace quadrille::telemetry
@@ -62,9 +58,9 @@ namespace
     constexpr std::int16_t SATURATED = 32'767;
     constexpr std::int64_t SECOND_US = 1'000'000;
 
-    time::TimePoint<time::LogicalClock> at(std::int64_t us)
+    act::os::Clock::time_point at(std::int64_t us)
     {
-        return time::TimePoint<time::LogicalClock>{microseconds{us}};
+        return act::os::Clock::time_point{microseconds{us}};
     }
 
     /** @brief Keeps the records of the ground takes */
@@ -177,9 +173,11 @@ namespace
     TEST_F(DatalinkTelemetryTest, AConfigOfTheBackendReachesTheManager)
     {
         FakeUplink fake;
-        ManualTelemetryDriver driver;
-        TelemetryManager manager{m_time, m_drone.diag, driver, fake, 1, SLOTS};
+        act::ao::ManualActiveObject<TelemetryEvent> events{TelemetryManager::QUEUE_CAPACITY};
+        TelemetryManager manager{m_clocks, m_drone.diag, events, fake, 1, SLOTS};
         ASSERT_TRUE(manager.init());
+        events.start(manager);
+        events.runUntilIdle();
         datalink::ReliableReceiverBuffers<NODES> configStreams;
         const TelemetryConfigReceiver receiver{m_drone.manager,
                                                manager,
@@ -198,7 +196,7 @@ namespace
         config.entries[0].rate_hz = 10;
         ASSERT_EQ(sender.send(DRONE_ID, config), datalink::ReliableSendResult::OK);
         advance(datalink::RELIABLE_RETRY);
-        driver.runPending();
+        events.runUntilIdle();
 
         EXPECT_EQ(manager.stats().config, 1U);
         manager.stop();
@@ -237,7 +235,6 @@ namespace
 
         void SetUp() override
         {
-            ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
         }
 
@@ -248,15 +245,14 @@ namespace
             EXPECT_TRUE(m_tree.applyRates(entries).changed);
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
         diag::CaptureLogSink m_log;
-        diag::DiagManager m_diag{m_time, m_log};
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_log};
         diag::Logger m_logger{m_diag.createLogger("telemetry")};
         RecordingSampleSink m_sink;
-        ManualTelemetryDriver m_driver;
-        TelemetryTree m_tree{m_logger, m_sink, m_driver};
+        act::os::Mutex m_mutex; ///< The lock of telemetry
+        TelemetryTree m_tree{m_logger, m_sink, m_mutex};
     };
 
     TEST_F(CountersTest, TheCountersAreDeltas)
@@ -327,91 +323,6 @@ namespace
         EXPECT_EQ(m_sink.samples.at(1).counts.at(0), 5);
         EXPECT_EQ(m_sink.samples.at(2).counts.at(0), 6);
         EXPECT_EQ(m_sink.samples.at(3).counts.at(0), 6);
-    }
-
-    /** @brief Records where the listener ran, and holds it until the test lets it out */
-    class ThreadListener final : public AbsTelemetryDriverListener
-    {
-      public:
-        void onWakeUp() override
-        {
-            std::unique_lock guard{m_mutex};
-            m_thread = std::this_thread::get_id();
-            m_entered = true;
-            m_changed.notify_all();
-            m_changed.wait(guard, [this] { return m_open; });
-            m_done = true;
-        }
-
-        bool waitEntered()
-        {
-            std::unique_lock guard{m_mutex};
-            return m_changed.wait_for(guard, std::chrono::seconds(2), [this] { return m_entered; });
-        }
-
-        void open()
-        {
-            const std::scoped_lock guard{m_mutex};
-            m_open = true;
-            m_changed.notify_all();
-        }
-
-        std::thread::id thread()
-        {
-            const std::scoped_lock guard{m_mutex};
-            return m_thread;
-        }
-
-        bool done()
-        {
-            const std::scoped_lock guard{m_mutex};
-            return m_done;
-        }
-
-      private:
-        std::mutex m_mutex;
-        std::condition_variable m_changed;
-        std::thread::id m_thread;
-        bool m_entered{false};
-        bool m_open{false};
-        bool m_done{false};
-    };
-
-    TEST(ThreadTelemetryDriver, TheThreadDriverRunsTheListenerInItsThread)
-    {
-        ThreadListener listener;
-        ThreadTelemetryDriver driver;
-        ASSERT_EQ(driver.start(listener), AbsTelemetryDriver::StartResult::OK);
-
-        driver.wakeUp();
-        ASSERT_TRUE(listener.waitEntered());
-        EXPECT_NE(listener.thread(), std::this_thread::get_id());
-
-        std::thread release{[&listener] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            listener.open();
-        }};
-        driver.stop();
-        // stop() returns once the call in progress is done
-        EXPECT_TRUE(listener.done());
-        release.join();
-    }
-
-    TEST(ThreadTelemetryDriver, TheLockExcludes)
-    {
-        ThreadTelemetryDriver driver;
-        driver.lock();
-        std::atomic<bool> taken{false};
-        std::thread other{[&] {
-            driver.lock();
-            taken = true;
-            driver.unlock();
-        }};
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        EXPECT_FALSE(taken.load());
-        driver.unlock();
-        other.join();
-        EXPECT_TRUE(taken.load());
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

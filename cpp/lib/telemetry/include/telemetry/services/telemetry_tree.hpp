@@ -5,6 +5,8 @@
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 
+#include <act_os/mutex.hpp>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -19,12 +21,11 @@ namespace quadrille::telemetry
 {
 
 class AbsSampleSink;
-class AbsTelemetryDriver;
 
 /**
  * @brief The tree of the nodes and the groups of a drone, as the loggers are in DiagManager:
  *        its root is `root`, a component makes its nodes and groups under it
- * @note The lock of the driver guards the count of the groups. A group made once the first
+ * @note The lock of telemetry guards the count of the groups. A group made once the first
  *       configuration was applied is refused: the columns of the file on the ground never change.
  */
 class TelemetryTree
@@ -51,9 +52,10 @@ class TelemetryTree
      * @brief Constructor: make the root
      * @param logger The logger of telemetry, where a refused group is logged as an error
      * @param sink Where the groups push their samples
-     * @param driver Gives the lock that guards the count of the groups; allowed before start()
+     * @param mutex The lock of telemetry, which guards the count of the groups; must outlive the
+     *        tree
      */
-    TelemetryTree(diag::Logger &logger, AbsSampleSink &sink, AbsTelemetryDriver &driver);
+    TelemetryTree(diag::Logger &logger, AbsSampleSink &sink, act::os::Mutex &mutex);
 
     /** @brief Destroyed after the nodes and the groups made under it */
     ~TelemetryTree() = default;
@@ -88,7 +90,7 @@ class TelemetryTree
      *        none, at most its natural rate; for two entries of one path, the later
      * @param entries The entries of the configuration
      * @return Whether a rate changed, and the entries that name no node (the first 32)
-     * @note In the thread of telemetry, without the lock of the driver held: planRates(), then
+     * @note In the thread of telemetry, without the lock of telemetry held: planRates(), then
      *       commitRates() under the lock. The first call closes the tree: a group made after it
      *       is refused.
      */
@@ -99,14 +101,14 @@ class TelemetryTree
      *        them; the first call closes the tree
      * @param entries The entries of the configuration
      * @param plan Receives the rates and the outcome
-     * @note In the thread of telemetry, without the lock of the driver held: it takes it.
+     * @note In the thread of telemetry, without the lock of telemetry held: it takes it.
      */
     void planRates(std::span<const RateEntry> entries, RatePlan &plan);
 
     /**
      * @brief Set the rates of a plan
      * @param plan The plan, made by planRates() with no other plan set since
-     * @note The lock of the driver must be held by the caller: the groups read their rate under
+     * @note The lock of telemetry must be held by the caller: the groups read their rate under
      *       it, so that a sample is kept by one configuration only.
      */
     void commitRates(const RatePlan &plan);
@@ -140,7 +142,7 @@ class TelemetryTree
   private:
     diag::Logger &m_logger;
     AbsSampleSink &m_sink;
-    AbsTelemetryDriver &m_driver;
+    act::os::Mutex &m_mutex;
     TelemetryNode *m_firstNode{nullptr};
     std::array<TelemetryGroup *, MAX_GROUPS> m_groups{};
     std::size_t m_count{0};

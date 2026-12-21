@@ -7,7 +7,8 @@
 #include "datalink/constants/datalink_constants.hpp"
 #include "pb_encode.h"
 #include "telemetry.pb.h"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -54,7 +55,7 @@ namespace
                             std::int16_t base = 0)
     {
         QueuedSample sample;
-        sample.time = time::TimePoint<time::LogicalClock>{microseconds{timeUs}};
+        sample.time = act::os::Clock::time_point{microseconds{timeUs}};
         sample.group = group;
         sample.channels = channels;
         for (std::uint8_t channel = 0; channel < channels; ++channel)

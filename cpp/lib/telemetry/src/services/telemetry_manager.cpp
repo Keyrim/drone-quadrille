@@ -8,54 +8,37 @@
 #include "telemetry/models/queued_sample.hpp"
 #include "telemetry/models/rate_entry.hpp"
 #include "telemetry/models/telemetry_stats.hpp"
-#include "telemetry/services/abs_telemetry_driver.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/config_assembler.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
+#include "telemetry/types/telemetry_event.hpp"
 #include "telemetry/utilities/seconds_held.hpp"
-#include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
+#include <act_ao/abs_active_object.hpp>
+#include <act_os/assert.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/timer.hpp>
 #include <pb.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <variant>
 
 namespace quadrille::telemetry
 {
 
 namespace
 {
-
-    /** @brief Holds the lock of a driver for its scope */
-    class DriverLock
-    {
-      public:
-        explicit DriverLock(AbsTelemetryDriver &driver)
-            : m_driver(driver)
-        {
-            m_driver.lock();
-        }
-        ~DriverLock()
-        {
-            m_driver.unlock();
-        }
-
-        DriverLock(const DriverLock &) = delete;
-        DriverLock(DriverLock &&) = delete;
-        DriverLock &operator=(const DriverLock &) = delete;
-        DriverLock &operator=(DriverLock &&) = delete;
-
-      private:
-        AbsTelemetryDriver &m_driver;
-    };
 
     /** @brief Copy a text in a field of a message, cut to the field */
     template <std::size_t N>
@@ -77,51 +60,40 @@ namespace
 
 } // namespace
 
-TelemetryManager::TelemetryManager(time::TimeManager &time,
+TelemetryManager::TelemetryManager(time::Clocks clocks,
                                    diag::DiagManager &diag,
-                                   AbsTelemetryDriver &driver,
+                                   act::ao::AbsActiveObject<TelemetryEvent> &events,
                                    AbsTelemetryUplink &uplink,
                                    std::uint32_t start,
                                    std::size_t sampleSlots)
-    : m_time(time),
-      m_driver(driver),
+    : m_clocks(clocks),
+      m_events(events),
       m_uplink(uplink),
       m_logger(diag.createLogger("telemetry")),
       m_start(start),
       m_sampleSlots(sampleSlots),
-      m_tree(m_logger, *this, driver),
-      m_tick(time.createTimer<time::SystemClock, &TelemetryManager::onTick>(*this))
+      m_tree(m_logger, *this, m_mutex),
+      m_tick(clocks.system, [this](act::timer::Timer::StartId start) { postPassDue(start); })
 {
     m_packer.begin(m_start, 0);
 }
 
-TelemetryManager::~TelemetryManager()
-{
-    stop();
-}
-
 bool TelemetryManager::init()
 {
-    const AbsTelemetryDriver::StartResult started = m_driver.start(*this);
-    if (started != AbsTelemetryDriver::StartResult::OK)
-    {
-        m_logger.error() << "the thread did not start: " << static_cast<unsigned>(started);
-        return false;
-    }
-    m_started = true;
-    m_tick.start(TELEMETRY_PERIOD);
+    // Out of the assertion, whose condition a build without assertions does not evaluate.
+    [[maybe_unused]] const bool isAccepted = m_events.postEvent(TelemetryStart{});
+    ACT_OS_ASSERT(isAccepted && "the queue of telemetry is empty before its start");
     return true;
 }
 
 void TelemetryManager::stop()
 {
-    if (!m_started)
-    {
-        return;
-    }
-    m_started = false;
     m_tick.stop();
-    m_driver.stop();
+}
+
+void TelemetryManager::handle(const TelemetryEvent &event)
+{
+    std::visit([this](const auto &message) { take(message); }, event);
 }
 
 TelemetryNode &TelemetryManager::root()
@@ -138,7 +110,7 @@ void TelemetryManager::takeConfigPart(const telemetry_Config &part)
 {
     ConfigAssembler::TakeResult result{};
     {
-        const DriverLock lock{m_driver};
+        const std::lock_guard lock{m_mutex};
         result = m_assembler.take(part);
         if (result == ConfigAssembler::TakeResult::WHOLE)
         {
@@ -147,7 +119,7 @@ void TelemetryManager::takeConfigPart(const telemetry_Config &part)
     }
     if (result == ConfigAssembler::TakeResult::WHOLE)
     {
-        m_driver.wakeUp();
+        postConfigWhole();
     }
     else if (result == ConfigAssembler::TakeResult::MALFORMED)
     {
@@ -158,13 +130,63 @@ void TelemetryManager::takeConfigPart(const telemetry_Config &part)
 
 TelemetryStats TelemetryManager::stats() const
 {
-    const DriverLock lock{m_driver};
+    const std::lock_guard lock{m_mutex};
     return m_stats;
 }
 
-void TelemetryManager::onTick()
+void TelemetryManager::postPassDue(act::timer::Timer::StartId start)
 {
-    m_driver.wakeUp();
+    // A wake-up: one at most waits, and the pass packs whatever came meanwhile.
+    if (m_passDueWaits.exchange(true, std::memory_order_acq_rel))
+    {
+        return;
+    }
+    if (!m_events.postEvent(TelemetryPassDue{start}))
+    {
+        // Refused, and counted by the object: the next pass due is posted, so that telemetry does
+        // not stall.
+        m_passDueWaits.exchange(false, std::memory_order_acq_rel);
+    }
+}
+
+void TelemetryManager::postConfigWhole()
+{
+    // A wake-up: one at most waits, and its pass takes the configuration whole when it runs.
+    if (m_configWholeWaits.exchange(true, std::memory_order_acq_rel))
+    {
+        return;
+    }
+    if (!m_events.postEvent(TelemetryConfigWhole{}))
+    {
+        // Refused, and counted by the object: the configuration stays whole, and the next pass
+        // takes it.
+        m_configWholeWaits.exchange(false, std::memory_order_acq_rel);
+    }
+}
+
+void TelemetryManager::take(const TelemetryStart & /*start*/)
+{
+    m_tick.startPeriodic(TELEMETRY_PERIOD);
+}
+
+void TelemetryManager::take(const TelemetryPassDue &passDue)
+{
+    // Cleared first: a pass due from now on is posted, and packs what comes after this one.
+    m_passDueWaits.exchange(false, std::memory_order_acq_rel);
+    // A call that a pass of the timers had taken when the timer was stopped or started again.
+    if (!m_tick.isCurrent(passDue.start))
+    {
+        return;
+    }
+    pass();
+}
+
+void TelemetryManager::take(const TelemetryConfigWhole & /*whole*/)
+{
+    // Cleared first: a configuration whole from now on is posted, and applied by a pass of its
+    // own.
+    m_configWholeWaits.exchange(false, std::memory_order_acq_rel);
+    pass();
 }
 
 void TelemetryManager::push(const QueuedSample &sample)
@@ -189,7 +211,7 @@ void TelemetryManager::countLost(std::uint32_t samples)
 
 bool TelemetryManager::takeWholeConfig()
 {
-    const DriverLock lock{m_driver};
+    const std::lock_guard lock{m_mutex};
     if (!m_configWhole)
     {
         return false;
@@ -208,7 +230,7 @@ bool TelemetryManager::takeWholeConfig()
     return true;
 }
 
-void TelemetryManager::onWakeUp()
+void TelemetryManager::pass()
 {
     const bool hasConfig = takeWholeConfig();
     if (hasConfig)
@@ -219,7 +241,7 @@ void TelemetryManager::onWakeUp()
     // in the queue of the configuration whose rates kept it.
     std::size_t packing = 0;
     {
-        const DriverLock lock{m_driver};
+        const std::lock_guard lock{m_mutex};
         if (hasConfig)
         {
             m_tree.commitRates(m_plan);
@@ -241,7 +263,7 @@ void TelemetryManager::onWakeUp()
         startConfig();
     }
     else if (!m_packer.empty() && m_firstSampleAt.has_value() &&
-             m_time.now<time::SystemClock>() - *m_firstSampleAt >= FLUSH_PERIOD)
+             m_clocks.system.now() - *m_firstSampleAt >= FLUSH_PERIOD)
     {
         sendRecord();
     }
@@ -266,7 +288,7 @@ void TelemetryManager::startConfig()
     }
     m_configured = true;
     {
-        const DriverLock lock{m_driver};
+        const std::lock_guard lock{m_mutex};
         m_stats.config = m_config;
     }
     m_packer.begin(m_start, m_config);
@@ -329,11 +351,11 @@ void TelemetryManager::pack(const QueuedSample &sample)
         sendRecord();
         const SamplesPacker::AddResult again = m_packer.add(sample);
         static_cast<void>(again); // an empty record always takes a sample
-        m_firstSampleAt = m_time.now<time::SystemClock>();
+        m_firstSampleAt = m_clocks.system.now();
     }
     else if (wasEmpty)
     {
-        m_firstSampleAt = m_time.now<time::SystemClock>();
+        m_firstSampleAt = m_clocks.system.now();
     }
 }
 
@@ -341,11 +363,11 @@ void TelemetryManager::sendRecord()
 {
     const std::uint32_t samples = m_packer.samples();
     const telemetry_Samples &record = m_packer.finish(m_lostCarry);
-    const time::TimePoint<time::SystemClock> before = m_time.now<time::SystemClock>();
+    const act::os::Clock::time_point before = m_clocks.system.now();
     const AbsTelemetryUplink::SendResult result = m_uplink.sendSamples(record);
-    const time::Duration took = m_time.now<time::SystemClock>() - before;
+    const act::os::Clock::duration took = m_clocks.system.now() - before;
     {
-        const DriverLock lock{m_driver};
+        const std::lock_guard lock{m_mutex};
         m_stats.longestSend = std::max(m_stats.longestSend, took);
         if (result == AbsTelemetryUplink::SendResult::OK)
         {
@@ -418,7 +440,7 @@ void TelemetryManager::reportLost()
     {
         return;
     }
-    const time::TimePoint<time::SystemClock> now = m_time.now<time::SystemClock>();
+    const act::os::Clock::time_point now = m_clocks.system.now();
     if (m_lastLostWarning.has_value() && now - *m_lastLostWarning < LOST_WARNING_PERIOD)
     {
         return;

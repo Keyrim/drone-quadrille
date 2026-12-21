@@ -8,7 +8,8 @@
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <algorithm>
 #include <array>
@@ -90,7 +91,7 @@ DatalinkTelemetry::DatalinkTelemetry(TelemetryNode &root, std::size_t links)
     m_reliable.emplace(m_node, "reliable", RELIABLE);
 }
 
-void DatalinkTelemetry::publish(time::TimePoint<time::LogicalClock> time,
+void DatalinkTelemetry::publish(act::os::Clock::time_point time,
                                 const datalink::DatalinkCounters &counters,
                                 const datalink::ReliableCounters &logs,
                                 const datalink::ReliableCounters &samples)

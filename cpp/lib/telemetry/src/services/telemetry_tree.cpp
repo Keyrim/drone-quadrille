@@ -3,15 +3,17 @@
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/models/rate_entry.hpp"
 #include "telemetry/services/abs_sample_sink.hpp"
-#include "telemetry/services/abs_telemetry_driver.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/utilities/telemetry_path.hpp"
+
+#include <act_os/mutex.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <span>
 #include <string_view>
 
@@ -35,10 +37,10 @@ namespace
 
 } // namespace
 
-TelemetryTree::TelemetryTree(diag::Logger &logger, AbsSampleSink &sink, AbsTelemetryDriver &driver)
+TelemetryTree::TelemetryTree(diag::Logger &logger, AbsSampleSink &sink, act::os::Mutex &mutex)
     : m_logger(logger),
       m_sink(sink),
-      m_driver(driver),
+      m_mutex(mutex),
       m_root(*this, nullptr, "root")
 {
 }
@@ -50,56 +52,51 @@ TelemetryNode &TelemetryTree::root()
 
 std::size_t TelemetryTree::groupCount() const
 {
-    m_driver.lock();
-    const std::size_t count = m_count;
-    m_driver.unlock();
-    return count;
+    const std::lock_guard lock{m_mutex};
+    return m_count;
 }
 
 TelemetryGroup *TelemetryTree::group(std::size_t index)
 {
-    m_driver.lock();
-    const bool exists = index < m_count;
-    m_driver.unlock();
+    bool exists = false;
+    {
+        const std::lock_guard lock{m_mutex};
+        exists = index < m_count;
+    }
     return exists ? m_groups[index] : nullptr;
 }
 
 TelemetryTree::AddResult TelemetryTree::addGroup(TelemetryGroup &group, std::uint8_t &index)
 {
-    AddResult result = AddResult::OK;
-    m_driver.lock();
+    const std::lock_guard lock{m_mutex};
     if (m_closed)
     {
-        result = AddResult::CLOSED;
+        return AddResult::CLOSED;
     }
-    else if (m_count >= MAX_GROUPS)
+    if (m_count >= MAX_GROUPS)
     {
-        result = AddResult::FULL;
+        return AddResult::FULL;
     }
-    else
-    {
-        index = static_cast<std::uint8_t>(m_count);
-        m_groups[m_count] = &group;
-        ++m_count;
-    }
-    m_driver.unlock();
-    return result;
+    index = static_cast<std::uint8_t>(m_count);
+    m_groups[m_count] = &group;
+    ++m_count;
+    return AddResult::OK;
 }
 
 void TelemetryTree::removeGroup(std::uint8_t index)
 {
-    m_driver.lock();
+    const std::lock_guard lock{m_mutex};
     m_groups[index] = nullptr;
-    m_driver.unlock();
 }
 
 TelemetryTree::ApplyOutcome TelemetryTree::applyRates(std::span<const RateEntry> entries)
 {
     RatePlan plan;
     planRates(entries, plan);
-    m_driver.lock();
-    commitRates(plan);
-    m_driver.unlock();
+    {
+        const std::lock_guard lock{m_mutex};
+        commitRates(plan);
+    }
     return plan.outcome;
 }
 
@@ -118,10 +115,12 @@ void TelemetryTree::commitRates(const RatePlan &plan)
 void TelemetryTree::planRates(std::span<const RateEntry> entries, RatePlan &plan)
 {
     // Once closed, the groups are never added: the count and the array are read without the lock.
-    m_driver.lock();
-    m_closed = true;
-    const std::size_t count = m_count;
-    m_driver.unlock();
+    std::size_t count = 0;
+    {
+        const std::lock_guard lock{m_mutex};
+        m_closed = true;
+        count = m_count;
+    }
 
     plan = RatePlan{};
     plan.count = count;

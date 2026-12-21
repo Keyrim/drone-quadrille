@@ -1,7 +1,5 @@
 #include "capture_log_sink.hpp"
 #include "fake_uplink.hpp"
-#include "manual_clock_driver.hpp"
-#include "manual_telemetry_driver.hpp"
 
 #include "diag/services/diag_manager.hpp"
 #include "telemetry.pb.h"
@@ -15,9 +13,12 @@
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
 #include "telemetry/services/telemetry_node.hpp"
+#include "telemetry/types/telemetry_event.hpp"
 #include "telemetry/utilities/seconds_held.hpp"
-#include "time/services/time_manager.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -53,9 +54,9 @@ namespace
     constexpr std::array<ChannelSpec, 2> PAIR{
         {{.name = "x", .unit = "m", .scale = 0.01F}, {.name = "y", .unit = "m", .scale = 0.01F}}};
 
-    time::TimePoint<time::LogicalClock> at(std::int64_t us)
+    act::os::Clock::time_point at(std::int64_t us)
     {
-        return time::TimePoint<time::LogicalClock>{microseconds{us}};
+        return act::os::Clock::time_point{microseconds{us}};
     }
 
     /** @brief An entry of a configuration */
@@ -89,14 +90,30 @@ namespace
         return config;
     }
 
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class TelemetryManagerTest : public ::testing::Test
     {
       protected:
+        /** @param capacity The events the object holds */
+        explicit TelemetryManagerTest(std::size_t capacity = TelemetryManager::QUEUE_CAPACITY)
+            : m_events(capacity)
+        {
+        }
+
         void SetUp() override
         {
-            ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
             ASSERT_TRUE(m_manager.init());
+            // The program starts the object, once init() succeeded; here, nothing runs before
+            // pump(). The start runs at once: it starts the timer of the passes.
+            m_events.start(m_manager);
+            pump();
+        }
+
+        /** @brief Handle the events posted so far, and those they post, in this thread */
+        void pump()
+        {
+            m_events.runUntilIdle();
         }
 
         /** @brief Let the system clock tick once, and run the thread */
@@ -106,10 +123,10 @@ namespace
         }
 
         /** @brief Move the system clock, and run the thread if it was woken */
-        void passAfter(time::Duration step)
+        void passAfter(act::os::Clock::duration step)
         {
             m_system.advance(step);
-            m_driver.runPending();
+            pump();
         }
 
         /** @brief Publish samples every millisecond, from the time given */
@@ -125,7 +142,7 @@ namespace
         void apply(std::uint32_t number, std::initializer_list<RateEntry> entries)
         {
             m_manager.takeConfigPart(part(number, 0, 1, entries));
-            m_driver.runPending();
+            pump();
         }
 
         /** @brief The lines logged that hold a text */
@@ -142,14 +159,16 @@ namespace
             return count;
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
         diag::CaptureLogSink m_log;
-        diag::DiagManager m_diag{m_time, m_log};
-        ManualTelemetryDriver m_driver;
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_log};
+        /** @brief The thread of telemetry, run by the test; before the manager, which posts to
+         *         it */
+        act::ao::ManualActiveObject<TelemetryEvent> m_events;
         FakeUplink m_uplink;
-        TelemetryManager m_manager{m_time, m_diag, m_driver, m_uplink, START, SLOTS};
+        TelemetryManager m_manager{
+            {.system = m_system, .logical = m_logical}, m_diag, m_events, m_uplink, START, SLOTS};
         TelemetryNode m_imu{m_manager.createNode("imu")};
         TelemetryGroup m_gyro{m_imu.createGroup("gyro", NATURAL_HZ, PAIR)};
         TelemetryGroup m_accel{m_imu.createGroup("accel", NATURAL_HZ, PAIR)};
@@ -168,12 +187,12 @@ namespace
     TEST_F(TelemetryManagerTest, AConfigWholeIsAppliedAndDescribed)
     {
         m_manager.takeConfigPart(part(1, 0, 2, {entry("imu.gyro", 500)}));
-        EXPECT_FALSE(m_driver.isPending());
+        EXPECT_EQ(m_events.pending(), 0U);
         EXPECT_EQ(m_gyro.appliedHz(), 0);
 
         m_manager.takeConfigPart(part(1, 1, 2, {entry("imu.accel", 250)}));
-        EXPECT_TRUE(m_driver.isPending());
-        m_driver.runPending();
+        EXPECT_EQ(m_events.pending(), 1U);
+        pump();
 
         EXPECT_EQ(m_manager.stats().config, 1U);
         EXPECT_EQ(m_gyro.appliedHz(), 500);
@@ -231,11 +250,11 @@ namespace
     {
         m_manager.takeConfigPart(part(1, 0, 2, {entry("imu.gyro", 500)}));
         m_manager.takeConfigPart(part(2, 1, 2, {entry("imu.accel", 250)}));
-        EXPECT_FALSE(m_driver.isPending());
+        EXPECT_EQ(m_events.pending(), 0U);
 
         m_manager.takeConfigPart(part(2, 0, 2, {entry("imu.gyro", 100)}));
-        EXPECT_TRUE(m_driver.isPending());
-        m_driver.runPending();
+        EXPECT_EQ(m_events.pending(), 1U);
+        pump();
 
         EXPECT_EQ(m_gyro.appliedHz(), 100);
         EXPECT_EQ(m_accel.appliedHz(), 250);
@@ -245,7 +264,7 @@ namespace
     {
         m_manager.takeConfigPart(part(1, 3, 2, {entry("imu", 500)}));
 
-        EXPECT_FALSE(m_driver.isPending());
+        EXPECT_EQ(m_events.pending(), 0U);
         EXPECT_EQ(linesWith("not valid"), 1U);
     }
 
@@ -396,13 +415,127 @@ namespace
 
     TEST_F(TelemetryManagerTest, StopEndsThePasses)
     {
-        m_manager.stop();
+        apply(1, {entry("imu", 1000)});
+        Publish(m_gyro, 0, 2);
 
-        m_system.advance(TELEMETRY_PERIOD);
-        EXPECT_FALSE(m_driver.isPending());
+        m_manager.stop();
+        m_system.advance(10 * TELEMETRY_PERIOD);
+
+        // No pass is posted any more: the samples stay queued, and nothing is sent.
+        EXPECT_EQ(m_events.pending(), 0U);
+        EXPECT_TRUE(m_uplink.samples.empty());
+    }
+
+    TEST(TelemetryManagerStart, ThePassesStartWithTheObject)
+    {
+        act::timer::ManualTimerManager system;
+        act::timer::ManualTimerManager logical;
+        diag::CaptureLogSink log;
+        diag::DiagManager diag{{.system = system, .logical = logical}, log};
+        ASSERT_TRUE(diag.init());
+        act::ao::ManualActiveObject<TelemetryEvent> events{TelemetryManager::QUEUE_CAPACITY};
+        FakeUplink uplink;
+        TelemetryManager manager{{.system = system, .logical = logical},
+                                 diag,
+                                 events,
+                                 uplink,
+                                 START,
+                                 SLOTS};
+
+        ASSERT_TRUE(manager.init());
+        // The start waits for the object: no pass is due before it runs.
+        EXPECT_EQ(events.pending(), 1U);
+        system.advance(10 * TELEMETRY_PERIOD);
+        EXPECT_EQ(events.pending(), 1U);
+
+        events.start(manager);
+        events.runUntilIdle();
+        system.advance(TELEMETRY_PERIOD);
+
+        EXPECT_EQ(events.pending(), 1U);
+        EXPECT_EQ(events.refusedCount(), 0U);
+    }
+
+    TEST_F(TelemetryManagerTest, ManyPassesDueBeforeATurnMakeOnePass)
+    {
+        // More passes due than the queue holds: the pass due is a wake-up, kept at one.
+        constexpr int PERIODS = 3 * static_cast<int>(TelemetryManager::QUEUE_CAPACITY);
+        m_system.advance(PERIODS * TELEMETRY_PERIOD);
+
+        EXPECT_EQ(m_events.pending(), 1U);
+        EXPECT_EQ(m_events.refusedCount(), 0U);
+    }
+
+    TEST_F(TelemetryManagerTest, ManyConfigsWholeBeforeATurnMakeOneWakeUp)
+    {
         m_manager.takeConfigPart(part(1, 0, 1, {entry("imu", 500)}));
-        EXPECT_FALSE(m_driver.runPending());
-        EXPECT_EQ(m_gyro.appliedHz(), 0);
+        m_manager.takeConfigPart(part(2, 0, 1, {entry("imu", 250)}));
+        m_manager.takeConfigPart(part(3, 0, 1, {entry("imu", 100)}));
+
+        EXPECT_EQ(m_events.pending(), 1U);
+        pump();
+        // The last whole is the one applied.
+        EXPECT_EQ(m_gyro.appliedHz(), 100);
+        EXPECT_EQ(m_manager.stats().config, 1U);
+    }
+
+    TEST_F(TelemetryManagerTest, APassDueOfATimerStoppedIsDropped)
+    {
+        m_uplink.descriptionResults.push_back(SendResult::FULL);
+        apply(1, {entry("imu", 500)});
+        ASSERT_EQ(m_uplink.descriptions.size(), 1U);
+        m_system.advance(TELEMETRY_PERIOD);
+        ASSERT_EQ(m_events.pending(), 1U);
+
+        // Stopped once the pass was posted: the pass is stale, and does not run.
+        m_manager.stop();
+        pump();
+
+        EXPECT_EQ(m_uplink.descriptions.size(), 1U);
+    }
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class TelemetryManagerSmallQueueTest : public TelemetryManagerTest
+    {
+      protected:
+        /** @brief The object of telemetry holds one event: the one handled, or one waiting */
+        TelemetryManagerSmallQueueTest()
+            : TelemetryManagerTest(1)
+        {
+        }
+    };
+
+    TEST_F(TelemetryManagerSmallQueueTest, APassDueRefusedIsPostedAtTheNextOne)
+    {
+        // The configuration whole fills the queue: the pass due is refused, and counted.
+        m_manager.takeConfigPart(part(1, 0, 1, {entry("imu", 500)}));
+        m_system.advance(TELEMETRY_PERIOD);
+        EXPECT_EQ(m_events.refusedCount(), 1U);
+        pump();
+
+        // The flag of the pass due refused was cleared: the next one is posted.
+        m_system.advance(TELEMETRY_PERIOD);
+        EXPECT_EQ(m_events.pending(), 1U);
+        EXPECT_EQ(m_events.refusedCount(), 1U);
+    }
+
+    TEST_F(TelemetryManagerSmallQueueTest, AConfigWholeRefusedIsTakenByTheNextPass)
+    {
+        // A pass due fills the queue: the configuration whole is refused, and counted.
+        m_system.advance(TELEMETRY_PERIOD);
+        m_manager.takeConfigPart(part(1, 0, 1, {entry("imu", 500)}));
+        EXPECT_EQ(m_events.refusedCount(), 1U);
+
+        // The configuration stays whole: the pass waiting takes it.
+        pump();
+        EXPECT_EQ(m_gyro.appliedHz(), 500);
+        EXPECT_EQ(m_manager.stats().config, 1U);
+
+        // The flag of the wake-up refused was cleared: the next whole is posted.
+        m_manager.takeConfigPart(part(2, 0, 1, {entry("imu", 250)}));
+        EXPECT_EQ(m_events.pending(), 1U);
+        pump();
+        EXPECT_EQ(m_gyro.appliedHz(), 250);
     }
 
     /** @brief The times of the rows of a record of samples of two groups of two channels */
@@ -425,7 +558,7 @@ namespace
         m_manager.takeConfigPart(part(1, 1, 2, {entry("imu.accel", 250)}));
         m_manager.takeConfigPart(part(2, 0, 2, {entry("imu.gyro", 100)}));
 
-        m_driver.runPending();
+        pump();
 
         EXPECT_EQ(m_gyro.appliedHz(), 500);
         EXPECT_EQ(m_accel.appliedHz(), 250);
@@ -436,13 +569,13 @@ namespace
     {
         m_manager.takeConfigPart(part(1, 0, 2, {entry("imu.gyro", 500)}));
         m_manager.takeConfigPart(part(1, 1, 2, {entry("imu.accel", 250)}));
-        m_driver.runPending();
+        pump();
         ASSERT_EQ(m_uplink.descriptions.size(), 2U);
 
         m_manager.takeConfigPart(part(1, 0, 2, {entry("imu.gyro", 500)}));
-        EXPECT_FALSE(m_driver.isPending());
+        EXPECT_EQ(m_events.pending(), 0U);
         m_manager.takeConfigPart(part(1, 1, 2, {entry("imu.accel", 250)}));
-        m_driver.runPending();
+        pump();
 
         EXPECT_EQ(m_uplink.descriptions.size(), 4U);
         EXPECT_EQ(m_manager.stats().config, 1U);
@@ -468,7 +601,7 @@ namespace
         Publish(m_gyro, 0, 40);
         m_manager.takeConfigPart(part(2, 0, 1, {entry("imu.gyro", 500)}));
         Publish(m_gyro, 40, 4);
-        m_driver.runPending();
+        pump();
         Publish(m_gyro, 100, 10);
         pass();
         passAfter(FLUSH_PERIOD);

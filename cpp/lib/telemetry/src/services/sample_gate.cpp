@@ -1,7 +1,8 @@
 #include "telemetry/services/sample_gate.hpp"
 
-#include "time/types/clocks.hpp"
+#include <act_os/clock.hpp>
 
+#include <chrono>
 #include <cstdint>
 
 namespace quadrille::telemetry
@@ -32,7 +33,7 @@ namespace
 
 } // namespace
 
-bool SampleGate::keep(time::TimePoint<time::LogicalClock> time,
+bool SampleGate::keep(act::os::Clock::time_point time,
                       std::uint16_t appliedHz,
                       std::uint16_t naturalHz)
 {
@@ -49,7 +50,9 @@ bool SampleGate::keep(time::TimePoint<time::LogicalClock> time,
         m_hz = appliedHz;
         m_hasPeriod = false;
     }
-    const std::int64_t period = periodOf(time.time_since_epoch().count(), appliedHz);
+    const std::int64_t period = periodOf(
+        std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count(),
+        appliedHz);
     if (m_hasPeriod && period == m_period)
     {
         return false;

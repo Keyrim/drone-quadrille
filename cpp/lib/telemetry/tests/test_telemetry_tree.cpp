@@ -1,6 +1,4 @@
 #include "capture_log_sink.hpp"
-#include "manual_clock_driver.hpp"
-#include "manual_telemetry_driver.hpp"
 #include "recording_sample_sink.hpp"
 
 #include "diag/services/diag_manager.hpp"
@@ -13,8 +11,10 @@
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/services/telemetry_tree.hpp"
 #include "telemetry/utilities/telemetry_path.hpp"
-#include "time/services/time_manager.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
+#include <act_os/mutex.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -26,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace quadrille::telemetry
@@ -47,9 +48,24 @@ namespace
                                               {.name = "z", .unit = "m", .scale = 0.01F}}};
     constexpr std::array<ChannelSpec, 1> ONE{{{.name = "v", .unit = "", .scale = 0.01F}}};
 
-    time::TimePoint<time::LogicalClock> at(std::int64_t us)
+    act::os::Clock::time_point at(std::int64_t us)
     {
-        return time::TimePoint<time::LogicalClock>{microseconds{us}};
+        return act::os::Clock::time_point{microseconds{us}};
+    }
+
+    /** @brief Tell if no thread holds a mutex: another thread takes it, then gives it back */
+    bool isFree(act::os::Mutex &mutex)
+    {
+        bool taken = false;
+        std::thread other{[&mutex, &taken] {
+            taken = mutex.try_lock();
+            if (taken)
+            {
+                mutex.unlock();
+            }
+        }};
+        other.join();
+        return taken;
     }
 
     /** @brief Keeps a group, which is neither copied nor moved, where a vector can hold it */
@@ -68,7 +84,6 @@ namespace
       protected:
         void SetUp() override
         {
-            ASSERT_TRUE(m_time.init());
             ASSERT_TRUE(m_diag.init());
         }
 
@@ -114,15 +129,14 @@ namespace
         }
 
         std::vector<std::string> m_names; ///< The names of the groups made by makeGroups()
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
         diag::CaptureLogSink m_log;
-        diag::DiagManager m_diag{m_time, m_log};
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_log};
         diag::Logger m_logger{m_diag.createLogger("telemetry")};
         RecordingSampleSink m_sink;
-        ManualTelemetryDriver m_driver;
-        TelemetryTree m_tree{m_logger, m_sink, m_driver};
+        act::os::Mutex m_mutex; ///< The lock of telemetry
+        TelemetryTree m_tree{m_logger, m_sink, m_mutex};
     };
 
     TEST_F(TelemetryTreeTest, ANodeFollowsItsParent)
@@ -556,7 +570,7 @@ namespace
         EXPECT_EQ(second.index(), 1);
         EXPECT_EQ(second.channels().size(), 3U);
         EXPECT_EQ(second.naturalHz(), NATURAL_HZ);
-        EXPECT_FALSE(m_driver.isLocked());
+        EXPECT_TRUE(isFree(m_mutex));
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

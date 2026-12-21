@@ -4,7 +4,8 @@
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/services/sample_gate.hpp"
 #include "telemetry/services/telemetry_node.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <atomic>
 #include <cstdint>
@@ -37,16 +38,16 @@ class TelemetryGroup
     /**
      * @brief Publish a sample: keep or drop it by the rate of the group, turn the values into
      *        counts, and push it to the sink
-     * @param time The time of the sample
+     * @param time The time of the sample, on the logical clock
      * @param values One value per channel; a wrong count drops the sample and counts it lost
      * @return True when the sample passed the gate of the rate, queued or counted lost; false when
      *         the group is off, refused at its creation, or the gate dropped the sample. Not a
      *         failure: a caller may ignore it.
      */
-    bool publish(time::TimePoint<time::LogicalClock> time, std::span<const float> values);
+    bool publish(act::os::Clock::time_point time, std::span<const float> values);
 
-    /** @copydoc publish(time::TimePoint<time::LogicalClock>, std::span<const float>) */
-    bool publish(time::TimePoint<time::LogicalClock> time, std::initializer_list<float> values);
+    /** @copydoc publish(act::os::Clock::time_point, std::span<const float>) */
+    bool publish(act::os::Clock::time_point time, std::initializer_list<float> values);
 
     /**
      * @brief Test if the group was made
@@ -111,9 +112,9 @@ class TelemetryGroup
      * @param time The time of the sample
      * @param values One value per channel
      * @return True when the sample passed the gate
-     * @note The lock of the driver is held by the caller.
+     * @note The lock of telemetry is held by the caller.
      */
-    bool publishLocked(time::TimePoint<time::LogicalClock> time, std::span<const float> values);
+    bool publishLocked(act::os::Clock::time_point time, std::span<const float> values);
 
     /**
      * @brief Find why the group is refused, and log it
