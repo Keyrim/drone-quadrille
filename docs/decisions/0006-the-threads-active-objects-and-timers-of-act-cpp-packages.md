@@ -236,6 +236,7 @@ The owner reviews these.
 - On the bench of the merge of `main`, the UART link read in the thread of
   `datalink` ran its speed test and the check of `datalink` on the board:
   the stacks are in
-  [datalink](../architecture/components/datalink.md#variants). Not run
-  since the merge: `rc-board-check` on its active object. TBD; blocked by
-  the bench.
+  [datalink](../architecture/components/datalink.md#variants).
+  `rc-board-check` ran with its receiver on 2026-12-21: `rc` on its active
+  object and its loss on `act_timer` give what its task gave, in
+  [tests](../process/tests.md#manual-tests).
