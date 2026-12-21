@@ -763,6 +763,40 @@ namespace
         EXPECT_NEAR(*held, 64.0F / 3.0F / 10.0F, 0.01F);
     }
 
+    TEST(SecondsHeld, ARecordLeavesBeforeItIsFullAtASlowRate)
+    {
+        std::array<GroupLoad, 32> groups{};
+        for (std::size_t index = 0; index < groups.size(); ++index)
+        {
+            groups.at(index) = load(5, 3, static_cast<std::uint8_t>(index));
+        }
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 6.4F, 0.01F);
+    }
+
+    TEST(SecondsHeld, TheTailOfARowOverThreeRecordsLeavesAlone)
+    {
+        std::array<GroupLoad, 32> groups{};
+        for (std::size_t index = 0; index < groups.size(); ++index)
+        {
+            groups.at(index) = load(5, 5, static_cast<std::uint8_t>(index));
+        }
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 64.0F / 3.0F / 5.0F, 0.01F);
+    }
+
     TEST(SecondsHeld, NothingOnIsEmpty)
     {
         const std::array<GroupLoad, 2> off{{load(0, 3, 0), load(0, 3, 1)}};

@@ -21,10 +21,11 @@ struct GroupLoad
  * @param groups The groups that are on; a group at 0 Hz is not counted
  * @param slots The records the drone holds for a cut
  * @return The seconds the records hold, a row per period of the fastest group with one sample
- *         of each group on. A record holds the rows of its ROWS_SIZE bytes, with whole samples
- *         only, placed as SamplesPacker places them: part of a row when a row is over several
- *         records. Since the manager sends a record FLUSH_PERIOD old, it holds no more than the
- *         rows of that period, or one row when the period has less. Empty when no group is on
+ *         of each group on. The samples are whole, placed in the ROWS_SIZE bytes of the records
+ *         as SamplesPacker places them: a record holds part of a row when a row is over several
+ *         records. A record is also complete, full or not, before a row that comes FLUSH_PERIOD
+ *         or more after its first row, since the manager sends a record that old. Empty when no
+ *         group is on
  */
 [[nodiscard]] std::optional<float> estimateSecondsHeld(std::span<const GroupLoad> groups,
                                                        std::size_t slots);

@@ -18,7 +18,7 @@ namespace
 {
 
     /** @brief The records over which samples are placed, to find the rows of one */
-    constexpr std::size_t ESTIMATED_RECORDS = 8;
+    constexpr std::size_t ESTIMATED_RECORDS = 12; // a multiple of 2, 3 and 4 records per row
 
     /** @brief The bytes of the counts of a channel */
     constexpr std::size_t COUNT_SIZE = 2;
@@ -27,7 +27,9 @@ namespace
     constexpr std::int64_t SECOND_US = 1'000'000;
 
     /**
-     * @brief The samples that ESTIMATED_RECORDS records hold, placed as SamplesPacker places them
+     * @brief The samples that ESTIMATED_RECORDS records hold, placed as SamplesPacker places them.
+     *        A record also leaves before a row that comes FLUSH_PERIOD or more after its first
+     *        row, as the manager sends it
      * @param groups The groups; one sample of each that is on per row, in their order
      * @param fastest The highest rate of the groups, above 0: a row per period of it
      * @return The samples
@@ -36,6 +38,14 @@ namespace
     {
         const std::size_t laterTimeSize =
             detail::varintSize(detail::zigzag(SECOND_US / static_cast<std::int64_t>(fastest)));
+        // The rows are one period apart: the first one FLUSH_PERIOD or more after the first row
+        // of a record is this many rows after it. Counted in whole rows, a period that is not a
+        // whole number of microseconds adds up with no error
+        const std::int64_t flushUs =
+            std::chrono::duration_cast<std::chrono::microseconds>(FLUSH_PERIOD).count();
+        const std::int64_t flushRows =
+            ((flushUs * static_cast<std::int64_t>(fastest)) + SECOND_US - 1) / SECOND_US;
+        std::int64_t age = 0; // the rows from the first row of the record to the one being made
         std::size_t placed = 0;
         std::size_t records = 0;    // the records complete
         std::size_t closedSize = 0; // the rows of the record before the one being made
@@ -44,6 +54,16 @@ namespace
         std::uint32_t mask = 0;     // the groups of the row being made
         while (true)
         {
+            if (closedSize > 0 && age >= flushRows)
+            {
+                if (++records == ESTIMATED_RECORDS)
+                {
+                    return placed;
+                }
+                closedSize = 0;
+                timeSize = 1;
+                age = 0;
+            }
             for (const GroupLoad &group : groups)
             {
                 if (group.hz == 0)
@@ -64,6 +84,7 @@ namespace
                     timeSize = 1;
                     countsSize = 0;
                     mask = 0;
+                    age = 0;
                 }
                 mask |= bit;
                 countsSize += sampleSize;
@@ -73,6 +94,7 @@ namespace
             timeSize = laterTimeSize;
             countsSize = 0;
             mask = 0;
+            ++age;
         }
     }
 
@@ -95,14 +117,9 @@ std::optional<float> estimateSecondsHeld(std::span<const GroupLoad> groups, std:
     {
         return std::nullopt;
     }
-    // A record leaves full, or once its first sample is a flush period old: it holds the rows of
-    // the one or of the other, whichever comes first. A row over several records leaves less than
-    // one row to each
-    const float rowsThatFit = static_cast<float>(samplesPlaced(groups, fastest)) /
-                              static_cast<float>(on) / static_cast<float>(ESTIMATED_RECORDS);
-    const float rowsOfFlush =
-        static_cast<float>(fastest) * std::chrono::duration<float>(FLUSH_PERIOD).count();
-    const float rowsPerRecord = std::min(rowsThatFit, std::max(1.0F, rowsOfFlush));
+    // A row over several records leaves less than one row to each
+    const float rowsPerRecord = static_cast<float>(samplesPlaced(groups, fastest)) /
+                                static_cast<float>(on) / static_cast<float>(ESTIMATED_RECORDS);
     return static_cast<float>(slots) * rowsPerRecord / static_cast<float>(fastest);
 }
 
