@@ -1,6 +1,6 @@
 quadrille_stm32f405_executable(flight-controller-board main.cpp)
 target_link_libraries(flight-controller-board PRIVATE
     quadrille-time-stm32f405 quadrille-diag-stm32f405 quadrille-diag-ground
-    quadrille-datalink-stm32f405 quadrille-uart-stm32f405 quadrille-telemetry-stm32f405)
+    quadrille-datalink-stm32f405 quadrille-uart-stm32f405 quadrille-telemetry)
 target_compile_definitions(flight-controller-board
     PRIVATE QUADRILLE_DATALINK_UART_BAUD=${QUADRILLE_DATALINK_UART_BAUD})

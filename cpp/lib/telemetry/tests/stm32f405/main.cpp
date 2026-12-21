@@ -4,9 +4,9 @@
 // those of the check, published each millisecond by a task at the priority of imu, in place of the
 // counters of datalink. Every 10 s it logs on RTT: the longest publication of a cycle of the second
 // before, on the system clock, the values of its channels computed and up to three groups
-// published; what telemetry counts; and the stack left free in the task of telemetry and in the
-// task that publishes. Its logs stay on RTT: the ground of the check takes no lines, and lines
-// kept for it would be sent again every second, on the UART the records need.
+// published; what telemetry counts; and the stack left free in the object of telemetry, at its last
+// send, and in the task that publishes. Its logs stay on RTT: the ground of the check takes no
+// lines, and lines kept for it would be sent again every second, on the UART the records need.
 
 #include "check_groups.hpp"
 
@@ -18,23 +18,27 @@
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/services/datalink_manager.hpp"
-#include "datalink/stm32f405/freertos_datalink_driver.hpp"
 #include "datalink/stm32f405/hardware_identity.hpp"
 #include "datalink/stm32f405/usart1_link.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
+#include "telemetry.pb.h"
 #include "telemetry/models/telemetry_stats.hpp"
+#include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
-#include "telemetry/stm32f405/freertos_telemetry_driver.hpp"
+#include "telemetry/types/telemetry_event.hpp"
 #include "time/services/time_manager.hpp"
-#include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
+#include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
+#include "uart/stm32f405/usart_id.hpp"
+#include "uart/stm32f405/usart_port.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -42,11 +46,17 @@
 #include <projdefs.h>
 #include <task.h>
 
+#include <act_ao/active_object.hpp>
+#include <act_os/clock.hpp>
+#include <act_os/thread.hpp>
+
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 namespace
@@ -69,10 +79,30 @@ constexpr std::size_t DESCRIPTION_SLOTS = 4;
  *         started again finds one */
 constexpr std::size_t CONFIG_STREAMS = NODES;
 
+/** @brief The priority of the thread of the timers: the highest, as their calls only post */
+constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
+/** @brief The size of the stack of the thread of the timers, in bytes */
+constexpr std::size_t TIMERS_STACK_BYTES = 1024;
+
+/** @brief The priority of the object of datalink, which also reads its UART: below the thread of
+ *         the timers, as the flight controller */
+constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 3U;
+/** @brief The size of the stack of the object of datalink, in bytes: 4 KB, as the flight
+ *         controller */
+constexpr std::size_t DATALINK_STACK_BYTES = 4096;
+
+/** @brief The priority of the object of telemetry: below datalink, as the flight controller */
+constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 4U;
+/** @brief The size of the stack of the object of telemetry, in bytes: 2 KB, as the flight
+ *         controller; the check logs what is left */
+constexpr std::size_t TELEMETRY_STACK_BYTES = 2048;
+/** @brief The stack free in the object of telemetry before its first send: none measured */
+constexpr std::uint32_t NO_STACK_MEASURED = std::numeric_limits<std::uint32_t>::max();
+
 /** @brief The depth of the stack of the start-up task, in words: 4 KB, as the flight
  *         controller */
 constexpr std::size_t START_STACK_DEPTH = 1024;
-/** @brief The priority of the start-up task: below the task of datalink, which may run its first
+/** @brief The priority of the start-up task: below the object of datalink, which may run its first
  *         turn while the task starts it */
 constexpr UBaseType_t START_PRIORITY = configMAX_PRIORITIES - 4U;
 
@@ -88,29 +118,86 @@ constexpr std::uint32_t REPORT_EVERY = 10'000;
 /** @brief The cycles before a line whose longest publication it logs: the second before */
 constexpr std::uint32_t LONGEST_OVER = 1'000;
 
+/**
+ * @brief The uplink of telemetry, that keeps the stack the object of telemetry left free at its
+ *        last send: each send is called in that thread
+ * @note Its counts are read from the task that publishes, through an atomic only.
+ */
+class StackMeasuringUplink final : public quadrille::telemetry::AbsTelemetryUplink
+{
+  public:
+    /** @param inner The uplink the records go to; must outlive this one */
+    explicit StackMeasuringUplink(quadrille::telemetry::AbsTelemetryUplink &inner)
+        : m_inner(inner)
+    {
+    }
+
+    [[nodiscard]] SendResult sendSamples(const telemetry_Samples &record) override
+    {
+        measure();
+        return m_inner.sendSamples(record);
+    }
+
+    [[nodiscard]] SendResult sendDescription(const telemetry_Description &record) override
+    {
+        measure();
+        return m_inner.sendDescription(record);
+    }
+
+    /** @return The least stack left free in the object of telemetry, in words, since its start;
+     *          NO_STACK_MEASURED before its first send */
+    [[nodiscard]] std::uint32_t stackFree() const
+    {
+        return m_stackFree.load();
+    }
+
+  private:
+    /** @brief Keep the stack the calling thread left free: the high water mark of FreeRTOS is the
+     *         least since the start of the thread */
+    void measure()
+    {
+        m_stackFree.store(static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr)));
+    }
+
+    quadrille::telemetry::AbsTelemetryUplink &m_inner;
+    std::atomic<std::uint32_t> m_stackFree{NO_STACK_MEASURED};
+};
+
 // The program lives as long as the board runs: its objects are static, made before the
 // scheduler starts, but datalink, which needs the identity of the board, and what needs datalink
-// started: the start-up task makes them in their place.
+// started: the start-up task makes them in their place. Each object is made before the manager
+// that posts to it.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
-quadrille::time::FreeRtosClockDriver systemClockDriver{timeCounter,
-                                                       quadrille::time::Tim5Counter::Channel::CH1};
-quadrille::time::FreeRtosClockDriver logicalClockDriver{timeCounter,
-                                                        quadrille::time::Tim5Counter::Channel::CH2};
-quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
+quadrille::time::TimeManager timeManager;
+quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
+act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+/** @brief The one manager of the board, given for both clocks */
+const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
-quadrille::diag::DiagManager diagManager{timeManager, logSink};
-quadrille::datalink::Usart1Link uartLink{QUADRILLE_DATALINK_UART_BAUD};
-quadrille::datalink::FreeRtosDatalinkDriver driver;
+quadrille::diag::DiagManager diagManager{clocks, logSink};
+std::array<std::uint8_t, quadrille::datalink::Usart1Link::RECEIVE_RING_SIZE> uartReceiveRing{};
+std::array<std::uint8_t, quadrille::datalink::Usart1Link::SEND_RING_SIZE> uartSendRing{};
+quadrille::uart::UsartPort uartPort{
+    quadrille::uart::UsartId::USART_1, QUADRILLE_DATALINK_UART_BAUD, uartReceiveRing, uartSendRing};
+quadrille::datalink::Usart1Link uartLink{uartPort};
+act::ao::ActiveObject<quadrille::datalink::DatalinkWakeUp,
+                      quadrille::datalink::DatalinkManager::QUEUE_CAPACITY>
+    datalinkThread;
+act::os::ThreadStack<DATALINK_STACK_BYTES> datalinkStack;
 quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
 /** @brief Made by the start-up task, once the identity is read */
 std::optional<quadrille::datalink::DatalinkManager> datalinkManager;
 quadrille::datalink::ReliableSenderBuffers<1, TELEMETRY_SLOTS> sampleSlots;
 quadrille::datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
-quadrille::telemetry::FreeRtosTelemetryDriver telemetryDriver;
+act::ao::ActiveObject<quadrille::telemetry::TelemetryEvent,
+                      quadrille::telemetry::TelemetryManager::QUEUE_CAPACITY>
+    telemetryThread;
+act::os::ThreadStack<TELEMETRY_STACK_BYTES> telemetryStack;
 quadrille::datalink::ReliableReceiverBuffers<CONFIG_STREAMS> configStreams;
 /** @brief Made by the start-up task, once datalink is started */
 std::optional<quadrille::telemetry::DatalinkTelemetryUplink> uplink;
+std::optional<StackMeasuringUplink> measuringUplink;
 std::optional<quadrille::telemetry::TelemetryManager> telemetryManager;
 std::optional<quadrille::telemetry::CheckGroups> checkGroups;
 std::optional<quadrille::telemetry::TelemetryConfigReceiver> configReceiver;
@@ -125,7 +212,7 @@ const std::array<quadrille::datalink::LinkConfig, 1> links{
     {{.link = &uartLink, .timing = quadrille::datalink::UART_TIMING}}};
 
 /** @brief A duration in whole microseconds, for the logs */
-std::int64_t microseconds(quadrille::time::Duration duration)
+std::int64_t microseconds(act::os::Clock::duration duration)
 {
     return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
 }
@@ -133,17 +220,18 @@ std::int64_t microseconds(quadrille::time::Duration duration)
 /**
  * @brief Log the counts of the check, in the task that publishes
  * @param telemetry The telemetry, started
+ * @param stackFree The least stack the object of telemetry left free, in words
  * @param longest The longest publication of a cycle over the LONGEST_OVER cycles before
  */
 void logCounts(const quadrille::telemetry::TelemetryManager &telemetry,
-               quadrille::time::Duration longest)
+               std::uint32_t stackFree,
+               act::os::Clock::duration longest)
 {
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
     const quadrille::telemetry::TelemetryStats stats = telemetry.stats();
     logger.info() << "telemetry-board-check: longest publication of a cycle "
-                  << microseconds(longest) << " us; stack free: telemetry "
-                  << telemetryDriver.minimumFreeStackWords() << " words, publish "
-                  << uxTaskGetStackHighWaterMark(nullptr) << " words";
+                  << microseconds(longest) << " us; stack free: telemetry " << stackFree
+                  << " words, publish " << uxTaskGetStackHighWaterMark(nullptr) << " words";
     logger.info() << "telemetry-board-check: config " << stats.config << ", longest send "
                   << microseconds(stats.longestSend) << " us, " << stats.samplesLost
                   << " samples lost, " << stats.queueDropped << " dropped by the queue, "
@@ -156,7 +244,7 @@ void publishTask(void * /*unused*/)
 {
     // Made by the start-up task before this one, and never destroyed; were one missing, the task
     // would wait for ever rather than publish
-    if (!checkGroups.has_value() || !telemetryManager.has_value())
+    if (!checkGroups.has_value() || !telemetryManager.has_value() || !measuringUplink.has_value())
     {
         for (;;)
         {
@@ -165,20 +253,20 @@ void publishTask(void * /*unused*/)
     }
     quadrille::telemetry::CheckGroups &groups = *checkGroups;
     const quadrille::telemetry::TelemetryManager &telemetry = *telemetryManager;
+    const StackMeasuringUplink &measuring = *measuringUplink;
     // A whole second: the periods of the rates fall on whole milliseconds of the cycles
-    const quadrille::time::TimePoint<quadrille::time::LogicalClock> origin =
-        std::chrono::floor<std::chrono::seconds>(timeManager.now<quadrille::time::LogicalClock>());
+    const act::os::Clock::time_point origin =
+        std::chrono::floor<std::chrono::seconds>(clocks.logical.now());
     TickType_t wake = xTaskGetTickCount();
-    quadrille::time::Duration longest{};
+    act::os::Clock::duration longest{};
     for (std::uint32_t cycle = 0;; ++cycle)
     {
         // The values are computed first: only the calls of TelemetryGroup::publish() are timed,
         // by the system time of the call, never the logical time of the sample (CPP-22)
         groups.prepare(origin, cycle);
-        const auto before = timeManager.now<quadrille::time::SystemClock>();
+        const act::os::Clock::time_point before = clocks.system.now();
         groups.publishPrepared();
-        const quadrille::time::Duration took =
-            timeManager.now<quadrille::time::SystemClock>() - before;
+        const act::os::Clock::duration took = clocks.system.now() - before;
         if (cycle % REPORT_EVERY == REPORT_EVERY - LONGEST_OVER)
         {
             longest = {};
@@ -186,18 +274,18 @@ void publishTask(void * /*unused*/)
         longest = std::max(longest, took);
         if (cycle % REPORT_EVERY == REPORT_EVERY - 1)
         {
-            logCounts(telemetry, longest);
+            logCounts(telemetry, measuring.stackFree(), longest);
         }
         vTaskDelayUntil(&wake, CYCLE_PERIOD);
     }
 }
 
 /**
- * @brief Read the identity of the board, start datalink over its UART, then telemetry with the
- *        groups of the check, then the task that publishes them, each once the one before
- *        succeeded (CPP-21)
- * @note On a failure, logs on RTT, and leaves nothing started that is not used: datalink is
- *       stopped when telemetry is not started.
+ * @brief Read the identity of the board, start datalink over its UART, then its object, then
+ *        telemetry and its object with the groups of the check, then the task that publishes
+ *        them, each once the one before succeeded (CPP-21)
+ * @note On a failure, logs on RTT, and leaves nothing started that is not used: datalink, then
+ *       its object, are stopped when telemetry is not started.
  */
 void startCheck()
 {
@@ -211,30 +299,43 @@ void startCheck()
         return;
     }
 
-    quadrille::datalink::DatalinkManager &datalink =
-        datalinkManager.emplace(timeManager, diagManager, driver, links, self, buffers.storage());
+    quadrille::datalink::DatalinkManager &datalink = datalinkManager.emplace(clocks,
+                                                                             timeManager,
+                                                                             diagManager,
+                                                                             datalinkThread,
+                                                                             links,
+                                                                             self,
+                                                                             buffers.storage());
     if (!datalink.init())
     {
         logger.error() << "telemetry-board-check: datalink did not start";
         return;
     }
+    datalinkThread.start(
+        datalink,
+        {.name = "datalink", .priority = DATALINK_PRIORITY, .stack = datalinkStack});
 
-    // The telemetry: its records go to the ground through two senders, and its configuration
-    // comes back through a receiver.
+    // The telemetry: its records go to the ground through two senders, measured, and its
+    // configuration comes back through a receiver.
     quadrille::telemetry::DatalinkTelemetryUplink &telemetryUplink =
         uplink.emplace(datalink, sampleSlots.storage(), descriptionSlots.storage());
-    quadrille::telemetry::TelemetryManager &telemetry = telemetryManager.emplace(timeManager,
+    StackMeasuringUplink &measuring = measuringUplink.emplace(telemetryUplink);
+    quadrille::telemetry::TelemetryManager &telemetry = telemetryManager.emplace(clocks,
                                                                                  diagManager,
-                                                                                 telemetryDriver,
-                                                                                 telemetryUplink,
+                                                                                 telemetryThread,
+                                                                                 measuring,
                                                                                  self.start,
                                                                                  TELEMETRY_SLOTS);
     if (!telemetry.init())
     {
         datalink.stop();
+        datalinkThread.stop();
         logger.error() << "telemetry-board-check: telemetry did not start";
         return;
     }
+    telemetryThread.start(
+        telemetry,
+        {.name = "telemetry", .priority = TELEMETRY_PRIORITY, .stack = telemetryStack});
     // The groups are made before the configuration can come, which refuses a group made after.
     checkGroups.emplace(telemetry.root());
     configReceiver.emplace(datalink, telemetry, diagManager, configStreams.streams());
@@ -249,8 +350,8 @@ void startCheck()
                   << quadrille::datalink::NodeIdText{self.id}.text();
 }
 
-/** @brief The start-up task: starts the check, then blocks for ever, while the tasks of datalink,
- *         of telemetry and of the check run */
+/** @brief The start-up task: starts the check, then blocks for ever, while the threads of the
+ *         timers, of datalink and of telemetry, and the task of the check, run */
 void startTask(void * /*unused*/)
 {
     startCheck();
@@ -265,13 +366,15 @@ void startTask(void * /*unused*/)
 int main()
 {
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). datalink is started by the start-up task, as the flight controller starts it.
+    // (CPP-21). datalink is started by the start-up task, as the flight controller starts it. The
+    // timers before the scheduler: their calls come once it runs.
     if (!timeManager.init() || !diagManager.init())
     {
         for (;;)
         {
         }
     }
+    timers.start({.name = "timers", .priority = TIMERS_PRIORITY, .stack = timersStack});
     xTaskCreateStatic(&startTask,
                       "start",
                       START_STACK_DEPTH,

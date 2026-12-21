@@ -41,6 +41,9 @@ class CutLink final : public datalink::AbsLink, private datalink::AbsLinkListene
     /** @copydoc datalink::AbsLink::stop() */
     void stop() override;
 
+    /** @brief Have the inner link give the blocks it received; each goes through onFrame() */
+    void receivePending() override;
+
     /** @brief Send a block through the inner link, or drop it while cut */
     [[nodiscard]] SendResult send(datalink::Neighbour to,
                                   std::span<const std::uint8_t> block) override;
@@ -58,6 +61,10 @@ class CutLink final : public datalink::AbsLink, private datalink::AbsLinkListene
     /** @brief Give a block received to the listener, unless cut; in the context of the inner
      *         link */
     void onFrame(datalink::Neighbour from, std::span<const std::uint8_t> frame) override;
+
+    /** @brief Tell the listener that the inner link has blocks to give; in the context of the
+     *         inner link */
+    void onReceiveDue() override;
 
   private:
     datalink::AbsLink &m_inner;

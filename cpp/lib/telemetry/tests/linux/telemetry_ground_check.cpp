@@ -11,7 +11,6 @@
 
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
-#include "datalink/linux/thread_datalink_driver.hpp"
 #include "datalink/linux/udp_link.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
@@ -19,6 +18,7 @@
 #include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/services/node_watch.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
@@ -26,11 +26,17 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "telemetry/constants/telemetry_timings.hpp"
+#include "telemetry/linux/config_store_event.hpp"
 #include "telemetry/linux/ground_config.hpp"
 #include "telemetry/linux/telemetry_config_store.hpp"
 #include "telemetry/linux/telemetry_receiver.hpp"
-#include "time/linux/steady_clock_driver.hpp"
+#include "time/linux/display_offset_from_os.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/active_object.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/timer_manager.hpp>
 
 #include <algorithm>
 #include <array>
@@ -42,6 +48,7 @@
 #include <iostream>
 #include <optional>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -188,7 +195,7 @@ namespace
             logger.error() << PREFIX << phase.name << ": not applied within "
                            << APPLIED_WITHIN.count() << " s  FAILED";
         }
-        if (phase.cutFor > time::Duration{})
+        if (phase.cutFor > act::os::Clock::duration{})
         {
             std::this_thread::sleep_until(start + phase.cutAt);
             link.setCut(true);
@@ -273,20 +280,30 @@ namespace
 bool runTelemetryGroundCheck(std::uint16_t discoveryPort)
 {
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). Both clocks are real time.
-    time::SteadyClockDriver systemClockDriver;
-    time::SteadyClockDriver logicalClockDriver;
-    time::TimeManager time{systemClockDriver, logicalClockDriver};
-    if (!time.init())
+    // (CPP-21). Both clocks are real time: one manager of timers for both. The timers first: a
+    // thread that does not start is the one exception of the laptop (CPP-5).
+    act::timer::TimerManager timers;
+    try
+    {
+        timers.start({.name = "timers"});
+    }
+    catch (const std::system_error &)
     {
         // No logs yet: they read the time.
+        std::cerr << PREFIX << "the thread of the timers did not start  FAILED\n";
+        return false;
+    }
+    const time::Clocks clocks{.system = timers, .logical = timers};
+    time::TimeManager time;
+    if (!time.init())
+    {
         std::cerr << PREFIX << "the time did not start  FAILED\n";
         return false;
     }
-    time.setDisplayOffset(systemClockDriver.displayOffsetFromOs());
+    time.setDisplayOffset(time::DisplayOffsetFromOs(timers));
 
     diag::StdoutLogSink console;
-    diag::DiagManager diag{time, console};
+    diag::DiagManager diag{clocks, console};
     if (!diag.init())
     {
         std::cerr << PREFIX << "the logs did not start  FAILED\n";
@@ -294,17 +311,20 @@ bool runTelemetryGroundCheck(std::uint16_t discoveryPort)
     }
     const diag::Logger &logger = diag.rootLogger();
 
-    // The data link, on the port of the discovery, through the link the phases cut.
-    datalink::ThreadDatalinkDriver driver;
+    // The data link, on the port of the discovery, through the link the phases cut. Its thread is
+    // made before it, which posts to it.
+    act::ao::ActiveObject<datalink::DatalinkWakeUp, datalink::DatalinkManager::QUEUE_CAPACITY>
+        thread;
     datalink::UdpLink udp{diag, discoveryPort};
     CutLink link{udp};
     const std::array<datalink::LinkConfig, 1> links{
         {{.link = &link, .timing = datalink::UDP_TIMING}}};
     datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     datalink::DatalinkManager datalink{
+        clocks,
         time,
         diag,
-        driver,
+        thread,
         links,
         {.id = datalink::drawRandomNumber(),
          .type = datalink::NodeType::BACKEND,
@@ -315,13 +335,36 @@ bool runTelemetryGroundCheck(std::uint16_t discoveryPort)
         logger.error() << PREFIX << "datalink did not start  FAILED";
         return false;
     }
+    try
+    {
+        thread.start(datalink, {.name = "datalink"});
+    }
+    catch (const std::system_error &)
+    {
+        datalink.stop();
+        logger.error() << PREFIX << "the thread of datalink did not start  FAILED";
+        return false;
+    }
 
-    // The telemetry of the backend, its writers the verdict and the CSV files. datalink is
-    // stopped before any of them goes, and the store first, since it sends.
+    // The telemetry of the backend, its writers the verdict and the CSV files. datalink and its
+    // thread are stopped before any of them goes, and the store and its thread first, since it
+    // sends. The thread of the store is made before it, which posts to it.
     datalink::ReliableReceiverBuffers<NODES> descriptionStreams;
     datalink::ReliableReceiverBuffers<NODES> sampleStreams;
     datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> configSlots;
-    TelemetryConfigStore store{datalink, diag, configSlots.storage()};
+    act::ao::ActiveObject<ConfigStoreEvent, TelemetryConfigStore::QUEUE_CAPACITY> storeThread;
+    TelemetryConfigStore store{clocks, datalink, diag, storeThread, configSlots.storage()};
+    try
+    {
+        storeThread.start(store, {.name = "config-store"});
+    }
+    catch (const std::system_error &)
+    {
+        datalink.stop();
+        thread.stop();
+        logger.error() << PREFIX << "the thread of the store did not start  FAILED";
+        return false;
+    }
     CheckVerdict verdict;
     CheckWriterFactory writers{verdict, diag, std::filesystem::path{CSV_FOLDER}};
     TelemetryReceiver receiver{datalink,
@@ -333,7 +376,9 @@ bool runTelemetryGroundCheck(std::uint16_t discoveryPort)
 
     const bool phasesPassed = playCheck(store, verdict, link, drones, logger);
     store.stop();
+    storeThread.stop();
     datalink.stop();
+    thread.stop();
     receiver.flush();
 
     const CheckVerdict::Report report = verdict.report();

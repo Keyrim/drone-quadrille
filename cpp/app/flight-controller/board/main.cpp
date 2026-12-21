@@ -23,7 +23,7 @@
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
-#include "telemetry/stm32f405/freertos_telemetry_driver.hpp"
+#include "telemetry/types/telemetry_event.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
@@ -34,6 +34,7 @@
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
 #include <portmacro.h>
+#include <projdefs.h>
 #include <task.h>
 
 #include <act_ao/active_object.hpp>
@@ -79,6 +80,14 @@ constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 3U;
  *         datalink had before it */
 constexpr std::size_t DATALINK_STACK_BYTES = 4096;
 
+/** @brief The priority of the object of telemetry: below datalink, which its passes send through,
+ *         as the task of telemetry had */
+constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 4U;
+
+/** @brief The size of the stack of the object of telemetry, in bytes: 2 KB, as the task of
+ *         telemetry had before it */
+constexpr std::size_t TELEMETRY_STACK_BYTES = 2048;
+
 /** @brief The depth of the stack of the start-up task, in words: 4 KB. It runs the start of
  *         datalink and its logs through GroundLogSink, about 1.4 KB used, measured on the board */
 constexpr std::size_t START_STACK_DEPTH = 1024;
@@ -117,7 +126,10 @@ quadrille::datalink::ReliableSenderBuffers<1, KEPT_LINES> lines;
 std::optional<quadrille::diag::GroundLogSink> groundSink;
 quadrille::datalink::ReliableSenderBuffers<1, TELEMETRY_SLOTS> sampleSlots;
 quadrille::datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
-quadrille::telemetry::FreeRtosTelemetryDriver telemetryDriver;
+act::ao::ActiveObject<quadrille::telemetry::TelemetryEvent,
+                      quadrille::telemetry::TelemetryManager::QUEUE_CAPACITY>
+    telemetryThread;
+act::os::ThreadStack<TELEMETRY_STACK_BYTES> telemetryStack;
 quadrille::datalink::ReliableReceiverBuffers<NODES> configStreams;
 /** @brief Made by the start-up task, once the sink of the ground is added */
 std::optional<quadrille::telemetry::DatalinkTelemetryUplink> uplink;
@@ -134,8 +146,8 @@ const std::array<quadrille::datalink::LinkConfig, 1> links{
 
 /**
  * @brief Read the identity of the board, start datalink over its UART, then its object, add the
- *        sink of the ground to diag, then start telemetry, each once the one before succeeded
- *        (CPP-21)
+ *        sink of the ground to diag, then start telemetry, then its object, each once the one
+ *        before succeeded (CPP-21)
  * @note On a failure, logs on RTT what stays on the board, and leaves nothing started that is
  *       not used: datalink, then its object, are stopped when the sink or telemetry is not
  *       started.
@@ -182,9 +194,9 @@ void startGroundLog()
     // comes back through a receiver.
     quadrille::telemetry::DatalinkTelemetryUplink &telemetryUplink =
         uplink.emplace(datalink, sampleSlots.storage(), descriptionSlots.storage());
-    quadrille::telemetry::TelemetryManager &telemetry = telemetryManager.emplace(timeManager,
+    quadrille::telemetry::TelemetryManager &telemetry = telemetryManager.emplace(clocks,
                                                                                  diagManager,
-                                                                                 telemetryDriver,
+                                                                                 telemetryThread,
                                                                                  telemetryUplink,
                                                                                  self.start,
                                                                                  TELEMETRY_SLOTS);
@@ -195,6 +207,9 @@ void startGroundLog()
         logger.error() << "telemetry did not start: the records stay on the board";
         return;
     }
+    telemetryThread.start(
+        telemetry,
+        {.name = "telemetry", .priority = TELEMETRY_PRIORITY, .stack = telemetryStack});
     // The groups are made before the configuration can come, which refuses a group made after.
     datalinkTelemetry.emplace(telemetry.root(), links.size());
     configReceiver.emplace(datalink, telemetry, diagManager, configStreams.streams());
@@ -210,7 +225,7 @@ void publishCounters()
     {
         return;
     }
-    datalinkTelemetry->publish(timeManager.now<quadrille::time::LogicalClock>(),
+    datalinkTelemetry->publish(clocks.logical.now(),
                                datalinkManager->counters(),
                                groundSink->counters(),
                                uplink->samplesCounters());

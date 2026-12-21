@@ -20,6 +20,8 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/ground_log_writer.hpp"
 #include "diag/services/log_receiver.hpp"
+#include "telemetry/linux/config_file_event.hpp"
+#include "telemetry/linux/config_store_event.hpp"
 #include "telemetry/linux/csv_writer_factory.hpp"
 #include "telemetry/linux/telemetry_config_file.hpp"
 #include "telemetry/linux/telemetry_config_store.hpp"
@@ -180,35 +182,76 @@ int main(int argc, char **argv)
     // The telemetry of the drones: the descriptions and the records of samples come through two
     // receivers, one stream per node each; the configuration goes out through a sender with
     // CONFIG_SLOTS places per drone. datalink is stopped before any of them goes, and the file
-    // and the store first, since they send.
+    // and the store first, each with its thread, since they send. Each thread is made before its
+    // handler, which posts to it.
     quadrille::datalink::ReliableReceiverBuffers<NODES> descriptionStreams;
     quadrille::datalink::ReliableReceiverBuffers<NODES> sampleStreams;
     quadrille::datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> configSlots;
-    quadrille::telemetry::TelemetryConfigStore store{datalink, diag, configSlots.storage()};
+    act::ao::ActiveObject<quadrille::telemetry::ConfigStoreEvent,
+                          quadrille::telemetry::TelemetryConfigStore::QUEUE_CAPACITY>
+        storeThread;
+    quadrille::telemetry::TelemetryConfigStore store{clocks,
+                                                     datalink,
+                                                     diag,
+                                                     storeThread,
+                                                     configSlots.storage()};
+    try
+    {
+        storeThread.start(store, {.name = "config-store"});
+    }
+    catch (const std::system_error &)
+    {
+        datalink.stop();
+        thread.stop();
+        diag.rootLogger().error() << "the thread of the store of telemetry did not start";
+        return EXIT_FAILURE;
+    }
     quadrille::telemetry::CsvWriterFactory csvFactory{diag, folder};
     quadrille::telemetry::TelemetryReceiver telemetry{datalink,
                                                       diag,
                                                       csvFactory,
                                                       descriptionStreams.streams(),
                                                       sampleStreams.streams()};
+    act::ao::ActiveObject<quadrille::telemetry::ConfigFileEvent,
+                          quadrille::telemetry::TelemetryConfigFile::QUEUE_CAPACITY>
+        fileThread;
     quadrille::telemetry::TelemetryConfigFile configFile{
+        clocks,
         diag,
+        fileThread,
         store,
         args.size() > 2 ? std::filesystem::path{args[2]}
                         : std::filesystem::path{DEFAULT_TELEMETRY_FILE}};
     configFile.start();
+    try
+    {
+        fileThread.start(configFile, {.name = "config-file"});
+    }
+    catch (const std::system_error &)
+    {
+        store.stop();
+        storeThread.stop();
+        datalink.stop();
+        thread.stop();
+        diag.rootLogger().error() << "the thread of the file of telemetry did not start";
+        return EXIT_FAILURE;
+    }
 
     diag.rootLogger().info() << "backend started, identity "
                              << quadrille::datalink::NodeIdText{id}.text() << ", log file " << path;
 
-    // The threads of the timers and of the data link do the work, until SIGINT or SIGTERM.
+    // The threads of the timers, of the data link, of the file and of the store do the work, until
+    // SIGINT or SIGTERM.
     int signal = 0;
     sigwait(&stopSignals, &signal);
     diag.rootLogger().info() << "backend stopping";
-    // The file and the store first, since they send; then datalink, then its thread: a turn
-    // asked runs, on links stopped; then the rows the receiver holds are written.
+    // The file and the store first, since they send, each then its thread, which drops the poll or
+    // the retry of its timer stopped; then datalink, then its thread: a turn asked runs, on links
+    // stopped; then the rows the receiver holds are written.
     configFile.stop();
+    fileThread.stop();
     store.stop();
+    storeThread.stop();
     datalink.stop();
     thread.stop();
     telemetry.flush();

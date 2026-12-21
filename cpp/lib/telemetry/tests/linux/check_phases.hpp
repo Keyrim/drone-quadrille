@@ -1,7 +1,8 @@
 #pragma once
 
 #include "telemetry/linux/ground_config.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <array>
 #include <cstdint>
@@ -24,9 +25,9 @@ struct CheckPhase
     std::string name;                       ///< What it checks, for the logs
     GroundConfig config;                    ///< The configuration the ground sets
     std::array<std::uint16_t, 3> applied{}; ///< The rates of check.fast, check.wide, check.slow
-    time::Duration length{};                ///< From the setting of its configuration
-    time::Duration cutAt{};                 ///< From the start of the phase
-    time::Duration cutFor{};                ///< 0: no cut
+    act::os::Clock::duration length{};      ///< From the setting of its configuration
+    act::os::Clock::duration cutAt{};       ///< From the start of the phase
+    act::os::Clock::duration cutFor{};      ///< 0: no cut
     bool lostExpected{};                    ///< The cut is longer than the drone holds
 };
 

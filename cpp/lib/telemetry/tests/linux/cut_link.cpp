@@ -33,6 +33,11 @@ void CutLink::stop()
     m_inner.stop();
 }
 
+void CutLink::receivePending()
+{
+    m_inner.receivePending();
+}
+
 datalink::AbsLink::SendResult CutLink::send(datalink::Neighbour to,
                                             std::span<const std::uint8_t> block)
 {
@@ -68,6 +73,12 @@ void CutLink::onFrame(datalink::Neighbour from, std::span<const std::uint8_t> fr
     {
         m_listener->onFrame(from, frame);
     }
+}
+
+void CutLink::onReceiveDue()
+{
+    // Even while cut: the blocks it asks to give are dropped by onFrame().
+    m_listener->onReceiveDue();
 }
 
 } // namespace quadrille::telemetry

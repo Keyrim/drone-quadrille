@@ -1,7 +1,8 @@
 #include "check_phases.hpp"
 
 #include "telemetry/linux/ground_config.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <chrono>
 #include <vector>
@@ -19,7 +20,7 @@ std::vector<CheckPhase> checkPhases(bool shortened)
 
     // The length of the program, or the shortened one of the unit test. The time after a cut
     // lets the rows that the drone held reach the ground and be written, a REORDER_WINDOW later.
-    const auto pick = [shortened](time::Duration program, time::Duration test) {
+    const auto pick = [shortened](act::os::Clock::duration program, act::os::Clock::duration test) {
         return shortened ? test : program;
     };
     // The drone holds about 6 s of rows of check.fast at 100 Hz in TELEMETRY_SLOTS records, and

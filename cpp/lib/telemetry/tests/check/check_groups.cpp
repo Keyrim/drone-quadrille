@@ -3,7 +3,8 @@
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <array>
 #include <chrono>
@@ -67,7 +68,7 @@ namespace
     template <std::size_t N>
     void valuesAt(std::string_view path,
                   const std::array<ChannelSpec, N> &channels,
-                  time::TimePoint<time::LogicalClock> time,
+                  act::os::Clock::time_point time,
                   std::array<float, N> &values)
     {
         for (std::size_t channel = 0; channel < N; ++channel)
@@ -88,13 +89,13 @@ CheckGroups::CheckGroups(TelemetryNode &root)
 {
 }
 
-void CheckGroups::publish(time::TimePoint<time::LogicalClock> origin, std::uint32_t cycle)
+void CheckGroups::publish(act::os::Clock::time_point origin, std::uint32_t cycle)
 {
     prepare(origin, cycle);
     publishPrepared();
 }
 
-void CheckGroups::prepare(time::TimePoint<time::LogicalClock> origin, std::uint32_t cycle)
+void CheckGroups::prepare(act::os::Clock::time_point origin, std::uint32_t cycle)
 {
     m_time = origin + std::chrono::milliseconds{cycle};
     m_wideDue = cycle % (FAST_HZ / WIDE_HZ) == 0;

@@ -4,7 +4,8 @@
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <array>
 #include <cstddef>
@@ -72,14 +73,14 @@ class CheckGroups
      *               whole milliseconds
      * @param cycle The cycle, at `origin` plus as many milliseconds
      */
-    void publish(time::TimePoint<time::LogicalClock> origin, std::uint32_t cycle);
+    void publish(act::os::Clock::time_point origin, std::uint32_t cycle);
 
     /**
      * @brief Compute the values of the groups of a cycle, and publish nothing
      * @param origin As in publish()
      * @param cycle As in publish()
      */
-    void prepare(time::TimePoint<time::LogicalClock> origin, std::uint32_t cycle);
+    void prepare(act::os::Clock::time_point origin, std::uint32_t cycle);
 
     /**
      * @brief Publish the groups of the cycle last prepared: only the calls of
@@ -92,7 +93,7 @@ class CheckGroups
     TelemetryGroup m_fast;                                  ///< check.fast
     TelemetryGroup m_wide;                                  ///< check.wide
     TelemetryGroup m_slow;                                  ///< check.slow
-    time::TimePoint<time::LogicalClock> m_time;             ///< The time of the cycle prepared
+    act::os::Clock::time_point m_time;                      ///< The time of the cycle prepared
     std::array<float, FAST_CHANNELS.size()> m_fastValues{}; ///< The values of check.fast
     std::array<float, WIDE_CHANNELS.size()> m_wideValues{}; ///< The values of check.wide
     std::array<float, SLOW_CHANNELS.size()> m_slowValues{}; ///< The values of check.slow

@@ -16,11 +16,11 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/ground_log_sink.hpp"
 #include "sim/services/sim_manager.hpp"
-#include "telemetry/linux/thread_telemetry_driver.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
+#include "telemetry/types/telemetry_event.hpp"
 #include "time/linux/display_offset_from_os.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
@@ -181,16 +181,19 @@ int main()
 
     // The telemetry: the records go to the backend through two senders, the descriptions apart
     // from the samples, and its configuration comes back through a receiver. Each is started once
-    // the one before it succeeded (CPP-21); datalink is stopped on a failure.
+    // the one before it succeeded (CPP-21); datalink and its thread are stopped on a failure. Its
+    // thread is made before it, which posts to it.
     quadrille::datalink::ReliableSenderBuffers<1, TELEMETRY_SLOTS> sampleSlots;
     quadrille::datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
     quadrille::telemetry::DatalinkTelemetryUplink uplink{datalink,
                                                          sampleSlots.storage(),
                                                          descriptionSlots.storage()};
-    quadrille::telemetry::ThreadTelemetryDriver telemetryDriver;
-    quadrille::telemetry::TelemetryManager telemetry{time,
+    act::ao::ActiveObject<quadrille::telemetry::TelemetryEvent,
+                          quadrille::telemetry::TelemetryManager::QUEUE_CAPACITY>
+        telemetryThread;
+    quadrille::telemetry::TelemetryManager telemetry{clocks,
                                                      diag,
-                                                     telemetryDriver,
+                                                     telemetryThread,
                                                      uplink,
                                                      start,
                                                      TELEMETRY_SLOTS};
@@ -199,6 +202,18 @@ int main()
         sim.stop();
         datalink.stop();
         thread.stop();
+        return EXIT_FAILURE;
+    }
+    try
+    {
+        telemetryThread.start(telemetry, {.name = "telemetry"});
+    }
+    catch (const std::system_error &)
+    {
+        sim.stop();
+        datalink.stop();
+        thread.stop();
+        diag.rootLogger().error() << "the thread of telemetry did not start";
         return EXIT_FAILURE;
     }
     // The groups are made before the configuration can come, which refuses a group made after.
@@ -222,7 +237,7 @@ int main()
         if (errno == EAGAIN)
         {
             ++beats;
-            datalinkTelemetry.publish(time.now<quadrille::time::LogicalClock>(),
+            datalinkTelemetry.publish(clocks.logical.now(),
                                       datalink.counters(),
                                       groundSink.counters(),
                                       uplink.samplesCounters());
@@ -233,10 +248,12 @@ int main()
         }
     }
     // The time of Gazebo first: no timer of the logical clock is called once the rest stops.
-    // Nothing publishes any more: telemetry stops before the groups it holds go, and before
-    // datalink. Then datalink, then its thread: a turn asked runs, on links stopped.
+    // Nothing publishes any more: telemetry, then its thread, which handles what it accepted,
+    // before the groups it holds go, and before datalink, which its passes send through. Then
+    // datalink, then its thread: a turn asked runs, on links stopped.
     sim.stop();
     telemetry.stop();
+    telemetryThread.stop();
     datalink.stop();
     thread.stop();
     return EXIT_SUCCESS;
