@@ -1,15 +1,20 @@
 // The check of datalink on the Wi-Fi module: three managers, drone - gateway - ground, over links
-// in memory, each in its own EspDatalinkDriver, under the time and the diag of the checks
-// (check_managers.hpp). The scenario and the values expected are those of the check of the flight
-// controller board (board_scenario.hpp).
+// in memory, each in its own active object, under the timers of the program and the time and the
+// diag of the checks (check_managers.hpp). The scenario and the values expected are those of the
+// check of the flight controller board (board_scenario.hpp).
 
 #include "datalink_check.hpp"
 
 #include "board_scenario.hpp"
 #include "check_managers.hpp"
+#include "stack_probe.hpp"
 
-#include "datalink/esp32c3/esp_datalink_driver.hpp"
+#include "datalink/services/datalink_manager.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
+#include "time/types/clocks.hpp"
 
+#include <act_ao/active_object.hpp>
+#include <act_os/thread.hpp>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -19,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 
 namespace quadrille::datalink
 {
@@ -28,9 +34,16 @@ namespace
     /** @brief The depth of the stack of the task of the scenario, in bytes, as ESP-IDF counts it */
     constexpr std::size_t SCENARIO_STACK_DEPTH = 2560;
 
-    /** @brief The priority of the task of the scenario: that of the clocks, above the tasks of
-     *         datalink, so that it joins and starts the nodes before a task of datalink runs */
+    /** @brief The priority of the task of the scenario: that of the timers, above the objects of
+     *         datalink, so that a turn never delays a step of the scenario */
     constexpr UBaseType_t SCENARIO_PRIORITY = configMAX_PRIORITIES - 3U;
+
+    /** @brief The priority of the object of each node, as in the program of the gateway */
+    constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 5U;
+
+    /** @brief The size of the stack of the object of each node, in bytes, as in the program of the
+     *         gateway */
+    constexpr std::size_t DATALINK_STACK_BYTES = 3584;
 
     /** @brief The longest wait for the scenario, in milliseconds: it takes about 10 s */
     constexpr std::uint32_t SCENARIO_TIMEOUT_MS = 90'000;
@@ -38,11 +51,40 @@ namespace
     /** @brief A task must leave free at least its stack divided by this: a quarter */
     constexpr std::size_t STACK_MARGIN_DIVISOR = 4;
 
+    /** @brief The stack the calling task left free at the least, in bytes */
+    std::uint32_t freeStackBytes()
+    {
+        return uxTaskGetStackHighWaterMark(nullptr);
+    }
+
+    /** @brief The thread of a node of the scenario, and the probe of its stack */
+    struct NodeThread
+    {
+        act::ao::ActiveObject<DatalinkWakeUp, DatalinkManager::QUEUE_CAPACITY> object;
+        act::os::ThreadStack<DATALINK_STACK_BYTES> stack{};
+        std::optional<StackProbe> probe; ///< Made by start()
+
+        /** @brief Link the probe in the manager, started, then start the object */
+        void start(DatalinkManager &manager, const char *name)
+        {
+            probe.emplace(manager, &freeStackBytes);
+            object.start(manager, {.name = name, .priority = DATALINK_PRIORITY, .stack = stack});
+        }
+
+        /** @return The least stack the object left free, in bytes; 0 when it did not start */
+        [[nodiscard]] std::uint32_t leastFree() const
+        {
+            return probe.has_value() ? probe->leastFree() : 0U;
+        }
+    };
+
     // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): static, as on the board
-    EspDatalinkDriver droneDriver;
-    EspDatalinkDriver gatewayDriver;
-    EspDatalinkDriver groundDriver;
-    BoardScenario scenario{checkTime(), checkDiag(), droneDriver, gatewayDriver, groundDriver};
+    // Before the scenario, whose managers post to them.
+    NodeThread drone;
+    NodeThread gateway;
+    NodeThread ground;
+    /** @brief Made by runBoardCheck(), with the timers of the program */
+    std::optional<BoardScenario> scenario;
     volatile BoardScenarioResults results{};
     StaticSemaphore_t scenarioEndBuffer{};
     SemaphoreHandle_t scenarioEnd{nullptr}; ///< Given by the task of the scenario once it is over
@@ -56,11 +98,18 @@ namespace
         vTaskDelay(pdMS_TO_TICKS(milliseconds));
     }
 
-    /** @brief The task of the scenario: runs it once, tells its end, then waits for ever */
+    /** @brief The task of the scenario: starts the managers, then their objects, runs it once,
+     *         tells its end, then waits for ever */
     void scenarioTask(void * /*unused*/)
     {
-        scenario.run(&sleepMs, results);
-        results.droneStackFree = droneDriver.minimumFreeStackBytes();
+        if (scenario->start())
+        {
+            drone.start(scenario->drone(), "drone");
+            gateway.start(scenario->gateway(), "gateway");
+            ground.start(scenario->ground(), "ground");
+        }
+        scenario->run(&sleepMs, results);
+        results.droneStackFree = drone.leastFree();
         xSemaphoreGive(scenarioEnd);
         vTaskSuspend(nullptr);
     }
@@ -98,13 +147,19 @@ namespace
 
 } // namespace
 
-bool runBoardCheck()
+bool runBoardCheck(time::Clocks clocks)
 {
-    if (startCheckManagers() != CheckManagersResult::OK)
+    if (startCheckManagers(clocks) != CheckManagersResult::OK)
     {
         std::printf("datalink: init FAILED\n");
         return false;
     }
+    scenario.emplace(clocks,
+                     checkTime(),
+                     checkDiag(clocks),
+                     drone.object,
+                     gateway.object,
+                     ground.object);
     scenarioEnd = xSemaphoreCreateBinaryStatic(&scenarioEndBuffer);
     const TaskHandle_t task = xTaskCreateStatic(&scenarioTask,
                                                 "scenario",
@@ -121,7 +176,7 @@ bool runBoardCheck()
 
     constexpr std::int64_t groundMessages = BoardScenario::RELIABLE_MESSAGES;
     constexpr std::int64_t ackedMessages = BoardScenario::ACKED_MESSAGES;
-    constexpr std::int64_t driverStackMin = EspDatalinkDriver::STACK_DEPTH / STACK_MARGIN_DIVISOR;
+    constexpr std::int64_t datalinkStackMin = DATALINK_STACK_BYTES / STACK_MARGIN_DIVISOR;
     constexpr std::int64_t scenarioStackMin = SCENARIO_STACK_DEPTH / STACK_MARGIN_DIVISOR;
     bool passed = true;
     passed &= expect("done", results.done, 1, 1);
@@ -135,12 +190,9 @@ bool runBoardCheck()
     passed &= expectAtLeast("backendLost", results.backendLost, 1);
     show("relayDropped", results.relayDropped);
     show("drainMs", results.drainMs);
-    passed &= expectAtLeast("droneStackLeftBytes", results.droneStackFree, driverStackMin);
-    passed &= expectAtLeast("gatewayStackLeftBytes",
-                            gatewayDriver.minimumFreeStackBytes(),
-                            driverStackMin);
-    passed &=
-        expectAtLeast("groundStackLeftBytes", groundDriver.minimumFreeStackBytes(), driverStackMin);
+    passed &= expectAtLeast("droneStackLeftBytes", results.droneStackFree, datalinkStackMin);
+    passed &= expectAtLeast("gatewayStackLeftBytes", gateway.leastFree(), datalinkStackMin);
+    passed &= expectAtLeast("groundStackLeftBytes", ground.leastFree(), datalinkStackMin);
     passed &= expectAtLeast("scenarioStackLeftBytes",
                             uxTaskGetStackHighWaterMark(task),
                             scenarioStackMin);

@@ -8,9 +8,9 @@
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/services/datalink_manager.hpp"
-#include "datalink/stm32f405/freertos_datalink_driver.hpp"
 #include "datalink/stm32f405/hardware_identity.hpp"
 #include "datalink/stm32f405/usart1_link.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/services/diag_manager.hpp"
@@ -18,16 +18,19 @@
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
 #include "time/services/time_manager.hpp"
-#include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
+#include "time/stm32f405/tim5_timer_manager.hpp"
+#include "time/types/clocks.hpp"
 #include "uart/stm32f405/usart_id.hpp"
 #include "uart/stm32f405/usart_port.hpp"
-#include "worker/stm32f405/freertos_worker.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
 #include <portmacro.h>
 #include <task.h>
+
+#include <act_ao/active_object.hpp>
+#include <act_os/thread.hpp>
 
 #include <array>
 #include <cstddef>
@@ -48,35 +51,50 @@ constexpr std::size_t RECEIVED = 2 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEIG
 /** @brief The lines kept while the backend is not heard, or has not acknowledged them */
 constexpr std::size_t KEPT_LINES = 64;
 
+/** @brief The priority of the thread of the timers: the highest, as their calls only post */
+constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
+
+/** @brief The size of the stack of the thread of the timers, in bytes */
+constexpr std::size_t TIMERS_STACK_BYTES = 1024;
+
+/** @brief The priority of the object of datalink, which also reads its UART: below the thread of
+ *         the timers */
+constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 3U;
+
+/** @brief The size of the stack of the object of datalink, in bytes: 4 KB, as the task of
+ *         datalink had before it */
+constexpr std::size_t DATALINK_STACK_BYTES = 4096;
+
 /** @brief The depth of the stack of the start-up task, in words: 4 KB. It runs the start of
  *         datalink and its logs through GroundLogSink, about 1.4 KB used, measured on the board */
 constexpr std::size_t START_STACK_DEPTH = 1024;
 
-/** @brief The priority of the start-up task: below the task of datalink, which may run its first
- *         turn while the task starts it */
+/** @brief The priority of the start-up task: below the object of datalink, which may run its first
+ *         turn while the task adds the sink of the ground */
 constexpr UBaseType_t START_PRIORITY = configMAX_PRIORITIES - 4U;
 
 // The program lives as long as the board runs: its objects are static, made before the
 // scheduler starts, but datalink, which needs the identity of the board, and the sink of the
-// ground, which needs datalink started: the start-up task makes them in their place.
+// ground, which needs datalink started: the start-up task makes them in their place. The object
+// of datalink is made before datalink, which posts to it.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
-quadrille::time::FreeRtosClockDriver systemClockDriver{timeCounter,
-                                                       quadrille::time::Tim5Counter::Channel::CH1};
-quadrille::time::FreeRtosClockDriver logicalClockDriver{timeCounter,
-                                                        quadrille::time::Tim5Counter::Channel::CH2};
-quadrille::time::TimeManager timeManager{systemClockDriver, logicalClockDriver};
+quadrille::time::TimeManager timeManager;
+quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
+act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+/** @brief The one manager of the board, given for both clocks */
+const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
-quadrille::diag::DiagManager diagManager{timeManager, logSink};
+quadrille::diag::DiagManager diagManager{clocks, logSink};
 std::array<std::uint8_t, quadrille::datalink::Usart1Link::RECEIVE_RING_SIZE> uartReceiveRing{};
 std::array<std::uint8_t, quadrille::datalink::Usart1Link::SEND_RING_SIZE> uartSendRing{};
 quadrille::uart::UsartPort uartPort{
     quadrille::uart::UsartId::USART_1, QUADRILLE_DATALINK_UART_BAUD, uartReceiveRing, uartSendRing};
-std::array<StackType_t, quadrille::datalink::Usart1Link::STACK_DEPTH> uartStack{};
-quadrille::worker::FreeRtosWorker uartWorker{
-    "usart1", quadrille::datalink::Usart1Link::TASK_PRIORITY, uartStack};
-quadrille::datalink::Usart1Link uartLink{uartPort, uartWorker};
-quadrille::datalink::FreeRtosDatalinkDriver driver;
+quadrille::datalink::Usart1Link uartLink{uartPort};
+act::ao::ActiveObject<quadrille::datalink::DatalinkWakeUp,
+                      quadrille::datalink::DatalinkManager::QUEUE_CAPACITY>
+    datalinkThread;
+act::os::ThreadStack<DATALINK_STACK_BYTES> datalinkStack;
 quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
 /** @brief Made by the start-up task, once the identity is read */
 std::optional<quadrille::datalink::DatalinkManager> datalinkManager;
@@ -92,10 +110,10 @@ const std::array<quadrille::datalink::LinkConfig, 1> links{
     {{.link = &uartLink, .timing = quadrille::datalink::UART_TIMING}}};
 
 /**
- * @brief Read the identity of the board, start datalink over its UART, then add the sink of the
- *        ground to diag, each once the one before succeeded (CPP-21)
+ * @brief Read the identity of the board, start datalink over its UART, then its object, then add
+ *        the sink of the ground to diag, each once the one before succeeded (CPP-21)
  * @note On a failure, logs on RTT that the lines stay on the board, and leaves nothing started
- *       that is not used: datalink is stopped when the sink is not added.
+ *       that is not used: datalink, then its object, are stopped when the sink is not added.
  */
 void startGroundLog()
 {
@@ -109,20 +127,28 @@ void startGroundLog()
         return;
     }
 
-    quadrille::datalink::DatalinkManager &datalink =
-        datalinkManager.emplace(timeManager, diagManager, driver, links, self, buffers.storage());
+    quadrille::datalink::DatalinkManager &datalink = datalinkManager.emplace(clocks,
+                                                                             timeManager,
+                                                                             diagManager,
+                                                                             datalinkThread,
+                                                                             links,
+                                                                             self,
+                                                                             buffers.storage());
     if (!datalink.init())
     {
         logger.error() << "datalink did not start: the lines stay on the board";
         return;
     }
+    datalinkThread.start(
+        datalink,
+        {.name = "datalink", .priority = DATALINK_PRIORITY, .stack = datalinkStack});
 
     // The lines go to the backend too, kept until it acknowledges them.
-    quadrille::diag::GroundLogSink &sink =
-        groundSink.emplace(timeManager, datalink, lines.storage());
+    quadrille::diag::GroundLogSink &sink = groundSink.emplace(clocks, datalink, lines.storage());
     if (diagManager.addSink(sink) != quadrille::diag::DiagManager::AddSinkResult::OK)
     {
         datalink.stop();
+        datalinkThread.stop();
         logger.error() << "the sink of the ground is not added: the lines stay on the board";
         return;
     }
@@ -130,8 +156,8 @@ void startGroundLog()
                   << quadrille::datalink::NodeIdText{self.id}.text();
 }
 
-/** @brief The start-up task: starts the log of the ground, then blocks for ever, while the tasks
- *         of datalink run */
+/** @brief The start-up task: starts the log of the ground, then blocks for ever, while the
+ *         threads of the timers and of datalink run */
 void startTask(void * /*unused*/)
 {
     startGroundLog();
@@ -147,13 +173,14 @@ int main()
 {
     // The managers in the order of their dependencies, each used once its init() succeeded
     // (CPP-21). datalink is started by the start-up task, as the speed check of the board starts
-    // it.
+    // it. The timers before the scheduler: their calls come once it runs.
     if (!timeManager.init() || !diagManager.init())
     {
         for (;;)
         {
         }
     }
+    timers.start({.name = "timers", .priority = TIMERS_PRIORITY, .stack = timersStack});
     xTaskCreateStatic(&startTask,
                       "start",
                       START_STACK_DEPTH,

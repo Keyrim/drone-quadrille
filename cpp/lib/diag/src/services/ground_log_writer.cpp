@@ -5,6 +5,9 @@
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
+#include <act_os/clock.hpp>
+#include <act_timer/abs_timer_manager.hpp>
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -87,7 +90,7 @@ namespace
         }
 
         /** @brief Append a duration in seconds, with six decimals */
-        void appendSeconds(time::Duration time)
+        void appendSeconds(act::os::Clock::duration time)
         {
             const std::int64_t count = time.count();
             if (count < 0)
@@ -114,12 +117,14 @@ namespace
 
 } // namespace
 
-GroundLogWriter::GroundLogWriter(const time::TimeManager &time,
+GroundLogWriter::GroundLogWriter(time::Clocks clocks,
+                                 const time::TimeManager &time,
                                  std::string_view selfType,
                                  std::uint64_t selfId,
                                  AbsLogSink &file,
                                  AbsLogSink &console)
-    : m_time(time),
+    : m_clocks(clocks),
+      m_time(time),
       m_selfTypeSize(std::min(selfType.size(), MAX_TYPE_SIZE)),
       m_selfId(selfId),
       m_file(file),
@@ -135,11 +140,11 @@ AbsLogSink::StartResult GroundLogWriter::start()
 
 void GroundLogWriter::write(std::string_view line)
 {
-    const time::Duration now = m_time.now<time::SystemClock>().time_since_epoch();
+    const act::os::Clock::time_point now = m_clocks.system.now();
     writeLine({m_selfType.data(), m_selfTypeSize},
               m_selfId,
-              m_time.toDisplayTime(time::TimePoint<time::SystemClock>{now}),
-              now,
+              m_time.toDisplayTime(now),
+              now.time_since_epoch(),
               line,
               false);
 }
@@ -147,7 +152,7 @@ void GroundLogWriter::write(std::string_view line)
 void GroundLogWriter::writeReceived(std::string_view nodeType,
                                     std::uint64_t nodeId,
                                     std::optional<time::DisplayTime> displayTime,
-                                    time::Duration systemTime,
+                                    act::os::Clock::duration systemTime,
                                     std::string_view line)
 {
     writeLine(nodeType, nodeId, displayTime, systemTime, line, true);
@@ -156,7 +161,7 @@ void GroundLogWriter::writeReceived(std::string_view nodeType,
 void GroundLogWriter::writeLine(std::string_view nodeType,
                                 std::uint64_t nodeId,
                                 std::optional<time::DisplayTime> displayTime,
-                                time::Duration systemTime,
+                                act::os::Clock::duration systemTime,
                                 std::string_view line,
                                 bool toConsole)
 {

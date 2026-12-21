@@ -2,7 +2,8 @@
 
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <span>
@@ -31,7 +32,7 @@ class AbsLinkLayerListener
                             Neighbour from,
                             Delivery delivery,
                             std::span<const std::uint8_t> envelope,
-                            time::TimePoint<time::SystemClock> now) = 0;
+                            act::os::Clock::time_point now) = 0;
 
     /**
      * @brief A neighbour is up: greeted, or started again
@@ -41,7 +42,7 @@ class AbsLinkLayerListener
      */
     virtual void onNeighbourUp(std::uint8_t link,
                                Neighbour neighbour,
-                               time::TimePoint<time::SystemClock> now) = 0;
+                               act::os::Clock::time_point now) = 0;
 
     /**
      * @brief A neighbour up is down: lost, refused a frame, or started again

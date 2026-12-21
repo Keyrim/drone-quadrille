@@ -52,7 +52,9 @@ ESP-IDF builds only the components that
 require; none is fetched from the registry of components. What the
 project sets in the configuration of ESP-IDF, and why, is in
 [sdkconfig.defaults](../../cpp/node/esp32c3/sdkconfig.defaults); the rest
-keeps the defaults of ESP-IDF.
+keeps the defaults of ESP-IDF. A change to `sdkconfig.defaults` reaches
+the build only once `cpp/build/esp32c3` is removed: ESP-IDF keeps the
+values of the `sdkconfig` it generated there.
 
 Every preset builds in Debug, at `-Og`: the binaries keep their debug
 information, and are optimised only as far as debugging stays easy.

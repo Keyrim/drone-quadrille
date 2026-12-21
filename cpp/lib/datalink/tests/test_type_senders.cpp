@@ -20,7 +20,8 @@
 #include "diag/services/abs_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "test_messages.pb.h"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -52,8 +53,8 @@ namespace
     constexpr std::size_t VALUES = 10;
     constexpr std::size_t LOG_SLOTS = 16;
     /** @brief Long enough for a record sent to a node heard to be acknowledged */
-    constexpr time::Duration ACKED_WITHIN = 4 * RELIABLE_ACK_PERIOD;
-    constexpr time::Duration CUT_FOR = 2s;
+    constexpr act::os::Clock::duration ACKED_WITHIN = 4 * RELIABLE_ACK_PERIOD;
+    constexpr act::os::Clock::duration CUT_FOR = 2s;
 
     /** @brief A message of the tests sent through the reliable delivery */
     datalink_test_TestGround ground(std::uint32_t value)
@@ -352,6 +353,7 @@ namespace
 
         // It starts again as a new identity, heard before the old one is lost.
         GroundNode newGround{
+            m_clocks,
             m_time,
             {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = SECOND_START},
             {{{.address = GROUND_ADDRESS}}}};
@@ -359,7 +361,7 @@ namespace
         ReliableReceiverBuffers<NODES> newBuffers;
         const GroundReceived newReceived{newGround.manager, newBuffers.streams()};
         ASSERT_TRUE(newGround.start());
-        settleAlso(newGround.driver);
+        settleAlso(newGround.thread);
         advance(LOST_AFTER + ANNOUNCE_PERIOD + RELIABLE_RETRY);
 
         EXPECT_EQ(sorted(newReceived.values), range(HELD + 1, 2 * HELD));
@@ -375,12 +377,13 @@ namespace
     {
         // A second backend on the link of the drone, one to several: the drone hears both.
         GroundNode otherGround{
+            m_clocks,
             m_time,
             {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
             {{{.address = OTHER_GROUND_ADDRESS}}}};
         MemoryLink::Join(m_drone.link(), otherGround.link());
         ASSERT_TRUE(otherGround.start());
-        settleAlso(otherGround.driver);
+        settleAlso(otherGround.thread);
         ReliableReceiverBuffers<NODES> groundBuffers;
         const GroundReceived groundReceived{m_ground.manager, groundBuffers.streams()};
         ReliableReceiverBuffers<NODES> otherBuffers;
@@ -424,6 +427,7 @@ namespace
         ASSERT_TRUE(sendValues(sender, 1, HELD));
 
         GroundNode newGround{
+            m_clocks,
             m_time,
             {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = SECOND_START},
             {{{.address = GROUND_ADDRESS}}}};
@@ -431,7 +435,7 @@ namespace
         ReliableReceiverBuffers<NODES> newBuffers;
         const GroundReceived newReceived{newGround.manager, newBuffers.streams()};
         ASSERT_TRUE(newGround.start());
-        settleAlso(newGround.driver);
+        settleAlso(newGround.thread);
         advance(ANNOUNCE_PERIOD + RELIABLE_RETRY);
         newGround.manager.stop();
 
@@ -443,12 +447,13 @@ namespace
     {
         // A drone of a table of one place, joined to the ground.
         TestNode<1, 1> smallDrone{
+            m_clocks,
             m_time,
             {.id = SMALL_DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = EXTRA_START},
             {{{.address = DRONE_ADDRESS}}}};
         ASSERT_TRUE(smallDrone.start());
         MemoryLink::Connect(smallDrone.link(), m_ground.link());
-        settleAlso(smallDrone.driver);
+        settleAlso(smallDrone.thread);
         ReliableReceiverBuffers<NODES> oldBuffers;
         const GroundReceived oldReceived{m_ground.manager, oldBuffers.streams()};
         ReliableSenderBuffers<1, SLOTS> senderBuffers;
@@ -467,6 +472,7 @@ namespace
 
         // A new backend takes the only place: the old one is forgotten before it appears.
         GroundNode newGround{
+            m_clocks,
             m_time,
             {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = SECOND_START},
             {{{.address = GROUND_ADDRESS}}}};
@@ -474,7 +480,7 @@ namespace
         ReliableReceiverBuffers<NODES> newBuffers;
         const GroundReceived newReceived{newGround.manager, newBuffers.streams()};
         ASSERT_TRUE(newGround.start());
-        settleAlso(newGround.driver);
+        settleAlso(newGround.thread);
         advance(ANNOUNCE_PERIOD + RELIABLE_RETRY);
         ASSERT_FALSE(smallDrone.manager.typeOf(GROUND_ID).has_value());
         ASSERT_EQ(smallDrone.manager.typeOf(NEW_GROUND_ID), NodeType::BACKEND);
@@ -524,7 +530,7 @@ namespace
                                                       NodeType::BACKEND,
                                                       senderBuffers.storage()};
         // The logs of the drone, datalink included, go through the sender: a log written with the
-        // lock of datalink held would take it again, which the manual driver fails.
+        // lock of datalink held would take it again, which the mutex of datalink asserts.
         SenderLogSink sink{sender};
         ASSERT_EQ(m_drone.diag.addSink(sink), diag::DiagManager::AddSinkResult::OK);
 

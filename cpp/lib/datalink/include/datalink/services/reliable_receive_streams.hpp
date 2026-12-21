@@ -5,7 +5,8 @@
 #include "datalink/models/reliable_receive_state.hpp"
 #include "datalink/models/reliable_record_view.hpp"
 #include "datalink/types/node_id.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <span>
@@ -63,9 +64,7 @@ class ReliableReceiveStreams
      * @param record The record, for which accept() returned DELIVER
      * @param now The time
      */
-    void markTaken(NodeId source,
-                   const ReliableRecordView &record,
-                   time::TimePoint<time::SystemClock> now);
+    void markTaken(NodeId source, const ReliableRecordView &record, act::os::Clock::time_point now);
 
     /**
      * @brief Marks a record received again: the ack of its stream is due again
@@ -75,7 +74,7 @@ class ReliableReceiveStreams
      */
     void markDuplicate(NodeId source,
                        const ReliableRecordView &record,
-                       time::TimePoint<time::SystemClock> now);
+                       act::os::Clock::time_point now);
 
     /**
      * @brief Sends the acks due, at most one per stream every RELIABLE_ACK_PERIOD
@@ -87,7 +86,7 @@ class ReliableReceiveStreams
      *        RELIABLE_ACK_PERIOD; it must not call this receiver
      */
     template <class TSendAck>
-    void process(time::TimePoint<time::SystemClock> now, TSendAck sendAck)
+    void process(act::os::Clock::time_point now, TSendAck sendAck)
     {
         for (ReliableReceiveState &state : m_states)
         {

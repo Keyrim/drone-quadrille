@@ -12,7 +12,8 @@
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/neighbour_state.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <algorithm>
 #include <array>
@@ -27,7 +28,7 @@ namespace quadrille::datalink
 
 namespace
 {
-    using SysTime = time::TimePoint<time::SystemClock>;
+    using SysTime = act::os::Clock::time_point;
 
     /** @brief The size of a HELLO, of a HELLO_ACK and of a BEACON: kind, version, start on 4
      *         bytes */
@@ -82,7 +83,7 @@ namespace
     Arrival recordId(NeighbourEntry &entry,
                      std::uint8_t id,
                      SysTime now,
-                     time::Duration forgetAfter)
+                     act::os::Clock::duration forgetAfter)
     {
         if (entry.idSeen && now - entry.lastData >= forgetAfter)
         {
@@ -455,7 +456,7 @@ void LinkLayer::onAck(Neighbour from, std::uint8_t id, SysTime now)
         {
             // A DATA sent again is not measured: its ACK may answer any of its sends.
             RoundTrips &trips = m_counters.roundTrips;
-            const time::Duration trip = now - acked->firstSent;
+            const act::os::Clock::duration trip = now - acked->firstSent;
             trips.shortest = trips.count == 0 ? trip : std::min(trips.shortest, trip);
             trips.longest = std::max(trips.longest, trip);
             trips.total += trip;

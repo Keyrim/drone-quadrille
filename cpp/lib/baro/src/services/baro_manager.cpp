@@ -5,19 +5,23 @@
 #include "baro/services/abs_baro_backend.hpp"
 #include "baro/services/abs_baro_listener.hpp"
 #include "baro/services/baro_state_machine.hpp"
+#include "baro/types/baro_event.hpp"
 #include "baro/types/baro_state.hpp"
 #include "baro/types/baro_step.hpp"
 #include "baro/types/step_result.hpp"
 #include "diag/services/diag_manager.hpp"
-#include "time/services/time_manager.hpp"
-#include "time/services/timeout.hpp"
 #include "time/types/clocks.hpp"
-#include "worker/services/abs_worker.hpp"
+
+#include <act_ao/abs_active_object.hpp>
+#include <act_os/assert.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/timer.hpp>
 
 #include <atomic>
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <variant>
 
 namespace quadrille::baro
 {
@@ -30,33 +34,29 @@ namespace
 
 } // namespace
 
-BaroManager::BaroManager(time::TimeManager &time,
+BaroManager::BaroManager(time::Clocks clocks,
                          diag::DiagManager &diag,
-                         worker::AbsWorker &worker,
+                         act::ao::AbsActiveObject<BaroEvent> &events,
                          AbsBaroBackend &backend,
                          AbsBaroListener &listener)
-    : m_time(time),
+    : m_clocks(clocks),
       m_logger(diag.createLogger("baro")),
-      m_worker(worker),
+      m_events(events),
       m_backend(backend),
       m_listener(listener),
-      m_stepDeadline(time.createTimeout<time::SystemClock, &BaroManager::postStepDeadline>(*this)),
-      m_readTimer(time.createTimer<time::LogicalClock, &BaroManager::postReadDue>(*this)),
-      m_retry(time.createTimeout<time::SystemClock, &BaroManager::postRetry>(*this))
+      m_stepDeadline(clocks.system,
+                     [this](act::timer::Timer::StartId start) { post(BaroStepDeadline{start}); }),
+      m_readTimer(clocks.logical, [this](act::timer::Timer::StartId start) { postReadDue(start); }),
+      m_retry(clocks.system, [this](act::timer::Timer::StartId start) { post(BaroRetry{start}); })
 {
 }
 
 bool BaroManager::init()
 {
-    if (m_worker.start(*this) != worker::AbsWorker::StartResult::OK)
-    {
-        m_logger.error() << "not started: no task";
-        return false;
-    }
+    // Posted before the backend starts: nothing of the backend comes before the start in the
+    // queue.
+    post(BaroStart{});
     m_backend.start(*this);
-    m_readTimer.start(READ_PERIOD);
-    m_startDue.store(true, std::memory_order_release);
-    m_worker.wakeUp();
     return true;
 }
 
@@ -65,61 +65,79 @@ std::uint32_t BaroManager::missedSamples() const
     return m_machine.missedSamples();
 }
 
+void BaroManager::handle(const BaroEvent &event)
+{
+    std::visit([this](const auto &message) { take(message); }, event);
+}
+
 void BaroManager::onStepDone(StepResult result)
 {
-    m_stepDone.store(static_cast<std::uint8_t>(result), std::memory_order_release);
-    m_worker.wakeUpFromInterrupt();
+    post(BaroStepDone{.result = result, .step = m_step.load(std::memory_order_relaxed)});
 }
 
-void BaroManager::onWakeUp()
+void BaroManager::post(const BaroEvent &event)
 {
-    takeStart();
-    takeStepDone();
-    takeStepDeadline();
-    takeReadDue();
-    takeRetry();
+    // Out of the assertion, whose condition a build without assertions does not evaluate.
+    [[maybe_unused]] const bool isAccepted = m_events.postEvent(event);
+    ACT_OS_ASSERT(isAccepted && "the queue of baro holds every event that can wait");
 }
 
-void BaroManager::postStepDeadline()
+void BaroManager::postReadDue(act::timer::Timer::StartId start)
 {
-    m_stepDeadlineDue.store(true, std::memory_order_release);
-    m_worker.wakeUp();
-}
-
-void BaroManager::postReadDue()
-{
-    m_readDue.store(true, std::memory_order_release);
-    m_worker.wakeUp();
-}
-
-void BaroManager::postRetry()
-{
-    m_retryDue.store(true, std::memory_order_release);
-    m_worker.wakeUp();
-}
-
-void BaroManager::takeStart()
-{
-    if (m_startDue.exchange(false, std::memory_order_acquire))
+    // A wake-up: one at most waits, and its handling reads the logical time of the moment.
+    if (m_readDueWaits.exchange(true, std::memory_order_acq_rel))
     {
-        apply(m_machine.start());
+        return;
+    }
+    if (!m_events.postEvent(BaroReadDue{start}))
+    {
+        // Refused, and counted by the object: the next read due is posted, so that baro does not
+        // stall.
+        m_readDueWaits.exchange(false, std::memory_order_acq_rel);
     }
 }
 
-void BaroManager::takeStepDone()
+void BaroManager::take(const BaroStart & /*start*/)
 {
-    const std::uint8_t done = m_stepDone.exchange(NO_STEP_DONE, std::memory_order_acquire);
-    if (done == NO_STEP_DONE)
+    m_readTimer.startPeriodic(READ_PERIOD);
+    apply(m_machine.start());
+}
+
+void BaroManager::take(const BaroStepDone &done)
+{
+    // The end of a step aborted since, told before or during its abort: never taken as the end of
+    // the step that runs.
+    if (done.step != m_step.load(std::memory_order_relaxed))
     {
         return;
     }
     m_stepDeadline.stop();
-    apply(endStep(static_cast<StepResult>(done)));
+    apply(endStep(done.result));
 }
 
-void BaroManager::takeStepDeadline()
+void BaroManager::take(const BaroReadDue &readDue)
 {
-    if (!time::takeCountdown(m_stepDeadlineDue, m_stepDeadline))
+    // Cleared first: a read due from now on is posted, and is a sample of its own.
+    m_readDueWaits.exchange(false, std::memory_order_acq_rel);
+    // A call that a pass had taken when the timer was stopped or started again.
+    if (!m_readTimer.isCurrent(readDue.start))
+    {
+        return;
+    }
+    // The time of the sample: the logical time when the thread takes the read due.
+    const act::os::Clock::time_point time = m_clocks.logical.now();
+    const Actions actions = m_machine.onReadDue();
+    if (actions.startStep == BaroStep::READ)
+    {
+        m_sampleTime = time;
+    }
+    apply(actions);
+}
+
+void BaroManager::take(const BaroStepDeadline &deadline)
+{
+    // A call that a pass had taken when the step ended, or was aborted: the step is not late.
+    if (!m_stepDeadline.isCurrent(deadline.start))
     {
         return;
     }
@@ -132,25 +150,9 @@ void BaroManager::takeStepDeadline()
     apply(actions);
 }
 
-void BaroManager::takeReadDue()
+void BaroManager::take(const BaroRetry &retry)
 {
-    if (!m_readDue.exchange(false, std::memory_order_acquire))
-    {
-        return;
-    }
-    // The time of the sample: the logical time when the task takes the read due.
-    const time::TimePoint<time::LogicalClock> time = m_time.now<time::LogicalClock>();
-    const Actions actions = m_machine.onReadDue();
-    if (actions.startStep == BaroStep::READ)
-    {
-        m_sampleTime = time;
-    }
-    apply(actions);
-}
-
-void BaroManager::takeRetry()
-{
-    if (time::takeCountdown(m_retryDue, m_retry))
+    if (m_retry.isCurrent(retry.start))
     {
         apply(m_machine.onRetryDue());
     }
@@ -179,7 +181,7 @@ void BaroManager::apply(Actions actions)
         }
         if (actions.startRetry)
         {
-            m_retry.start(RETRY_DELAY);
+            m_retry.startOnce(RETRY_DELAY);
         }
         tell(actions);
         if (!actions.startStep.has_value())
@@ -189,7 +191,7 @@ void BaroManager::apply(Actions actions)
         const StepResult result = callStep(*actions.startStep);
         if (result == StepResult::OK)
         {
-            m_stepDeadline.start(STEP_DEADLINE);
+            m_stepDeadline.startOnce(STEP_DEADLINE);
             return;
         }
         actions = endStep(result);
@@ -200,13 +202,15 @@ void BaroManager::abortStep()
 {
     m_backend.abort();
     m_stepDeadline.stop();
-    // An end told before or during abort() is the one of the step aborted: never taken as the end
-    // of the next step.
-    m_stepDone.store(NO_STEP_DONE, std::memory_order_relaxed);
+    // An end told before or during abort() carries the number of the step aborted: once it moves
+    // on, that end is dropped, whether a next step starts or not.
+    m_step.fetch_add(1);
 }
 
 StepResult BaroManager::callStep(BaroStep step)
 {
+    // Before the step starts, so that its end, told from an interrupt, carries the new number.
+    m_step.fetch_add(1);
     switch (step)
     {
         case BaroStep::PROBE:
@@ -241,8 +245,7 @@ void BaroManager::tell(const Actions &actions)
             }
         }
         m_state = state;
-        m_listener.onBaroData(
-            {.state = state, .time = m_time.now<time::LogicalClock>(), .measures = {}});
+        m_listener.onBaroData({.state = state, .time = m_clocks.logical.now(), .measures = {}});
     }
     if (actions.sample != BaroStateMachine::Sample::NONE)
     {

@@ -8,19 +8,23 @@
 
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
-#include "datalink/linux/thread_datalink_driver.hpp"
 #include "datalink/linux/udp_link.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/services/node_watch.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
-#include "time/linux/steady_clock_driver.hpp"
+#include "time/linux/display_offset_from_os.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/active_object.hpp>
+#include <act_timer/timer_manager.hpp>
 
 // The POSIX signals, which <csignal> does not declare.
 #include <signal.h> // NOLINT(modernize-deprecated-headers,hicpp-deprecated-headers)
@@ -31,6 +35,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -160,18 +165,29 @@ int main(int argc, char **argv)
     const sigset_t stopSignals = blockStopSignals();
 
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). Both clocks are real time.
-    quadrille::time::SteadyClockDriver systemClockDriver;
-    quadrille::time::SteadyClockDriver logicalClockDriver;
-    quadrille::time::TimeManager time{systemClockDriver, logicalClockDriver};
+    // (CPP-21). Both clocks are real time: the timers first, the one manager of the program, given
+    // for both, and a thread that does not start is the one exception of the laptop (CPP-5).
+    act::timer::TimerManager timers;
+    try
+    {
+        timers.start({.name = "timers"});
+    }
+    catch (const std::system_error &)
+    {
+        // No logs yet: they read the time.
+        std::cerr << "discovery-check: the thread of the timers did not start\n";
+        return EXIT_FAILURE;
+    }
+    const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
+    quadrille::time::TimeManager time;
     if (!time.init())
     {
         return EXIT_FAILURE;
     }
-    time.setDisplayOffset(systemClockDriver.displayOffsetFromOs());
+    time.setDisplayOffset(quadrille::time::DisplayOffsetFromOs(timers));
 
     quadrille::diag::StdoutLogSink console;
-    quadrille::diag::DiagManager diag{time, console};
+    quadrille::diag::DiagManager diag{clocks, console};
     if (!diag.init())
     {
         return EXIT_FAILURE;
@@ -191,16 +207,20 @@ int main(int argc, char **argv)
     }
 
     // The data link: one link, on the port of the discovery, with no address known in advance.
-    quadrille::datalink::ThreadDatalinkDriver driver;
+    // Its thread is made before it, which posts to it.
+    act::ao::ActiveObject<quadrille::datalink::DatalinkWakeUp,
+                          quadrille::datalink::DatalinkManager::QUEUE_CAPACITY>
+        thread;
     quadrille::datalink::UdpLink link{diag, QUADRILLE_DATALINK_PORT};
     const std::array<quadrille::datalink::LinkConfig, 1> links{
         {{.link = &link, .timing = quadrille::datalink::UDP_TIMING}}};
     quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     const NodeId id = quadrille::datalink::drawRandomNumber();
     quadrille::datalink::DatalinkManager datalink{
+        clocks,
         time,
         diag,
-        driver,
+        thread,
         links,
         {.id = id,
          .type = *type,
@@ -208,6 +228,16 @@ int main(int argc, char **argv)
         buffers.storage()};
     if (!datalink.init())
     {
+        return EXIT_FAILURE;
+    }
+    try
+    {
+        thread.start(datalink, {.name = "datalink"});
+    }
+    catch (const std::system_error &)
+    {
+        datalink.stop();
+        diag.rootLogger().error() << "the thread of datalink did not start";
         return EXIT_FAILURE;
     }
     NodesUp up;
@@ -220,12 +250,14 @@ int main(int argc, char **argv)
                              << link.dataPort() << ", " << *expected << " others expected within "
                              << *seconds << " s";
 
-    // The threads of the clocks and of the data link do the work for the time given, or until
+    // The threads of the timers and of the data link do the work for the time given, or until
     // SIGINT or SIGTERM.
     const timespec wait{.tv_sec = static_cast<std::time_t>(*seconds), .tv_nsec = 0};
     sigtimedwait(&stopSignals, nullptr, &wait);
-    // Before the watches go; nothing changes the nodes up once it returns.
+    // Before the watches go: datalink, then its thread, whose last turn ends in stop(). Nothing
+    // changes the nodes up once both return.
     datalink.stop();
+    thread.stop();
 
     const std::map<NodeId, NodeType> nodes = up.nodes();
     diag.rootLogger().info() << nodes.size() << " nodes up, " << *expected << " expected";

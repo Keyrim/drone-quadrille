@@ -11,7 +11,6 @@
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/service_link.hpp"
 #include "datalink/models/transport_counters.hpp"
-#include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/frame_queue.hpp"
 #include "datalink/services/link_layer.hpp"
@@ -19,6 +18,7 @@
 #include "datalink/services/node_layer.hpp"
 #include "datalink/services/node_watch.hpp"
 #include "datalink/services/service_list.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
@@ -29,9 +29,16 @@
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 
+#include <act_ao/abs_active_object.hpp>
+#include <act_os/clock.hpp>
+#include <act_os/mutex.hpp>
+#include <act_timer/timer.hpp>
+
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <span>
 
@@ -40,7 +47,7 @@ namespace quadrille::datalink
 
 namespace
 {
-    using SysTime = time::TimePoint<time::SystemClock>;
+    using SysTime = act::os::Clock::time_point;
 
     /** @brief The byte before the envelope of a message queued: its delivery */
     constexpr std::size_t DELIVERY_SIZE = 1;
@@ -48,50 +55,27 @@ namespace
     static_assert(DELIVERY_SIZE + LinkLayer::MAX_ENVELOPE_SIZE <= BLOCK_SIZE,
                   "a message queued is its delivery and its envelope, in a frame");
 
-    /** @brief Holds the lock of a driver for its scope */
-    class DriverLock
+    /** @brief Releases a lock, held around it, for its scope, and takes it back at its end */
+    class Release
     {
       public:
-        explicit DriverLock(AbsDatalinkDriver &driver)
-            : m_driver(driver)
+        explicit Release(act::os::Mutex &mutex)
+            : m_mutex(mutex)
         {
-            m_driver.lock();
+            m_mutex.unlock();
         }
-        ~DriverLock()
+        ~Release()
         {
-            m_driver.unlock();
+            m_mutex.lock();
         }
 
-        DriverLock(const DriverLock &) = delete;
-        DriverLock(DriverLock &&) = delete;
-        DriverLock &operator=(const DriverLock &) = delete;
-        DriverLock &operator=(DriverLock &&) = delete;
+        Release(const Release &) = delete;
+        Release(Release &&) = delete;
+        Release &operator=(const Release &) = delete;
+        Release &operator=(Release &&) = delete;
 
       private:
-        AbsDatalinkDriver &m_driver;
-    };
-
-    /** @brief Releases the lock of a driver, held around it, for its scope */
-    class DriverUnlock
-    {
-      public:
-        explicit DriverUnlock(AbsDatalinkDriver &driver)
-            : m_driver(driver)
-        {
-            m_driver.unlock();
-        }
-        ~DriverUnlock()
-        {
-            m_driver.lock();
-        }
-
-        DriverUnlock(const DriverUnlock &) = delete;
-        DriverUnlock(DriverUnlock &&) = delete;
-        DriverUnlock &operator=(const DriverUnlock &) = delete;
-        DriverUnlock &operator=(DriverUnlock &&) = delete;
-
-      private:
-        AbsDatalinkDriver &m_driver;
+        act::os::Mutex &m_mutex;
     };
 
     /**
@@ -137,26 +121,30 @@ void DatalinkManager::LinkPort::stop()
 {
 }
 
+void DatalinkManager::LinkPort::receivePending()
+{
+}
+
 AbsLink::SendResult DatalinkManager::LinkPort::send(Neighbour to,
                                                     std::span<const std::uint8_t> block)
 {
     // Called by a link layer, in the thread, the lock held: a link may give a block to a listener
     // that takes a lock, or wait for its transport.
-    const DriverUnlock unlocked{m_manager->m_driver};
+    const Release released{m_manager->m_mutex};
     return m_link->send(to, block);
 }
 
 AbsLink::SendResult DatalinkManager::LinkPort::broadcast(std::span<const std::uint8_t> block)
 {
     // As send(): called by a link layer, in the thread, the lock held.
-    const DriverUnlock unlocked{m_manager->m_driver};
+    const Release released{m_manager->m_mutex};
     return m_link->broadcast(block);
 }
 
 std::size_t DatalinkManager::LinkPort::flush()
 {
     // As send(): called by a link layer, in the thread, the lock held.
-    const DriverUnlock unlocked{m_manager->m_driver};
+    const Release released{m_manager->m_mutex};
     return m_link->flush();
 }
 
@@ -170,6 +158,11 @@ void DatalinkManager::LinkPort::onFrame(Neighbour from, std::span<const std::uin
     m_manager->receive(m_index, from, frame);
 }
 
+void DatalinkManager::LinkPort::onReceiveDue()
+{
+    m_manager->wakeUp();
+}
+
 AbsLink &DatalinkManager::LinkPort::link() const
 {
     return *m_link;
@@ -178,14 +171,16 @@ AbsLink &DatalinkManager::LinkPort::link() const
 // ---------------------------------------------------------------------------------------------
 // DatalinkManager
 
-DatalinkManager::DatalinkManager(time::TimeManager &time,
+DatalinkManager::DatalinkManager(time::Clocks clocks,
+                                 time::TimeManager &time,
                                  diag::DiagManager &diag,
-                                 AbsDatalinkDriver &driver,
+                                 act::ao::AbsActiveObject<DatalinkWakeUp> &thread,
                                  std::span<const LinkConfig> links,
                                  NodeIdentity self,
                                  DatalinkStorage storage)
-    : m_time(time),
-      m_driver(driver),
+    : m_clocks(clocks),
+      m_time(time),
+      m_thread(thread),
       m_self(self),
       m_logger(diag.createLogger("datalink")),
       m_linkCount(areValid(links, storage) ? links.size() : 0),
@@ -193,7 +188,7 @@ DatalinkManager::DatalinkManager(time::TimeManager &time,
           self, std::span<LinkLayer *const>(m_layerPointers.data(), m_linkCount), storage.nodes),
       m_received(storage.received),
       m_outgoing(storage.outgoing),
-      m_tick(time.createTimer<time::SystemClock, &DatalinkManager::onTick>(*this))
+      m_tick(clocks.system, [this](act::timer::Timer::StartId /*start*/) { wakeUp(); })
 {
     // The node layer keeps the span of the pointers only: they are set before it is started.
     for (std::size_t i = 0; i < m_linkCount; ++i)
@@ -229,8 +224,7 @@ bool DatalinkManager::init()
             m_ports.at(i).link().stop();
         }
     };
-    // The links before the thread: on a board, its task may run the first turn before start()
-    // returns, and the first beacons go then. A block a link gives before is queued for it.
+    // The object starts once init() returns: a block a link gives before is queued for it.
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         const AbsLink::StartResult linkStarted = m_ports.at(i).link().start(m_ports.at(i));
@@ -242,40 +236,34 @@ bool DatalinkManager::init()
             return false;
         }
     }
-    const AbsDatalinkDriver::StartResult driverStarted = m_driver.start(*this);
-    if (driverStarted != AbsDatalinkDriver::StartResult::OK)
-    {
-        stopLinks(m_linkCount);
-        m_logger.error() << "the thread did not start: " << static_cast<unsigned>(driverStarted);
-        return false;
-    }
-    m_tick.start(TICK_PERIOD);
-    // The first turn starts the layers: their first beacons go at once.
-    m_driver.wakeUp();
+    m_tick.startPeriodic(TICK_PERIOD);
+    // Held by the object until it starts: its first turn starts the layers, whose first beacons
+    // go at once.
+    wakeUp();
     return true;
 }
 
 void DatalinkManager::stop()
 {
     m_tick.stop();
-    // The thread first: once it is stopped, nothing gives a block to a link stopped.
-    m_driver.stop();
+    // The object is stopped by the program afterwards: a turn asked before then gives its blocks
+    // to links stopped, which refuse them.
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         m_ports.at(i).link().stop();
     }
 }
 
-std::optional<time::Duration> DatalinkManager::displayOffsetOf(NodeId node) const
+std::optional<act::os::Clock::duration> DatalinkManager::displayOffsetOf(NodeId node) const
 {
-    const DriverLock lock{m_driver};
+    const std::lock_guard lock{m_mutex};
     const NodeEntry *entry = m_nodeLayer.nodes().find(node);
     return entry == nullptr ? std::nullopt : entry->displayOffset;
 }
 
 std::optional<NodeType> DatalinkManager::typeOf(NodeId node) const
 {
-    const DriverLock lock{m_driver};
+    const std::lock_guard lock{m_mutex};
     const NodeEntry *entry = m_nodeLayer.nodes().find(node);
     return entry == nullptr ? std::nullopt : std::optional{entry->type};
 }
@@ -293,7 +281,7 @@ DatalinkCounters DatalinkManager::counters() const
     {
         counters.transport.at(i) = m_ports.at(i).counters();
     }
-    const DriverLock lock{m_driver};
+    const std::lock_guard lock{m_mutex};
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         counters.transport.at(i).droppedOversize += m_oversize.at(i);
@@ -306,12 +294,19 @@ DatalinkCounters DatalinkManager::counters() const
     return counters;
 }
 
-void DatalinkManager::onWakeUp()
+void DatalinkManager::handle(const DatalinkWakeUp & /*wakeUp*/)
 {
+    // Cleared first: a wake-up from now on is posted, and makes one more turn.
+    m_wakeUpWaits.exchange(false, std::memory_order_acq_rel);
+    // The lock released: a link gives its blocks to its port, which takes it to queue them.
+    for (std::size_t i = 0; i < m_linkCount; ++i)
+    {
+        m_ports.at(i).link().receivePending();
+    }
     introduceNodeWatches();
 
-    const DriverLock lock{m_driver};
-    const SysTime now = m_time.now<time::SystemClock>();
+    const std::lock_guard lock{m_mutex};
+    const SysTime now = m_clocks.system.now();
     if (!m_layersStarted)
     {
         startLayers(now);
@@ -333,7 +328,7 @@ void DatalinkManager::onWakeUp()
     }
     if (blocksLeft || messagesLeft)
     {
-        m_driver.wakeUp();
+        wakeUp();
     }
 }
 
@@ -349,7 +344,7 @@ DatalinkManager::SendResult DatalinkManager::queueMessage(const Envelope &envelo
         return SendResult::TOO_LARGE;
     }
     {
-        const DriverLock lock{m_driver};
+        const std::lock_guard lock{m_mutex};
         if (envelope.destination.isNode() &&
             m_nodeLayer.nodes().find(envelope.destination.node()) == nullptr)
         {
@@ -361,7 +356,7 @@ DatalinkManager::SendResult DatalinkManager::queueMessage(const Envelope &envelo
             return SendResult::QUEUE_FULL;
         }
     }
-    m_driver.wakeUp();
+    wakeUp();
     return SendResult::OK;
 }
 
@@ -371,7 +366,7 @@ void DatalinkManager::receive(std::uint8_t link,
 {
     FrameQueue::PushResult pushed = FrameQueue::PushResult::OK;
     {
-        const DriverLock lock{m_driver};
+        const std::lock_guard lock{m_mutex};
         pushed = m_received.push(from, block, link);
         if (pushed == FrameQueue::PushResult::FULL)
         {
@@ -384,20 +379,30 @@ void DatalinkManager::receive(std::uint8_t link,
     }
     if (pushed == FrameQueue::PushResult::OK)
     {
-        m_driver.wakeUp();
+        wakeUp();
     }
 }
 
-void DatalinkManager::onTick()
+void DatalinkManager::wakeUp()
 {
-    m_driver.wakeUp();
+    // One at most waits: the turn it makes takes all that is queued.
+    if (m_wakeUpWaits.exchange(true, std::memory_order_acq_rel))
+    {
+        return;
+    }
+    if (!m_thread.postEvent(DatalinkWakeUp{}))
+    {
+        // Refused, and counted by the object: the next wake-up is posted, so that datalink does
+        // not stall.
+        m_wakeUpWaits.exchange(false, std::memory_order_acq_rel);
+    }
 }
 
 void DatalinkManager::linkWatch(MessageWatch &watch)
 {
     bool watched = false;
     {
-        const DriverLock lock{m_driver};
+        const std::lock_guard lock{m_mutex};
         for (const MessageWatch *other = m_firstMessageWatch; other != nullptr;
              other = other->m_next)
         {
@@ -419,7 +424,7 @@ void DatalinkManager::linkWatch(MessageWatch &watch)
 
 void DatalinkManager::unlinkWatch(MessageWatch &watch)
 {
-    const DriverLock lock{m_driver};
+    const std::lock_guard lock{m_mutex};
     MessageWatch **link = &m_firstMessageWatch;
     while (*link != nullptr && *link != &watch)
     {
@@ -434,7 +439,7 @@ void DatalinkManager::unlinkWatch(MessageWatch &watch)
 void DatalinkManager::linkWatch(NodeWatch &watch)
 {
     {
-        const DriverLock lock{m_driver};
+        const std::lock_guard lock{m_mutex};
         // Last: the watches are told in the order they were made.
         NodeWatch **link = &m_firstNodeWatch;
         while (*link != nullptr)
@@ -444,12 +449,12 @@ void DatalinkManager::linkWatch(NodeWatch &watch)
         *link = &watch;
     }
     // The thread tells it of the nodes already heard.
-    m_driver.wakeUp();
+    wakeUp();
 }
 
 void DatalinkManager::unlinkWatch(NodeWatch &watch)
 {
-    const DriverLock lock{m_driver};
+    const std::lock_guard lock{m_mutex};
     NodeWatch **link = &m_firstNodeWatch;
     while (*link != nullptr && *link != &watch)
     {
@@ -465,7 +470,7 @@ DatalinkManager::LinkServiceResult DatalinkManager::linkService(ServiceLink &lin
 {
     ServiceList::LinkResult linked = ServiceList::LinkResult::OK;
     {
-        const DriverLock lock{m_driver};
+        const std::lock_guard lock{m_mutex};
         linked = m_services.link(link);
     }
     if (linked == ServiceList::LinkResult::CLAIMED)
@@ -480,7 +485,7 @@ DatalinkManager::LinkServiceResult DatalinkManager::linkService(ServiceLink &lin
 
 void DatalinkManager::unlinkService(ServiceLink &link)
 {
-    const DriverLock lock{m_driver};
+    const std::lock_guard lock{m_mutex};
     m_services.unlink(link);
 }
 
@@ -492,7 +497,7 @@ void DatalinkManager::introduceNodeWatches()
         void *owner = nullptr;
         NodeType type{};
         {
-            const DriverLock lock{m_driver};
+            const std::lock_guard lock{m_mutex};
             NodeWatch *watch = m_firstNodeWatch;
             while (watch != nullptr && !watch->m_new)
             {
@@ -593,7 +598,7 @@ bool DatalinkManager::isHeard(NodeId node) const
 
 void DatalinkManager::callUnlocked(void *context, CallOut call)
 {
-    const DriverUnlock unlocked{m_driver};
+    const Release released{m_mutex};
     call(context);
 }
 
@@ -616,23 +621,23 @@ void DatalinkManager::forEachNodeOfLockHeld(NodeType type, void *context, NodeVi
 
 bool DatalinkManager::isKnown(NodeId node) const
 {
-    const DriverLock lock{m_driver};
+    const std::lock_guard lock{m_mutex};
     return isKnownLockHeld(node);
 }
 
 void DatalinkManager::forEachNodeOf(NodeType type, void *context, NodeVisitor visit) const
 {
-    const DriverLock lock{m_driver};
+    const std::lock_guard lock{m_mutex};
     forEachNodeOfLockHeld(type, context, visit);
 }
 
 void DatalinkManager::runLocked(void *context, CallOut call)
 {
     {
-        const DriverLock lock{m_driver};
+        const std::lock_guard lock{m_mutex};
         call(context);
     }
-    m_driver.wakeUp();
+    wakeUp();
 }
 
 void DatalinkManager::onMessage(NodeId source,
@@ -659,7 +664,7 @@ void DatalinkManager::onAppeared(NodeId node, NodeType type)
     const bool restarted = m_restarting == node;
     m_restarting.reset();
     {
-        const DriverUnlock unlocked{m_driver};
+        const Release released{m_mutex};
         m_logger.info() << (restarted ? "node restarted: " : "node appeared: ")
                         << nodeTypeName(type) << ' ' << NodeIdText{node}.text();
     }
@@ -678,7 +683,7 @@ void DatalinkManager::onLost(NodeId node, NodeType type)
     }
     else
     {
-        const DriverUnlock unlocked{m_driver};
+        const Release released{m_mutex};
         m_logger.info() << "node lost: " << nodeTypeName(type) << ' ' << NodeIdText{node}.text();
     }
     notifyNodeWatches(type, node, false);
@@ -700,14 +705,14 @@ void DatalinkManager::onTableFull(NodeId ignored)
         return;
     }
     m_tableFullLogged = true;
-    const DriverUnlock unlocked{m_driver};
+    const Release released{m_mutex};
     m_logger.error() << "table full: node " << NodeIdText{ignored}.text() << " ignored";
 }
 
 void DatalinkManager::onIncompatible(std::uint8_t link, Neighbour neighbour, std::uint8_t version)
 {
     // Told once per neighbour by its link layer, until it greets with the same version.
-    const DriverUnlock unlocked{m_driver};
+    const Release released{m_mutex};
     m_logger.warning() << "neighbour " << NodeIdText{neighbour}.text() << " of link "
                        << static_cast<unsigned>(link) << " speaks version "
                        << static_cast<unsigned>(version) << ", not "
@@ -734,7 +739,7 @@ void DatalinkManager::deliverMessage(NodeId source,
     // The payload is in the envelope the node layer decoded, which nothing else touches.
     MessageWatch::DeliverResult delivered = MessageWatch::DeliverResult::OK;
     {
-        const DriverUnlock unlocked{m_driver};
+        const Release released{m_mutex};
         delivered = call->deliver(call->owner, source, payload);
     }
     // Counted, not logged: anything that reaches a link could flood the logs.
@@ -767,7 +772,7 @@ void DatalinkManager::notifyNodeWatches(NodeType type, NodeId node, bool appeare
         watch->m_pending = false;
         const NodeWatch::Notify notify = appeared ? watch->m_onAppeared : watch->m_onLost;
         void *const owner = watch->m_owner;
-        const DriverUnlock unlocked{m_driver};
+        const Release released{m_mutex};
         notify(owner, node);
     }
 }

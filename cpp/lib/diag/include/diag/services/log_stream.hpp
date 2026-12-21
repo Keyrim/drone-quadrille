@@ -1,9 +1,9 @@
 #pragma once
 
 #include "diag/constants/log_constants.hpp"
-#include "time/types/clocks.hpp"
 
 #include <act_foundation/logger/logs_level.hpp>
+#include <act_os/clock.hpp>
 
 #include <array>
 #include <concepts>
@@ -118,7 +118,7 @@ class LogStream
     void append(std::string_view text);
 
     /** @brief Append a time in seconds, with six decimals */
-    void appendTime(time::Duration time);
+    void appendTime(act::os::Clock::duration time);
 
     /** @brief Append the path of a logger: the names from the root, joined by '.' */
     void appendPath(const Logger &logger);

@@ -1,7 +1,6 @@
 #include "wifi/services/wifi_manager.hpp"
 
 #include "diag/services/diag_manager.hpp"
-#include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
 #include "wifi/models/wifi_config.hpp"
 #include "wifi/models/wifi_status.hpp"
@@ -38,14 +37,14 @@ void WifiManager::Write(Copy &copy, const WifiStatus &status)
     copy.channel.store(status.channel, std::memory_order_relaxed);
 }
 
-WifiManager::WifiManager(time::TimeManager &time,
+WifiManager::WifiManager(time::Clocks clocks,
                          diag::DiagManager &diag,
                          AbsWifiDriver &driver,
                          WifiConfig config)
     : m_logger(diag.createLogger("wifi")),
       m_driver(driver),
       m_config(config),
-      m_rejoin(time.createTimeout<time::SystemClock, &WifiManager::rejoin>(*this))
+      m_rejoin(clocks.system, [this](act::timer::Timer::StartId start) { rejoin(start); })
 {
 }
 
@@ -137,7 +136,7 @@ void WifiManager::onDisconnected(std::uint16_t reason)
         }
     }
     m_wasConnected = false;
-    m_rejoin.start(RECONNECT_DELAY);
+    m_rejoin.startOnce(RECONNECT_DELAY);
     if (state == WifiState::CONNECTED)
     {
         setStatus({.state = WifiState::JOINING});
@@ -154,8 +153,14 @@ void WifiManager::onAddressLost()
     setStatus({.state = WifiState::JOINING});
 }
 
-void WifiManager::rejoin()
+void WifiManager::rejoin(act::timer::Timer::StartId start)
 {
+    // A call that the pass took before the timer was stopped or started again: dropped. What is
+    // left is the window between this check and the join (docs/architecture/components/wifi.md).
+    if (!m_rejoin.isCurrent(start))
+    {
+        return;
+    }
     m_driver.join(m_config);
 }
 

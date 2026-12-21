@@ -2,8 +2,8 @@
 
 #include "diag/esp32c3/usb_serial_jtag_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
-#include "time/esp32c3/esp_timer_clock_driver.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
 
 #include <optional>
 
@@ -20,25 +20,22 @@ namespace
 
 time::TimeManager &checkTime()
 {
-    static time::EspTimerClockDriver systemDriver;
-    static time::EspTimerClockDriver logicalDriver;
-    static time::TimeManager timeManager{systemDriver, logicalDriver};
+    static time::TimeManager timeManager;
     return timeManager;
 }
 
-diag::DiagManager &checkDiag()
+diag::DiagManager &checkDiag(time::Clocks clocks)
 {
     static diag::UsbSerialJtagLogSink logSink;
-    static diag::DiagManager diagManager{checkTime(), logSink};
+    static diag::DiagManager diagManager{clocks, logSink};
     return diagManager;
 }
 
-CheckManagersResult startCheckManagers()
+CheckManagersResult startCheckManagers(time::Clocks clocks)
 {
     if (!started.has_value())
     {
-        // The diag reads the time of each log.
-        const bool running = checkTime().init() && checkDiag().init();
+        const bool running = checkTime().init() && checkDiag(clocks).init();
         started = running ? CheckManagersResult::OK : CheckManagersResult::NOT_STARTED;
     }
     return *started;

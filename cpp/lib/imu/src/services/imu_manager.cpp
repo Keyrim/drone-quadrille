@@ -6,19 +6,23 @@
 #include "imu/services/abs_imu_backend.hpp"
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/imu_state_machine.hpp"
+#include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/types/imu_step.hpp"
 #include "imu/types/step_result.hpp"
-#include "time/services/time_manager.hpp"
-#include "time/services/timeout.hpp"
 #include "time/types/clocks.hpp"
-#include "worker/services/abs_worker.hpp"
+
+#include <act_ao/abs_active_object.hpp>
+#include <act_os/assert.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/timer.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <variant>
 
 namespace quadrille::imu
 {
@@ -33,43 +37,40 @@ namespace
     constexpr std::string_view DEADLINE_PASSED = "deadline passed";
 
     /** @brief Get a duration in whole milliseconds, for the logs */
-    std::int64_t toMilliseconds(time::Duration duration)
+    std::int64_t toMilliseconds(act::os::Clock::duration duration)
     {
         return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
     }
 
 } // namespace
 
-ImuManager::ImuManager(time::TimeManager &time,
+ImuManager::ImuManager(time::Clocks clocks,
                        diag::DiagManager &diag,
-                       worker::AbsWorker &worker,
+                       act::ao::AbsActiveObject<ImuEvent> &events,
                        AbsImuBackend &backend,
                        AbsImuListener &listener)
-    : m_time(time),
+    : m_clocks(clocks),
       m_logger(diag.createLogger("imu")),
-      m_worker(worker),
+      m_events(events),
       m_backend(backend),
       m_listener(listener),
-      m_stepDeadline(time.createTimeout<time::SystemClock, &ImuManager::postStepDeadline>(*this)),
-      m_watchdog(time.createTimeout<time::LogicalClock, &ImuManager::postWatchdog>(*this)),
-      m_retry(time.createTimeout<time::SystemClock, &ImuManager::postRetry>(*this))
+      m_stepDeadline(clocks.system,
+                     [this](act::timer::Timer::StartId start) { post(ImuStepDeadline{start}); }),
+      m_watchdog(clocks.logical,
+                 [this](act::timer::Timer::StartId start) { post(ImuWatchdog{start}); }),
+      m_retry(clocks.system, [this](act::timer::Timer::StartId start) { post(ImuRetry{start}); })
 {
 }
 
 bool ImuManager::init()
 {
-    if (m_worker.start(*this) != worker::AbsWorker::StartResult::OK)
-    {
-        m_logger.error() << "not started: no task";
-        return false;
-    }
+    // Posted before the backend starts: its first data ready comes after the start in the queue.
+    post(ImuStart{});
     if (m_backend.start(*this) != AbsImuBackend::StartResult::OK)
     {
         m_logger.error() << "not started: no data ready";
         return false;
     }
-    m_startDue.store(true, std::memory_order_release);
-    m_worker.wakeUp();
     return true;
 }
 
@@ -78,69 +79,73 @@ std::uint32_t ImuManager::missedSamples() const
     return m_machine.missedSamples();
 }
 
+void ImuManager::handle(const ImuEvent &event)
+{
+    std::visit([this](const auto &message) { take(message); }, event);
+}
+
 void ImuManager::onDataReady()
 {
-    storeDataReadyTime(m_time.now<time::LogicalClock>());
-    m_dataReady.store(true, std::memory_order_release);
-    m_worker.wakeUpFromInterrupt();
+    storeDataReadyTime(m_clocks.logical.now());
+    // A wake-up: one at most waits, and its handling reads the time of the latest data ready.
+    if (m_dataReadyWaits.exchange(true, std::memory_order_acq_rel))
+    {
+        return;
+    }
+    if (!m_events.postEvent(ImuDataReady{}))
+    {
+        // Refused, and counted by the object: the next data ready is posted, so that imu does not
+        // stall.
+        m_dataReadyWaits.exchange(false, std::memory_order_acq_rel);
+    }
 }
 
 void ImuManager::onStepDone(StepResult result)
 {
-    m_stepDone.store(static_cast<std::uint8_t>(result), std::memory_order_release);
-    m_worker.wakeUpFromInterrupt();
+    post(ImuStepDone{.result = result, .step = m_step.load(std::memory_order_relaxed)});
 }
 
-void ImuManager::onWakeUp()
+void ImuManager::post(const ImuEvent &event)
 {
-    takeStart();
-    takeStepDone();
-    takeStepDeadline();
-    takeDataReady();
-    takeWatchdog();
-    takeRetry();
+    // Out of the assertion, whose condition a build without assertions does not evaluate.
+    [[maybe_unused]] const bool isAccepted = m_events.postEvent(event);
+    ACT_OS_ASSERT(isAccepted && "the queue of imu holds every event that can wait");
 }
 
-void ImuManager::postStepDeadline()
+void ImuManager::take(const ImuStart & /*start*/)
 {
-    m_stepDeadlineDue.store(true, std::memory_order_release);
-    m_worker.wakeUp();
+    apply(m_machine.start());
 }
 
-void ImuManager::postWatchdog()
+void ImuManager::take(const ImuStepDone &done)
 {
-    m_watchdogDue.store(true, std::memory_order_release);
-    m_worker.wakeUp();
-}
-
-void ImuManager::postRetry()
-{
-    m_retryDue.store(true, std::memory_order_release);
-    m_worker.wakeUp();
-}
-
-void ImuManager::takeStart()
-{
-    if (m_startDue.exchange(false, std::memory_order_acquire))
-    {
-        apply(m_machine.start());
-    }
-}
-
-void ImuManager::takeStepDone()
-{
-    const std::uint8_t done = m_stepDone.exchange(NO_STEP_DONE, std::memory_order_acquire);
-    if (done == NO_STEP_DONE)
+    // The end of a step aborted since, told before or during its abort: never taken as the end of
+    // the step that runs.
+    if (done.step != m_step.load(std::memory_order_relaxed))
     {
         return;
     }
     m_stepDeadline.stop();
-    apply(endStep(static_cast<StepResult>(done)));
+    apply(endStep(done.result));
 }
 
-void ImuManager::takeStepDeadline()
+void ImuManager::take(const ImuDataReady & /*dataReady*/)
 {
-    if (!time::takeCountdown(m_stepDeadlineDue, m_stepDeadline))
+    // Cleared first: a data ready from now on is posted, and is a sample of its own.
+    m_dataReadyWaits.exchange(false, std::memory_order_acq_rel);
+    const act::os::Clock::time_point time = loadDataReadyTime();
+    const Actions actions = m_machine.onDataReady();
+    if (actions.startStep == ImuStep::READ)
+    {
+        m_sampleTime = time;
+    }
+    apply(actions);
+}
+
+void ImuManager::take(const ImuStepDeadline &deadline)
+{
+    // A call that a pass had taken when the step ended, or was aborted: the step is not late.
+    if (!m_stepDeadline.isCurrent(deadline.start))
     {
         return;
     }
@@ -153,24 +158,10 @@ void ImuManager::takeStepDeadline()
     apply(actions);
 }
 
-void ImuManager::takeDataReady()
+void ImuManager::take(const ImuWatchdog &watchdog)
 {
-    if (!m_dataReady.exchange(false, std::memory_order_acquire))
-    {
-        return;
-    }
-    const time::TimePoint<time::LogicalClock> time = loadDataReadyTime();
-    const Actions actions = m_machine.onDataReady();
-    if (actions.startStep == ImuStep::READ)
-    {
-        m_sampleTime = time;
-    }
-    apply(actions);
-}
-
-void ImuManager::takeWatchdog()
-{
-    if (!time::takeCountdown(m_watchdogDue, m_watchdog))
+    // A call that a pass had taken when a data ready fed the watchdog, or stopped it.
+    if (!m_watchdog.isCurrent(watchdog.start))
     {
         return;
     }
@@ -189,9 +180,9 @@ void ImuManager::takeWatchdog()
     apply(actions);
 }
 
-void ImuManager::takeRetry()
+void ImuManager::take(const ImuRetry &retry)
 {
-    if (time::takeCountdown(m_retryDue, m_retry))
+    if (m_retry.isCurrent(retry.start))
     {
         apply(m_machine.onRetryDue());
     }
@@ -231,7 +222,7 @@ void ImuManager::apply(Actions actions)
             case ImuStateMachine::TimerOrder::KEEP:
                 break;
             case ImuStateMachine::TimerOrder::START:
-                m_watchdog.start(WATCHDOG);
+                m_watchdog.startOnce(WATCHDOG);
                 break;
             case ImuStateMachine::TimerOrder::STOP:
                 m_watchdog.stop();
@@ -239,7 +230,7 @@ void ImuManager::apply(Actions actions)
         }
         if (actions.startRetry)
         {
-            m_retry.start(RETRY_DELAY);
+            m_retry.startOnce(RETRY_DELAY);
         }
         tell(actions);
         if (!actions.startStep.has_value())
@@ -249,7 +240,7 @@ void ImuManager::apply(Actions actions)
         const StepResult result = callStep(*actions.startStep);
         if (result == StepResult::OK)
         {
-            m_stepDeadline.start(STEP_DEADLINE);
+            m_stepDeadline.startOnce(STEP_DEADLINE);
             return;
         }
         actions = endStep(result);
@@ -260,13 +251,15 @@ void ImuManager::abortStep()
 {
     m_backend.abort();
     m_stepDeadline.stop();
-    // An end told before or during abort() is the one of the step aborted: never taken as the end
-    // of the next step.
-    m_stepDone.store(NO_STEP_DONE, std::memory_order_relaxed);
+    // An end told before or during abort() carries the number of the step aborted: once it moves
+    // on, that end is dropped, whether a next step starts or not.
+    m_step.fetch_add(1);
 }
 
 StepResult ImuManager::callStep(ImuStep step)
 {
+    // Before the step starts, so that its end, told from an interrupt, carries the new number.
+    m_step.fetch_add(1);
     switch (step)
     {
         case ImuStep::PROBE:
@@ -311,8 +304,7 @@ void ImuManager::tell(const Actions &actions)
         }
     }
     m_state = state;
-    m_listener.onImuData(
-        {.state = state, .time = m_time.now<time::LogicalClock>(), .measures = {}});
+    m_listener.onImuData({.state = state, .time = m_clocks.logical.now(), .measures = {}});
 }
 
 void ImuManager::logFailure(ImuStep step, std::string_view why, const Actions &actions)
@@ -383,7 +375,7 @@ void ImuManager::logCompass(ImuStep step)
     }
 }
 
-void ImuManager::storeDataReadyTime(time::TimePoint<time::LogicalClock> time)
+void ImuManager::storeDataReadyTime(act::os::Clock::time_point time)
 {
     // A sequence lock with one writer, the interrupt of the data ready: the sequence is odd while
     // the words are written. The task, which never preempts the interrupt, reads them again when
@@ -397,7 +389,7 @@ void ImuManager::storeDataReadyTime(time::TimePoint<time::LogicalClock> time)
     m_timeSequence.store(sequence + 2, std::memory_order_release);
 }
 
-time::TimePoint<time::LogicalClock> ImuManager::loadDataReadyTime() const
+act::os::Clock::time_point ImuManager::loadDataReadyTime() const
 {
     std::uint32_t before = 0;
     std::uint32_t after = 0;
@@ -411,8 +403,8 @@ time::TimePoint<time::LogicalClock> ImuManager::loadDataReadyTime() const
         std::atomic_thread_fence(std::memory_order_acquire);
         after = m_timeSequence.load(std::memory_order_relaxed);
     } while (before != after || (before & 1U) != 0);
-    return time::TimePoint<time::LogicalClock>{
-        time::Duration{static_cast<time::Duration::rep>(bits)}};
+    return act::os::Clock::time_point{
+        act::os::Clock::duration{static_cast<act::os::Clock::rep>(bits)}};
 }
 
 } // namespace quadrille::imu

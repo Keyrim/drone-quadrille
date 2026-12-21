@@ -1,7 +1,5 @@
 #include "capture_log_sink.hpp"
 #include "fake_imu_backend.hpp"
-#include "manual_clock_driver.hpp"
-#include "manual_worker.hpp"
 #include "recording_imu_listener.hpp"
 
 #include "diag/services/diag_manager.hpp"
@@ -11,11 +9,14 @@
 #include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_backend.hpp"
 #include "imu/services/imu_manager.hpp"
+#include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/types/step_result.hpp"
-#include "time/services/time_manager.hpp"
-#include "time/types/clocks.hpp"
-#include "worker/services/abs_worker.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_foundation/pointer_callback.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
 
@@ -30,6 +31,9 @@ namespace
 {
 
     using std::chrono::milliseconds;
+
+    /** @brief An action that a timer manager runs once, at one of its hooks */
+    using Action = act::foundation::PointerCallback<>;
 
     constexpr int RETRIES = 10;
     constexpr int COMPASS_FAILURES = 5;
@@ -58,16 +62,24 @@ namespace
     class ImuManagerTest : public ::testing::Test
     {
       protected:
-        void SetUp() override
+        /** @param capacity The most events the object of imu holds, the one handled included */
+        explicit ImuManagerTest(std::size_t capacity = ImuManager::QUEUE_CAPACITY)
+            : m_events(capacity)
         {
-            ASSERT_TRUE(m_time.init());
-            ASSERT_TRUE(m_diag.init());
         }
 
-        /** @brief Run the calls of the task asked so far, in the thread of the test */
+        void SetUp() override
+        {
+            ASSERT_TRUE(m_diag.init());
+            // The program starts the object, once init() succeeded; here, nothing runs before
+            // pump().
+            m_events.start(m_manager);
+        }
+
+        /** @brief Handle the events posted so far, and those they post, in this thread */
         void pump()
         {
-            m_worker.runPending();
+            m_events.runUntilIdle();
         }
 
         /** @brief End the probe, then the configuration, both OK */
@@ -134,22 +146,34 @@ namespace
             pump();
         }
 
-        time::ManualClockDriver m_system;
-        time::ManualClockDriver m_logical;
-        time::TimeManager m_time{m_system, m_logical};
+        act::timer::ManualTimerManager m_system;
+        act::timer::ManualTimerManager m_logical;
         diag::CaptureLogSink m_sink;
-        diag::DiagManager m_diag{m_time, m_sink};
-        worker::ManualWorker m_worker;
+        diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_sink};
+        act::ao::ManualActiveObject<ImuEvent> m_events;
         FakeImuBackend m_backend;
         RecordingImuListener m_listener;
-        ImuManager m_manager{m_time, m_diag, m_worker, m_backend, m_listener};
+        ImuManager m_manager{
+            {.system = m_system, .logical = m_logical}, m_diag, m_events, m_backend, m_listener};
     };
 
-    TEST_F(ImuManagerTest, InitStartsTheWorkerThenTheBackend)
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class ImuManagerSmallQueueTest : public ImuManagerTest
+    {
+      protected:
+        /** @brief The object of imu holds one event: the one handled, or one waiting */
+        ImuManagerSmallQueueTest()
+            : ImuManagerTest(1)
+        {
+        }
+    };
+
+    TEST_F(ImuManagerTest, InitPostsTheStartThenStartsTheBackend)
     {
         EXPECT_TRUE(m_manager.init());
         EXPECT_EQ(m_backend.starts, 1U);
-        // The machine starts in the task, not in init().
+        // The machine starts in the handler, not in init().
+        EXPECT_EQ(m_events.pending(), 1U);
         EXPECT_EQ(m_backend.probes, 0U);
 
         pump();
@@ -159,25 +183,14 @@ namespace
         EXPECT_EQ(m_listener.data[0].state, ImuState::STARTING);
     }
 
-    TEST_F(ImuManagerTest, InitFailsWithoutATask)
-    {
-        m_worker.startResult = worker::AbsWorker::StartResult::NO_CONTEXT;
-
-        EXPECT_FALSE(m_manager.init());
-        pump();
-
-        EXPECT_EQ(m_backend.starts, 0U);
-        EXPECT_EQ(m_backend.probes, 0U);
-        EXPECT_TRUE(m_listener.data.empty());
-        EXPECT_EQ(m_sink.linesWith({"ERROR", "task"}), 1U);
-    }
-
     TEST_F(ImuManagerTest, InitFailsWithoutADataReady)
     {
         m_backend.startResult = AbsImuBackend::StartResult::NO_DATA_READY;
 
         EXPECT_FALSE(m_manager.init());
-        pump();
+        // The program does not start the object of a manager whose init() failed: the start stays
+        // in its queue, and nothing is handled.
+        EXPECT_EQ(m_events.pending(), 1U);
 
         EXPECT_EQ(m_backend.probes, 0U);
         EXPECT_TRUE(m_listener.data.empty());
@@ -207,7 +220,7 @@ namespace
 
         const ImuData &data = m_listener.data.back();
         EXPECT_EQ(data.state, ImuState::MEASURING);
-        EXPECT_EQ(data.time, time::TimePoint<time::LogicalClock>{milliseconds{2}});
+        EXPECT_EQ(data.time, act::os::Clock::time_point{milliseconds{2}});
         expectVector(data.measures.angularRate, MEASURES.angularRate);
         expectVector(data.measures.acceleration, MEASURES.acceleration);
         expectVector(data.measures.magneticField, MEASURES.magneticField);
@@ -494,6 +507,35 @@ namespace
         EXPECT_EQ(m_sink.linesWith({"WARN", "compass failed: no answer"}), 1U);
         EXPECT_EQ(m_sink.linesWith({"INFO", "compass back"}), 1U);
         EXPECT_EQ(m_sink.linesWith({"reads without it"}), 0U);
+    }
+
+    TEST_F(ImuManagerTest, AWatchdogCallOfAStartStoppedSinceIsDropped)
+    {
+        measuring();
+        // The pass has taken the watchdog when a sample restarts it.
+        m_logical.beforeNextCall(Action::Of([this] { sample(StepResult::OK); }));
+        m_logical.advance(WATCHDOG);
+        pump();
+        EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost"}), 0U);
+    }
+
+    TEST_F(ImuManagerSmallQueueTest, ADataReadyRefusedIsPostedAtTheNextOne)
+    {
+        // The start fills the queue: the data ready is refused, and counted.
+        ASSERT_TRUE(m_manager.init());
+        m_backend.fireDataReady();
+        EXPECT_EQ(m_events.refusedCount(), 1U);
+
+        pump();
+        configured();
+
+        // The flag of the data ready refused was cleared: the next one is posted, and read.
+        m_backend.fireDataReady();
+        EXPECT_EQ(m_events.pending(), 1U);
+        pump();
+        EXPECT_EQ(m_backend.reads, 1U);
+        EXPECT_EQ(m_events.refusedCount(), 1U);
     }
 
 } // namespace

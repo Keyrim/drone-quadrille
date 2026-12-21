@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace quadrille::diag
 {
@@ -47,8 +48,8 @@ class EspWifiDriver final : public AbsWifiDriver
   public:
     /**
      * @brief Constructor; nothing of ESP-IDF is touched
-     * @param diag The logs, for the failures of start() and a join refused that cannot be told;
-     *        must outlive the driver
+     * @param diag The logs, for the failures of start(), a join refused that cannot be told, and
+     *        the stack left at a join, when it is a new low; must outlive the driver
      */
     explicit EspWifiDriver(diag::DiagManager &diag);
 
@@ -81,6 +82,9 @@ class EspWifiDriver final : public AbsWifiDriver
      *       loop: its reason is the esp_err_t of the refusal on 16 bits, 0x101 and above, or 0xFFFF
      *       for ESP_FAIL, where the reasons of the chip are below 256. Called once start()
      *       succeeded.
+     * @note Logs in debug the name of the calling task and the least stack it has left free, in
+     *       bytes, read once the calls of the join are done: at the first join, then only when
+     *       that stack is lower than at every join before.
      * @param config The network; read before join() returns
      */
     void join(const WifiConfig &config) override;
@@ -101,6 +105,8 @@ class EspWifiDriver final : public AbsWifiDriver
     AbsWifiDriverListener *m_listener{nullptr};
     /** @brief The reason of the last join refused: written by join(), read in the event task */
     std::atomic<std::uint16_t> m_refusal{0};
+    /** @brief The least stack left, in bytes, of every join so far; the first join is below it */
+    std::atomic<std::uint32_t> m_lowestStackLeft{std::numeric_limits<std::uint32_t>::max()};
 };
 
 } // namespace quadrille::wifi

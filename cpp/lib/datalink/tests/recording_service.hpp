@@ -7,7 +7,8 @@
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -38,7 +39,7 @@ class RecordingService final : public AbsDatalinkService
 
     /** @brief What the next process() runs, in the thread of datalink, the lock held */
     using Action =
-        std::function<void(AbsDatalinkServicePort &port, time::TimePoint<time::SystemClock> now)>;
+        std::function<void(AbsDatalinkServicePort &port, act::os::Clock::time_point now)>;
 
     /**
      * @brief Constructor: links the service in the manager
@@ -67,7 +68,7 @@ class RecordingService final : public AbsDatalinkService
     [[nodiscard]] bool onMessage(NodeId source,
                                  std::uint32_t messageId,
                                  std::span<const std::uint8_t> payload,
-                                 time::TimePoint<time::SystemClock> /*now*/) override
+                                 act::os::Clock::time_point /*now*/) override
     {
         messages.push_back(std::format("{:x} {}", source, messageId));
         payloads.emplace_back(payload.begin(), payload.end());
@@ -93,7 +94,7 @@ class RecordingService final : public AbsDatalinkService
     }
 
     /** @brief Counts the turn, and runs the action given, once */
-    void process(time::TimePoint<time::SystemClock> now) override
+    void process(act::os::Clock::time_point now) override
     {
         ++processes;
         if (nextProcess)

@@ -13,13 +13,13 @@
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/models/reliable_sender_storage.hpp"
-#include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/services/message_watch.hpp"
 #include "datalink/services/node_watch.hpp"
 #include "datalink/services/one_of_type_sender.hpp"
 #include "datalink/services/reliable_receiver.hpp"
 #include "datalink/services/reliable_sender_base.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
@@ -29,6 +29,9 @@
 #include "test_messages.pb.h"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
+
+#include <act_ao/abs_active_object.hpp>
+#include <act_timer/abs_timer_manager.hpp>
 
 #include <algorithm>
 #include <array>
@@ -68,15 +71,19 @@ struct BoardScenarioResults
     /** @brief From the hop to the ground back up to the last record received, in milliseconds,
      *         to the period of the polls */
     std::uint32_t drainMs;
-    /** @brief The least stack the task of the drone left free, in the unit of its driver; filled
-     *         by the program of the board once run() returns, 0 on the laptop */
+    /** @brief The least stack the thread of the drone left free, in the unit of the stacks of the
+     *         board; filled by the program of the board once run() returns, 0 on the laptop */
     std::uint32_t droneStackFree;
 };
 
 /**
  * @brief The scenario of the checks on the boards, and of its unit test on the laptop: three
  *        nodes of datalink, drone - gateway - ground, over two pairs of MemoryLink framed as on a
- *        UART, with UART_TIMING, each node in its own driver, under the time and the diag given
+ *        UART, with UART_TIMING, each node in its own active object, under the clocks, the time
+ *        and the diag given
+ *
+ * start() joins and starts the links and the managers; the program then starts the three objects,
+ * and calls run().
  *
  * run() makes the nodes meet, then the drone sends:
  * 1. ACKED_MESSAGES TestAcked to the ground, one per SEND_PERIOD_MS, and waits for them;
@@ -100,9 +107,9 @@ struct BoardScenarioResults
  * only when nothing else fills the window of the relay.
  *
  * @note On a board, a static of the program, never destroyed: its managers live as long as the
- *       program. run() is called once, by a task of a priority above the tasks of the drivers, so
- *       that every link is joined and started before a task of datalink runs. On the laptop,
- *       stop(), or the destructor, stops the managers before the watches go.
+ *       program. start() and run() are called once, by one task, start() before the objects start,
+ *       so that every link is joined and started before a turn of datalink runs. On the laptop,
+ *       stop(), then the stop of the objects, comes before the watches go.
  */
 class BoardScenario
 {
@@ -121,34 +128,41 @@ class BoardScenario
 
   public:
     /**
-     * @brief Constructor; nothing runs until run()
-     * @param time The time, started; must outlive the scenario
+     * @brief Constructor; nothing runs until start()
+     * @param clocks The clocks of datalink and of the lines of log sent, started; each must outlive
+     *               the scenario
+     * @param time The display offset of the nodes, started; must outlive the scenario
      * @param diag The logs, started, with a place for a sink added; must outlive the scenario, and
      *             log nothing once it is gone: run() adds a sink of the scenario to it
-     * @param drone The driver of the drone; must outlive the scenario
-     * @param gateway The driver of the gateway; must outlive the scenario
-     * @param ground The driver of the ground; must outlive the scenario
+     * @param drone The thread of the drone, started by the program once start() succeeded; must
+     *              outlive the scenario
+     * @param gateway The thread of the gateway, the same
+     * @param ground The thread of the ground, the same
      */
-    BoardScenario(time::TimeManager &time,
+    BoardScenario(time::Clocks clocks,
+                  time::TimeManager &time,
                   diag::DiagManager &diag,
-                  AbsDatalinkDriver &drone,
-                  AbsDatalinkDriver &gateway,
-                  AbsDatalinkDriver &ground)
-        : m_time(time),
+                  act::ao::AbsActiveObject<DatalinkWakeUp> &drone,
+                  act::ao::AbsActiveObject<DatalinkWakeUp> &gateway,
+                  act::ao::AbsActiveObject<DatalinkWakeUp> &ground)
+        : m_clocks(clocks),
           m_diag(diag),
-          m_drone(time,
+          m_drone(clocks,
+                  time,
                   diag,
                   drone,
                   m_droneLinks,
                   {.id = DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = DRONE_START},
                   m_droneBuffers.storage()),
-          m_gateway(time,
+          m_gateway(clocks,
+                    time,
                     diag,
                     gateway,
                     m_gatewayLinks,
                     {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = GATEWAY_START},
                     m_gatewayBuffers.storage()),
-          m_ground(time,
+          m_ground(clocks,
+                   time,
                    diag,
                    ground,
                    m_groundLinks,
@@ -157,7 +171,7 @@ class BoardScenario
     {
     }
 
-    /** @brief Stop the managers, then the watches go */
+    /** @brief Stop the managers, then the watches go; the objects are stopped before */
     ~BoardScenario()
     {
         stop();
@@ -170,14 +184,13 @@ class BoardScenario
 
   public:
     /**
-     * @brief Run the scenario; called once
-     * @param sleep Waits in the calling task
-     * @param results Filled as the scenario goes, `done` last; droneStackFree is left to the
-     *                caller
+     * @brief Join and start the links, then the three managers; called once, before the objects
+     *        start
+     * @return True when the three managers started; the program then starts the objects
      */
-    void run(void (*sleep)(std::uint32_t milliseconds), volatile BoardScenarioResults &results)
+    [[nodiscard]] bool start()
     {
-        // Framed as on a UART, one frame in LOSE_ONE_FRAME_IN lost, before a thread runs.
+        // Framed as on a UART, one frame in LOSE_ONE_FRAME_IN lost, before a turn runs.
         MemoryLink::Connect(m_droneLink, m_gatewayDroneSide);
         MemoryLink::Connect(m_gatewayGroundSide, m_groundLink);
         for (MemoryLink *end :
@@ -186,9 +199,37 @@ class BoardScenario
             end->setFramed(true);
             end->flipBitEvery(LOSE_ONE_FRAME_IN);
         }
-        // From the ground to the drone. A beacon that reaches an end not started yet is lost: the
-        // next one comes a beaconPeriod later.
-        if (!m_ground.init() || !m_gateway.init() || !m_drone.init())
+        m_started = m_ground.init() && m_gateway.init() && m_drone.init();
+        return m_started;
+    }
+
+    /** @return The manager of the drone, the handler of its object */
+    [[nodiscard]] DatalinkManager &drone()
+    {
+        return m_drone;
+    }
+
+    /** @return The manager of the gateway, the handler of its object */
+    [[nodiscard]] DatalinkManager &gateway()
+    {
+        return m_gateway;
+    }
+
+    /** @return The manager of the ground, the handler of its object */
+    [[nodiscard]] DatalinkManager &ground()
+    {
+        return m_ground;
+    }
+
+    /**
+     * @brief Run the scenario; called once, once the objects are started
+     * @param sleep Waits in the calling task
+     * @param results Filled as the scenario goes, `done` last; droneStackFree is left to the
+     *                caller
+     */
+    void run(void (*sleep)(std::uint32_t milliseconds), volatile BoardScenarioResults &results)
+    {
+        if (!m_started)
         {
             results.done = 1U;
             return;
@@ -262,7 +303,8 @@ class BoardScenario
         results.done = 1U;
     }
 
-    /** @brief Stop the three managers; the watches may then go. Nothing when not started */
+    /** @brief Stop the three managers; once the objects are stopped, the watches may go. Nothing
+     *         when not started */
     void stop()
     {
         m_drone.stop();
@@ -282,14 +324,13 @@ class BoardScenario
       public:
         /**
          * @brief Constructor: links its sender in the drone
-         * @param time The time, for the system time of each line; must outlive the sink
+         * @param clocks The clocks, the system one for the time of each line; must outlive the
+         *               sink
          * @param drone The manager of the drone, started; must outlive the sink
          * @param storage The stream and the places of the lines held; must outlive the sink
          */
-        LogsToGround(const time::TimeManager &time,
-                     DatalinkManager &drone,
-                     ReliableSenderStorage storage)
-            : m_time(time),
+        LogsToGround(time::Clocks clocks, DatalinkManager &drone, ReliableSenderStorage storage)
+            : m_clocks(clocks),
               m_lines(drone, NodeType::BACKEND, storage)
         {
         }
@@ -304,7 +345,7 @@ class BoardScenario
         void write(std::string_view line) override
         {
             datalink_test_TestLog message = datalink_test_TestLog_init_zero;
-            message.system_time_us = m_time.now<time::SystemClock>().time_since_epoch().count();
+            message.system_time_us = m_clocks.system.now().time_since_epoch().count();
             const std::size_t size = std::min(line.size(), diag::LINE_SIZE);
             std::ranges::copy(line.substr(0, size), std::begin(message.text));
             message.text[size] = '\0';
@@ -337,7 +378,7 @@ class BoardScenario
                       "test_messages.options: TestLog.text max_size must be the size of a line "
                       "of log and its nul");
 
-        const time::TimeManager &m_time;
+        time::Clocks m_clocks;
         OneOfTypeSender<datalink_test_TestLog> m_lines;
         std::atomic<std::uint32_t> m_kept{0};
     };
@@ -364,7 +405,7 @@ class BoardScenario
                   scenario.m_ground.receiveReliable<datalink_test_TestLog, &BoardScenario::onLog>(
                       scenario, scenario.m_logStreams.streams())),
               sender(scenario.m_drone, NodeType::BACKEND, scenario.m_slots.storage()),
-              logs(scenario.m_time, scenario.m_drone, scenario.m_logSlots.storage())
+              logs(scenario.m_clocks, scenario.m_drone, scenario.m_logSlots.storage())
         {
         }
 
@@ -511,7 +552,7 @@ class BoardScenario
         received.fetch_add(1U);
     }
 
-    time::TimeManager &m_time;
+    time::Clocks m_clocks;
     diag::DiagManager &m_diag;
 
     // The drone: one link, towards the gateway.
@@ -551,6 +592,7 @@ class BoardScenario
     std::atomic<std::uint32_t> m_groundReceived{0};       ///< Written by the thread of the ground
     std::atomic<std::uint32_t> m_groundDuplicates{0};     ///< Written by the thread of the ground
     std::atomic<std::uint32_t> m_logReceived{0};          ///< Written by the thread of the ground
+    bool m_started{false}; ///< The managers started: used by the task of the scenario only
     /** @brief Last: gone first, once the managers are stopped */
     std::optional<Watches> m_watches;
 };

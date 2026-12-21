@@ -1,6 +1,6 @@
-// The speed test of the ground on the laptop: LinkSpeedTest over UdpLink, with its
-// ThreadDatalinkDriver, against the Wi-Fi module or the flight controller board, as
-// SPEED_TEST_PATH says, under a time and a diag of its own, its logs on the standard output.
+// The speed test of the ground on the laptop: LinkSpeedTest over UdpLink, in an active object,
+// against the Wi-Fi module or the flight controller board, as SPEED_TEST_PATH says, under a time,
+// timers and a diag of its own, its logs on the standard output.
 
 #include "ground_speed_check.hpp"
 
@@ -10,20 +10,26 @@
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
-#include "datalink/linux/thread_datalink_driver.hpp"
 #include "datalink/linux/udp_link.hpp"
+#include "datalink/services/datalink_manager.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_type.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
-#include "time/linux/steady_clock_driver.hpp"
+#include "time/linux/display_offset_from_os.hpp"
 #include "time/services/time_manager.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/active_object.hpp>
+#include <act_timer/timer_manager.hpp>
 
 #include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <system_error>
 #include <thread>
 
 namespace quadrille::datalink
@@ -45,20 +51,30 @@ namespace
 bool runGroundSpeedTest(std::uint16_t discoveryPort)
 {
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). Both clocks are real time.
-    time::SteadyClockDriver systemClockDriver;
-    time::SteadyClockDriver logicalClockDriver;
-    time::TimeManager time{systemClockDriver, logicalClockDriver};
+    // (CPP-21). Both clocks are real time: the timers first, given for both, and a thread that
+    // does not start is the one exception of the laptop (CPP-5).
+    act::timer::TimerManager timers;
+    try
+    {
+        timers.start({.name = "timers"});
+    }
+    catch (const std::system_error &)
+    {
+        std::cerr << "ground-speed-check: the thread of the timers did not start  FAILED\n";
+        return false;
+    }
+    const time::Clocks clocks{.system = timers, .logical = timers};
+    time::TimeManager time;
     if (!time.init())
     {
-        // No logs yet: they read the time.
+        // No logs yet: diag is made next.
         std::cerr << "ground-speed-check: the time did not start  FAILED\n";
         return false;
     }
-    time.setDisplayOffset(systemClockDriver.displayOffsetFromOs());
+    time.setDisplayOffset(time::DisplayOffsetFromOs(timers));
 
     diag::StdoutLogSink console;
-    diag::DiagManager diag{time, console};
+    diag::DiagManager diag{clocks, console};
     if (!diag.init())
     {
         std::cerr << "ground-speed-check: the logs did not start  FAILED\n";
@@ -74,7 +90,8 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
         return true;
     }
 
-    ThreadDatalinkDriver driver;
+    // Before the test, whose manager posts to it.
+    act::ao::ActiveObject<DatalinkWakeUp, DatalinkManager::QUEUE_CAPACITY> thread;
     UdpLink link{diag, discoveryPort, SPEED_TEST_DATAGRAM_SIZE};
     const LinkSpeedTestOptions options{
         .self = {.id = drawRandomNumber(),
@@ -94,12 +111,28 @@ bool runGroundSpeedTest(std::uint16_t discoveryPort)
         .datagramSize = SPEED_TEST_DATAGRAM_SIZE,
     };
     // On the heap: the memory of a node is large for a stack.
-    const auto test = std::make_unique<LinkSpeedTest>(time, diag, driver, link, options);
+    const auto test = std::make_unique<LinkSpeedTest>(clocks, time, diag, thread, link, options);
+    if (!test->start())
+    {
+        logger.info() << "ground-speed-check: FAILED";
+        return false;
+    }
+    try
+    {
+        thread.start(test->manager(), {.name = "datalink"});
+    }
+    catch (const std::system_error &)
+    {
+        test->stop();
+        logger.error() << "ground-speed-check: the thread of datalink did not start  FAILED";
+        return false;
+    }
     const LinkSpeedTestResult result = test->run(&sleepMs);
     // The peer may wait for the acknowledgements of its last records, which a record sent again
     // brings again.
     sleepMs(LinkSpeedTest::IDLE_END_MS);
     test->stop();
+    thread.stop();
 
     logger.info() << "ground-speed-check: " << (result.passed ? "PASSED" : "FAILED");
     return result.passed;

@@ -1,13 +1,14 @@
 #pragma once
 
 #include "diag/services/logger.hpp"
-#include "time/services/timeout.hpp"
 #include "time/types/clocks.hpp"
 #include "wifi/models/wifi_config.hpp"
 #include "wifi/models/wifi_status.hpp"
 #include "wifi/services/abs_wifi_driver_listener.hpp"
 
 #include <act_foundation/services/abs_manager.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/timer.hpp>
 
 #include <array>
 #include <atomic>
@@ -15,11 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-
-namespace quadrille::time
-{
-class TimeManager;
-} // namespace quadrille::time
 
 namespace quadrille::diag
 {
@@ -40,7 +36,8 @@ class AbsWifiListener;
  *       started, only the callbacks of the driver do, all from one task (on the Wi-Fi module, the
  *       event loop of ESP-IDF). status() is consistent from any task, of any priority, and never
  *       waits. The listeners are called in the task of init() for the first JOINING, and for the
- *       OFF of a driver that failed to start; then in the task of the driver.
+ *       OFF of a driver that failed to start; then in the task of the driver. The rejoin runs in
+ *       the thread of the timer manager of the system clock.
  */
 class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverListener
 {
@@ -56,17 +53,17 @@ class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverLis
     static constexpr std::size_t MAX_LISTENERS = 2;
 
     /** @brief The wait from a disconnection to the next join */
-    static constexpr time::Duration RECONNECT_DELAY = std::chrono::seconds(1);
+    static constexpr act::os::Clock::duration RECONNECT_DELAY = std::chrono::seconds(1);
 
   public:
     /**
      * @brief Constructor
-     * @param time The time: its system clock times the rejoin; must outlive the manager
+     * @param clocks The timer managers: the system clock times the rejoin; they outlive the manager
      * @param diag The logs; must outlive the manager
      * @param driver The Wi-Fi of the chip; must outlive the manager
      * @param config The network to join; the strings it views must outlive the manager
      */
-    WifiManager(time::TimeManager &time,
+    WifiManager(time::Clocks clocks,
                 diag::DiagManager &diag,
                 AbsWifiDriver &driver,
                 WifiConfig config);
@@ -106,8 +103,12 @@ class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverLis
     void onDisconnected(std::uint16_t reason) override;
     void onAddressLost() override;
 
-    /** @brief Called by the countdown RECONNECT_DELAY after a disconnection: join again */
-    void rejoin();
+    /**
+     * @brief Called by the timer RECONNECT_DELAY after a disconnection, in the thread of the timer
+     *        manager: join again, unless the timer was stopped or started again since
+     * @param start The number of the start that gave the call
+     */
+    void rejoin(act::timer::Timer::StartId start);
 
     /** @brief Publish a new status, and tell the listeners */
     void setStatus(const WifiStatus &status);
@@ -119,7 +120,6 @@ class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverLis
     diag::Logger m_logger;
     AbsWifiDriver &m_driver;
     WifiConfig m_config;
-    time::Timeout m_rejoin;
     std::array<AbsWifiListener *, MAX_LISTENERS> m_listeners{};
     std::size_t m_listenerCount{0};
     /** @brief The reason of the run of failures being logged; none after a join succeeds */
@@ -144,6 +144,10 @@ class WifiManager : public act::foundation::AbsManager, private AbsWifiDriverLis
     /** @brief The status, as a latch: the readers use the copy of the parity of the sequence */
     std::atomic<std::uint32_t> m_sequence{0};
     std::array<Copy, 2> m_copies;
+
+    /** @brief RECONNECT_DELAY, on the system clock; the last member, so that it is destroyed first
+     */
+    act::timer::Timer m_rejoin;
 };
 
 } // namespace quadrille::wifi

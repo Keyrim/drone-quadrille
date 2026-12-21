@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cstdint>
+#include <mutex>
 #include <span>
 
 namespace quadrille::i2c
@@ -112,27 +113,6 @@ namespace
     }
 
     // NOLINTEND(*-pro-type-cstyle-cast,*-pro-type-reinterpret-cast,performance-no-int-to-ptr)
-
-    /**
-     * @brief Mask the interrupts up to the priority of FreeRTOS, as its critical sections do, from
-     *        a task or from an interrupt
-     * @return The mask before, which unmaskInterrupts() puts back
-     */
-    std::uint32_t maskInterrupts()
-    {
-        const std::uint32_t mask = __get_BASEPRI();
-        __set_BASEPRI_MAX(configMAX_SYSCALL_INTERRUPT_PRIORITY);
-        // Masked from the next instruction, as FreeRTOS does.
-        __ISB();
-        __DSB();
-        return mask;
-    }
-
-    /** @brief Put back the mask that maskInterrupts() returned */
-    void unmaskInterrupts(std::uint32_t mask)
-    {
-        __set_BASEPRI(mask);
-    }
 
     /** @brief Get the cycles of the core in microseconds */
     std::uint32_t cyclesOf(std::uint32_t microseconds)
@@ -450,10 +430,9 @@ I2c1Bus::InitResult I2c1Bus::init()
 
 AbsI2cBus::StartResult I2c1Bus::start(const I2cTransfer &transfer, AbsI2cListener &listener)
 {
-    const std::uint32_t mask = maskInterrupts();
+    const std::lock_guard lock{m_section};
     if (m_phase != Phase::IDLE)
     {
-        unmaskInterrupts(mask);
         return StartResult::BUSY;
     }
     m_transfer = transfer;
@@ -470,7 +449,6 @@ AbsI2cBus::StartResult I2c1Bus::start(const I2cTransfer &transfer, AbsI2cListene
     static_cast<void>(clearErrors());
     i2c1()->CR2 = i2c1()->CR2 | I2C_CR2_ITEVTEN | I2C_CR2_ITERREN;
     LL_I2C_GenerateStartCondition(i2c1());
-    unmaskInterrupts(mask);
     return StartResult::OK;
 }
 
@@ -716,21 +694,19 @@ void I2c1Bus::end(TransferResult result)
 
 I2c1Bus::Phase I2c1Bus::hold()
 {
-    const std::uint32_t mask = maskInterrupts();
+    const std::lock_guard lock{m_section};
     const Phase phase = m_phase;
     m_phase = Phase::HELD;
     m_listener = nullptr;
     // The interrupts of the transfer off: a handler that still runs finds HELD, and does nothing.
     i2c1()->CR2 = i2c1()->CR2 & ~TRANSFER_INTERRUPTS;
-    unmaskInterrupts(mask);
     return phase;
 }
 
 void I2c1Bus::release()
 {
-    const std::uint32_t mask = maskInterrupts();
+    const std::lock_guard lock{m_section};
     m_phase = Phase::IDLE;
-    unmaskInterrupts(mask);
 }
 
 } // namespace quadrille::i2c

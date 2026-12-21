@@ -18,7 +18,8 @@
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 
@@ -50,7 +51,7 @@ namespace quadrille::datalink
 class LayerRig
 {
   public:
-    using SysTime = time::TimePoint<time::SystemClock>;
+    using SysTime = act::os::Clock::time_point;
 
     /** @brief The time the rig starts at: any time, far from 0 */
     static constexpr SysTime T0{std::chrono::seconds(100)};
@@ -286,14 +287,14 @@ class LayerRig
             return *links.at(index);
         }
 
-        NodeIdentity identity;                       ///< As it announces itself
-        std::size_t tableSize;                       ///< The places of its table in use
-        std::vector<std::unique_ptr<Link>> links;    ///< Its links, index i at i
-        std::vector<LinkLayer *> layers;             ///< Its link layers, for its node layer
-        std::array<NodeEntry, NODES> entries{};      ///< Its table
-        std::optional<NodeLayer> made;               ///< Its node layer, through layer()
-        Listener listener;                           ///< What its node layer told
-        std::optional<time::Duration> displayOffset; ///< Given to its process()
+        NodeIdentity identity;                    ///< As it announces itself
+        std::size_t tableSize;                    ///< The places of its table in use
+        std::vector<std::unique_ptr<Link>> links; ///< Its links, index i at i
+        std::vector<LinkLayer *> layers;          ///< Its link layers, for its node layer
+        std::array<NodeEntry, NODES> entries{};   ///< Its table
+        std::optional<NodeLayer> made;            ///< Its node layer, through layer()
+        Listener listener;                        ///< What its node layer told
+        std::optional<act::os::Clock::duration> displayOffset; ///< Given to its process()
     };
 
     /**
@@ -389,9 +390,10 @@ class LayerRig
      * @brief Runs the time: at each TICK_PERIOD, process() of every layer, then pump()
      * @param duration How long, rounded down to a multiple of TICK_PERIOD
      */
-    void advance(time::Duration duration)
+    void advance(act::os::Clock::duration duration)
     {
-        for (time::Duration elapsed = TICK_PERIOD; elapsed <= duration; elapsed += TICK_PERIOD)
+        for (act::os::Clock::duration elapsed = TICK_PERIOD; elapsed <= duration;
+             elapsed += TICK_PERIOD)
         {
             m_now += TICK_PERIOD;
             for (const std::unique_ptr<Node> &node : m_nodes)

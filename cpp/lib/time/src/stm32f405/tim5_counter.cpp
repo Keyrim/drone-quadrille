@@ -2,12 +2,13 @@
 
 #include "chip/stm32f405/apb_clocks.hpp"
 #include "time/stm32f405/abs_compare_listener.hpp"
-#include "time/types/clocks.hpp"
 
 #include <FreeRTOSConfig.h>
 #include <stm32f4xx.h>
 #include <stm32f4xx_ll_bus.h>
 #include <stm32f4xx_ll_tim.h>
+
+#include <act_os/clock.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -71,18 +72,17 @@ void Tim5Counter::start()
     LL_TIM_GenerateEvent_UPDATE(tim5());
     LL_TIM_ClearFlag_UPDATE(tim5());
     LL_TIM_EnableIT_UPDATE(tim5());
-    // The matches of both channels are enabled once, here, and never touched again: DIER is
-    // shared by the two clocks, whose tasks would otherwise write it in turn. A channel with no
-    // deadline still matches once per turn of the counter, a wake-up its clock allows.
-    LL_TIM_EnableIT_CC1(tim5());
-    LL_TIM_EnableIT_CC2(tim5());
+    // The match of the channel is enabled once, here, and never touched again: DIER is shared with
+    // the overflows. A channel with no deadline still matches once per turn of the counter, a
+    // wake-up its user allows.
+    LL_TIM_EnableIT_CC3(tim5());
 
     NVIC_SetPriority(TIM5_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY);
     NVIC_EnableIRQ(TIM5_IRQn);
     LL_TIM_EnableCounter(tim5());
 }
 
-Duration Tim5Counter::now() const
+act::os::Clock::duration Tim5Counter::now() const
 {
     // Read again when an overflow is counted during the read. An overflow not counted yet, because
     // the interrupt of TIM5 waits behind this code, is seen in its flag.
@@ -94,7 +94,8 @@ Duration Tim5Counter::now() const
         if (m_overflows.load() == high)
         {
             const std::uint64_t overflows = std::uint64_t{high} + (pendingOverflow ? 1U : 0U);
-            return Duration{static_cast<Duration::rep>((overflows << OVERFLOW_SHIFT) | low)};
+            return act::os::Clock::duration{
+                static_cast<act::os::Clock::rep>((overflows << OVERFLOW_SHIFT) | low)};
         }
     }
 }
@@ -109,13 +110,9 @@ void Tim5Counter::armCompare(Channel channel, std::uint32_t value)
 {
     switch (channel)
     {
-        case Channel::CH1:
-            LL_TIM_OC_SetCompareCH1(tim5(), value);
-            LL_TIM_ClearFlag_CC1(tim5());
-            break;
-        case Channel::CH2:
-            LL_TIM_OC_SetCompareCH2(tim5(), value);
-            LL_TIM_ClearFlag_CC2(tim5());
+        case Channel::CH3:
+            LL_TIM_OC_SetCompareCH3(tim5(), value);
+            LL_TIM_ClearFlag_CC3(tim5());
             break;
     }
 }
@@ -133,18 +130,10 @@ void Tim5Counter::onInterrupt()
         __set_PRIMASK(primask);
     }
 
-    if (LL_TIM_IsActiveFlag_CC1(tim5()) != 0U)
+    if (LL_TIM_IsActiveFlag_CC3(tim5()) != 0U)
     {
-        LL_TIM_ClearFlag_CC1(tim5());
-        if (AbsCompareListener *listener = m_listeners[indexOf(Channel::CH1)])
-        {
-            listener->onCompare();
-        }
-    }
-    if (LL_TIM_IsActiveFlag_CC2(tim5()) != 0U)
-    {
-        LL_TIM_ClearFlag_CC2(tim5());
-        if (AbsCompareListener *listener = m_listeners[indexOf(Channel::CH2)])
+        LL_TIM_ClearFlag_CC3(tim5());
+        if (AbsCompareListener *listener = m_listeners[indexOf(Channel::CH3)])
         {
             listener->onCompare();
         }

@@ -1,6 +1,5 @@
 #include "capture_log_sink.hpp"
 #include "datalink_fixture.hpp"
-#include "manual_datalink_driver.hpp"
 #include "memory_link.hpp"
 #include "test_messages.hpp" // IWYU pragma: keep
 
@@ -14,8 +13,6 @@
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
 #include "datalink/models/transport_counters.hpp"
-#include "datalink/services/abs_datalink_driver.hpp"
-#include "datalink/services/abs_datalink_driver_listener.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/services/datalink_manager.hpp"
@@ -25,6 +22,7 @@
 #include "datalink/services/reliable_receiver.hpp"
 #include "datalink/services/reliable_sender.hpp"
 #include "datalink/services/reliable_sender_base.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
@@ -36,6 +34,9 @@
 #include "test_messages.pb.h"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_os/clock.hpp>
 
 #include <gtest/gtest.h>
 #include <pb.h>
@@ -53,6 +54,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace quadrille::datalink
@@ -85,7 +87,7 @@ namespace
     // again after RELIABLE_RETRY: about RELIABLE_WINDOW / 2 records get through per RELIABLE_RETRY,
     // so the 400 records sent in the 4 s from the cut take about 13 s. 15 s holds in both orders;
     // measured: 1.35 s with the gateway before the ground, 11.05 s with it last.
-    constexpr time::Duration LINK_DOWN_DRAIN_BOUND = 15s;
+    constexpr act::os::Clock::duration LINK_DOWN_DRAIN_BOUND = 15s;
     constexpr std::size_t START_BYTES = 4;
     constexpr unsigned BYTE_BITS = 8;
     // The hops flapping: each goes down or up after 1 to FLAP_MAX_TICKS ticks, drawn from
@@ -99,7 +101,7 @@ namespace
     constexpr std::array<LinkKind, 4> KINDS_LOST{
         LinkKind::DATA, LinkKind::ACK, LinkKind::DATA_NO_ACK, LinkKind::HELLO_ACK};
     // From the hops back up, with no loss, to the last record received.
-    constexpr time::Duration FLAP_DRAIN_BOUND = 30s;
+    constexpr act::os::Clock::duration FLAP_DRAIN_BOUND = 30s;
 
     const Destination TO_GROUND = Destination::EveryNodeOf(NodeType::BACKEND);
 
@@ -357,7 +359,21 @@ namespace
         MessageWatch m_watch;
     };
 
-    /** @brief A sink of logs that takes the lock of a driver, which fails the test if it is held */
+    /**
+     * @brief Take the lock of a manager, and give it back: the mutex asserts if this thread holds
+     *        it already
+     * @param manager The manager; none takes nothing
+     */
+    void takeTheLock(const DatalinkManager *manager)
+    {
+        if (manager != nullptr)
+        {
+            static_cast<void>(manager->typeOf(UNKNOWN_ID));
+        }
+    }
+
+    /** @brief A sink of logs that takes the lock of a manager, which fails the test if it is held
+     */
     class LockCheckingSink : public diag::AbsLogSink
     {
       public:
@@ -368,26 +384,21 @@ namespace
 
         void write(std::string_view line) override
         {
-            if (driver != nullptr)
-            {
-                driver->lock();
-                driver->unlock();
-            }
+            takeTheLock(manager);
             lines.emplace_back(line);
         }
 
-        ManualDatalinkDriver *driver{nullptr}; ///< The driver whose lock is taken
-        std::vector<std::string> lines;        ///< The lines written
+        const DatalinkManager *manager{nullptr}; ///< The manager whose lock is taken, once made
+        std::vector<std::string> lines;          ///< The lines written
     };
 
-    /** @brief A link that takes the lock of a driver at each block sent or broadcast, then sends
-     *         it, and at each flush */
+    /** @brief A link that takes the lock of a manager at each block sent or broadcast, then sends
+     *         it, at each flush, and when its counts are read */
     class LockCheckingLink : public AbsLink
     {
       public:
-        LockCheckingLink(MemoryLink &link, ManualDatalinkDriver &driver)
-            : m_link(link),
-              m_driver(driver)
+        explicit LockCheckingLink(MemoryLink &link)
+            : m_link(link)
         {
         }
 
@@ -401,32 +412,33 @@ namespace
             m_link.stop();
         }
 
+        void receivePending() override
+        {
+            m_link.receivePending();
+        }
+
         [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
         {
-            m_driver.lock();
-            m_driver.unlock();
+            takeTheLock(manager);
             return m_link.send(to, block);
         }
 
         [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
         {
-            m_driver.lock();
-            m_driver.unlock();
+            takeTheLock(manager);
             return m_link.broadcast(block);
         }
 
         [[nodiscard]] std::size_t flush() override
         {
-            m_driver.lock();
-            m_driver.unlock();
+            takeTheLock(manager);
             ++m_flushes;
             return m_link.flush();
         }
 
         [[nodiscard]] TransportCounters counters() const override
         {
-            m_driver.lock();
-            m_driver.unlock();
+            takeTheLock(manager);
             return m_link.counters();
         }
 
@@ -436,10 +448,108 @@ namespace
             return m_flushes;
         }
 
+        const DatalinkManager *manager{nullptr}; ///< The manager whose lock is taken, once made
+
       private:
         MemoryLink &m_link;
-        ManualDatalinkDriver &m_driver;
         std::size_t m_flushes{0};
+    };
+
+    /** @brief A link with no thread of its own, as Usart1Link: it keeps the blocks its MemoryLink
+     *         receives, tells its listener that they wait (onReceiveDue()), and gives them only in
+     *         receivePending(), which takes the lock of a manager first */
+    class PollingLink final : public AbsLink, private AbsLinkListener
+    {
+      public:
+        explicit PollingLink(MemoryLink &link)
+            : m_link(link)
+        {
+        }
+
+        [[nodiscard]] StartResult start(AbsLinkListener &listener) override
+        {
+            m_listener = &listener;
+            return m_link.start(*this);
+        }
+
+        void stop() override
+        {
+            m_link.stop();
+            m_listener = nullptr;
+        }
+
+        void receivePending() override
+        {
+            takeTheLock(manager);
+            ++m_receives;
+            while (!m_waiting.empty() && m_listener != nullptr)
+            {
+                const auto [from, block] = m_waiting.front();
+                m_waiting.pop_front();
+                m_listener->onFrame(from, block);
+            }
+        }
+
+        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
+        {
+            return m_link.send(to, block);
+        }
+
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
+        {
+            return m_link.broadcast(block);
+        }
+
+        [[nodiscard]] std::size_t flush() override
+        {
+            return m_link.flush();
+        }
+
+        [[nodiscard]] TransportCounters counters() const override
+        {
+            return m_link.counters();
+        }
+
+        /** @brief Tell the listener that blocks wait, as the interrupt of a port does */
+        void signal()
+        {
+            if (m_listener != nullptr)
+            {
+                m_listener->onReceiveDue();
+            }
+        }
+
+        /** @return How many times receivePending() was called */
+        [[nodiscard]] std::size_t receives() const
+        {
+            return m_receives;
+        }
+
+        /** @return The blocks received and not given yet */
+        [[nodiscard]] std::size_t waiting() const
+        {
+            return m_waiting.size();
+        }
+
+        const DatalinkManager *manager{nullptr}; ///< The manager whose lock is taken, once made
+
+      private:
+        /** @brief Keeps the block, then tells the listener */
+        void onFrame(Neighbour from, std::span<const std::uint8_t> frame) override
+        {
+            m_waiting.emplace_back(from, std::vector<std::uint8_t>(frame.begin(), frame.end()));
+            signal();
+        }
+
+        /** @brief Never called: a MemoryLink gives its blocks from inside a send */
+        void onReceiveDue() override
+        {
+        }
+
+        MemoryLink &m_link;
+        AbsLinkListener *m_listener{nullptr};
+        std::deque<std::pair<Neighbour, std::vector<std::uint8_t>>> m_waiting;
+        std::size_t m_receives{0};
     };
 
     /** @brief A link that records, in order, each block it sends or broadcasts and each flush, as
@@ -460,6 +570,11 @@ namespace
         void stop() override
         {
             m_link.stop();
+        }
+
+        void receivePending() override
+        {
+            m_link.receivePending();
         }
 
         [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
@@ -502,50 +617,9 @@ namespace
         std::vector<std::string> m_calls;
     };
 
-    /** @brief What a node did, in order: each start and stop of its driver and its links, and
-     *         each block a link broadcast, as "start 0", "broadcast 0" or "driver start" */
+    /** @brief What a node did, in order: each start and stop of its links, and each block a link
+     *         broadcast, as "start 0" or "broadcast 0" */
     using StartEvents = std::vector<std::string>;
-
-    /**
-     * @brief A driver whose thread makes its first call inside start(), before start() returns,
-     *        as the task of a board that outranks the one that calls init()
-     */
-    class EagerDatalinkDriver : public ManualDatalinkDriver
-    {
-      public:
-        /**
-         * @brief Constructor
-         * @param events Where the starts and the stops are recorded; must outlive the driver
-         * @param result What start() returns; it calls nothing when it is not OK
-         */
-        EagerDatalinkDriver(StartEvents &events, StartResult result)
-            : m_events(events),
-              m_result(result)
-        {
-        }
-
-        [[nodiscard]] StartResult start(AbsDatalinkDriverListener &listener) override
-        {
-            m_events.emplace_back("driver start");
-            if (m_result != StartResult::OK)
-            {
-                return m_result;
-            }
-            static_cast<void>(ManualDatalinkDriver::start(listener));
-            listener.onWakeUp();
-            return StartResult::OK;
-        }
-
-        void stop() override
-        {
-            m_events.emplace_back("driver stop");
-            ManualDatalinkDriver::stop();
-        }
-
-      private:
-        StartEvents &m_events;
-        StartResult m_result;
-    };
 
     /** @brief A link that records its starts, its stops and its broadcasts, and starts as told */
     class StartRecordingLink : public AbsLink
@@ -573,6 +647,10 @@ namespace
         void stop() override
         {
             m_events.push_back(std::format("stop {}", m_index));
+        }
+
+        void receivePending() override
+        {
         }
 
         [[nodiscard]] SendResult send(Neighbour /*to*/,
@@ -603,29 +681,30 @@ namespace
         StartResult m_result;
     };
 
-    /** @brief A node of two StartRecordingLink, over an EagerDatalinkDriver; nothing is started */
-    struct EagerNode
+    /** @brief A node of two StartRecordingLink; nothing is started */
+    struct StartNode
     {
         /**
          * @brief Constructor
-         * @param time The time of the node; must outlive it
-         * @param driverResult What the start of the driver returns
+         * @param clocks The clocks of datalink and of the logs; must outlive the node
+         * @param time The display offset of the node; must outlive the node
          * @param secondLinkResult What the start of the second link returns
          * @param window The window of the links
          */
-        EagerNode(time::TimeManager &time,
-                  AbsDatalinkDriver::StartResult driverResult,
+        StartNode(time::Clocks clocks,
+                  time::TimeManager &time,
                   AbsLink::StartResult secondLinkResult,
                   std::size_t window = MAX_IN_FLIGHT_PER_NEIGHBOUR)
-            : diag(time, sink),
-              driver(events, driverResult),
+            : diag(clocks, sink),
+              thread(DatalinkManager::QUEUE_CAPACITY),
               first(events, 0, AbsLink::StartResult::OK),
               second(events, 1, secondLinkResult),
               configs{{{.link = &first, .timing = DatalinkFixture::TIMING, .window = window},
                        {.link = &second, .timing = DatalinkFixture::TIMING, .window = window}}},
-              manager(time,
+              manager(clocks,
+                      time,
                       diag,
-                      driver,
+                      thread,
                       configs,
                       {.id = DatalinkFixture::GROUND_ID,
                        .type = NodeType::BACKEND,
@@ -634,12 +713,13 @@ namespace
         {
         }
 
-        StartEvents events;         ///< What the node did; outlives what records in it
-        diag::CaptureLogSink sink;  ///< The logs of the node
-        diag::DiagManager diag;     ///< The diag of the node
-        EagerDatalinkDriver driver; ///< The thread, which runs its first call in its start()
-        StartRecordingLink first;   ///< Link 0
-        StartRecordingLink second;  ///< Link 1
+        StartEvents events;        ///< What the node did; outlives what records in it
+        diag::CaptureLogSink sink; ///< The logs of the node
+        diag::DiagManager diag;    ///< The diag of the node
+        /** @brief The thread, run by the test; before the manager, which posts to it */
+        act::ao::ManualActiveObject<DatalinkWakeUp> thread;
+        StartRecordingLink first;  ///< Link 0
+        StartRecordingLink second; ///< Link 1
         /** @brief Both links, for the manager */
         std::array<LinkConfig, 2> configs;
         /** @brief The memory of datalink */
@@ -671,12 +751,13 @@ namespace
      * @return The time waited
      */
     template <class TAdvance>
-    time::Duration waitForRecords(TAdvance advance,
-                                  const GroundRecorder<datalink_test_TestGround> &received,
-                                  std::size_t count,
-                                  time::Duration bound)
+    act::os::Clock::duration waitForRecords(
+        TAdvance advance,
+        const GroundRecorder<datalink_test_TestGround> &received,
+        std::size_t count,
+        act::os::Clock::duration bound)
     {
-        time::Duration waited{};
+        act::os::Clock::duration waited{};
         while (received.values.size() < count && waited <= bound)
         {
             advance(TICK_PERIOD);
@@ -715,9 +796,9 @@ namespace
     std::uint32_t sendEachTick(TAdvance advance,
                                OneOfTypeSender<datalink_test_TestGround> &sender,
                                std::uint32_t sent,
-                               time::Duration duration)
+                               act::os::Clock::duration duration)
     {
-        for (time::Duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
+        for (act::os::Clock::duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
         {
             sent = sendRecords(sender, sent, 1);
             advance(TICK_PERIOD);
@@ -804,9 +885,9 @@ namespace
     /** @brief What loseTheHopToTheGround() saw */
     struct LinkDownRun
     {
-        std::uint32_t sent{0};  ///< The records sent, numbered from 0
-        std::size_t refused{0}; ///< The sends the sender refused
-        time::Duration drain{}; ///< From the hop back up to the last record received
+        std::uint32_t sent{0};            ///< The records sent, numbered from 0
+        std::size_t refused{0};           ///< The sends the sender refused
+        act::os::Clock::duration drain{}; ///< From the hop back up to the last record received
     };
 
     /**
@@ -826,8 +907,8 @@ namespace
                                       const GroundRecorder<datalink_test_TestGround> &received)
     {
         LinkDownRun run;
-        const auto sendFor = [&](time::Duration duration) {
-            for (time::Duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
+        const auto sendFor = [&](act::os::Clock::duration duration) {
+            for (act::os::Clock::duration elapsed{}; elapsed < duration; elapsed += TICK_PERIOD)
             {
                 run.refused += sender.send(ground(run.sent++)) == ReliableSendResult::OK ? 0 : 1;
                 advance(TICK_PERIOD);
@@ -977,12 +1058,13 @@ namespace
         // The drone starts again, with another start number, before the ground loses it.
         m_drone.manager.stop();
         DroneNode newDrone{
+            m_clocks,
             m_time,
             {.id = DRONE_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = SECOND_START},
             {{{.address = DRONE_ADDRESS}}}};
         MemoryLink::Connect(newDrone.link(), m_gateway.link(0));
         ASSERT_TRUE(newDrone.start());
-        settleAlso(newDrone.driver);
+        settleAlso(newDrone.thread);
         advance(ANNOUNCE_PERIOD);
 
         EXPECT_EQ(groundSeen.events,
@@ -1171,7 +1253,7 @@ namespace
         ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
 
         const LinkDownRun run =
-            loseTheHopToTheGround([this](time::Duration duration) { advance(duration); },
+            loseTheHopToTheGround([this](act::os::Clock::duration duration) { advance(duration); },
                                   sender,
                                   {&m_gateway.link(1), &m_ground.link()},
                                   received);
@@ -1186,7 +1268,7 @@ namespace
     {
         // The gateway takes the next DATA of the drone before the ACKs of the ground: its window
         // to the ground is full, and it drops what it cannot forward, counted (linkRefused).
-        m_drivers = {&m_drone.driver, &m_ground.driver, &m_gateway.driver};
+        m_threads = {&m_drone.thread, &m_ground.thread, &m_gateway.thread};
         connectThroughGateway();
         const GroundRecorder<datalink_test_TestGround> received{m_ground.manager};
         ReliableSenderBuffers<1, LINK_DOWN_SLOTS> slots;
@@ -1197,7 +1279,7 @@ namespace
         ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
 
         const LinkDownRun run =
-            loseTheHopToTheGround([this](time::Duration duration) { advance(duration); },
+            loseTheHopToTheGround([this](act::os::Clock::duration duration) { advance(duration); },
                                   sender,
                                   {&m_gateway.link(1), &m_ground.link()},
                                   received);
@@ -1217,7 +1299,7 @@ namespace
         OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
                                                          NodeType::BACKEND,
                                                          slots.storage()};
-        const auto advanceBy = [this](time::Duration duration) { advance(duration); };
+        const auto advanceBy = [this](act::os::Clock::duration duration) { advance(duration); };
         advance(2 * ANNOUNCE_PERIOD);
         ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
         std::uint32_t sent = sendEachTick(advanceBy, sender, 0, 1s);
@@ -1226,18 +1308,19 @@ namespace
         // has its DATA in flight to the gateway, the gateway its own to the ground, whose queue
         // holds them.
         sent = sendRecords(sender, sent, MAX_IN_FLIGHT_PER_NEIGHBOUR);
-        ASSERT_TRUE(m_drone.driver.runPending() && m_gateway.driver.runPending() &&
-                    m_ground.driver.isPending());
+        ASSERT_TRUE(m_drone.thread.runOne() && m_gateway.thread.runOne() &&
+                    m_ground.thread.pending() > 0);
 
         // The gateway restarts, with another start number, before the ground runs.
         m_gateway.manager.stop();
-        GatewayNode newGateway{m_time,
+        GatewayNode newGateway{m_clocks,
+                               m_time,
                                {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = SECOND_START},
                                {{{.address = GROUND_ADDRESS}, {.address = GATEWAY_GROUND_SIDE}}}};
         MemoryLink::Connect(m_drone.link(), newGateway.link(0));
         MemoryLink::Connect(newGateway.link(1), m_ground.link());
         ASSERT_TRUE(newGateway.start());
-        settleAlso(newGateway.driver);
+        settleAlso(newGateway.thread);
         sent = sendEachTick(advanceBy, sender, sent, 2s);
 
         EXPECT_LE(waitForRecords(advanceBy, received, sent, LINK_DOWN_DRAIN_BOUND),
@@ -1257,7 +1340,7 @@ namespace
         OneOfTypeSender<datalink_test_TestGround> sender{m_drone.manager,
                                                          NodeType::BACKEND,
                                                          slots.storage()};
-        const auto advanceBy = [this](time::Duration duration) { advance(duration); };
+        const auto advanceBy = [this](act::os::Clock::duration duration) { advance(duration); };
         advance(2 * ANNOUNCE_PERIOD);
         ASSERT_EQ(m_drone.manager.typeOf(GROUND_ID), NodeType::BACKEND);
 
@@ -1298,11 +1381,11 @@ namespace
         advance(ANNOUNCE_PERIOD);
         ASSERT_EQ(sendRecords(sender, 0, SLOT_COUNT), SLOT_COUNT);
         // The drone alone runs: its window to the ground fills, and no ACK comes back yet.
-        ASSERT_TRUE(m_drone.driver.runPending());
+        ASSERT_TRUE(m_drone.thread.runOne());
         ASSERT_EQ(m_drone.manager.counters().link.at(0).refusedWindowFull, 0U);
 
         EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(VALUE)), SendResult::OK);
-        ASSERT_TRUE(m_drone.driver.runPending());
+        ASSERT_TRUE(m_drone.thread.runOne());
         const DatalinkCounters counters = m_drone.manager.counters();
         EXPECT_EQ(counters.node.linkRefused, 1U);
         EXPECT_EQ(counters.link.at(0).refusedWindowFull, 1U);
@@ -1332,13 +1415,14 @@ namespace
         advance(ANNOUNCE_PERIOD);
 
         GroundNode newGround{
+            m_clocks,
             m_time,
             {.id = NEW_GROUND_ID, .type = NodeType::BACKEND, .start = SECOND_START},
             {{{.address = GROUND_ADDRESS}}}};
         MemoryLink::Connect(m_drone.link(), newGround.link());
         const GroundRecorder<datalink_test_TestGround> newReceived{newGround.manager};
         ASSERT_TRUE(newGround.start());
-        settleAlso(newGround.driver);
+        settleAlso(newGround.thread);
         advance(LOST_AFTER + ANNOUNCE_PERIOD + RELIABLE_RETRY);
 
         EXPECT_EQ(sorted(newReceived.values), (std::vector<std::uint32_t>{2, 3}));
@@ -1380,17 +1464,18 @@ namespace
         constexpr NodeId SECOND_ID = 0xE2;
         constexpr NodeId SMALL_GROUND_ID = 0xB3;
         TestNode<1, 1> smallGround{
+            m_clocks,
             m_time,
             {.id = SMALL_GROUND_ID, .type = NodeType::BACKEND, .start = EXTRA_START},
             {{{.address = SMALL_GROUND_ADDRESS}}}};
         ASSERT_TRUE(smallGround.start());
-        settleAlso(smallGround.driver);
+        settleAlso(smallGround.thread);
         // Two nodes, each with a start of its own.
         smallGround.link().inject(STRANGER_ADDRESS, helloOf(PROTOCOL_VERSION, STRANGER_START));
         smallGround.link().inject(STRANGER_ADDRESS + 1,
                                   helloOf(PROTOCOL_VERSION, STRANGER_START + 1));
 
-        for (time::Duration elapsed{}; elapsed < 2s; elapsed += ANNOUNCE_PERIOD)
+        for (act::os::Clock::duration elapsed{}; elapsed < 2s; elapsed += ANNOUNCE_PERIOD)
         {
             smallGround.link().inject(
                 STRANGER_ADDRESS,
@@ -1435,28 +1520,31 @@ namespace
 
     TEST_F(DatalinkFixture, TheLogsAndTheLinksAreCalledWithTheLockReleased)
     {
-        // A ground whose logs and link take the lock of its driver, in place of the one of the
-        // fixture: a log or a block sent with the lock held fails the test.
+        // A ground whose logs and link take its lock, in place of the one of the fixture: a log or
+        // a block sent with the lock held fails the test.
         m_ground.manager.stop();
         LockCheckingSink sink;
-        diag::DiagManager diag{m_time, sink};
-        ManualDatalinkDriver driver;
+        diag::DiagManager diag{m_clocks, sink};
+        Thread thread{DatalinkManager::QUEUE_CAPACITY};
         MemoryLink memoryLink{GROUND_ADDRESS};
-        LockCheckingLink link{memoryLink, driver};
+        LockCheckingLink link{memoryLink};
         DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
         const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
         DatalinkManager lockedGround{
+            m_clocks,
             m_time,
             diag,
-            driver,
+            thread,
             links,
             {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
             buffers.storage()};
-        sink.driver = &driver;
+        sink.manager = &lockedGround;
+        link.manager = &lockedGround;
         MemoryLink::Connect(m_drone.link(), memoryLink);
         ASSERT_TRUE(diag.init());
         ASSERT_TRUE(lockedGround.init());
-        settleAlso(driver);
+        thread.start(lockedGround);
+        settleAlso(thread);
         const MessageRecorder<datalink_test_TestAcked> received{lockedGround};
         const MessageRecorder<datalink_test_TestAcked> duplicate{lockedGround};
         const GroundRecorder<datalink_test_TestGround> records{lockedGround};
@@ -1486,30 +1574,32 @@ namespace
     {
         m_ground.manager.stop();
         diag::CaptureLogSink sink;
-        diag::DiagManager diag{m_time, sink};
-        ManualDatalinkDriver driver;
+        diag::DiagManager diag{m_clocks, sink};
+        Thread thread{DatalinkManager::QUEUE_CAPACITY};
         MemoryLink memoryLink{GROUND_ADDRESS};
         FlushRecordingLink link{memoryLink};
         DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
         const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
         DatalinkManager recordingGround{
+            m_clocks,
             m_time,
             diag,
-            driver,
+            thread,
             links,
             {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
             buffers.storage()};
         MemoryLink::Connect(m_drone.link(), memoryLink);
         ASSERT_TRUE(diag.init());
         ASSERT_TRUE(recordingGround.init());
-        settleAlso(driver);
+        thread.start(recordingGround);
+        settleAlso(thread);
         advance(ANNOUNCE_PERIOD);
         link.clear();
 
         // One turn: the message is sent to the drone, then the link is flushed.
         EXPECT_EQ(recordingGround.send(Destination::ToNode(DRONE_ID), acked(VALUE)),
                   SendResult::OK);
-        ASSERT_TRUE(driver.runPending());
+        ASSERT_TRUE(thread.runOne());
 
         const std::vector<std::string> &calls = link.calls();
         ASSERT_FALSE(calls.empty());
@@ -1522,26 +1612,29 @@ namespace
     TEST_F(DatalinkFixture, AFlushIsCalledWithTheLockReleased)
     {
         // As TheLogsAndTheLinksAreCalledWithTheLockReleased: the link takes the lock of its
-        // driver at each flush, which fails the test when the manager holds it.
+        // manager at each flush, which fails the test when the manager holds it.
         m_ground.manager.stop();
         diag::CaptureLogSink sink;
-        diag::DiagManager diag{m_time, sink};
-        ManualDatalinkDriver driver;
+        diag::DiagManager diag{m_clocks, sink};
+        Thread thread{DatalinkManager::QUEUE_CAPACITY};
         MemoryLink memoryLink{GROUND_ADDRESS};
-        LockCheckingLink link{memoryLink, driver};
+        LockCheckingLink link{memoryLink};
         DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
         const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
         DatalinkManager lockedGround{
+            m_clocks,
             m_time,
             diag,
-            driver,
+            thread,
             links,
             {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
             buffers.storage()};
+        link.manager = &lockedGround;
         MemoryLink::Connect(m_drone.link(), memoryLink);
         ASSERT_TRUE(diag.init());
         ASSERT_TRUE(lockedGround.init());
-        settleAlso(driver);
+        thread.start(lockedGround);
+        settleAlso(thread);
 
         advance(ANNOUNCE_PERIOD);
 
@@ -1549,14 +1642,91 @@ namespace
         lockedGround.stop();
     }
 
+    TEST_F(DatalinkFixture, ALinkWithNoThreadGivesItsBlocksInTheTurnsOfTheThread)
+    {
+        // A ground whose link gives its blocks only when the thread has it receive, with the lock
+        // released: a block given with the lock held fails the test.
+        m_ground.manager.stop();
+        diag::CaptureLogSink sink;
+        diag::DiagManager diag{m_clocks, sink};
+        Thread thread{DatalinkManager::QUEUE_CAPACITY};
+        MemoryLink memoryLink{GROUND_ADDRESS};
+        PollingLink link{memoryLink};
+        DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
+        const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
+        DatalinkManager pollingGround{
+            m_clocks,
+            m_time,
+            diag,
+            thread,
+            links,
+            {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
+            buffers.storage()};
+        link.manager = &pollingGround;
+        MemoryLink::Connect(m_drone.link(), memoryLink);
+        ASSERT_TRUE(diag.init());
+        ASSERT_TRUE(pollingGround.init());
+        thread.start(pollingGround);
+        settleAlso(thread);
+        const MessageRecorder<datalink_test_TestAcked> received{pollingGround};
+        const NodeRecorder groundSeen{pollingGround, NodeType::FLIGHT_CONTROLLER};
+
+        advance(ANNOUNCE_PERIOD);
+        EXPECT_EQ(m_drone.manager.send(TO_GROUND, acked(VALUE)), SendResult::OK);
+        advance(TICK_PERIOD);
+
+        EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
+        EXPECT_EQ(groundSeen.events, (std::vector<std::string>{"appeared d1"}));
+        EXPECT_GT(link.receives(), 0U);
+        EXPECT_EQ(link.waiting(), 0U);
+        pollingGround.stop();
+    }
+
+    TEST_F(DatalinkFixture, BlocksDueAskOneTurnWhichHasEachLinkReceive)
+    {
+        m_ground.manager.stop();
+        diag::CaptureLogSink sink;
+        diag::DiagManager diag{m_clocks, sink};
+        Thread thread{DatalinkManager::QUEUE_CAPACITY};
+        MemoryLink memoryLink{GROUND_ADDRESS};
+        PollingLink link{memoryLink};
+        DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT> buffers;
+        const std::array<LinkConfig, 1> links{{{.link = &link, .timing = TIMING}}};
+        DatalinkManager pollingGround{
+            m_clocks,
+            m_time,
+            diag,
+            thread,
+            links,
+            {.id = GROUND_ID, .type = NodeType::BACKEND, .start = GROUND_START},
+            buffers.storage()};
+        ASSERT_TRUE(diag.init());
+        ASSERT_TRUE(pollingGround.init());
+        thread.start(pollingGround);
+        thread.runUntilIdle();
+        const std::size_t before = link.receives();
+
+        // Two before the turn, as from two interrupts: one wake-up waits.
+        link.signal();
+        link.signal();
+        EXPECT_EQ(thread.pending(), 1U);
+        ASSERT_TRUE(thread.runOne());
+
+        EXPECT_EQ(link.receives(), before + 1);
+        EXPECT_EQ(thread.pending(), 0U);
+        pollingGround.stop();
+    }
+
     TEST_F(DatalinkFixture, EachLinkIsStartedBeforeItsFirstBroadcast)
     {
-        // The first turn runs inside the start of the driver, as on a board whose task of
-        // datalink outranks the one that calls init(): its beacons find the links started.
-        EagerNode node{m_time, AbsDatalinkDriver::StartResult::OK, AbsLink::StartResult::OK};
+        // The first turn, asked by init(), runs once the object starts: its beacons find the
+        // links started.
+        StartNode node{m_clocks, m_time, AbsLink::StartResult::OK};
         ASSERT_TRUE(node.diag.init());
 
         ASSERT_TRUE(node.manager.init());
+        node.thread.start(node.manager);
+        ASSERT_TRUE(node.thread.runOne());
 
         for (const std::string_view link : {"0", "1"})
         {
@@ -1568,15 +1738,18 @@ namespace
         EXPECT_EQ(countLines(node.sink.lines, "did not start"), 0U);
     }
 
-    TEST_F(DatalinkFixture, ALinkThatDoesNotStartStopsTheLinksStartedAndLeavesTheDriver)
+    TEST_F(DatalinkFixture, ALinkThatDoesNotStartStopsTheLinksStartedAndAsksNoTurn)
     {
-        EagerNode node{m_time, AbsDatalinkDriver::StartResult::OK, AbsLink::StartResult::NO_SOCKET};
+        StartNode node{m_clocks, m_time, AbsLink::StartResult::NO_SOCKET};
         ASSERT_TRUE(node.diag.init());
 
         EXPECT_FALSE(node.manager.init());
 
         EXPECT_EQ(node.events, (StartEvents{"start 0", "start 1", "stop 0"}));
         EXPECT_EQ(countLines(node.sink.lines, "link 1 did not start"), 1U);
+        // Neither the wake-up of init() nor the tick.
+        m_system.advance(2 * TICK_PERIOD);
+        EXPECT_EQ(node.thread.pending(), 0U);
     }
 
     /** @brief What init() did of a node whose links have a window */
@@ -1588,9 +1761,9 @@ namespace
     };
 
     /** @brief Makes a node of links of a window, and runs its init() */
-    WindowOutcome initWithWindow(time::TimeManager &time, std::size_t window)
+    WindowOutcome initWithWindow(time::Clocks clocks, time::TimeManager &time, std::size_t window)
     {
-        EagerNode node{time, AbsDatalinkDriver::StartResult::OK, AbsLink::StartResult::OK, window};
+        StartNode node{clocks, time, AbsLink::StartResult::OK, window};
         EXPECT_TRUE(node.diag.init());
         WindowOutcome outcome;
         outcome.initialised = node.manager.init();
@@ -1603,28 +1776,14 @@ namespace
     {
         for (const std::size_t window : {std::size_t{0}, MAX_WINDOW + 1})
         {
-            const WindowOutcome refused = initWithWindow(m_time, window);
+            const WindowOutcome refused = initWithWindow(m_clocks, m_time, window);
 
             EXPECT_FALSE(refused.initialised) << "window " << window;
             EXPECT_EQ(refused.refusals, 1U) << "window " << window;
             EXPECT_FALSE(refused.linkStarted) << "window " << window;
         }
 
-        EXPECT_TRUE(initWithWindow(m_time, MAX_WINDOW).initialised);
-    }
-
-    TEST_F(DatalinkFixture, ADriverThatDoesNotStartStopsEveryLink)
-    {
-        EagerNode node{m_time,
-                       AbsDatalinkDriver::StartResult::NO_CONTEXT,
-                       AbsLink::StartResult::OK};
-        ASSERT_TRUE(node.diag.init());
-
-        EXPECT_FALSE(node.manager.init());
-
-        EXPECT_EQ(node.events,
-                  (StartEvents{"start 0", "start 1", "driver start", "stop 0", "stop 1"}));
-        EXPECT_EQ(countLines(node.sink.lines, "the thread did not start"), 1U);
+        EXPECT_TRUE(initWithWindow(m_clocks, m_time, MAX_WINDOW).initialised);
     }
 
 } // namespace

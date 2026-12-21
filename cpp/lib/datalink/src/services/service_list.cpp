@@ -4,7 +4,8 @@
 #include "datalink/services/abs_datalink_service.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
 
 #include <cstdint>
 #include <span>
@@ -45,7 +46,7 @@ void ServiceList::unlink(ServiceLink &link)
 bool ServiceList::offer(NodeId source,
                         std::uint32_t messageId,
                         std::span<const std::uint8_t> payload,
-                        time::TimePoint<time::SystemClock> now)
+                        act::os::Clock::time_point now)
 {
     for (const ServiceLink *link = m_first; link != nullptr; link = link->next)
     {
@@ -81,7 +82,7 @@ void ServiceList::tellForgotten(NodeId node)
     }
 }
 
-void ServiceList::process(time::TimePoint<time::SystemClock> now)
+void ServiceList::process(act::os::Clock::time_point now)
 {
     for (const ServiceLink *link = m_first; link != nullptr; link = link->next)
     {

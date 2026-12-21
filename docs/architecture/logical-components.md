@@ -109,7 +109,7 @@ block-beta
 | `telemetry`           | What the drone measures, estimates and decides, sent to the ground live.                                                                                      |
 | `datalink`            | The data link: what the drone and the ground exchange, over the Wi-Fi network.                                                                                |
 | `wifi`                | The connection of a node to the Wi-Fi network: joined, kept, and its state told.                                                                              |
-| `time`                | The two clocks, the timeouts and the periodic calls.                                                                                                          |
+| `time`                | The two clocks, as the timer managers the components read the time from and arm their countdowns and periodic calls on, and the display time.                 |
 | `params`              | The parameters: their values, their tuning, and their keeping from one power-up to the next.                                                                  |
 | `diag`                | The system errors and the logs.                                                                                                                               |
 | `fleet`               | The drones that are powered up, the version of their software, and whether each is still heard.                                                               |

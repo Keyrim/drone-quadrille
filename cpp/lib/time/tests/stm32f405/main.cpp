@@ -1,180 +1,279 @@
-// The check of the time on the flight controller board: the driver of TIM5 and FreeRTOS under the
-// time manager, on the real chip. Its results are in `checkResults`, read with a debugger once
-// `done` is set: check.gdb, next to this file, flashes the board, runs it and prints them.
+// The check of the timers on the flight controller board: the timer manager of TIM5, on the real
+// chip. Its results are in `checkResults`, read with a debugger once `done` is set: check.gdb, next
+// to this file, flashes the board, runs it and prints them.
+//
+// The scenarios follow each other, so that the busy call of one does not delay the calls of
+// another:
+// - from the start, a 10 ms periodic timer, across the overflow of the counter, stopped at 1005 ms
+//   by the call of another timer;
+// - at 1100 ms, a call that stays busy 2 ms, while a timer started with the others falls due 1 ms
+//   into it: its deadline has passed when the thread of the passes arms the channel, and no
+//   wake-up is pending, so the thread calls it only because it reads the time after the arming,
+//   not 71 minutes later, when the channel matches;
+// - at 1200 ms, a task starts a 1 s timer, then, 10 ms later, a 2 ms one: a start that makes its
+//   timer the first one, while the thread waits for a later deadline. The 1 s call ends the check.
 
-#include "time/services/time_manager.hpp"
-#include "time/services/timeout.hpp"
-#include "time/services/timer.hpp"
-#include "time/stm32f405/freertos_clock_driver.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
-#include "time/types/clocks.hpp"
+#include "time/stm32f405/tim5_timer_manager.hpp"
 
-#include <FreeRTOS.h>
+#include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
+#include <FreeRTOSConfig.h>
+#include <portmacro.h>
+#include <projdefs.h>
 #include <stm32f4xx.h>
 #include <task.h>
 
+#include <act_os/clock.hpp>
+#include <act_os/thread.hpp>
+#include <act_timer/abs_timer_manager.hpp>
+#include <act_timer/timer.hpp>
+
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 
 namespace
 {
 
-using quadrille::time::Duration;
-using quadrille::time::LogicalClock;
-using quadrille::time::SystemClock;
-using quadrille::time::TimeManager;
-using quadrille::time::Timeout;
-using quadrille::time::Timer;
+using act::os::Clock;
+using act::timer::Timer;
+using quadrille::time::Tim5Counter;
+using quadrille::time::Tim5TimerManager;
 using std::chrono_literals::operator""ms;
+using std::chrono_literals::operator""s;
 
 /** @brief What the check measures; every time in microseconds */
 struct Results
 {
-    std::uint32_t done;             ///< 1 once every result is in
-    std::uint32_t nowSamples;       ///< Reads of now() across the overflow of the counter
-    std::uint32_t nowBackwardSteps; ///< Reads that went back: must be 0
-    std::uint32_t nowOverflowSeen;  ///< 1 if the reads crossed the overflow
-    std::int32_t timeoutDelay;      ///< Measured delay of a 100 ms countdown
-    std::uint32_t periodicCalls;    ///< Calls of a 10 ms timer, stopped after 1 s by a countdown
-    std::uint32_t restartsInCall;   ///< Calls of a countdown that restarts itself 5 times
-    std::uint32_t selfStoppedCalls; ///< Calls of a timer that stops itself at its 3rd call
-    std::uint32_t slowCalls;        ///< Calls of a 5 ms timer whose 2nd call, at 10 ms, takes 12 ms
-    std::uint32_t slowMissedPeriods; ///< Its missed periods: 1, the deadline of 20 ms
+    std::uint32_t done;              ///< 1 once every result is in
+    std::uint32_t nowSamples;        ///< Reads of now() across the overflow of the counter
+    std::uint32_t nowBackwardSteps;  ///< Reads that went back: must be 0
+    std::uint32_t nowOverflowSeen;   ///< 1 if the reads crossed the overflow: must be 1
+    std::uint32_t earlyCalls;        ///< Calls before their deadline, every timer: must be 0
+    std::uint32_t maxLateUs;         ///< The latest call, but the past deadline: under 100
+    std::uint32_t periodicCalls;     ///< A 10 ms periodic timer, stopped after 1 s: 100
+    std::uint32_t missedPeriods;     ///< Of that timer: 0
+    std::int32_t pastDeadlineLateUs; ///< A timer due 1 ms into a call that stays busy 2 ms:
+                                     ///< about 1000, not 71 minutes
+    std::int32_t firstTimerDelayUs;  ///< With a 1 s timer running, a 2 ms one started from a
+                                     ///< task: about 2000, not 1 s
 };
+
+/** @brief The scenarios of the check, each with its timers; each call is checked against the
+ *         deadline that its start gave */
+class Check
+{
+  public:
+    /**
+     * @brief Constructor; no timer runs yet
+     * @param timers The manager of the timers
+     * @param results Where the results go
+     */
+    Check(act::timer::AbsTimerManager &timers, volatile Results &results)
+        : m_timers(timers),
+          m_results(results),
+          m_periodic(timers, [this](Timer::StartId /*start*/) { onPeriodic(); }),
+          m_stopPeriodic(timers, [this](Timer::StartId /*start*/) { onStopPeriodic(); }),
+          m_busy(timers, [this](Timer::StartId /*start*/) { onBusy(); }),
+          m_pastDeadline(timers, [this](Timer::StartId /*start*/) { onPastDeadline(); }),
+          m_first(timers, [this](Timer::StartId /*start*/) { onFirst(); }),
+          m_end(timers, [this](Timer::StartId /*start*/) { onEnd(); })
+    {
+    }
+
+    /**
+     * @brief Start the scenarios that the thread of the passes runs alone
+     * @note Once the counter runs.
+     */
+    void start()
+    {
+        const Clock::time_point now = m_timers.now();
+        m_periodicStart = now;
+        m_stopPeriodicDeadline = now + STOP_PERIODIC_AFTER;
+        m_busyDeadline = now + BUSY_AFTER;
+        m_pastDeadlineDeadline = now + PAST_DEADLINE_AFTER;
+        m_periodic.startPeriodic(PERIOD);
+        m_stopPeriodic.startOnce(STOP_PERIODIC_AFTER);
+        m_busy.startOnce(BUSY_AFTER);
+        // Started here, behind the busy one: its start never makes it the first one, and so
+        // never wakes the thread of the passes.
+        m_pastDeadline.startOnce(PAST_DEADLINE_AFTER);
+    }
+
+    /** @brief Start the timer whose call ends the check, from a task, once no other one runs */
+    void startEnd()
+    {
+        m_endDeadline = m_timers.now() + END_AFTER;
+        m_end.startOnce(END_AFTER);
+    }
+
+    /** @brief Start a timer from a task, while the one of the end runs: it becomes the first one */
+    void startFirst()
+    {
+        m_firstStart = m_timers.now();
+        m_first.startOnce(FIRST_DELAY);
+    }
+
+  private:
+    /**
+     * @brief Check a call against the deadline its start gave, and count it if it is early
+     * @return How late it is; negative if early
+     */
+    Clock::duration lateness(Clock::time_point deadline)
+    {
+        const Clock::duration late = m_timers.now() - deadline;
+        if (late < Clock::duration::zero())
+        {
+            m_results.earlyCalls = m_results.earlyCalls + 1U;
+        }
+        return late;
+    }
+
+    /**
+     * @brief Check a call as lateness() does, and keep how late it is if it is the latest
+     * @return How late it is; negative if early
+     */
+    Clock::duration checkOnTime(Clock::time_point deadline)
+    {
+        const Clock::duration late = lateness(deadline);
+        const auto lateUs =
+            static_cast<std::uint32_t>(std::max(late, Clock::duration::zero()).count());
+        const std::uint32_t maxLateUs = m_results.maxLateUs;
+        m_results.maxLateUs = std::max(maxLateUs, lateUs);
+        return late;
+    }
+
+    void onPeriodic()
+    {
+        const std::uint32_t calls = m_results.periodicCalls + 1U;
+        m_results.periodicCalls = calls;
+        // Its deadlines do not drift: the nth is n periods after its start.
+        static_cast<void>(checkOnTime(m_periodicStart + (PERIOD * calls)));
+    }
+
+    void onStopPeriodic()
+    {
+        static_cast<void>(checkOnTime(m_stopPeriodicDeadline));
+        m_results.missedPeriods = m_periodic.missedPeriods();
+        m_periodic.stop(); // a timer stopped from the call of another one
+    }
+
+    void onBusy()
+    {
+        static_cast<void>(checkOnTime(m_busyDeadline));
+        // Busy past the deadline of the past deadline timer. The pass of this call does not call
+        // it, its deadline being after the time of the pass; the thread finds it passed once the
+        // pass ends, with no wake-up pending.
+        const Clock::time_point busyStart = m_timers.now();
+        while (m_timers.now() - busyStart < BUSY_TIME)
+        {
+        }
+    }
+
+    void onPastDeadline()
+    {
+        const Clock::duration late = lateness(m_pastDeadlineDeadline);
+        m_results.pastDeadlineLateUs = static_cast<std::int32_t>(late.count());
+    }
+
+    void onFirst()
+    {
+        const Clock::duration late = checkOnTime(m_firstStart + FIRST_DELAY);
+        m_results.firstTimerDelayUs = static_cast<std::int32_t>((FIRST_DELAY + late).count());
+    }
+
+    void onEnd()
+    {
+        static_cast<void>(checkOnTime(m_endDeadline));
+        setDone();
+    }
+
+    /**
+     * @brief Set done: where check.gdb stops, once every call is measured
+     * @note Measures nothing: TIM5 counts on while the debugger holds the core, so a time read
+     *       after the stop would be late by the length of the stop.
+     */
+    [[gnu::noinline]] void setDone()
+    {
+        m_results.done = 1U;
+    }
+
+    static constexpr Clock::duration PERIOD = 10ms;
+    static constexpr Clock::duration STOP_PERIODIC_AFTER = 1005ms;
+    static constexpr Clock::duration BUSY_AFTER = 1100ms;
+    static constexpr Clock::duration BUSY_TIME = 2ms;
+    // Due 1 ms into the busy call: passed by BUSY_TIME less 1 ms once it returns.
+    static constexpr Clock::duration PAST_DEADLINE_AFTER = BUSY_AFTER + 1ms;
+    static constexpr Clock::duration END_AFTER = 1s;
+    static constexpr Clock::duration FIRST_DELAY = 2ms;
+
+    act::timer::AbsTimerManager &m_timers;
+    volatile Results &m_results;
+    Clock::time_point m_periodicStart;
+    Clock::time_point m_stopPeriodicDeadline;
+    Clock::time_point m_busyDeadline;
+    Clock::time_point m_pastDeadlineDeadline;
+    Clock::time_point m_firstStart;
+    Clock::time_point m_endDeadline;
+
+    // The timers last: destroyed first, before what their calls use.
+    Timer m_periodic;
+    Timer m_stopPeriodic;
+    Timer m_busy;
+    Timer m_pastDeadline;
+    Timer m_first;
+    Timer m_end;
+};
+
+/** @brief The priority of the thread of the timers: the highest, as their calls only post */
+constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
+
+/** @brief The size of the stack of the thread of the timers, in bytes */
+constexpr std::size_t TIMERS_STACK_BYTES = 1024;
+
+/** @brief The depth of the stack of each task of the check, in words */
+constexpr std::size_t TASK_STACK_DEPTH = 256;
+
+/** @brief When the task of the check starts its timers: once the scenarios of the passes end */
+constexpr std::uint32_t STARTER_DELAY_MS = 1200U;
+
+/** @brief How long the task of the check waits between its two starts: the thread then waits for
+ *         the deadline of the first one */
+constexpr std::uint32_t BETWEEN_STARTS_MS = 10U;
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): the objects of the program,
 // static as on the board, and the results the debugger reads.
 [[gnu::used]] volatile Results checkResults{};
 
-quadrille::time::Tim5Counter timeCounter;
-quadrille::time::FreeRtosClockDriver systemDriver{timeCounter,
-                                                  quadrille::time::Tim5Counter::Channel::CH1};
-quadrille::time::FreeRtosClockDriver logicalDriver{timeCounter,
-                                                   quadrille::time::Tim5Counter::Channel::CH2};
-TimeManager timeManager{systemDriver, logicalDriver};
+Tim5Counter timeCounter;
+Tim5TimerManager timers{timeCounter, Tim5Counter::Channel::CH3};
+act::os::ThreadStack<TIMERS_STACK_BYTES> timersStack;
+Check check{timers, checkResults};
+
+std::array<StackType_t, TASK_STACK_DEPTH> samplerStack{};
+StaticTask_t samplerTask{};
+std::array<StackType_t, TASK_STACK_DEPTH> starterStack{};
+StaticTask_t starterTask{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
-
-/** @brief The scenarios of the check, each with its countdowns and timers */
-class Check
-{
-  public:
-    explicit Check(TimeManager &time)
-        : m_time(time),
-          m_delayTimeout(time.createTimeout<LogicalClock, &Check::onDelayTimeout>(*this)),
-          m_periodic(time.createTimer<SystemClock, &Check::onPeriodic>(*this)),
-          m_stopPeriodic(time.createTimeout<LogicalClock, &Check::onStopPeriodic>(*this)),
-          m_restarting(time.createTimeout<SystemClock, &Check::onRestarting>(*this)),
-          m_selfStopping(time.createTimer<LogicalClock, &Check::onSelfStopping>(*this)),
-          m_slow(time.createTimer<SystemClock, &Check::onSlow>(*this)),
-          m_end(time.createTimeout<LogicalClock, &Check::onEnd>(*this))
-    {
-    }
-
-    void start()
-    {
-        // Measured on the system clock: the logical time is never compared by hand (CPP-22).
-        m_delayStart = m_time.now<SystemClock>().time_since_epoch();
-        m_delayTimeout.start(100ms);
-        m_periodic.start(10ms);
-        m_stopPeriodic.start(1005ms);
-        m_restarting.start(20ms);
-        m_selfStopping.start(30ms);
-        m_slow.start(5ms);
-        m_end.start(1500ms);
-    }
-
-  private:
-    void onDelayTimeout()
-    {
-        const Duration delay = m_time.now<SystemClock>().time_since_epoch() - m_delayStart;
-        m_results.timeoutDelay = static_cast<std::int32_t>(delay.count());
-    }
-
-    void onPeriodic()
-    {
-        m_results.periodicCalls = m_results.periodicCalls + 1U;
-    }
-
-    void onStopPeriodic()
-    {
-        m_periodic.stop(); // a timer stopped from the call of another clock
-    }
-
-    void onRestarting()
-    {
-        m_results.restartsInCall = m_results.restartsInCall + 1U;
-        if (m_results.restartsInCall < RESTARTS)
-        {
-            m_restarting.start(20ms);
-        }
-    }
-
-    void onSelfStopping()
-    {
-        m_results.selfStoppedCalls = m_results.selfStoppedCalls + 1U;
-        if (m_results.selfStoppedCalls == SELF_STOP_AT)
-        {
-            m_selfStopping.stop();
-        }
-    }
-
-    void onSlow()
-    {
-        m_results.slowCalls = m_results.slowCalls + 1U;
-        if (m_results.slowCalls == 2U)
-        {
-            const Duration start = m_time.now<SystemClock>().time_since_epoch();
-            while (m_time.now<SystemClock>().time_since_epoch() - start < Duration{12ms})
-            {
-            }
-        }
-        if (m_results.slowCalls == SLOW_STOP_AT)
-        {
-            m_results.slowMissedPeriods = m_slow.missedPeriods();
-            m_slow.stop();
-        }
-    }
-
-    void onEnd()
-    {
-        m_results.done = 1U;
-    }
-
-    static constexpr std::uint32_t RESTARTS = 5U;
-    static constexpr std::uint32_t SELF_STOP_AT = 3U;
-    static constexpr std::uint32_t SLOW_STOP_AT = 5U;
-
-    TimeManager &m_time;
-    volatile Results &m_results{checkResults};
-    Duration m_delayStart{};
-    Timeout m_delayTimeout;
-    Timer m_periodic;
-    Timeout m_stopPeriodic;
-    Timeout m_restarting;
-    Timer m_selfStopping;
-    Timer m_slow;
-    Timeout m_end;
-};
-
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): static, as on the board
-Check check{timeManager};
 
 /** @brief A low priority task that reads the time across the overflow of the counter */
 void sampleNow(void * /*unused*/)
 {
-    constexpr std::uint32_t overflowAt = 1U; // the high 32 bits after the overflow
+    constexpr std::uint64_t overflowAt = 1U; // the high 32 bits after the overflow
     constexpr unsigned int highShift = 32U;  // the shift of the high 32 bits
-    Duration previous = timeManager.now<SystemClock>().time_since_epoch();
+    Clock::time_point previous = timers.now();
     for (;;)
     {
-        const Duration current = timeManager.now<SystemClock>().time_since_epoch();
+        const Clock::time_point current = timers.now();
         checkResults.nowSamples = checkResults.nowSamples + 1U;
         if (current < previous)
         {
             checkResults.nowBackwardSteps = checkResults.nowBackwardSteps + 1U;
         }
-        if ((static_cast<std::uint64_t>(current.count()) >> highShift) == overflowAt)
+        if ((static_cast<std::uint64_t>(current.time_since_epoch().count()) >> highShift) ==
+            overflowAt)
         {
             checkResults.nowOverflowSeen = 1U;
         }
@@ -182,22 +281,24 @@ void sampleNow(void * /*unused*/)
     }
 }
 
-constexpr std::size_t SAMPLER_STACK_DEPTH = 256;
-// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): the memory of the task
-std::array<StackType_t, SAMPLER_STACK_DEPTH> samplerStack{};
-StaticTask_t samplerTask{};
-// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+/** @brief A task that starts timers, apart from the thread of the passes */
+void startFromTask(void * /*unused*/)
+{
+    vTaskDelay(pdMS_TO_TICKS(STARTER_DELAY_MS));
+    check.startEnd();
+    vTaskDelay(pdMS_TO_TICKS(BETWEEN_STARTS_MS));
+    check.startFirst();
+    for (;;)
+    {
+        vTaskDelay(portMAX_DELAY);
+    }
+}
 
 } // namespace
 
 int main()
 {
-    if (!timeManager.init())
-    {
-        for (;;)
-        {
-        }
-    }
+    timers.start({.name = "timers", .priority = TIMERS_PRIORITY, .stack = timersStack});
     // The counter jumps to 65 ms before its overflow, so that the check crosses it.
     constexpr std::uint32_t beforeOverflow = 0xFFFF'0000U;
     // NOLINTNEXTLINE(*-pro-type-cstyle-cast,*-pro-type-reinterpret-cast,performance-no-int-to-ptr)
@@ -206,11 +307,18 @@ int main()
     check.start();
     xTaskCreateStatic(&sampleNow,
                       "sampler",
-                      SAMPLER_STACK_DEPTH,
+                      TASK_STACK_DEPTH,
                       nullptr,
                       tskIDLE_PRIORITY + 1U,
                       samplerStack.data(),
                       &samplerTask);
+    xTaskCreateStatic(&startFromTask,
+                      "starter",
+                      TASK_STACK_DEPTH,
+                      nullptr,
+                      tskIDLE_PRIORITY + 2U,
+                      starterStack.data(),
+                      &starterTask);
     vTaskStartScheduler();
     for (;;)
     {

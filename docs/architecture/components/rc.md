@@ -16,7 +16,7 @@ approval.
   - [The beat](#the-beat)
   - [The frames](#the-frames)
   - [The link and its loss](#the-link-and-its-loss)
-  - [The task](#the-task)
+  - [The active object](#the-active-object)
   - [The logs](#the-logs)
 - [Debt](#debt)
 - [Rules not followed](#rules-not-followed)
@@ -43,7 +43,7 @@ each other. Each listener receives one model, `RcData`
 - the state of the link, `RcState`
   ([rc_state.hpp](../../../cpp/lib/rc/include/rc/types/rc_state.hpp)), as
   [The link and its loss](#the-link-and-its-loss) says;
-- the logical time of the frame: the one when the task of `rc` takes it;
+- the logical time of the frame: the one when the thread of `rc` takes it;
 - the commands, `RcCommands`
   ([rc_commands.hpp](../../../cpp/lib/rc/include/rc/models/rc_commands.hpp)),
   empty for a change of state:
@@ -59,9 +59,10 @@ the frame that made it. When a listener is called, and why a call is
 short, is the contract of `AbsRcListener`, in
 [abs_rc_listener.hpp](../../../cpp/lib/rc/include/rc/services/abs_rc_listener.hpp).
 
-`RcManager::init()` returns `true` once its task and its line are started,
-whatever the receiver sends. It returns `false` only on what a retry cannot
-mend: no task, or a port that does not start.
+`RcManager::init()` returns `true` once its line is started, whatever the
+receiver sends. It returns `false` only on what a retry cannot mend: a port
+that does not start. The program starts the
+[active object](#the-active-object) of `rc` once `init()` succeeded.
 
 ### The scaling
 
@@ -106,7 +107,8 @@ can change with nothing above it changing:
   the protocol of one receiver, which turns what its line brings into
   frames, and tells them to its listener, `AbsRcBackendListener`
   ([abs_rc_backend_listener.hpp](../../../cpp/lib/rc/include/rc/services/abs_rc_backend_listener.hpp)).
-- The task, a [worker](worker.md), given by the program.
+- An [active object](#the-active-object) and the timer managers of
+  [time](time.md), given by the program.
 
 | Backend       | What it is                                                                                                                             |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -116,12 +118,12 @@ can change with nothing above it changing:
 On the flight controller board, the program makes a `UsartPort` of UART4,
 at `IbusBackend::BAUD`, with a receive ring of
 `IbusBackend::RECEIVE_RING_SIZE` and no send ring: `rc` only listens to the
-receiver. It gives that port to `IbusBackend`, and the manager a
-`FreeRtosWorker` with the priority and the stack of
-[rc_task.hpp](../../../cpp/lib/rc/include/rc/stm32f405/rc_task.hpp). That
-header is the only code of `rc` for the board, in `stm32f405/`: the rest
-builds on every node and is tested on the laptop, over `FakeUartPort` of
-[uart](uart.md#variants) and `ManualWorker` of [worker](worker.md#variants).
+receiver. It gives that port to `IbusBackend`, and the manager an active
+object, whose priority and stack the program sets
+([the active object](#the-active-object)). `rc` has no code of its own for
+the board: it builds on every node and is tested on the laptop, over
+`FakeUartPort` of [uart](uart.md#variants), `ManualActiveObject` of
+`act_ao` and `ManualTimerManager` of `act_timer`.
 
 `rc` is not in the program `flight-controller` yet: it joins it with
 `flight`. It runs in its test program, `rc-board-check`, described in
@@ -135,18 +137,19 @@ builds on every node and is tested on the laptop, over `FakeUartPort` of
    port.
 2. At the end of each frame the line goes idle, and the interrupt of the
    port tells the backend, which tells the manager: the manager posts that
-   bytes came, and wakes the task of `rc`. The half and the end of the ring
-   do the same.
-3. In the task, the backend takes the bytes and gives each valid frame; the
-   manager starts the countdown of the loss again, scales the frame, and
-   calls the listeners.
-4. The end of the countdown posts that it ended, and wakes the same task.
+   bytes came to its active object, unless that waits already. The half
+   and the end of the ring do the same.
+3. In the thread of the object, the backend takes the bytes and gives each
+   valid frame; the manager starts the timer of the loss again, scales the
+   frame, and calls the listeners.
+4. The call of the timer posts its event, with the number of its start, to
+   the same object.
 
-In the task, the frames are taken first, then the end of the countdown: a
-frame taken in the same turn starts the countdown again, so that its end,
-taken next, is ignored. The end is taken by `takeCountdown()` of
-[time](time.md#risks): an end that comes after a frame started the
-countdown again is ignored too.
+The thread takes the events in the order they came. The call of the timer
+first takes the frames of the backend, as bytes that came before it may
+still wait behind it in the queue: a frame taken then starts the timer
+again, so that the call is dropped. A call of a timer started again since
+is dropped too, by `isCurrent()` of `act::timer::Timer`.
 
 ### The frames
 
@@ -156,12 +159,12 @@ Betaflight and of ArduPilot do
 115200 baud, 8N1, not inverted (`IbusBackend::BAUD`). A frame of 32 bytes
 comes about every 7 ms:
 
-| Bytes   | What                                                                                            |
-| ------- | ----------------------------------------------------------------------------------------------- |
-| 0       | `0x20`, the length of the frame.                                                                |
-| 1       | `0x40`, a frame of channels.                                                                    |
-| 2 to 29 | The 14 channels, 2 bytes each, low byte first. The 12 low bits of each are its width, in µs.    |
-| 30, 31  | The checksum, low byte first: `0xFFFF` minus the sum of the 30 bytes before it.                 |
+| Bytes   | What                                                                                         |
+| ------- | -------------------------------------------------------------------------------------------- |
+| 0       | `0x20`, the length of the frame.                                                             |
+| 1       | `0x40`, a frame of channels.                                                                 |
+| 2 to 29 | The 14 channels, 2 bytes each, low byte first. The 12 low bits of each are its width, in µs. |
+| 30, 31  | The checksum, low byte first: `0xFFFF` minus the sum of the 30 bytes before it.              |
 
 Some receivers send the channels 15 to 18 in the 4 high bits of the
 channels, as Betaflight reads them: `rc` ignores them, as it needs 5 of
@@ -180,12 +183,12 @@ that a real frame that starts inside it is found.
 
 `IbusBackend`
 ([ibus_backend.hpp](../../../cpp/lib/rc/include/rc/services/ibus_backend.hpp))
-reads the port in the task: `take()` gets the bytes received since its last
+reads the port in the thread of `rc`: `take()` gets the bytes received since its last
 call, in place in the ring, feeds them to the decoder, and tells the
 manager each valid frame, `onFrame()`, and each frame dropped,
 `onFrameDropped()`. Its receive ring holds 4 frames, about 28 ms of the
-line: the task, woken at each frame, takes them well before the DMA writes
-over them.
+line: the thread, woken at each frame, takes them well before the DMA
+writes over them.
 
 `counters()` of the backend gives what it counted since the power-up,
 `RcBackendCounters`
@@ -196,7 +199,8 @@ over them.
 - `skippedBytes`, the bytes outside any checked frame, skipped while a
   header is searched: garbage, or what is left of a frame whose header was
   lost. The bytes of a dropped frame count in `droppedFrames` only;
-- `overruns` and `lineErrors`, those of the port.
+- `overruns`, `lineErrors` and `laps`, those of the port
+  ([uart](uart.md#the-interrupts)).
 
 ### The link and its loss
 
@@ -206,12 +210,12 @@ over them.
 | `RECEIVING` | From a valid frame, as long as one comes within `LOSS_TIMEOUT`.                                           |
 | `LOST`      | From `LOSS_TIMEOUT` with no valid frame, until the next valid frame.                                      |
 
-The loss timeout is a countdown of [time](time.md) on the system clock, as
-a timeout on a communication ([concepts](../concepts.md#time)), started
-again at each valid frame. When it ends while `RECEIVING`, `rc` is `LOST`:
+The loss timeout is an `act::timer::Timer` on the system clock, as a
+timeout on a communication ([concepts](../concepts.md#time)), started again
+at each valid frame. When it ends while `RECEIVING`, `rc` is `LOST`:
 the listeners are told once, with no commands. The first valid frame after
 it makes `rc` `RECEIVING` again. A frame dropped does not start the
-countdown again: a line that brings only wrong frames is lost too.
+timer again: a line that brings only wrong frames is lost too.
 `STARTING` is never told: the listeners hear of `rc` at its first frame.
 
 The loss by silence is needed whatever the receiver does when the radio is
@@ -221,16 +225,37 @@ the failsafe of the radio off on every channel
 FS-A8S is expected to fall silent when the radio is off too
 ([risks](#risks)).
 
-### The task
+### The active object
 
-`rc` has a task of its own, a [worker](worker.md): `FreeRtosWorker` on the
-board, its priority and its stack in
-[rc_task.hpp](../../../cpp/lib/rc/include/rc/stm32f405/rc_task.hpp). Its
-priority is the one of the task of [baro](baro.md#the-task), just below the
-one of [imu](imu.md#the-task): its work is short, a frame every 7 ms.
-Which of `rc` and the control loop goes first is decided with the control
-loop, when `rc` joins `flight-controller`. Its stack was measured on the
-bench.
+`rc` runs in the thread of an active object of `act_ao`, which the program
+owns, and starts once `init()` succeeded: the manager is given it as an
+`act::ao::AbsActiveObject<RcEvent>`, of which it is the handler, as
+[imu](imu.md#the-active-object) is. The events, `RcEvent`
+([rc_event.hpp](../../../cpp/lib/rc/include/rc/types/rc_event.hpp)), are a
+`std::variant`: bytes that came, and the call of the timer of the loss,
+with the number of its start. The timer is an `act::timer::Timer` of the
+system clock the manager is given; the time of the data is read on its
+logical clock.
+
+The object holds `RcManager::QUEUE_CAPACITY` events: two of each kind, the
+call of a timer started again since and the current one, while the handler
+keeps up. A `static_assert` checks that it holds one of each kind, plus the
+one handled. A call of the timer refused is an assertion. Bytes that came
+are a wake-up: a flag keeps one at most waiting, which the handler clears
+before it takes the frames. Bytes refused are counted by the object, and
+clear the flag, so that the next ones are posted.
+
+On the flight controller board, the object is an
+`act::ao::ActiveObject<RcEvent, RcManager::QUEUE_CAPACITY>`, with the
+priority and the stack that the task of `rc` had before it: the priority
+of the object of [baro](baro.md#the-active-object), just below the one of
+[imu](imu.md#the-active-object), as its work is short, a frame every 7 ms;
+a stack of 4 KB, of which `RC_STACK_BYTES` of
+[rc-board-check](../../../cpp/lib/rc/tests/stm32f405/main.cpp) gives what
+the task used on the bench.
+`rc-board-check` sets both, as `rc` is in no other program yet. Which of
+`rc` and the control loop goes first is decided with the control loop, when
+`rc` joins `flight-controller`.
 
 ### The logs
 
@@ -239,13 +264,13 @@ a run of [baro](baro.md#the-logs): at the rate of the frames, a line per
 failure would flood the link of the logs. As built, in
 [rc_manager.cpp](../../../cpp/lib/rc/src/services/rc_manager.cpp):
 
-| What                           | Logged                                                                                               |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| The first valid frame          | One info: `receiving`.                                                                               |
-| The link is lost               | One warning, with the time since the last valid frame and the frames dropped since it.               |
-| `RECEIVING` again after a loss | One info: `receiving again`.                                                                         |
-| A frame dropped                | A warning for the first one of a run, nothing for the next ones: the backend counts them.            |
-| `init()` fails                 | One error: no task, or no line.                                                                      |
+| What                           | Logged                                                                                    |
+| ------------------------------ | ----------------------------------------------------------------------------------------- |
+| The first valid frame          | One info: `receiving`.                                                                    |
+| The link is lost               | One warning, with the time since the last valid frame and the frames dropped since it.    |
+| `RECEIVING` again after a loss | One info: `receiving again`.                                                              |
+| A frame dropped                | A warning for the first one of a run, nothing for the next ones: the backend counts them. |
+| `init()` fails                 | One error: no line.                                                                       |
 
 A run of dropped frames starts each time `rc` enters `RECEIVING`: at its
 first valid frame, and at the first one after a loss. While `LOST`, the run
@@ -262,9 +287,6 @@ once too, as a noisy line at power-up is a failure. The state is named by
   until `params` exists, TBD; blocked by `params`.
 - The simulated radio, another backend ([variants](#variants)). TBD, as
   for [imu](imu.md#variants); blocked by the model of a drone for Gazebo.
-- The task is a [worker](worker.md) rather than the active object that
-  [technology](../technology.md#choices) leaves TBD, as for
-  [imu](imu.md#debt).
 
 ## Rules not followed
 
@@ -286,6 +308,7 @@ once too, as a noisy line at power-up is a failure. The state is named by
   ([tests](../../process/tests.md#manual-tests)). A failsafe set on a
   channel of the radio could make the receiver go on sending: its frames
   would never stop, and `rc` would never lose the link.
-- Bytes that the DMA writes over before the task takes them are not
-  counted ([uart](uart.md#risks)): they show as frames dropped or missing.
-- The task of `rc` adds its stack to the RAM of the board.
+- A lap of the receive ring by the DMA before the thread takes it is
+  counted in `laps`, but for a lap by less than half the ring
+  ([uart](uart.md#risks)), which shows only as frames dropped or missing.
+- The object of `rc` adds its stack to the RAM of the board.

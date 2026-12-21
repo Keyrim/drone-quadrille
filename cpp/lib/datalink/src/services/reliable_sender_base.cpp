@@ -14,8 +14,8 @@
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
-#include "time/types/clocks.hpp"
 
+#include <act_os/clock.hpp>
 #include <pb.h>
 #include <pb_decode.h>
 #include <pb_encode.h>
@@ -203,7 +203,7 @@ AbsDatalinkServicePort &ReliableSenderBase::port()
 bool ReliableSenderBase::onMessage(NodeId source,
                                    std::uint32_t messageId,
                                    std::span<const std::uint8_t> payload,
-                                   time::TimePoint<time::SystemClock> /*now*/)
+                                   act::os::Clock::time_point /*now*/)
 {
     if (messageId != RELIABLE_ACK_ID)
     {
@@ -257,7 +257,7 @@ void ReliableSenderBase::onNodeForgotten(NodeId node)
     }
 }
 
-void ReliableSenderBase::process(time::TimePoint<time::SystemClock> now)
+void ReliableSenderBase::process(act::os::Clock::time_point now)
 {
     // The lock is released while a record goes to a link: a pushTo() of another thread may then
     // keep a record past the newest of a stream, in a place no record held uses, or open a stream
@@ -307,7 +307,7 @@ ReliableSendResult ReliableSenderBase::pushToLockHeld(NodeId destination,
 
 bool ReliableSenderBase::sendRecord(NodeId target,
                                     const ReliableRecordView &record,
-                                    time::TimePoint<time::SystemClock> now)
+                                    act::os::Clock::time_point now)
 {
     // Only into the room of the first hop: a backlog drains at its pace, and is not dropped by a
     // full window.

@@ -13,7 +13,7 @@ add_library(quadrille-baro STATIC
 )
 target_include_directories(quadrille-baro PUBLIC include)
 target_link_libraries(quadrille-baro
-    PUBLIC quadrille-time quadrille-diag quadrille-i2c quadrille-worker
+    PUBLIC quadrille-time quadrille-diag quadrille-i2c act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -23,23 +23,18 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_baro_manager.cpp
             tests/test_bmp581_backend.cpp
             tests/test_baro_state_machine.cpp
-        LIBS quadrille-baro quadrille-time-linux quadrille-diag-linux
+        LIBS quadrille-baro quadrille-diag-linux
     )
-    target_include_directories(baro-tests PRIVATE tests ../time/tests ../diag/tests ../worker/tests)
+    target_include_directories(baro-tests PRIVATE tests ../diag/tests)
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
-    # The priority and the stack of the task of baro on the flight controller board: headers only.
-    add_library(quadrille-baro-stm32f405 INTERFACE)
-    target_link_libraries(quadrille-baro-stm32f405 INTERFACE quadrille-baro freertos_kernel)
-
     # The test program of the board: imu and baro together on the shared I2C1 bus, on RTT.
     quadrille_stm32f405_executable(baro-board-check tests/stm32f405/main.cpp)
     target_link_libraries(baro-board-check
         PRIVATE
-            quadrille-baro-stm32f405
+            quadrille-baro
             quadrille-imu-stm32f405
-            quadrille-worker-stm32f405
             quadrille-i2c-stm32f405
             quadrille-time-stm32f405
             quadrille-diag-stm32f405

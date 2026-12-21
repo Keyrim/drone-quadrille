@@ -44,7 +44,8 @@ RcBackendCounters IbusBackend::counters() const
                              .droppedFrames = m_droppedFrames,
                              .skippedBytes = m_decoder.skippedBytes(),
                              .overruns = line.overruns,
-                             .lineErrors = line.lineErrors};
+                             .lineErrors = line.lineErrors,
+                             .laps = line.laps};
 }
 
 void IbusBackend::onReceivedFromInterrupt()

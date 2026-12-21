@@ -10,16 +10,11 @@
 #include "uart/services/abs_uart_port.hpp"
 #include "uart/stm32f405/usart_port.hpp"
 #include "uart/utilities/ring_read.hpp"
-#include "worker/services/abs_worker.hpp"
 
-#include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
-#include <portmacro.h>
-#include <projdefs.h>
-#include <semphr.h>
-#include <task.h>
-
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <span>
 
 namespace quadrille::datalink
@@ -39,49 +34,67 @@ namespace
 
 } // namespace
 
-Usart1Link::Usart1Link(uart::AbsUartPort &port, worker::AbsWorker &worker)
-    : m_port(port),
-      m_worker(worker),
-      m_callMutex(xSemaphoreCreateMutexStatic(&m_callMutexBuffer))
+Usart1Link::Usart1Link(uart::AbsUartPort &port)
+    : m_port(port)
 {
 }
 
 Usart1Link::StartResult Usart1Link::start(AbsLinkListener &listener)
 {
-    if (!m_workerStarted)
+    // The thread of the listener reads from the start of the ring, which the port fills from its
+    // start, with a decoder that holds nothing of a run before: it waits for the mutex until both
+    // are set. The listener is set before the port starts, whose interrupt tells it. One link of
+    // the port at once: a port started already is left as it is.
+    const std::lock_guard lock{m_callMutex};
+    if (m_listener.load(std::memory_order_acquire) != nullptr)
     {
-        if (m_worker.start(*this) != worker::AbsWorker::StartResult::OK)
-        {
-            return StartResult::NO_CONTEXT;
-        }
-        m_workerStarted = true;
+        return StartResult::NO_CONTEXT;
     }
-
-    // The worker reads from the start of the ring, which the port fills from its start, with a
-    // decoder that holds nothing of a run before: it waits for the mutex until both are set. One
-    // link of the port at once: a port started already is left as it is.
-    xSemaphoreTake(m_callMutex, portMAX_DELAY);
-    const bool started = m_port.start(*this) == uart::AbsUartPort::StartResult::OK;
-    if (started)
+    m_decoder = FramingDecoder{m_decoderBuffer};
     {
-        m_listener = &listener;
-        m_decoder = FramingDecoder{m_decoderBuffer};
-        taskENTER_CRITICAL();
+        const std::lock_guard counts{m_countsGuard};
         m_counts = {};
-        taskEXIT_CRITICAL();
     }
-    xSemaphoreGive(m_callMutex);
-    return started ? StartResult::OK : StartResult::NO_CONTEXT;
+    m_listener.store(&listener, std::memory_order_release);
+    if (m_port.start(*this) != uart::AbsUartPort::StartResult::OK)
+    {
+        m_listener.store(nullptr, std::memory_order_release);
+        return StartResult::NO_CONTEXT;
+    }
+    return StartResult::OK;
 }
 
 void Usart1Link::stop()
 {
+    // The interrupt of the port, which reads the listener, ends with the port.
     m_port.stop();
 
-    // Waits for a read of the ring in progress: the worker holds the mutex during it.
-    xSemaphoreTake(m_callMutex, portMAX_DELAY);
-    m_listener = nullptr;
-    xSemaphoreGive(m_callMutex);
+    // Waits for a read of the ring in progress: the thread of the listener holds the mutex during
+    // it.
+    const std::lock_guard lock{m_callMutex};
+    m_listener.store(nullptr, std::memory_order_release);
+}
+
+void Usart1Link::receivePending()
+{
+    const std::lock_guard lock{m_callMutex};
+    AbsLinkListener *const listener = m_listener.load(std::memory_order_acquire);
+    if (listener == nullptr)
+    {
+        return;
+    }
+    const uart::ring::Pieces pieces = m_port.takeReceived();
+    const auto give = [listener](std::span<const std::uint8_t> block) {
+        listener->onFrame(NEIGHBOUR, block);
+    };
+    m_decoder.feed(pieces.first, give);
+    m_decoder.feed(pieces.second, give);
+
+    const TransportCounters decoded = m_decoder.counters();
+    const std::lock_guard counts{m_countsGuard};
+    m_counts.droppedCobs = decoded.droppedCobs;
+    m_counts.droppedCrc = decoded.droppedCrc;
+    m_counts.droppedOversize = decoded.droppedOversize;
 }
 
 AbsLink::SendResult Usart1Link::send(Neighbour /*to*/, std::span<const std::uint8_t> block)
@@ -108,45 +121,25 @@ std::size_t Usart1Link::flush()
 
 TransportCounters Usart1Link::counters() const
 {
-    taskENTER_CRITICAL();
-    TransportCounters counts = m_counts;
-    taskEXIT_CRITICAL();
+    TransportCounters counts;
+    {
+        const std::lock_guard guard{m_countsGuard};
+        counts = m_counts;
+    }
     const uart::UartCounters line = m_port.counters();
-    counts.lostBytes = line.overruns;
+    // Both lose bytes of the line: lostBytes counts each time bytes were lost, whatever the cause.
+    counts.lostBytes = line.overruns + line.laps;
     counts.lineErrors = line.lineErrors;
     return counts;
 }
 
 void Usart1Link::onReceivedFromInterrupt()
 {
-    m_worker.wakeUpFromInterrupt();
-}
-
-void Usart1Link::onWakeUp()
-{
-    xSemaphoreTake(m_callMutex, portMAX_DELAY);
-    if (m_listener != nullptr)
+    AbsLinkListener *const listener = m_listener.load(std::memory_order_acquire);
+    if (listener != nullptr)
     {
-        readReceived(*m_listener);
+        listener->onReceiveDue();
     }
-    xSemaphoreGive(m_callMutex);
-}
-
-void Usart1Link::readReceived(AbsLinkListener &listener)
-{
-    const uart::ring::Pieces pieces = m_port.takeReceived();
-    const auto give = [&listener](std::span<const std::uint8_t> block) {
-        listener.onFrame(NEIGHBOUR, block);
-    };
-    m_decoder.feed(pieces.first, give);
-    m_decoder.feed(pieces.second, give);
-
-    const TransportCounters decoded = m_decoder.counters();
-    taskENTER_CRITICAL();
-    m_counts.droppedCobs = decoded.droppedCobs;
-    m_counts.droppedCrc = decoded.droppedCrc;
-    m_counts.droppedOversize = decoded.droppedOversize;
-    taskEXIT_CRITICAL();
 }
 
 } // namespace quadrille::datalink

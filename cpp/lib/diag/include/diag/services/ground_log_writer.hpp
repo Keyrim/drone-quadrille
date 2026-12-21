@@ -4,6 +4,8 @@
 #include "diag/services/abs_log_sink.hpp"
 #include "time/types/clocks.hpp"
 
+#include <act_os/clock.hpp>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -35,15 +37,17 @@ class GroundLogWriter : public AbsLogSink
 
     /**
      * @brief Constructor
-     * @param time The time, for the display time of the lines of this node; must outlive the
-     *        writer
+     * @param clocks The clocks, the system one for the time of the lines of this node; must
+     *               outlive the writer
+     * @param time The display time of the lines of this node; must outlive the writer
      * @param selfType The type name of this node, written for its lines; copied
      * @param selfId The identity of this node
      * @param file The file of the log; must outlive the writer
      * @param console The console, where the lines of the other nodes are shown too; must outlive
      *        the writer
      */
-    GroundLogWriter(const time::TimeManager &time,
+    GroundLogWriter(time::Clocks clocks,
+                    const time::TimeManager &time,
                     std::string_view selfType,
                     std::uint64_t selfId,
                     AbsLogSink &file,
@@ -73,7 +77,7 @@ class GroundLogWriter : public AbsLogSink
     void writeReceived(std::string_view nodeType,
                        std::uint64_t nodeId,
                        std::optional<time::DisplayTime> displayTime,
-                       time::Duration systemTime,
+                       act::os::Clock::duration systemTime,
                        std::string_view line);
 
   private:
@@ -81,11 +85,12 @@ class GroundLogWriter : public AbsLogSink
     void writeLine(std::string_view nodeType,
                    std::uint64_t nodeId,
                    std::optional<time::DisplayTime> displayTime,
-                   time::Duration systemTime,
+                   act::os::Clock::duration systemTime,
                    std::string_view line,
                    bool toConsole);
 
   private:
+    time::Clocks m_clocks;
     const time::TimeManager &m_time;
     std::array<char, MAX_TYPE_SIZE> m_selfType{};
     std::size_t m_selfTypeSize;

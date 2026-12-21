@@ -9,9 +9,9 @@
 #include "datalink/models/datalink_counters.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_identity.hpp"
-#include "datalink/services/abs_datalink_driver.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/services/node_watch.hpp"
+#include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_id_text.hpp"
 #include "datalink/types/node_type.hpp"
@@ -19,6 +19,10 @@
 #include "diag/services/logger.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/types/clocks.hpp"
+
+#include <act_ao/abs_active_object.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/abs_timer_manager.hpp>
 
 #include <array>
 #include <atomic>
@@ -43,13 +47,13 @@ struct LinkRelayResult
 
 /**
  * @brief The relay of the speed test on the path CHAIN: one node of datalink between the two
- *        ends, over two links, under the time and the diag given, which sends and takes nothing of
- *        its own, relays the records and the acknowledgements of the ends, and logs its counters
+ *        ends, over two links, under the clocks, the time and the diag given, which sends and
+ *        takes nothing of its own, relays the records and the acknowledgements of the ends, and
+ *        logs its counters
  *
- * run():
- * 1. starts a manager over the two links, and waits for a node of each type of the ends of CHAIN
- *    (ENDS), logging a line every LinkSpeedTest::WAIT_LINE_MS; past peerWaitMs, unless it is 0,
- *    it reports the ends not met;
+ * start() starts a manager over the two links; the program then starts its object. run():
+ * 1. waits for a node of each type of the ends of CHAIN (ENDS), logging a line every
+ *    LinkSpeedTest::WAIT_LINE_MS; past peerWaitMs, unless it is 0, it reports the ends not met;
  * 2. once both appeared, it runs until its node layer gave nothing new to a route for
  *    LinkSpeedTest::IDLE_END_MS, or LinkSpeedTest::RUN_BOUND_MS after they appeared;
  * 3. it logs its report through the logger `relay`, one fact per line, in integers: the messages
@@ -60,9 +64,10 @@ struct LinkRelayResult
  * It grades nothing: the ends do (LinkSpeedTest).
  *
  * @note No GoogleTest and no allocation: the program of the Wi-Fi module runs it, as the unit test
- *       does on the laptop. run() is called once, and returns with the manager still running: the
- *       ends may still wait for the acknowledgements of their last records. stop(), or the
- *       destructor, stops it; on a board, a static of the program, never destroyed.
+ *       does on the laptop. start() and run() are called once, and run() returns with the manager
+ *       still running: the ends may still wait for the acknowledgements of their last records.
+ *       stop(), then the stop of the object, stops it; on a board, a static of the program, never
+ *       destroyed.
  */
 class LinkRelayNode
 {
@@ -76,30 +81,34 @@ class LinkRelayNode
 
   public:
     /**
-     * @brief Constructor; nothing runs until run()
-     * @param time The time, started before run(); must outlive the relay
-     * @param diag The logs, started before run(); must outlive the relay
-     * @param driver The driver of datalink of the node; must outlive the relay
+     * @brief Constructor; nothing runs until start()
+     * @param clocks The clocks of datalink, started before start(); each must outlive the relay
+     * @param time The display offset of the node, for datalink, started before start(); must
+     *             outlive the relay
+     * @param diag The logs, started before start(); must outlive the relay
+     * @param thread The thread of datalink of the node, started by the program once start()
+     *               succeeded; must outlive the relay
      * @param links The two links, towards each end, with the timing of each; each must outlive
      *              the relay
      * @param self What this node is: its identity, its type and its start number
      * @param peerWaitMs The longest wait for the two ends, in milliseconds; 0 waits for ever
      */
-    LinkRelayNode(time::TimeManager &time,
+    LinkRelayNode(time::Clocks clocks,
+                  time::TimeManager &time,
                   diag::DiagManager &diag,
-                  AbsDatalinkDriver &driver,
+                  act::ao::AbsActiveObject<DatalinkWakeUp> &thread,
                   std::array<LinkConfig, 2> links,
                   NodeIdentity self,
                   std::uint32_t peerWaitMs)
-        : m_time(time),
+        : m_system(clocks.system),
           m_peerWaitMs(peerWaitMs),
           m_logger(diag.createLogger("relay")),
           m_links(links),
-          m_manager(time, diag, driver, m_links, self, m_buffers.storage())
+          m_manager(clocks, time, diag, thread, m_links, self, m_buffers.storage())
     {
     }
 
-    /** @brief Stop the manager, then the watches go */
+    /** @brief Stop the manager, then the watches go; the object is stopped before */
     ~LinkRelayNode()
     {
         stop();
@@ -112,20 +121,39 @@ class LinkRelayNode
 
   public:
     /**
-     * @brief Run the relay, then log its report; called once
+     * @brief Start the manager; called once, before the object starts
+     * @return True when it started; else the reason is logged
+     */
+    [[nodiscard]] bool start()
+    {
+        m_origin = m_system.now();
+        m_started = m_manager.init();
+        if (!m_started)
+        {
+            m_logger.error() << "relay: datalink did not start";
+        }
+        return m_started;
+    }
+
+    /** @return The manager, the handler of the object */
+    [[nodiscard]] DatalinkManager &manager()
+    {
+        return m_manager;
+    }
+
+    /**
+     * @brief Run the relay, then log its report; called once, once the object is started
      * @param sleep Blocks the calling task for about the time asked, and for one tick at least,
      *              so that the tasks of lower priority run (datalink, the receive of the links)
      * @return Whether the ends appeared, and the messages relayed; all false and zero when
-     *         datalink did not start, the reason logged
+     *         datalink did not start
      */
     [[nodiscard]] LinkRelayResult run(void (*sleep)(std::uint32_t milliseconds))
     {
         m_sleep = sleep;
         LinkRelayResult result{};
-        m_origin = m_time.now<time::SystemClock>();
-        if (!m_manager.init())
+        if (!m_started)
         {
-            m_logger.error() << "relay: datalink did not start";
             return result;
         }
         const Watches &watches = m_watches.emplace(m_manager, m_logger);
@@ -162,7 +190,8 @@ class LinkRelayNode
         return result;
     }
 
-    /** @brief Stop the manager; the watches may then go. Nothing when not started */
+    /** @brief Stop the manager; once the object is stopped, the watches may go. Nothing when not
+     *         started */
     void stop()
     {
         m_manager.stop();
@@ -316,17 +345,17 @@ class LinkRelayNode
     }
 
     /**
-     * @brief Get the time since the start of run()
+     * @brief Get the time since start()
      * @return The milliseconds, on the system clock
      */
     [[nodiscard]] std::uint32_t elapsedMs() const
     {
-        return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                              m_time.now<time::SystemClock>() - m_origin)
-                                              .count());
+        return static_cast<std::uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(m_system.now() - m_origin)
+                .count());
     }
 
-    time::TimeManager &m_time;
+    act::timer::AbsTimerManager &m_system; ///< The system clock
     const std::uint32_t m_peerWaitMs;
     diag::Logger m_logger;
     std::array<LinkConfig, 2> m_links;
@@ -334,8 +363,9 @@ class LinkRelayNode
     DatalinkManager m_manager;
     /** @brief Given to run(), used by its thread only */
     void (*m_sleep)(std::uint32_t milliseconds){nullptr};
-    /** @brief The start of run(), read by its thread only */
-    time::TimePoint<time::SystemClock> m_origin;
+    /** @brief The time of start(), read by the task of the relay only */
+    act::os::Clock::time_point m_origin;
+    bool m_started{false}; ///< The manager started: used by the task of the relay only
     /** @brief Last: gone first, once the manager is stopped */
     std::optional<Watches> m_watches;
 };

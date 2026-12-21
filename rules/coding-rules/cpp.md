@@ -331,8 +331,8 @@ Check: human review only.
 
 ### CPP-22. The logical time is never compared by hand
 
-A duration on the logical clock is waited for with a countdown or a
-periodic call of `time`, never computed from times read on that clock.
+A duration on the logical clock is waited for with a timer of `act_timer`
+on `clocks.logical`, never computed from times read on that clock.
 
 Why: the logical clock has no fixed origin: in simulation, it is the time
 of Gazebo, which a drone can find far from zero when it starts.

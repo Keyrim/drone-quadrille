@@ -1,3 +1,6 @@
+# The laptop: act_os runs on the threads of the standard library.
+set(ACT_OS_PORT act_os_std)
+
 # The laptop: a program is a plain Linux executable, nothing to add to boot it.
 
 # Makes a program of the laptop: the executable <target>.

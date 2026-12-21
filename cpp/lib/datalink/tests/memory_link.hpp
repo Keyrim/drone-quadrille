@@ -99,6 +99,11 @@ class MemoryLink : public AbsLink
         m_listener.store(nullptr);
     }
 
+    /** @brief Does nothing: an end gives its blocks in the thread that sends to it */
+    void receivePending() override
+    {
+    }
+
     /**
      * @brief Give the block to the end joined to this one that has the address `to`, if it listens
      * @note Counted by countSent() even when it is lost or refused.

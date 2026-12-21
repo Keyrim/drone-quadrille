@@ -34,6 +34,9 @@ include(node/${QUADRILLE_NODE}/node.cmake)
 
 # The libraries of ACT-Cpp-Packages the code of cpp/ links, each built with its own flags.
 add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_foundation libs/act_foundation)
+add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_os libs/act_os)
+add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_ao libs/act_ao)
+add_subdirectory(../libs/ACT-Cpp-Packages/lib/act_timer libs/act_timer)
 
 # The unit tests run on the laptop only: GoogleTest, one test program per library of cpp/,
 # discovered by CTest (docs/process/build.md).
@@ -109,7 +112,6 @@ endfunction()
 add_subdirectory(lib/chip)
 add_subdirectory(lib/time)
 add_subdirectory(lib/i2c)
-add_subdirectory(lib/worker)
 add_subdirectory(lib/uart)
 add_subdirectory(lib/imu)
 add_subdirectory(lib/baro)

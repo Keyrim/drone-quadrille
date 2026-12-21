@@ -18,8 +18,11 @@
 #define configMAX_TASK_NAME_LEN 16
 #define configIDLE_SHOULD_YIELD 1
 #define configUSE_TASK_NOTIFICATIONS 1
+/* Two notifications per task: act_os keeps the last one, nothing of cpp/ uses it. */
+#define configTASK_NOTIFICATION_ARRAY_ENTRIES 2
 #define configUSE_MUTEXES 1
-#define configUSE_RECURSIVE_MUTEXES 0
+/* Recursive mutexes: act_os locks with them. */
+#define configUSE_RECURSIVE_MUTEXES 1
 #define configUSE_COUNTING_SEMAPHORES 0
 #define configQUEUE_REGISTRY_SIZE 0
 #define configUSE_TIMERS 0
@@ -61,6 +64,9 @@
 #define xPortSysTickHandler SysTick_Handler
 
 /* The functions of the API that are built */
+/* act_os deletes its threads and reads the holder of a mutex. */
+#define INCLUDE_vTaskDelete 1
+#define INCLUDE_xSemaphoreGetMutexHolder 1
 #define INCLUDE_vTaskDelay 1
 #define INCLUDE_vTaskDelayUntil 1
 #define INCLUDE_vTaskSuspend 1

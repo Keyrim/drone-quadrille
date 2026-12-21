@@ -13,7 +13,7 @@ add_library(quadrille-imu STATIC
 )
 target_include_directories(quadrille-imu PUBLIC include)
 target_link_libraries(quadrille-imu
-    PUBLIC quadrille-time quadrille-diag quadrille-i2c quadrille-worker
+    PUBLIC quadrille-time quadrille-diag quadrille-i2c act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -23,14 +23,13 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_gy86_backend.cpp
             tests/test_imu_manager.cpp
             tests/test_imu_state_machine.cpp
-        LIBS quadrille-imu quadrille-time-linux quadrille-diag-linux
+        LIBS quadrille-imu quadrille-diag-linux
     )
-    target_include_directories(imu-tests PRIVATE tests ../time/tests ../diag/tests ../worker/tests)
+    target_include_directories(imu-tests PRIVATE tests ../diag/tests)
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
-    # The task of imu (its priority and stack) and the data ready of the flight controller board:
-    # PA15 on EXTI15.
+    # The data ready of the flight controller board: PA15 on EXTI15.
     add_library(quadrille-imu-stm32f405 STATIC
         src/stm32f405/pa15_data_ready.cpp
     )
@@ -44,7 +43,6 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     target_link_libraries(imu-board-check
         PRIVATE
             quadrille-imu-stm32f405
-            quadrille-worker-stm32f405
             quadrille-i2c-stm32f405
             quadrille-time-stm32f405
             quadrille-diag-stm32f405
