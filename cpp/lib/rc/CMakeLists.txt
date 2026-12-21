@@ -1,5 +1,5 @@
 # rc: the pilot commands and the switches, from the FlySky iBUS receiver
-# (docs/superpowers/specs/2026-12-15-rc-design.md).
+# (docs/architecture/components/rc.md).
 #
 # quadrille-rc is the same on every node.
 

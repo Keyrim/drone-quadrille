@@ -1,6 +1,6 @@
 # uart: the UART pieces shared by the components that read or write a USART of the board: the ring
 # of bytes, the cut of a ring the DMA wrote, the divider of the baud, and the interfaces of a port
-# (docs/superpowers/specs/2026-12-15-rc-design.md).
+# (docs/architecture/components/uart.md).
 #
 # quadrille-uart is the same on every node. The port of a board is one target per node, which the
 # program links with it (rules/coding-rules/cpp.md, CPP-10).

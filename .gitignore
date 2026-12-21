@@ -1,4 +1,5 @@
 review/
+.superpowers/
 old/
 doc-rules/
 .devcontainer/.env

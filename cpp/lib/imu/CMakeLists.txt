@@ -1,5 +1,5 @@
 # imu: the inertial sensors, read at each data ready through a state machine that starts them,
-# watches them and recovers them (docs/superpowers/specs/2026-12-13-imu-design.md).
+# watches them and recovers them (docs/architecture/components/imu.md).
 #
 # quadrille-imu is the same on every node.
 

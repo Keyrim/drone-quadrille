@@ -1,5 +1,5 @@
 # baro: the barometer, read at each beat of the flight through a state machine that starts it,
-# watches it and recovers it (docs/superpowers/specs/2026-12-13-baro-design.md).
+# watches it and recovers it (docs/architecture/components/baro.md).
 #
 # quadrille-baro is the same on every node.
 
