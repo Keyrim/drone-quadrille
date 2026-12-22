@@ -432,7 +432,7 @@ act::ao::ActiveObject<quadrille::imu::ImuEvent, quadrille::imu::ImuManager::QUEU
     imuEvents;
 act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
 ImuCheckListener imuListener{timers, diagManager, dataReady};
-/** @brief imu is given its node; nothing is sent */
+/** @brief imu and baro are given their node; nothing is sent */
 quadrille::telemetry::SilentTelemetry silentTelemetry{diagManager};
 quadrille::imu::ImuManager imuManager{clocks,
                                       diagManager,
@@ -446,7 +446,8 @@ act::ao::ActiveObject<quadrille::baro::BaroEvent, quadrille::baro::BaroManager::
     baroEvents;
 act::os::ThreadStack<BARO_STACK_BYTES> baroStack;
 BaroCheckListener baroListener{diagManager, bmp581};
-quadrille::baro::BaroManager baroManager{clocks, diagManager, baroEvents, bmp581, baroListener};
+quadrille::baro::BaroManager baroManager{
+    clocks, diagManager, silentTelemetry.root(), baroEvents, bmp581, baroListener};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /** @brief Stop here, for good: the start-up failed */

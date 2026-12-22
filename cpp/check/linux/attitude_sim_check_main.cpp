@@ -368,13 +368,20 @@ int main()
                                      AttitudeManager::QUEUE_CAPACITY>
         attitudeEvents;
     AttitudeCheck check{diag, sim};
+    // The managers are given their node; nothing is sent.
+    quadrille::telemetry::SilentTelemetry telemetry{diag};
     AttitudeManager attitude{clocks, diag, attitudeEvents, check};
     if (!attitude.init())
     {
         logger.error() << "attitude did not start";
         return EXIT_FAILURE;
     }
-    quadrille::baro::BaroManager baro{clocks, diag, baroEvents, sim.baroBackend(), check};
+    quadrille::baro::BaroManager baro{clocks,
+                                      diag,
+                                      telemetry.root(),
+                                      baroEvents,
+                                      sim.baroBackend(),
+                                      check};
     if (!baro.init())
     {
         logger.error() << "baro did not start";
@@ -382,8 +389,6 @@ int main()
     }
     // Neutral: Gazebo gives the measures in the axes of the drone, and their bias is what a
     // calibration leaves.
-    // imu is given its node; nothing is sent.
-    quadrille::telemetry::SilentTelemetry telemetry{diag};
     ImuManager imu{clocks,
                    diag,
                    telemetry.root(),

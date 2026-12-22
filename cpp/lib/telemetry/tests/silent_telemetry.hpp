@@ -53,6 +53,10 @@ class SilentTelemetry final : private AbsSampleSink
     }
 
   private:
+    /**
+     * @brief Keep nothing: no room is given
+     * @return An empty span
+     */
     std::span<std::int16_t> reserve(act::os::Clock::time_point /*time*/,
                                     std::uint8_t /*group*/,
                                     std::uint8_t /*channels*/) override
@@ -60,14 +64,15 @@ class SilentTelemetry final : private AbsSampleSink
         return {};
     }
 
+    /** @brief Ignore the samples lost */
     void countLost(std::uint32_t /*samples*/) override
     {
     }
 
   private:
-    diag::Logger m_logger;
-    act::os::Mutex m_mutex;
-    TelemetryTree m_tree;
+    diag::Logger m_logger;  ///< Of the tree
+    act::os::Mutex m_mutex; ///< The lock of the tree
+    TelemetryTree m_tree;   ///< Last: it uses the two above
 };
 
 } // namespace quadrille::telemetry

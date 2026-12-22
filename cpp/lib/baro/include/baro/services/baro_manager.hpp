@@ -7,6 +7,8 @@
 #include "baro/types/baro_step.hpp"
 #include "baro/types/step_result.hpp"
 #include "diag/services/logger.hpp"
+#include "telemetry/services/telemetry_group.hpp"
+#include "telemetry/services/telemetry_node.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_ao/abs_active_object.hpp>
@@ -34,11 +36,16 @@ class AbsBaroListener;
 
 /**
  * @brief The barometer: started, read at each beat of a periodic timer, and recovered once lost,
- *        through BaroStateMachine over a backend; its data told to one listener
+ *        through BaroStateMachine over a backend; its data told to one listener, its measures
+ *        published
  * @note The handler of an active object it is given: the interrupt of the backend, the calls of
  *       its timers and init() only post an event to it; the thread of the object feeds the events
  *       to the machine, in the order they came, and applies its actions. The listener is called
  *       from that thread only.
+ * @note Under the node `baro` of telemetry, the groups `pressure` (channel `p`, Pa) and
+ *       `temperature` (channel `t`, degC), 50 Hz, carry the measures told to the listener, at
+ *       their time, published just after it is told. An empty measure, a failed read and a change
+ *       of state publish nothing.
  */
 class BaroManager : public act::foundation::AbsManager,
                     public act::ao::AbsActiveObjectHandler<BaroEvent>,
@@ -60,6 +67,9 @@ class BaroManager : public act::foundation::AbsManager,
      * @param clocks The timer managers: the logical clock times the reads and the samples, the
      *        system clock the steps and the retries; each must outlive the manager
      * @param diag The logs; must outlive the manager
+     * @param parent The node of telemetry the node `baro` is made under, before the first
+     *        configuration of telemetry is applied, else its groups are refused; its tree must
+     *        outlive the manager
      * @param events The active object whose handler is the manager, started by the program once
      *        init() succeeded; must outlive the manager
      * @param backend The chip of the barometer; must outlive the manager
@@ -67,6 +77,7 @@ class BaroManager : public act::foundation::AbsManager,
      */
     BaroManager(time::Clocks clocks,
                 diag::DiagManager &diag,
+                telemetry::TelemetryNode &parent,
                 act::ao::AbsActiveObject<BaroEvent> &events,
                 AbsBaroBackend &backend,
                 AbsBaroListener &listener);
@@ -207,6 +218,10 @@ class BaroManager : public act::foundation::AbsManager,
      *         its only writer, before each step and after each abort; read by the interrupt of the
      *         end, which comes once the step started, so after the number moved on */
     std::atomic<std::uint32_t> m_step{0};
+
+    telemetry::TelemetryNode m_node;         ///< `baro`, above the groups
+    telemetry::TelemetryGroup m_pressure;    ///< The pressure
+    telemetry::TelemetryGroup m_temperature; ///< The temperature
 
     /** @brief Whether a read due waits in the queue: set by the call of the read timer, cleared
      *         when it is handled or refused */

@@ -1,4 +1,3 @@
-#include "silent_telemetry.hpp"
 #include "sim/services/sim_imu_backend.hpp"
 
 #include "capture_log_sink.hpp"
@@ -13,6 +12,7 @@
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "recording_imu_listener.hpp"
+#include "silent_telemetry.hpp"
 #include "sim/services/step_active_object.hpp"
 
 #include <gtest/gtest.h>

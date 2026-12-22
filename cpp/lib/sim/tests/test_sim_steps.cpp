@@ -379,6 +379,7 @@ namespace
         diag::CaptureLogSink m_sink;
         time::Clocks m_clocks{.system = m_system, .logical = m_sim.logicalTimers()};
         diag::DiagManager m_diag{m_clocks, m_sink};
+        telemetry::SilentTelemetry m_telemetry{m_diag};
         StepActiveObject<imu::ImuEvent, imu::ImuManager::QUEUE_CAPACITY> m_imuEvents;
         StepActiveObject<baro::BaroEvent, baro::BaroManager::QUEUE_CAPACITY> m_baroEvents;
         StepActiveObject<attitude::AttitudeEvent, attitude::AttitudeManager::QUEUE_CAPACITY>
@@ -387,10 +388,13 @@ namespace
         attitude::AttitudeManager m_attitude{
             m_clocks, m_diag, m_attitudeEvents, m_attitudeListener};
         baro::RecordingBaroListener m_baroListener;
-        baro::BaroManager m_baro{
-            m_clocks, m_diag, m_baroEvents, m_sim.baroBackend(), m_baroListener};
+        baro::BaroManager m_baro{m_clocks,
+                                 m_diag,
+                                 m_telemetry.root(),
+                                 m_baroEvents,
+                                 m_sim.baroBackend(),
+                                 m_baroListener};
         PassingListener m_imuListener{m_attitude};
-        telemetry::SilentTelemetry m_telemetry{m_diag};
         imu::ImuManager m_imu{m_clocks,
                               m_diag,
                               m_telemetry.root(),

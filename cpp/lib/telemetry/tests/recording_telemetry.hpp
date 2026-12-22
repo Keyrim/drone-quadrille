@@ -126,10 +126,10 @@ class RecordingTelemetry
     }
 
   private:
-    diag::Logger m_logger;
-    RecordingSampleSink m_sink;
-    act::os::Mutex m_mutex;
-    TelemetryTree m_tree;
+    diag::Logger m_logger;      ///< Of the tree
+    RecordingSampleSink m_sink; ///< Keeps the samples published
+    act::os::Mutex m_mutex;     ///< The lock of the tree
+    TelemetryTree m_tree;       ///< Last: it uses the three above
 };
 
 } // namespace quadrille::telemetry

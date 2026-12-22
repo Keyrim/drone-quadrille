@@ -13,7 +13,7 @@ add_library(quadrille-baro STATIC
 )
 target_include_directories(quadrille-baro PUBLIC include)
 target_link_libraries(quadrille-baro
-    PUBLIC quadrille-time quadrille-diag quadrille-i2c act_ao
+    PUBLIC quadrille-time quadrille-diag quadrille-i2c quadrille-telemetry act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -23,7 +23,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_baro_manager.cpp
             tests/test_bmp581_backend.cpp
             tests/test_baro_state_machine.cpp
-        LIBS quadrille-baro quadrille-diag-linux
+        LIBS quadrille-baro quadrille-diag-linux telemetry-test-support
     )
     target_include_directories(baro-tests PRIVATE tests ../diag/tests)
 endif()
