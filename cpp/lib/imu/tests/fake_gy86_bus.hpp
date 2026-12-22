@@ -101,10 +101,21 @@ class FakeGy86Bus : public i2c::AbsI2cBus
     {
         while (m_pending.has_value())
         {
-            const Pending pending = *m_pending;
-            m_pending.reset();
-            pending.listener->onTransferDone(perform(pending.transfer));
+            completeOne();
         }
+    }
+
+    /** @brief Perform the transfer held, ended to its listener; the one its listener starts, if
+     *         any, is held in turn */
+    void completeOne()
+    {
+        if (!m_pending.has_value())
+        {
+            return;
+        }
+        const Pending pending = *m_pending;
+        m_pending.reset();
+        pending.listener->onTransferDone(perform(pending.transfer));
     }
 
     /** @brief Whether a transfer is held */

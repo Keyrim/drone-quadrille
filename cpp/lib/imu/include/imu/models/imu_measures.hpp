@@ -13,9 +13,8 @@ namespace quadrille::imu
  */
 struct ImuMeasures
 {
-    std::optional<Vector3> angularRate;   ///< The angular rate, in rad/s
-    std::optional<Vector3> acceleration;  ///< The acceleration, in m/s^2
-    std::optional<Vector3> magneticField; ///< The magnetic field, in microtesla
+    std::optional<Vector3> angularRate;  ///< The angular rate, in rad/s
+    std::optional<Vector3> acceleration; ///< The acceleration, in m/s^2
 };
 
 } // namespace quadrille::imu

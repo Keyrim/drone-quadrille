@@ -4,6 +4,7 @@
 #include "i2c/services/abs_i2c_listener.hpp"
 #include "i2c/types/transfer_result.hpp"
 #include "imu/models/imu_measures.hpp"
+#include "imu/models/vector3.hpp"
 #include "imu/services/abs_data_ready_listener.hpp"
 #include "imu/services/abs_data_ready_pin.hpp"
 #include "imu/services/abs_imu_backend.hpp"
@@ -13,6 +14,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace quadrille::imu
 {
@@ -20,15 +22,19 @@ namespace quadrille::imu
 /**
  * @brief The backend of the GY-86: its MPU-6050 at 0x68 and, behind the bypass of the MPU-6050,
  *        its HMC5883L at 0x1E, over an I2C bus and the data ready pin of the MPU-6050
- * @note The raw bytes are kept by the interrupt of the end of each transfer; measures() converts
- *       them in the task. No allocation.
+ * @note The raw bytes are kept by the interrupt of the end of each transfer; measures() and
+ *       magneticField() convert them in the task. No allocation.
  */
 class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private AbsDataReadyListener
 {
   public:
-    /** @brief The compass is read at the first read after a configure, then every this many reads
-     */
-    static constexpr std::uint32_t COMPASS_EVERY = 13;
+    /** @brief The reads from a turn of the compass to the next: at 1 kHz, 71.4 Hz, under the 75 Hz
+     *         at which the compass measures, so that a measure is not read twice */
+    static constexpr std::uint32_t COMPASS_EVERY = 14;
+
+    /** @brief The first turn of the compass, in reads after a configure: at 1 kHz, 42 ms, past the
+     *         two periods of the compass, 26.7 ms, before which it holds no measure */
+    static constexpr std::uint32_t COMPASS_FIRST_READ = 3 * COMPASS_EVERY;
 
   public:
     /**
@@ -59,17 +65,22 @@ class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private A
     [[nodiscard]] StepResult configure() override;
 
     /** @copydoc AbsImuBackend::read
-     *  @note The 14 bytes of the MPU-6050, then the compass when it is due and
-     *        the last configure left it ready; a compass that failed to configure is not read
-     *        until the next configure. */
+     *  @note The 14 bytes of the MPU-6050, then the compass at its turns, COMPASS_FIRST_READ then
+     *        every COMPASS_EVERY, when the last configure left it ready; a compass that failed to
+     *        configure is not read until the next configure. */
     [[nodiscard]] StepResult read() override;
 
     /** @copydoc AbsImuBackend::abort */
     void abort() override;
 
-    /** @copydoc AbsImuBackend::measures
-     *  @note The field is empty while the compass fails, or when an axis overflows. */
+    /** @copydoc AbsImuBackend::measures */
     [[nodiscard]] ImuMeasures measures() const override;
+
+    /** @copydoc AbsImuBackend::isCompassTurn */
+    [[nodiscard]] bool isCompassTurn() const override;
+
+    /** @copydoc AbsImuBackend::magneticField */
+    [[nodiscard]] std::optional<Vector3> magneticField() const override;
 
     /** @copydoc AbsImuBackend::compassResult
      *  @note A failure of the configure is kept until the next configure. */
@@ -117,7 +128,7 @@ class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private A
     /** @brief Set by the task before the bus starts, read by the interrupt of its end */
     std::atomic<Step> m_step{Step::NONE};
     std::size_t m_entry{0};                  ///< The entry of the configure that runs
-    std::uint32_t m_readCount{0};            ///< The reads since the configure
+    std::uint32_t m_readCount{0};            ///< The reads that ended OK since the configure
     std::array<std::uint8_t, 2> m_command{}; ///< The bytes written by the transfer that runs
     std::array<std::uint8_t, MPU_SAMPLE_SIZE> m_mpuRx{};         ///< The MPU-6050 being read
     std::array<std::uint8_t, COMPASS_SAMPLE_SIZE> m_compassRx{}; ///< The HMC5883L being read

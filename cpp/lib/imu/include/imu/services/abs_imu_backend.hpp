@@ -1,9 +1,11 @@
 #pragma once
 
 #include "imu/models/imu_measures.hpp"
+#include "imu/models/vector3.hpp"
 #include "imu/types/step_result.hpp"
 
 #include <cstdint>
+#include <optional>
 
 namespace quadrille::imu
 {
@@ -14,7 +16,7 @@ class AbsImuBackendListener;
  * @brief The chips of an IMU on their bus: the steps that start them and read them, and their
  *        data ready; what is proper to the chips is behind it
  * @note One step runs at a time: the next one starts once the previous one has ended, or is
- *       aborted. The steps, abort(), measures() and compassResult() are called from one task.
+ *       aborted. The steps, abort() and what tells of a read are called from one task.
  */
 class AbsImuBackend
 {
@@ -74,6 +76,21 @@ class AbsImuBackend
      * @return The measures; each empty when the chips did not give it
      */
     [[nodiscard]] virtual ImuMeasures measures() const = 0;
+
+    /**
+     * @brief Get whether the read that just ended OK was a turn of the compass: the compass was
+     *        read in it, or would have been had its last configure not failed
+     * @note It tells nothing after a read that failed or was aborted.
+     * @return true at a turn, whether the compass answered or not
+     */
+    [[nodiscard]] virtual bool isCompassTurn() const = 0;
+
+    /**
+     * @brief Get the field of the last turn of the compass
+     * @return The magnetic field, in microtesla; empty when the compass failed, when an axis
+     *         overflowed, or before its first turn since the last configure
+     */
+    [[nodiscard]] virtual std::optional<Vector3> magneticField() const = 0;
 
     /**
      * @brief Get how the last try of the compass ended, in a configure or a read

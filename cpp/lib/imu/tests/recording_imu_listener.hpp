@@ -1,8 +1,10 @@
 #pragma once
 
+#include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/services/abs_imu_listener.hpp"
 
+#include <cstddef>
 #include <vector>
 
 namespace quadrille::imu
@@ -27,7 +29,16 @@ class RecordingImuListener final : public AbsImuListener
         this->data.push_back(data);
     }
 
-    std::vector<ImuData> data; ///< The data told, in order
+    void onCompassData(const CompassData &data) override
+    {
+        compass.push_back(data);
+        dataBeforeCompass.push_back(this->data.size());
+    }
+
+    std::vector<ImuData> data;        ///< The data told, in order
+    std::vector<CompassData> compass; ///< The data of the compass told, in order
+    std::vector<std::size_t>
+        dataBeforeCompass; ///< For each data of the compass, how many data were told before it
 };
 
 } // namespace quadrille::imu

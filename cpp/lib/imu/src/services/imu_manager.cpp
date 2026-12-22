@@ -2,10 +2,12 @@
 
 #include "diag/services/diag_manager.hpp"
 #include "imu/constants/imu_timings.hpp"
+#include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/services/abs_imu_backend.hpp"
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/imu_state_machine.hpp"
+#include "imu/types/compass_state.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/types/imu_step.hpp"
@@ -282,6 +284,10 @@ void ImuManager::tell(const Actions &actions)
             data.measures = m_backend.measures();
         }
         m_listener.onImuData(data);
+        if (actions.sample == ImuStateMachine::Sample::WITH_VALUES && m_backend.isCompassTurn())
+        {
+            tellCompass();
+        }
     }
     if (!actions.newState.has_value())
     {
@@ -305,6 +311,17 @@ void ImuManager::tell(const Actions &actions)
     }
     m_state = state;
     m_listener.onImuData({.state = state, .time = m_clocks.logical.now(), .measures = {}});
+}
+
+void ImuManager::tellCompass()
+{
+    CompassData data{.state = CompassState::LOST, .time = m_sampleTime, .magneticField = {}};
+    if (m_backend.compassResult() == StepResult::OK)
+    {
+        data.state = CompassState::MEASURING;
+        data.magneticField = m_backend.magneticField();
+    }
+    m_listener.onCompassData(data);
 }
 
 void ImuManager::logFailure(ImuStep step, std::string_view why, const Actions &actions)

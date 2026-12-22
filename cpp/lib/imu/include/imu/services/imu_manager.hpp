@@ -63,7 +63,8 @@ class ImuManager : public act::foundation::AbsManager,
      * @param events The active object whose handler is the manager, started by the program once
      *        init() succeeded; must outlive the manager
      * @param backend The chips of the IMU; must outlive the manager
-     * @param listener Told each sample and each change of state; must outlive the manager
+     * @param listener Told each sample, each turn of the compass and each change of state; must
+     *        outlive the manager
      */
     ImuManager(time::Clocks clocks,
                diag::DiagManager &diag,
@@ -183,10 +184,14 @@ class ImuManager : public act::foundation::AbsManager,
     [[nodiscard]] StepResult callStep(ImuStep step);
 
     /**
-     * @brief Tell the listener the sample and the new state of the actions, if any
+     * @brief Tell the listener the sample, the compass when the sample was its turn, and the new
+     *        state of the actions, if any
      * @param actions The actions
      */
     void tell(const Actions &actions);
+
+    /** @brief Tell the listener the compass, at its turn, with the time of the sample */
+    void tellCompass();
 
     /**
      * @brief Log a failed step: the loss it leads to, a failed retry, or the first failed read

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "imu/models/imu_measures.hpp"
+#include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_backend.hpp"
 #include "imu/services/abs_imu_backend_listener.hpp"
 #include "imu/types/step_result.hpp"
 
 #include <cstddef>
+#include <optional>
 
 namespace quadrille::imu
 {
@@ -56,6 +58,16 @@ class FakeImuBackend : public AbsImuBackend
         return measuresValue;
     }
 
+    [[nodiscard]] bool isCompassTurn() const override
+    {
+        return compassTurnValue;
+    }
+
+    [[nodiscard]] std::optional<Vector3> magneticField() const override
+    {
+        return fieldValue;
+    }
+
     [[nodiscard]] StepResult compassResult() const override
     {
         return compassValue;
@@ -77,6 +89,8 @@ class FakeImuBackend : public AbsImuBackend
     StepResult immediate{StepResult::OK};     ///< What each step returns when it is started
     bool finishDuringAbort{false};           ///< Whether abort() ends the step OK before it returns
     ImuMeasures measuresValue;               ///< What measures() returns
+    bool compassTurnValue{false};            ///< What isCompassTurn() returns
+    std::optional<Vector3> fieldValue;       ///< What magneticField() returns
     StepResult compassValue{StepResult::OK}; ///< What compassResult() returns
     std::size_t starts{0};                   ///< How many times start() was called
     std::size_t probes{0};                   ///< How many times probe() was called
