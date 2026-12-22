@@ -82,7 +82,7 @@ shared bus and its ports before `baro`, and does not start without it
 ([i2c](i2c.md#the-shared-bus)).
 
 `baro` is not in the program `flight-controller` yet: it joins it with
-[imu](imu.md) and [attitude-estimation](attitude-estimation.md). It runs in its
+[imu](imu.md) and [attitude-estimation](attitude.md). It runs in its
 test program,
 `baro-board-check`, together with `imu`, described in
 [tests](../../process/tests.md#manual-tests).

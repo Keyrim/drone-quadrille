@@ -109,7 +109,7 @@ The program makes and starts the bus before `imu`, and does not start
 without it.
 
 `imu` is not in the program `flight-controller` yet: it joins it with
-[attitude-estimation](attitude-estimation.md). It runs in its test program,
+[attitude-estimation](attitude.md). It runs in its test program,
 `imu-board-check`, described in [tests](../../process/tests.md#manual-tests).
 
 ## Inside
