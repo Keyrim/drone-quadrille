@@ -2,7 +2,10 @@
 
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
+#include "imu/models/compass_data.hpp"
 #include "imu/models/imu_config.hpp"
+#include "imu/models/imu_data.hpp"
+#include "imu/models/imu_measures.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/types/compass_state.hpp"
@@ -15,8 +18,8 @@
 
 #include <act_timer/manual_timer_manager.hpp>
 
-#include <chrono>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 namespace quadrille::sim
@@ -31,7 +34,18 @@ namespace
 
     constexpr Vector3 RATE{.x = 0.1F, .y = -0.2F, .z = 0.3F};
     constexpr Vector3 ACCELERATION{.x = 1.0F, .y = 2.0F, .z = 9.8F};
+    constexpr Vector3 OTHER_FIELD{.x = 5.0F};
     constexpr Vector3 FIELD{.x = 1.0F, .y = 21.0F, .z = -42.0F};
+
+    /** @brief Expect a vector told to be the one given */
+    void expectSame(const std::optional<Vector3> &told, const Vector3 &given)
+    {
+        ASSERT_TRUE(told.has_value());
+        const Vector3 value = told.value_or(Vector3{});
+        EXPECT_FLOAT_EQ(value.x, given.x);
+        EXPECT_FLOAT_EQ(value.y, given.y);
+        EXPECT_FLOAT_EQ(value.z, given.z);
+    }
 
     /** @brief The backend under the manager of the board, in the thread of the test */
     class SimImuBackendTest : public testing::Test
@@ -104,13 +118,8 @@ namespace
 
         ASSERT_EQ(samples().size(), 1U);
         const imu::ImuMeasures measures = samples().front().measures;
-        ASSERT_TRUE(measures.angularRate.has_value() && measures.acceleration.has_value());
-        EXPECT_FLOAT_EQ(measures.angularRate->x, RATE.x);
-        EXPECT_FLOAT_EQ(measures.angularRate->y, RATE.y);
-        EXPECT_FLOAT_EQ(measures.angularRate->z, RATE.z);
-        EXPECT_FLOAT_EQ(measures.acceleration->x, ACCELERATION.x);
-        EXPECT_FLOAT_EQ(measures.acceleration->y, ACCELERATION.y);
-        EXPECT_FLOAT_EQ(measures.acceleration->z, ACCELERATION.z);
+        expectSame(measures.angularRate, RATE);
+        expectSame(measures.acceleration, ACCELERATION);
     }
 
     TEST_F(SimImuBackendTest, EachSampleIsReadOnce)
@@ -127,8 +136,8 @@ namespace
         ASSERT_EQ(told.size(), static_cast<std::size_t>(steps));
         for (int k = 0; k < steps; ++k)
         {
-            EXPECT_FLOAT_EQ(told[static_cast<std::size_t>(k)].measures.angularRate->x,
-                            static_cast<float>(k));
+            expectSame(told[static_cast<std::size_t>(k)].measures.angularRate,
+                       {.x = static_cast<float>(k)});
         }
         EXPECT_EQ(m_manager.missedSamples(), 0U);
     }
@@ -148,10 +157,7 @@ namespace
         ASSERT_EQ(m_listener.compass.size(), 1U);
         const imu::CompassData &compass = m_listener.compass.front();
         EXPECT_EQ(compass.state, CompassState::MEASURING);
-        ASSERT_TRUE(compass.magneticField.has_value());
-        EXPECT_FLOAT_EQ(compass.magneticField->x, FIELD.x);
-        EXPECT_FLOAT_EQ(compass.magneticField->y, FIELD.y);
-        EXPECT_FLOAT_EQ(compass.magneticField->z, FIELD.z);
+        expectSame(compass.magneticField, FIELD);
     }
 
     TEST_F(SimImuBackendTest, AFieldThatNoReadTookIsReplacedByTheNext)
@@ -159,12 +165,11 @@ namespace
         m_events.runUntilIdle();
 
         m_backend.giveField(FIELD);
-        m_backend.giveField({.x = 5.0F});
+        m_backend.giveField(OTHER_FIELD);
         step();
 
         ASSERT_EQ(m_listener.compass.size(), 1U);
-        ASSERT_TRUE(m_listener.compass.front().magneticField.has_value());
-        EXPECT_FLOAT_EQ(m_listener.compass.front().magneticField->x, 5.0F);
+        expectSame(m_listener.compass.front().magneticField, OTHER_FIELD);
     }
 
     TEST_F(SimImuBackendTest, ASampleGivenBeforeTheStartIsIgnored)

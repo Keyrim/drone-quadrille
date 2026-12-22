@@ -88,9 +88,10 @@ namespace
 
     TEST_F(StepActiveObjectTest, APostOfTheHandlerIsHandledInTheSameRun)
     {
+        constexpr int last = 5;
         m_events.start(m_handler);
         m_handler.duringCall = [this](int msg) {
-            if (msg < 5)
+            if (msg < last)
             {
                 EXPECT_TRUE(m_events.postEvent(msg + 1));
             }

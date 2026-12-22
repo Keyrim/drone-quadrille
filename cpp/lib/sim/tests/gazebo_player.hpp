@@ -28,6 +28,9 @@ class GazeboPlayer
   public:
     using Duration = act::os::Clock::duration; ///< A simulated time
 
+    /** @brief What the accelerometer of a drone at rest measures along Z, in m/s^2 */
+    static constexpr double GRAVITY = 9.8;
+
     /** @brief The topic of the clock */
     inline static const std::string CLOCK_TOPIC{"/quadrille/test/steps/clock"};
 
@@ -43,18 +46,17 @@ class GazeboPlayer
     void clock(Duration time)
     {
         gz::msgs::Clock message;
-        setTime(*message.mutable_sim(), time);
+        SetTime(*message.mutable_sim(), time);
         m_clock.Publish(message);
     }
 
     /** @brief A sample of the IMU, level, at a time, with a rate around X in rad/s */
     void imu(Duration time, double rate = 0.0)
     {
-        constexpr double gravity = 9.8;
         gz::msgs::IMU message;
-        setTime(*message.mutable_header()->mutable_stamp(), time);
+        SetTime(*message.mutable_header()->mutable_stamp(), time);
         message.mutable_angular_velocity()->set_x(rate);
-        message.mutable_linear_acceleration()->set_z(gravity);
+        message.mutable_linear_acceleration()->set_z(GRAVITY);
         m_imu.Publish(message);
     }
 
@@ -62,7 +64,7 @@ class GazeboPlayer
     void compass(Duration time, double x, double y, double z)
     {
         gz::msgs::Magnetometer message;
-        setTime(*message.mutable_header()->mutable_stamp(), time);
+        SetTime(*message.mutable_header()->mutable_stamp(), time);
         message.mutable_field_tesla()->set_x(x);
         message.mutable_field_tesla()->set_y(y);
         message.mutable_field_tesla()->set_z(z);
@@ -73,13 +75,13 @@ class GazeboPlayer
     void barometer(Duration time, double pressure)
     {
         gz::msgs::FluidPressure message;
-        setTime(*message.mutable_header()->mutable_stamp(), time);
+        SetTime(*message.mutable_header()->mutable_stamp(), time);
         message.set_pressure(pressure);
         m_barometer.Publish(message);
     }
 
   private:
-    static void setTime(gz::msgs::Time &message, Duration time)
+    static void SetTime(gz::msgs::Time &message, Duration time)
     {
         const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(time);
         message.set_sec(seconds.count());

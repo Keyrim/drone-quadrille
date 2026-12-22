@@ -1,6 +1,7 @@
 # sim: what exists on the simulation platform only (docs/architecture/logical-components.md).
-# Today, the time played by Gazebo: the timers of the logical clock of the flight controller in its
-# sim variant; and the drone and the world that Gazebo loads, in gazebo/. Built on the laptop only.
+# What a simulated drone gets from Gazebo: the time of its logical clock, its simulated sensors and
+# the step that runs its components; and the drone and the world that Gazebo loads, in gazebo/. Built
+# on the laptop only.
 
 find_package(gz-transport REQUIRED)
 find_package(gz-msgs REQUIRED)

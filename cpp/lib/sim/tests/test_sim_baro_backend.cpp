@@ -24,6 +24,7 @@ namespace
     using baro::BaroState;
 
     constexpr float PRESSURE = 101'325.0F;
+    constexpr float OTHER_PRESSURE = 101'000.0F;
 
     /** @brief The backend under the manager of the board, in the thread of the test */
     class SimBaroBackendTest : public testing::Test
@@ -71,7 +72,7 @@ namespace
 
     TEST_F(SimBaroBackendTest, AReadGivesTheLastPressure)
     {
-        m_backend.givePressure(PRESSURE - 10.0F);
+        m_backend.givePressure(OTHER_PRESSURE);
         m_backend.givePressure(PRESSURE);
 
         nextRead();
@@ -79,7 +80,7 @@ namespace
         ASSERT_EQ(samples().size(), 1U);
         EXPECT_EQ(samples().front().state, BaroState::MEASURING);
         EXPECT_EQ(samples().front().time, m_logical.now());
-        EXPECT_FLOAT_EQ(*samples().front().measures.pressure, PRESSURE);
+        EXPECT_FLOAT_EQ(samples().front().measures.pressure.value_or(0.0F), PRESSURE);
         EXPECT_FALSE(samples().front().measures.temperature.has_value());
     }
 

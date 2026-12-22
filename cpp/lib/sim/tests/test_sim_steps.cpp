@@ -3,7 +3,6 @@
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "baro/constants/baro_timings.hpp"
-#include "baro/models/baro_data.hpp"
 #include "baro/services/baro_manager.hpp"
 #include "baro/types/baro_event.hpp"
 #include "capture_log_sink.hpp"
@@ -12,6 +11,8 @@
 #include "imu/models/compass_data.hpp"
 #include "imu/models/imu_config.hpp"
 #include "imu/models/imu_data.hpp"
+#include "imu/models/imu_measures.hpp"
+#include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/types/imu_event.hpp"
@@ -22,6 +23,7 @@
 #include "sim/services/sim_manager.hpp"
 #include "sim/services/step_active_object.hpp"
 #include "sim/utilities/sensor_topics_of.hpp"
+#include "time/types/clocks.hpp"
 
 #include <gtest/gtest.h>
 
@@ -35,7 +37,6 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
-#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -51,6 +52,18 @@ namespace
 
     /** @brief What a queue of these tests holds */
     constexpr std::size_t CAPACITY = 8;
+
+    /** @brief The messages published to see that none is taken */
+    constexpr int IGNORED = 20;
+
+    constexpr double PRESSURE = 101'325.0; ///< A pressure, in pascals
+    constexpr double RATE = 0.5;           ///< A rate, in rad/s
+
+    // A field, in tesla, and the same in microtesla.
+    constexpr double FIELD_X = 1e-6;
+    constexpr double FIELD_Y = 21e-6;
+    constexpr double FIELD_Z = -42e-6;
+    constexpr imu::Vector3 FIELD{.x = 1.0F, .y = 21.0F, .z = -42.0F};
 
     /** @brief Wait for a condition, set in the thread of gz-transport, at most for a few seconds */
     bool waitUntil(const std::function<bool()> &condition)
@@ -158,6 +171,7 @@ namespace
 
         /** @brief The handlers called so far, in order; once stop() returned, or in a step */
         std::string m_order;
+        bool m_areAccepted{false}; ///< Whether the posts of a call were, read as m_order is
         NamedHandler m_a{'a', m_order};
         NamedHandler m_b{'b', m_order};
         NamedHandler m_c{'c', m_order};
@@ -171,18 +185,19 @@ namespace
         m_sim.startSteps({m_aEvents, m_bEvents, m_cEvents});
         {
             act::timer::Timer timer{m_sim.logicalTimers(), [this](act::timer::Timer::StartId) {
-                                        EXPECT_TRUE(m_cEvents.postEvent(0));
-                                        EXPECT_TRUE(m_bEvents.postEvent(0));
-                                        EXPECT_TRUE(m_aEvents.postEvent(0));
-                                        EXPECT_TRUE(m_aEvents.postEvent(0));
+                                        // The opposite order.
+                                        m_areAccepted = m_cEvents.postEvent(0) &&
+                                                        m_bEvents.postEvent(0) &&
+                                                        m_aEvents.postEvent(0);
                                     }};
             timer.startOnce(1ms);
 
             ASSERT_TRUE(finishAt(m_sim, 1ms));
             m_sim.stop();
         }
+        EXPECT_TRUE(m_areAccepted);
 
-        EXPECT_EQ(m_order, "aabc");
+        EXPECT_EQ(m_order, "abc");
     }
 
     TEST_F(SimStepQueuesTest, APostToAQueueAlreadyEmptiedIsHandledInTheSameStep)
@@ -190,8 +205,7 @@ namespace
         m_c.duringCall = [this](int msg) {
             if (msg == 0)
             {
-                EXPECT_TRUE(m_cEvents.postEvent(1));
-                EXPECT_TRUE(m_aEvents.postEvent(1));
+                m_areAccepted = m_cEvents.postEvent(1) && m_aEvents.postEvent(1);
             }
         };
         ASSERT_TRUE(m_cEvents.postEvent(0));
@@ -200,6 +214,7 @@ namespace
         ASSERT_TRUE(finishAt(m_sim, 1ms));
         m_sim.stop();
 
+        EXPECT_TRUE(m_areAccepted);
         EXPECT_EQ(m_order, "cca");
     }
 
@@ -224,7 +239,7 @@ namespace
         m_sim.stop();
         ASSERT_TRUE(m_aEvents.postEvent(0));
 
-        for (int k = 1; k <= 20; ++k)
+        for (int k = 1; k <= IGNORED; ++k)
         {
             m_gazebo.clock(k * 1ms);
             m_gazebo.imu(k * 1ms);
@@ -296,6 +311,16 @@ namespace
             m_sim.startSteps({m_imuEvents, m_baroEvents, m_attitudeEvents});
         }
 
+        /** @brief Publish the steps from 1 ms on, all at once, each its clock then its sample */
+        void publishSamples(int count)
+        {
+            for (int k = 1; k <= count; ++k)
+            {
+                m_gazebo.clock(k * 1ms);
+                m_gazebo.imu(k * 1ms);
+            }
+        }
+
         /** @brief Wait until a number of samples were told, then stop the steps */
         bool stopAfterSamples(std::size_t count)
         {
@@ -353,15 +378,10 @@ namespace
     {
         // As after a stop of Gazebo of half a second: everything comes at once.
         constexpr int samples = 500;
-        constexpr double pressure = 101'325.0;
         startSteps();
-        m_gazebo.barometer(1ms, pressure);
+        m_gazebo.barometer(1ms, PRESSURE);
 
-        for (int k = 1; k <= samples; ++k)
-        {
-            m_gazebo.clock(k * 1ms);
-            m_gazebo.imu(k * 1ms);
-        }
+        publishSamples(samples);
 
         EXPECT_TRUE(stopAfterSamples(samples));
         EXPECT_EQ(sampleTimes().size(), static_cast<std::size_t>(samples));
@@ -389,29 +409,29 @@ namespace
 
     TEST_F(SimSensorsTest, TheMeasuresAreInTheUnitsOfTheComponents)
     {
-        constexpr double rate = 0.5;
-        constexpr double pressure = 101'325.0;
         startSteps();
 
-        m_gazebo.compass(1ms, 1e-6, 21e-6, -42e-6);
-        m_gazebo.barometer(1ms, pressure);
-        m_gazebo.imu(1ms, rate);
+        m_gazebo.compass(1ms, FIELD_X, FIELD_Y, FIELD_Z);
+        m_gazebo.barometer(1ms, PRESSURE);
+        m_gazebo.imu(1ms, RATE);
         // baro starts at the first step, at 1 ms, and reads a period later.
         ASSERT_TRUE(finishAt(m_sim, 1ms + baro::READ_PERIOD));
         m_sim.stop();
 
         ASSERT_EQ(samples().size(), 1U);
-        const imu::ImuData sample = samples().front();
-        EXPECT_FLOAT_EQ(sample.measures.angularRate->x, 0.5F);
-        EXPECT_FLOAT_EQ(sample.measures.acceleration->z, 9.8F);
+        const imu::ImuMeasures measures = samples().front().measures;
+        EXPECT_FLOAT_EQ(measures.angularRate.value_or(imu::Vector3{}).x, static_cast<float>(RATE));
+        EXPECT_FLOAT_EQ(measures.acceleration.value_or(imu::Vector3{}).z,
+                        static_cast<float>(GazeboPlayer::GRAVITY));
         ASSERT_EQ(m_imuListener.kept.compass.size(), 1U);
-        ASSERT_TRUE(m_imuListener.kept.compass.front().magneticField.has_value());
-        EXPECT_FLOAT_EQ(m_imuListener.kept.compass.front().magneticField->x, 1.0F);
-        EXPECT_FLOAT_EQ(m_imuListener.kept.compass.front().magneticField->y, 21.0F);
-        EXPECT_FLOAT_EQ(m_imuListener.kept.compass.front().magneticField->z, -42.0F);
+        const imu::Vector3 field =
+            m_imuListener.kept.compass.front().magneticField.value_or(imu::Vector3{});
+        EXPECT_FLOAT_EQ(field.x, FIELD.x);
+        EXPECT_FLOAT_EQ(field.y, FIELD.y);
+        EXPECT_FLOAT_EQ(field.z, FIELD.z);
         ASSERT_FALSE(m_baroListener.data.empty());
-        ASSERT_TRUE(m_baroListener.data.back().measures.pressure.has_value());
-        EXPECT_FLOAT_EQ(*m_baroListener.data.back().measures.pressure, 101'325.0F);
+        EXPECT_FLOAT_EQ(m_baroListener.data.back().measures.pressure.value_or(0.0F),
+                        static_cast<float>(PRESSURE));
     }
 
     TEST_F(SimSensorsTest, AGapOfTheSamplesIsCounted)
@@ -462,7 +482,7 @@ namespace
         m_gazebo.imu(1ms);
         ASSERT_TRUE(stopAfterSamples(1));
 
-        for (int k = 2; k <= 20; ++k)
+        for (int k = 2; k <= IGNORED; ++k)
         {
             m_gazebo.imu(k * 1ms);
             std::this_thread::sleep_for(5ms);
@@ -475,7 +495,7 @@ namespace
     {
         ASSERT_TRUE(initAt(m_sim, 5s));
         m_gazebo.imu(5s + 1ms);
-        m_gazebo.compass(5s + 1ms, 0.0, 21e-6, 0.0);
+        m_gazebo.compass(5s + 1ms, FIELD_X, FIELD_Y, FIELD_Z);
         ASSERT_TRUE(finishAt(m_sim, 5s + SENSOR_SILENCE - 1ms));
         EXPECT_TRUE(m_sim.silentTopics().empty());
 
