@@ -515,5 +515,20 @@ namespace
         EXPECT_EQ(m_telemetry.samplesOf(COMMANDS).size(), 1U);
     }
 
+    TEST_F(RcManagerTest, TellsTheListenersFirst)
+    {
+        receiving();
+        // What is published at each call of the last listener.
+        std::vector<std::size_t> published;
+        m_second.whenTold = [&] { published.push_back(m_telemetry.samplesOf(COMMANDS).size()); };
+
+        m_logical.advance(FRAME_PERIOD);
+        frame();
+
+        // One call, before the commands it tells go out.
+        EXPECT_EQ(published, (std::vector<std::size_t>{1U}));
+        EXPECT_EQ(m_telemetry.samplesOf(COMMANDS).size(), 2U);
+    }
+
 } // namespace
 } // namespace quadrille::rc

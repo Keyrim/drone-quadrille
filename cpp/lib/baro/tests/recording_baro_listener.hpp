@@ -3,6 +3,7 @@
 #include "baro/models/baro_data.hpp"
 #include "baro/services/abs_baro_listener.hpp"
 
+#include <functional>
 #include <vector>
 
 namespace quadrille::baro
@@ -25,9 +26,14 @@ class RecordingBaroListener final : public AbsBaroListener
     void onBaroData(const BaroData &data) override
     {
         this->data.push_back(data);
+        if (whenTold)
+        {
+            whenTold();
+        }
     }
 
-    std::vector<BaroData> data; ///< The data told, in order
+    std::vector<BaroData> data;     ///< The data told, in order
+    std::function<void()> whenTold; ///< Run at the end of each call, if set
 };
 
 } // namespace quadrille::baro

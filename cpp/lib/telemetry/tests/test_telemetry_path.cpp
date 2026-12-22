@@ -9,6 +9,7 @@
 #include "telemetry/linux/config_store_event.hpp"
 #include "telemetry/linux/ground_config.hpp"
 #include "telemetry/linux/ground_row.hpp"
+#include "telemetry/linux/start_info.hpp"
 #include "telemetry/linux/telemetry_config_store.hpp"
 #include "telemetry/linux/telemetry_receiver.hpp"
 #include "telemetry/models/channel_spec.hpp"
@@ -18,6 +19,7 @@
 #include "telemetry/services/telemetry_manager.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/types/telemetry_event.hpp"
+#include "telemetry/utilities/counts.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_ao/manual_active_object.hpp>
@@ -51,10 +53,15 @@ namespace
     constexpr std::size_t SAMPLE_SLOTS = 64;
     constexpr std::int64_t MS = 1000;
 
-    /** @brief The channels of the group of the tests: the time in ms, its opposite, and 3 */
-    constexpr std::array<ChannelSpec, 3> CHANNELS{{{.name = "ms", .unit = "ms", .scale = 1.0F},
-                                                   {.name = "minus", .unit = "ms", .scale = 1.0F},
-                                                   {.name = "three", .unit = "", .scale = 1.0F}}};
+    /** @brief The channels of the group of the tests: the time in ms, its opposite, and a pressure
+     *         that never changes, the one with an offset */
+    constexpr std::array<ChannelSpec, 3> CHANNELS{
+        {{.name = "ms", .unit = "ms", .scale = 1.0F},
+         {.name = "minus", .unit = "ms", .scale = 1.0F},
+         {.name = "p", .unit = "Pa", .scale = 0.5F, .offset = 101325.0F}}};
+
+    constexpr float PRESSURE = 101326.5F;      ///< The pressure, 3 counts over its offset
+    constexpr std::int16_t PRESSURE_COUNT = 3; ///< Its count
 
     /** @brief A drone's telemetry with one group, `check.g`, of three channels */
     struct DroneTelemetry
@@ -100,7 +107,7 @@ namespace
         const auto &counts = row.samples.at(0);
         EXPECT_EQ(counts.at(0), row.timeUs / MS);
         EXPECT_EQ(counts.at(1), -(row.timeUs / MS));
-        EXPECT_EQ(counts.at(2), 3);
+        EXPECT_EQ(counts.at(2), PRESSURE_COUNT);
     }
 
     /** @brief Check the rows of a writer: one per sample kept, in order of time @return The rows */
@@ -171,7 +178,7 @@ namespace
                 {
                     const auto value = static_cast<float>(m_ms);
                     drone.group.publish(act::os::Clock::time_point{microseconds{m_ms * MS}},
-                                        {value, -value, 3.0F});
+                                        {value, -value, PRESSURE});
                 }
                 tick(drone);
             }
@@ -262,6 +269,28 @@ namespace
         EXPECT_EQ(checkedRows(writer).size(), 250U);
         EXPECT_EQ(lostIn(writer.rows), 0U);
         EXPECT_EQ(writer.closes, 1);
+    }
+
+    TEST_F(TelemetryPathTest, AnOffsetReachesTheWriter)
+    {
+        startDrone(1);
+        configure(*m_first, 250);
+
+        publish(*m_first, 100);
+        idle(*m_first, seconds{1});
+        m_receiver.flush();
+
+        ASSERT_EQ(m_factory.writers.size(), 1U);
+        const RecordingWriter &writer = m_factory.writers.front();
+        ASSERT_EQ(writer.opened.size(), 1U);
+        const std::vector<ChannelInfo> &channels = writer.opened.front().groups.at(0).channels;
+        ASSERT_EQ(channels.size(), CHANNELS.size());
+        EXPECT_FLOAT_EQ(channels.at(0).offset, 0.0F);
+        EXPECT_FLOAT_EQ(channels.at(2).offset, 101325.0F);
+        // The pressure, as a writer reads it from its count.
+        ASSERT_FALSE(writer.rows.empty());
+        const std::int16_t count = writer.rows.back().samples.at(0).at(2);
+        EXPECT_FLOAT_EQ(fromCount(count, channels.at(2).scale, channels.at(2).offset), PRESSURE);
     }
 
     TEST_F(TelemetryPathTest, AShortCutLeavesNoGap)

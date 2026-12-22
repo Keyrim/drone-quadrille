@@ -620,5 +620,26 @@ namespace
         EXPECT_TRUE(m_telemetry.samplesOf(TEMPERATURE_GROUP.path).empty());
     }
 
+    TEST_F(BaroManagerTest, TellsTheListenerFirst)
+    {
+        m_backend.measuresValue = MEASURES;
+        measuring();
+        // What is published at each call of the listener.
+        std::vector<std::size_t> pressure;
+        std::vector<std::size_t> temperature;
+        m_listener.whenTold = [&] {
+            pressure.push_back(m_telemetry.samplesOf(PRESSURE_GROUP.path).size());
+            temperature.push_back(m_telemetry.samplesOf(TEMPERATURE_GROUP.path).size());
+        };
+
+        sample(StepResult::OK);
+
+        // One call, before what it tells goes out.
+        EXPECT_EQ(pressure, (std::vector<std::size_t>{1U}));
+        EXPECT_EQ(temperature, (std::vector<std::size_t>{1U}));
+        EXPECT_EQ(m_telemetry.samplesOf(PRESSURE_GROUP.path).size(), 2U);
+        EXPECT_EQ(m_telemetry.samplesOf(TEMPERATURE_GROUP.path).size(), 2U);
+    }
+
 } // namespace
 } // namespace quadrille::baro

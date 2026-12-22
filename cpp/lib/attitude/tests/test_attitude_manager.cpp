@@ -593,6 +593,29 @@ namespace
         EXPECT_NEAR(angles.back().values.at(2), HEADING, ANGLES.scale);
     }
 
+    TEST_F(AttitudeManagerTest, TellsTheListenerFirst)
+    {
+        ready();
+        const std::size_t before = m_telemetry.samplesOf(ANGLES.path).size();
+        ASSERT_EQ(m_telemetry.samplesOf(RATE.path).size(), before);
+        // What is published at each call of the listener.
+        std::vector<std::size_t> angles;
+        std::vector<std::size_t> rate;
+        m_listener.duringCall = [&] {
+            angles.push_back(m_telemetry.samplesOf(ANGLES.path).size());
+            rate.push_back(m_telemetry.samplesOf(RATE.path).size());
+        };
+
+        sample({}, LEVEL_UP);
+        turn();
+
+        // One call, before the attitude it tells goes out.
+        EXPECT_EQ(angles, (std::vector<std::size_t>{before}));
+        EXPECT_EQ(rate, (std::vector<std::size_t>{before}));
+        EXPECT_EQ(m_telemetry.samplesOf(ANGLES.path).size(), before + 1);
+        EXPECT_EQ(m_telemetry.samplesOf(RATE.path).size(), before + 1);
+    }
+
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
 
 } // namespace
