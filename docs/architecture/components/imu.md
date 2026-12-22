@@ -28,14 +28,28 @@ and the magnetic field. A component uses it through `ImuManager`
 ([imu_manager.hpp](../../../cpp/lib/imu/include/imu/services/imu_manager.hpp)):
 it is given a listener, `AbsImuListener`
 ([abs_imu_listener.hpp](../../../cpp/lib/imu/include/imu/services/abs_imu_listener.hpp)),
-which receives one model, `ImuData`
-([imu_data.hpp](../../../cpp/lib/imu/include/imu/models/imu_data.hpp)):
+which receives two models, each by a call of its own.
+
+`ImuData`
+([imu_data.hpp](../../../cpp/lib/imu/include/imu/models/imu_data.hpp)), at
+each sample:
 
 - the [public state](#the-public-state);
 - the logical time of the sample, read at its data ready;
-- the angular rate in rad/s, the acceleration in m/s² and the magnetic
-  field in µT, each a vector of three floats in a `std::optional`, empty
-  when it was not measured: the IMU is not `MEASURING`, or its read failed.
+- the angular rate in rad/s and the acceleration in m/s², each a vector of
+  three floats in a `std::optional`, empty when it was not measured: the IMU
+  is not `MEASURING`, or its read failed.
+
+`CompassData`
+([compass_data.hpp](../../../cpp/lib/imu/include/imu/models/compass_data.hpp)),
+at each turn of [the compass](#the-compass), slower than the samples:
+
+- the state of the compass;
+- the logical time of the sample whose step read it;
+- the magnetic field in µT, a vector in a `std::optional`.
+
+A field is told once: the compass has a call of its own because a field copied
+in each sample would be taken for a new measure at each one.
 
 The axes are those of the MPU-6050, as printed on the GY-86 board; the
 compass is turned into them by a fixed matrix in `Gy86Backend`
@@ -192,7 +206,9 @@ What is proper to one IMU hides in its steps. For `Gy86Backend`
   [gy86_backend.cpp](../../../cpp/lib/imu/src/services/gy86_backend.cpp);
 - read gets the 14 bytes of the MPU-6050, then the compass when it is due.
   The raw bytes are kept by the interrupt of the end of each transfer; the
-  values are converted in the thread of `imu`, by `measures()`.
+  values are converted in the thread of `imu`, by `measures()` and
+  `magneticField()`. `isCompassTurn()` tells the manager that the read was a
+  turn of the compass.
 
 A bus that answers `BUSY` to the start of a transfer fails the step with
 `BUS_ERROR`, but for the read of the compass chained after a read: that is a
@@ -210,17 +226,38 @@ is the one of the control loop.
 The compass never holds the gyroscope back: no mode of
 [flight](../../specs/scenarios/flight.md#prerequisites) needs it. The
 HMC5883L is on the bus only once the I2C bypass of the MPU-6050 is enabled,
-and measures on its own at a lower rate than the samples. The backend
-reads it once every `COMPASS_EVERY` samples, in the same step as the read
-of the MPU-6050; the data holds the last field read in between.
+and measures on its own, at 75 Hz. It has its turns, counted in reads of the
+MPU-6050 that ended OK, and is read in the same step as the MPU-6050, after it:
+
+- one every `COMPASS_EVERY` reads, 71.4 Hz: slower than it measures, so that
+  a measure is not read twice, at the cost of about four measures a second
+  never read;
+- the first one `COMPASS_FIRST_READ` reads after a configure, 42 ms: its first
+  measure is ready two periods, 26.7 ms, after it is set up.
+
+Both are in
+[gy86_backend.hpp](../../../cpp/lib/imu/include/imu/services/gy86_backend.hpp).
+
+At each turn, the listener gets a `CompassData`, just after the sample of the
+step, whether the compass answered or not, so that a compass that gives nothing
+is seen without a timeout. Its state,
+[`CompassState`](../../../cpp/lib/imu/include/imu/types/compass_state.hpp), says
+why a field is empty:
+
+| At this turn                             | State       | Field |
+| ---------------------------------------- | ----------- | ----- |
+| The compass was read                     | `MEASURING` | Given |
+| The compass was read, an axis overflowed | `MEASURING` | Empty |
+| The read of the compass failed           | `LOST`      | Empty |
+| The compass failed at the last configure | `LOST`      | Empty |
 
 - It is probed and set up at each configure. When it fails there, the IMU
-  goes on to `MEASURING` without it, its field empty, and the compass is
-  not read until the next configure, which comes only after a loss.
-- It is read only when its part of the last configure ended OK. A read of
-  the compass that fails after a good configure empties the field until the
-  next read of the compass that ends OK, keeps the IMU `MEASURING`, and is
-  retried at its cadence.
+  goes on to `MEASURING` without it, and the compass is not read until the next
+  configure, which comes only after a loss.
+- A read of the compass that fails after a good configure keeps the IMU
+  `MEASURING`, and the compass is read again at its next turn.
+- While the IMU is not `MEASURING`, the compass has no turn: the state of the
+  IMU tells it.
 
 ### The active object
 
@@ -337,6 +374,15 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   ([the active object](#the-active-object)): a handler later than that may
   find more calls of one timer waiting than the queue holds, and the post
   refused fails its assertion.
+- A field may be up to a period of the compass, about 14 ms, older than its
+  time says: the compass measures on its own, and its data ready is not wired.
+  At 200 °/s of yaw, that is about 3° of heading. Accepted by the owner until a
+  flight mode uses the heading.
+- The 75 Hz of the compass are a typical figure of its datasheet, with no
+  tolerance: one slower than its turns gives a measure twice again.
+- A read of the compass that never ends is aborted with its step by
+  `STEP_DEADLINE`: the sample has no values, and that turn of the compass is not
+  told.
 - The thread of `imu` will run the control loop: its time budget is not known
   yet.
 - PA15 used as a data ready forbids JTAG, which the board does not use.
