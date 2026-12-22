@@ -1,0 +1,24 @@
+# attitude-estimation: the orientation of the drone, from the measures of imu
+# (docs/architecture/components/attitude-estimation.md).
+#
+# quadrille-attitude-estimation is the same on every node.
+
+add_library(quadrille-attitude-estimation STATIC
+    src/utilities/angles_of.cpp
+    src/utilities/rotations.cpp
+)
+target_include_directories(quadrille-attitude-estimation PUBLIC include)
+target_link_libraries(quadrille-attitude-estimation
+    PUBLIC quadrille-imu quadrille-diag
+    PRIVATE quadrille-warnings
+)
+
+if(QUADRILLE_NODE STREQUAL "linux")
+    quadrille_unit_test(attitude-estimation-tests
+        SOURCES
+            tests/test_angles_of.cpp
+            tests/test_rotations.cpp
+        LIBS quadrille-attitude-estimation quadrille-diag-linux
+    )
+    target_include_directories(attitude-estimation-tests PRIVATE tests ../diag/tests)
+endif()
