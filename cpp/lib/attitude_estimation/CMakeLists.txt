@@ -4,6 +4,7 @@
 # quadrille-attitude-estimation is the same on every node.
 
 add_library(quadrille-attitude-estimation STATIC
+    src/services/attitude_filter.cpp
     src/utilities/angles_of.cpp
     src/utilities/rotations.cpp
 )
@@ -17,6 +18,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(attitude-estimation-tests
         SOURCES
             tests/test_angles_of.cpp
+            tests/test_attitude_filter.cpp
             tests/test_rotations.cpp
         LIBS quadrille-attitude-estimation quadrille-diag-linux
     )
