@@ -1,7 +1,12 @@
 #pragma once
 
+#include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
+#include "attitude/models/quaternion.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
+#include "attitude/utilities/angles_of.hpp"
+
+#include <gtest/gtest.h>
 
 #include <vector>
 
@@ -18,6 +23,19 @@ class RecordingAttitudeListener final : public AbsAttitudeListener
     void onAttitude(const AttitudeData &data) override
     {
         this->data.push_back(data);
+    }
+
+    /** @return The last data told; there must be one */
+    [[nodiscard]] const AttitudeData &last() const
+    {
+        return data.back();
+    }
+
+    /** @return The angles of the last data told; none when it has no orientation */
+    [[nodiscard]] Angles lastAngles() const
+    {
+        EXPECT_TRUE(last().orientation.has_value());
+        return anglesOf(last().orientation.value_or(Quaternion{}));
     }
 
     std::vector<AttitudeData> data; ///< The data told, in order

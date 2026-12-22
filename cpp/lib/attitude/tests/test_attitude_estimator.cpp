@@ -1,23 +1,20 @@
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
-#include "attitude/models/quaternion.hpp"
 #include "attitude/services/attitude_estimator.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/types/heading_state.hpp"
-#include "attitude/utilities/angles_of.hpp"
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_state.hpp"
+#include "made_up_imu.hpp"
 #include "recording_attitude_listener.hpp"
 
 #include <gtest/gtest.h>
 
-#include <act_os/clock.hpp>
 #include <act_timer/manual_timer_manager.hpp>
 
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -38,14 +35,8 @@ namespace
 
     constexpr float DEG = std::numbers::pi_v<float> / 180.0F;
 
-    /** @brief The samples between two turns of the compass */
-    constexpr std::uint32_t COMPASS_EVERY = 14;
-
-    /** @brief What a drone at rest measures, its nose to the north, level */
-    constexpr Vector3 LEVEL_UP{.x = 0.0F, .y = 0.0F, .z = 9.81F};
-    constexpr Vector3 LEVEL_FIELD{.x = 21.0F, .y = 0.0F, .z = -43.0F};
-
-    /** @brief The same, its right side down: its left side, Y, is up */
+    /** @brief What a drone at rest measures, its nose to the north, its right side down: its left
+     *         side, Y, is up */
     constexpr Vector3 SIDE_UP{.x = 0.0F, .y = 9.81F, .z = 0.0F};
     constexpr Vector3 SIDE_FIELD{.x = 21.0F, .y = -43.0F, .z = 0.0F};
 
@@ -63,31 +54,25 @@ namespace
         void SetUp() override
         {
             ASSERT_TRUE(m_diag.init());
-            ASSERT_TRUE(m_manager.init());
+            ASSERT_TRUE(m_estimator.init());
         }
 
         /** @brief A new state of the IMU */
         void imuIs(ImuState state)
         {
-            m_time += std::chrono::milliseconds{1};
-            m_imuState = state;
-            m_manager.onImuData({.state = state, .time = m_time, .measures = {}});
+            m_estimator.onImuData(m_imu.change(state));
         }
 
         /** @brief A sample, a millisecond after the last one */
         void sample(const Vector3 &rate, const Vector3 &acceleration)
         {
-            m_time += std::chrono::milliseconds{1};
-            m_manager.onImuData({.state = m_imuState,
-                                 .time = m_time,
-                                 .measures = {.angularRate = rate, .acceleration = acceleration}});
+            m_estimator.onImuData(m_imu.sample(rate, acceleration));
         }
 
         /** @brief A sample whose read failed */
         void emptySample()
         {
-            m_time += std::chrono::milliseconds{1};
-            m_manager.onImuData({.state = m_imuState, .time = m_time, .measures = {}});
+            m_estimator.onImuData(m_imu.emptySample());
         }
 
         /** @brief Samples whose rate, then whose acceleration, is not finite, or has a norm that
@@ -106,7 +91,7 @@ namespace
         /** @brief A turn of the compass */
         void compass(CompassState state, const std::optional<Vector3> &field)
         {
-            m_manager.onCompassData({.state = state, .time = m_time, .magneticField = field});
+            m_estimator.onCompassData(m_imu.compass(state, field));
         }
 
         void field(const Vector3 &value)
@@ -173,14 +158,13 @@ namespace
 
         [[nodiscard]] const AttitudeData &last() const
         {
-            return m_listener.data.back();
+            return m_listener.last();
         }
 
         /** @brief The last angles told; none when no orientation was */
         [[nodiscard]] Angles lastAngles() const
         {
-            EXPECT_TRUE(last().orientation.has_value());
-            return anglesOf(last().orientation.value_or(Quaternion{}));
+            return m_listener.lastAngles();
         }
 
         /** @brief The last angular rate told; none when it was empty */
@@ -208,10 +192,8 @@ namespace
         diag::CaptureLogSink m_sink;
         diag::DiagManager m_diag{{.system = m_clock, .logical = m_clock}, m_sink};
         RecordingAttitudeListener m_listener;
-        AttitudeEstimator m_manager{m_diag, m_listener};
-        ImuState m_imuState{ImuState::STARTING};
-        /** @brief Far from zero, as the logical clock may be */
-        act::os::Clock::time_point m_time{std::chrono::hours{3}};
+        AttitudeEstimator m_estimator{m_diag, m_listener};
+        MadeUpImu m_imu;
     };
 
     // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the turns, the
@@ -233,7 +215,7 @@ namespace
         ASSERT_EQ(m_listener.data.size(), 2U);
         EXPECT_EQ(last().state, AttitudeState::READY);
         EXPECT_EQ(last().heading, HeadingState::CORRECTED);
-        EXPECT_EQ(last().time, m_time);
+        EXPECT_EQ(last().time, m_imu.time);
         EXPECT_FLOAT_EQ(lastRate().y, 0.2F);
         const Angles angles = lastAngles();
         EXPECT_NEAR(angles.roll, 0.0F, 0.01F);
@@ -331,7 +313,7 @@ namespace
 
         still(10'000, LEVEL_UP, LEVEL_FIELD, {.x = 0.5F * DEG, .y = 0.0F, .z = 0.0F});
 
-        EXPECT_FLOAT_EQ(lastRate().x, (0.5F * DEG) - m_manager.learntOffset().x);
+        EXPECT_FLOAT_EQ(lastRate().x, (0.5F * DEG) - m_estimator.learntOffset().x);
         EXPECT_LT(std::fabs(lastRate().x), 0.25F * DEG);
     }
 
@@ -404,7 +386,7 @@ namespace
 
         ASSERT_EQ(m_listener.data.size(), before + 1U);
         EXPECT_EQ(last().state, AttitudeState::LOST);
-        EXPECT_EQ(last().time, m_time);
+        EXPECT_EQ(last().time, m_imu.time);
         EXPECT_FALSE(last().orientation.has_value());
         EXPECT_FALSE(last().angularRate.has_value());
         EXPECT_EQ(last().heading, HeadingState::DRIFTING);
@@ -414,7 +396,7 @@ namespace
     {
         ready();
         still(5000, LEVEL_UP, LEVEL_FIELD, {.x = 0.5F * DEG, .y = 0.0F, .z = 0.0F});
-        ASSERT_GT(m_manager.learntOffset().x, 0.0F);
+        ASSERT_GT(m_estimator.learntOffset().x, 0.0F);
         imuIs(ImuState::LOST);
         const std::size_t before = m_listener.data.size();
 
@@ -427,7 +409,7 @@ namespace
         EXPECT_EQ(last().state, AttitudeState::READY);
         EXPECT_NEAR(lastAngles().roll, 90.0F, 0.1F);
         EXPECT_LT(between(lastAngles().heading, 0.0F), 0.1F);
-        EXPECT_EQ(m_manager.learntOffset().x, 0.0F);
+        EXPECT_EQ(m_estimator.learntOffset().x, 0.0F);
     }
 
     TEST_F(AttitudeEstimatorTest, AnImuThatFlapsIsNeverReady)

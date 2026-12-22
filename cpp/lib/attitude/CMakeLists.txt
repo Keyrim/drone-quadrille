@@ -6,6 +6,7 @@
 add_library(quadrille-attitude STATIC
     src/services/attitude_filter.cpp
     src/services/attitude_estimator.cpp
+    src/services/attitude_manager.cpp
     src/types/attitude_state.cpp
     src/types/heading_state.cpp
     src/utilities/angles_of.cpp
@@ -13,7 +14,7 @@ add_library(quadrille-attitude STATIC
 )
 target_include_directories(quadrille-attitude PUBLIC include)
 target_link_libraries(quadrille-attitude
-    PUBLIC quadrille-imu quadrille-diag
+    PUBLIC quadrille-imu quadrille-diag quadrille-time act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -23,6 +24,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_angles_of.cpp
             tests/test_attitude_filter.cpp
             tests/test_attitude_estimator.cpp
+            tests/test_attitude_manager.cpp
+            tests/test_attitude_threads.cpp
             tests/test_rotations.cpp
         LIBS quadrille-attitude quadrille-diag-linux
     )
