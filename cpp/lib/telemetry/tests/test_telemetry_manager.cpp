@@ -946,6 +946,51 @@ namespace
         EXPECT_NEAR(*held, 64.0F / 3.0F / 5.0F, 0.01F);
     }
 
+    TEST(SecondsHeld, ASlowWideGroupBesideAFastOne)
+    {
+        const std::array<GroupLoad, 2> groups{{load(1000, 3, 0), load(25, 75, 1)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_GT(*held, 0.5F);
+        EXPECT_LE(*held, 0.65F);
+    }
+
+    TEST(SecondsHeld, ARowOfMoreRecordsThanEstimated)
+    {
+        std::array<GroupLoad, 32> groups{};
+        for (std::size_t index = 0; index < groups.size(); ++index)
+        {
+            groups.at(index) = load(1, 75, static_cast<std::uint8_t>(index));
+        }
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 2.0F, 0.01F);
+    }
+
+    TEST(SecondsHeld, EachGroupAtItsOwnRate)
+    {
+        const std::array<GroupLoad, 3> groups{{load(250, 3, 0), load(50, 75, 1), load(50, 2, 2)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_GT(*held, 0.5F);
+        EXPECT_LE(*held, 0.65F);
+    }
+
     TEST(SecondsHeld, NothingOnIsEmpty)
     {
         const std::array<GroupLoad, 2> off{{load(0, 3, 0), load(0, 3, 1)}};
