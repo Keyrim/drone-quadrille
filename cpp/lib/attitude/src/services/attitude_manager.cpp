@@ -1,18 +1,24 @@
 #include "attitude/services/attitude_manager.hpp"
 
 #include "attitude/constants/loop_timings.hpp"
+#include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/types/attitude_event.hpp"
+#include "attitude/utilities/angles_of.hpp"
 #include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/models/vector3.hpp"
+#include "telemetry/models/channel_spec.hpp"
+#include "telemetry/services/telemetry_group.hpp"
+#include "telemetry/services/telemetry_node.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_ao/abs_active_object.hpp>
 #include <act_os/assert.hpp>
 #include <act_timer/timer.hpp>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -26,6 +32,26 @@ namespace quadrille::attitude
 namespace
 {
 
+    /** @brief The rate of the turns that tell an attitude, one a sample of the IMU, in Hz */
+    constexpr std::uint16_t SAMPLE_HZ = 1000;
+
+    /** @brief The value of a count of an angle, in degrees */
+    constexpr float ANGLE_SCALE = 0.01F;
+
+    /** @brief The value of a count of the rate, in rad/s: as that of the gyroscope of imu */
+    constexpr float RATE_SCALE = 0.0011F;
+
+    // Kept by the groups, not copied: static. The heading, from 0 to under 360, is counted from
+    // 180, so that a count holds it.
+    constexpr std::array<telemetry::ChannelSpec, 3> ANGLE_CHANNELS{
+        {{.name = "roll", .unit = "deg", .scale = ANGLE_SCALE},
+         {.name = "pitch", .unit = "deg", .scale = ANGLE_SCALE},
+         {.name = "heading", .unit = "deg", .scale = ANGLE_SCALE, .offset = 180.0F}}};
+    constexpr std::array<telemetry::ChannelSpec, 3> RATE_CHANNELS{
+        {{.name = "x", .unit = "rad/s", .scale = RATE_SCALE},
+         {.name = "y", .unit = "rad/s", .scale = RATE_SCALE},
+         {.name = "z", .unit = "rad/s", .scale = RATE_SCALE}}};
+
     /** @brief Whether the estimation can use a sample: a change of state, and a sample whose read
      *         failed, have no values */
     bool hasValues(const imu::ImuData &data)
@@ -37,11 +63,15 @@ namespace
 
 AttitudeManager::AttitudeManager(time::Clocks clocks,
                                  diag::DiagManager &diag,
+                                 telemetry::TelemetryNode &parent,
                                  act::ao::AbsActiveObject<AttitudeEvent> &events,
                                  AbsAttitudeListener &listener)
     : m_events(events),
       m_listener(listener),
       m_estimator(diag, *this),
+      m_node(parent.createNode("attitude")),
+      m_angles(m_node.createGroup("angles", SAMPLE_HZ, ANGLE_CHANNELS)),
+      m_rate(m_node.createGroup("rate", SAMPLE_HZ, RATE_CHANNELS)),
       m_backup(clocks.logical, [this](act::timer::Timer::StartId start) {
           // Out of the assertion, whose condition a build without assertions does not
           // evaluate.
@@ -157,7 +187,22 @@ void AttitudeManager::turn(bool isBackup)
     if (m_told.has_value())
     {
         m_listener.onAttitude(*m_told);
+        publish(*m_told);
         m_told.reset();
+    }
+}
+
+void AttitudeManager::publish(const AttitudeData &data)
+{
+    // The angles are calculated only for a group that is on: the loop runs at each sample.
+    if (data.orientation.has_value() && m_angles.appliedHz() != 0)
+    {
+        const Angles angles = anglesOf(*data.orientation);
+        m_angles.publish(data.time, {angles.roll, angles.pitch, angles.heading});
+    }
+    if (data.angularRate.has_value())
+    {
+        m_rate.publish(data.time, {data.angularRate->x, data.angularRate->y, data.angularRate->z});
     }
 }
 

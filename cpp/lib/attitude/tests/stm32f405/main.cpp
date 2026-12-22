@@ -334,11 +334,12 @@ act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
 act::ao::ActiveObject<AttitudeEvent, AttitudeManager::QUEUE_CAPACITY> attitudeEvents;
 act::os::ThreadStack<ATTITUDE_STACK_BYTES> attitudeStack;
 LastAttitude lastAttitude;
-AttitudeManager attitudeManager{clocks, diagManager, attitudeEvents, lastAttitude};
+/** @brief imu and attitude are given their node; nothing is sent */
+quadrille::telemetry::SilentTelemetry silentTelemetry{diagManager};
+AttitudeManager attitudeManager{
+    clocks, diagManager, silentTelemetry.root(), attitudeEvents, lastAttitude};
 CountingListener listener{attitudeManager};
 TimedLoop timedLoop{timers, diagManager, attitudeManager, lastAttitude, listener};
-/** @brief imu is given its node; nothing is sent */
-quadrille::telemetry::SilentTelemetry silentTelemetry{diagManager};
 quadrille::imu::ImuManager imuManager{clocks,
                                       diagManager,
                                       silentTelemetry.root(),

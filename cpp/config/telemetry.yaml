@@ -1,14 +1,20 @@
 # The rates of telemetry, in Hz, per node of the tree; 0 is off.
 # A node absent follows its parent. Every group is off by default.
 # The backend reads this file at its start, and again within a second of each save.
+# A rate is capped at the natural rate of each group: under a node at 250, a group of natural rate
+# 71 gives 71.
+# A line with the path of a group sets that group alone, whatever its node says: `imu.accel: 0`
+# turns the acceleration off.
 
 # The root: every group of the drone that no line below names.
 root: 0
-# The node imu, its groups included; 250 would be the natural rate of the IMU.
-imu: 0
-# The group imu.accel alone.
-imu.accel: 0
-# The node baro, its groups included; 50 would be the natural rate of the barometer.
-baro: 0
+# The node imu: the groups gyro and accel (1000 Hz at most) and mag (71 Hz at most).
+imu: 250
+# The node baro: the groups pressure and temperature (50 Hz at most).
+baro: 50
+# The node rc, on the board only: the group commands (143 Hz at most).
+rc: 50
+# The node attitude: the groups angles and rate (1000 Hz at most).
+attitude: 50
 # The counters of datalink, at most 10 Hz, its natural rate; 10 gives about 10 rows a second.
 datalink: 0

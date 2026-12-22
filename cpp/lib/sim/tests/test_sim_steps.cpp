@@ -1,6 +1,5 @@
-#include "attitude/models/attitude_data.hpp"
-#include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/null_attitude_listener.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "baro/constants/baro_timings.hpp"
 #include "baro/services/baro_manager.hpp"
@@ -269,15 +268,6 @@ namespace
         EXPECT_TRUE(isDone);
     }
 
-    /** @brief The attitude, which only counts here */
-    class NoListener final : public attitude::AbsAttitudeListener
-    {
-      public:
-        void onAttitude(const attitude::AttitudeData & /*data*/) override
-        {
-        }
-    };
-
     /** @brief The listener of imu: keeps every data, and passes it on to the attitude */
     class PassingListener final : public imu::AbsImuListener
     {
@@ -384,9 +374,9 @@ namespace
         StepActiveObject<baro::BaroEvent, baro::BaroManager::QUEUE_CAPACITY> m_baroEvents;
         StepActiveObject<attitude::AttitudeEvent, attitude::AttitudeManager::QUEUE_CAPACITY>
             m_attitudeEvents;
-        NoListener m_attitudeListener;
+        attitude::NullAttitudeListener m_attitudeListener;
         attitude::AttitudeManager m_attitude{
-            m_clocks, m_diag, m_attitudeEvents, m_attitudeListener};
+            m_clocks, m_diag, m_telemetry.root(), m_attitudeEvents, m_attitudeListener};
         baro::RecordingBaroListener m_baroListener;
         baro::BaroManager m_baro{m_clocks,
                                  m_diag,

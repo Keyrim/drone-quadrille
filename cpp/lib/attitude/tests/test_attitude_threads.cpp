@@ -10,6 +10,7 @@
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_state.hpp"
 #include "made_up_imu.hpp"
+#include "silent_telemetry.hpp"
 
 #include <gtest/gtest.h>
 
@@ -149,8 +150,12 @@ namespace
         diag::DiagManager m_diag{{.system = m_clock, .logical = m_clock}, m_sink};
         CheckingListener m_listener;
         act::ao::ActiveObject<AttitudeEvent, AttitudeManager::QUEUE_CAPACITY> m_events;
-        AttitudeManager m_manager{
-            {.system = m_clock, .logical = m_clock}, m_diag, m_events, m_listener};
+        telemetry::SilentTelemetry m_telemetry{m_diag};
+        AttitudeManager m_manager{{.system = m_clock, .logical = m_clock},
+                                  m_diag,
+                                  m_telemetry.root(),
+                                  m_events,
+                                  m_listener};
         MadeUpImu m_imu;
         std::uint32_t m_samples{0}; ///< The samples told
     };

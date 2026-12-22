@@ -370,7 +370,7 @@ int main()
     AttitudeCheck check{diag, sim};
     // The managers are given their node; nothing is sent.
     quadrille::telemetry::SilentTelemetry telemetry{diag};
-    AttitudeManager attitude{clocks, diag, attitudeEvents, check};
+    AttitudeManager attitude{clocks, diag, telemetry.root(), attitudeEvents, check};
     if (!attitude.init())
     {
         logger.error() << "attitude did not start";
