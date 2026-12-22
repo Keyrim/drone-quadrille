@@ -282,11 +282,12 @@ namespace
     {
         measuring();
         m_backend.compassTurnValue = true;
+        m_backend.fieldValue = FIELD;
 
+        // Whatever field the backend holds, none is told while LOST.
         m_backend.compassValue = StepResult::NO_ANSWER;
         sample(StepResult::OK);
         m_backend.compassValue = StepResult::OK;
-        m_backend.fieldValue = FIELD;
         sample(StepResult::OK);
 
         ASSERT_EQ(m_listener.compass.size(), 2U);

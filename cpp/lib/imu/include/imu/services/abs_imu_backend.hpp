@@ -80,6 +80,7 @@ class AbsImuBackend
     /**
      * @brief Get whether the read that just ended OK was a turn of the compass: the compass was
      *        read in it, or would have been had its last configure not failed
+     * @note It tells nothing after a read that failed or was aborted.
      * @return true at a turn, whether the compass answered or not
      */
     [[nodiscard]] virtual bool isCompassTurn() const = 0;

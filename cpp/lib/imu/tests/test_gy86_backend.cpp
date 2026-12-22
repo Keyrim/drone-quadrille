@@ -321,7 +321,7 @@ namespace
         }
     }
 
-    TEST_F(Gy86BackendTest, AnAbortedCompassReadIsNoTurn)
+    TEST_F(Gy86BackendTest, AnAbortedCompassReadDoesNotMoveTheTurns)
     {
         configure();
         readTimes(41);
@@ -499,6 +499,23 @@ namespace
         EXPECT_TRUE(m_backend.isCompassTurn());
         EXPECT_FALSE(m_backend.magneticField().has_value());
         EXPECT_EQ(m_backend.compassResult(), StepResult::NO_ANSWER);
+    }
+
+    TEST_F(Gy86BackendTest, ACompassMissingAtAConfigureIsBackAtTheNext)
+    {
+        m_bus.compassPresent = false;
+        configure();
+        readTimes(FIRST_TURN);
+        ASSERT_EQ(m_backend.compassResult(), StepResult::NO_ANSWER);
+        m_bus.compassPresent = true;
+        putInt16(m_bus.compass(), 0x03, 1090);
+
+        configure();
+        readTimes(FIRST_TURN);
+
+        EXPECT_EQ(m_backend.compassResult(), StepResult::OK);
+        ASSERT_TRUE(m_backend.magneticField().has_value());
+        EXPECT_NEAR(valueOf(m_backend.magneticField()).x, 100.0, NEAR);
     }
 
     TEST_F(Gy86BackendTest, TheDataReadyIsPassedOn)
