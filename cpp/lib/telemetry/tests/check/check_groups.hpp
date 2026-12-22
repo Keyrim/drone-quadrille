@@ -1,5 +1,7 @@
 #pragma once
 
+#include "numbered_channels.hpp"
+
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/services/telemetry_group.hpp"
@@ -28,7 +30,7 @@ class CheckGroups
 {
   public:
     static constexpr std::uint16_t FAST_HZ = 1000; ///< The natural rate of check.fast: each cycle
-    static constexpr std::uint16_t WIDE_HZ = 250;  ///< The natural rate of check.wide
+    static constexpr std::uint16_t WIDE_HZ = 50;   ///< The natural rate of check.wide
     static constexpr std::uint16_t SLOW_HZ = 50;   ///< The natural rate of check.slow
 
     static constexpr std::string_view FAST_PATH = "check.fast"; ///< The path of check.fast
@@ -42,14 +44,12 @@ class CheckGroups
         {.name = "z", .unit = "", .scale = 0.01F},
     }};
 
+    /** @brief The names of the channels of check.wide */
+    static constexpr auto WIDE_NAMES = numberedNames<MAX_CHANNELS>();
+
     /** @brief The channels of check.wide: as many as a group holds, half a unit a count */
-    static constexpr std::array<ChannelSpec, MAX_CHANNELS> WIDE_CHANNELS{{
-        {.name = "a", .unit = "", .scale = 0.5F},
-        {.name = "b", .unit = "", .scale = 0.5F},
-        {.name = "c", .unit = "", .scale = 0.5F},
-        {.name = "d", .unit = "", .scale = 0.5F},
-        {.name = "e", .unit = "", .scale = 0.5F},
-    }};
+    static constexpr std::array<ChannelSpec, MAX_CHANNELS> WIDE_CHANNELS =
+        numberedChannels(WIDE_NAMES, 0.5F);
 
     /** @brief The channels of check.slow: two, a unit a count */
     static constexpr std::array<ChannelSpec, 2> SLOW_CHANNELS{{

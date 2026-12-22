@@ -1,4 +1,5 @@
 #include "capture_log_sink.hpp"
+#include "numbered_channels.hpp"
 #include "owned_sample.hpp"
 #include "recording_sample_sink.hpp"
 
@@ -414,21 +415,36 @@ namespace
 
     TEST_F(TelemetryTreeTest, TooManyChannelsAreRefused)
     {
-        static constexpr std::array<ChannelSpec, MAX_CHANNELS + 1> SIX{
-            {{.name = "a", .unit = "", .scale = 1.0F},
-             {.name = "b", .unit = "", .scale = 1.0F},
-             {.name = "c", .unit = "", .scale = 1.0F},
-             {.name = "d", .unit = "", .scale = 1.0F},
-             {.name = "e", .unit = "", .scale = 1.0F},
-             {.name = "f", .unit = "", .scale = 1.0F}}};
+        static constexpr auto NAMES = numberedNames<MAX_CHANNELS + 1>();
+        static constexpr auto TOO_MANY = numberedChannels(NAMES, 1.0F);
 
-        const TelemetryGroup tooMany = m_tree.root().createGroup("many", NATURAL_HZ, SIX);
+        const TelemetryGroup tooMany = m_tree.root().createGroup("many", NATURAL_HZ, TOO_MANY);
         const TelemetryGroup none = m_tree.root().createGroup("none", NATURAL_HZ, {});
 
         EXPECT_FALSE(tooMany.isValid());
         EXPECT_FALSE(none.isValid());
         EXPECT_EQ(refusals(), 2U);
         EXPECT_EQ(m_tree.groupCount(), 0U);
+    }
+
+    TEST_F(TelemetryTreeTest, AGroupOfTheMostChannelsIsMade)
+    {
+        static constexpr auto NAMES = numberedNames<MAX_CHANNELS>();
+        static constexpr auto MOST = numberedChannels(NAMES, 0.5F);
+
+        TelemetryGroup group = m_tree.root().createGroup("most", NATURAL_HZ, MOST);
+        ASSERT_TRUE(group.isValid());
+        const std::array<RateEntry, 1> entries{{{.path = "root", .hz = NATURAL_HZ}}};
+        ASSERT_TRUE(m_tree.applyRates(entries).changed);
+        std::array<float, MAX_CHANNELS> values{};
+        values.back() = 37.0F;
+
+        EXPECT_TRUE(group.publish(at(0), values));
+
+        ASSERT_EQ(m_sink.samples.size(), 1U);
+        ASSERT_EQ(m_sink.samples.front().counts.size(), 75U);
+        EXPECT_EQ(m_sink.samples.front().counts.back(), 74);
+        EXPECT_EQ(refusals(), 0U);
     }
 
     TEST_F(TelemetryTreeTest, ANameTooLongIsRefused)

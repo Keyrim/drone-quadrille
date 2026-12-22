@@ -43,8 +43,11 @@ namespace
     constexpr std::size_t MIN_FULL_ROWS_SIZE = 150;            ///< The least a full record holds
     constexpr std::uint32_t ALL_SPLIT_GROUPS = 0xFF; ///< The mask of the 8 groups of the split
     constexpr std::uint8_t FEW_GROUPS = 3;           ///< The groups of the rows of 3 groups
-    constexpr std::uint32_t START = 7;               ///< A start
-    constexpr std::uint32_t CONFIG = 3;              ///< A configuration
+    constexpr std::uint8_t FILL_CHANNELS = 5; ///< The channels of the samples that fill a record
+    constexpr std::uint8_t LAST_GROUP = MAX_GROUPS - 1; ///< The group whose mask takes most bytes
+    constexpr std::size_t WIDEST_ROW_SIZE = 156;        ///< Time 1, mask 5, 75 counts of 2
+    constexpr std::uint32_t START = 7;                  ///< A start
+    constexpr std::uint32_t CONFIG = 3;                 ///< A configuration
     constexpr std::uint32_t LOST = 12;
     constexpr std::int64_t FIRST_TIME_US =
         4242; ///< A time                  ///< A count of samples lost
@@ -307,7 +310,7 @@ namespace
         m_packer.begin(1, 1);
         std::int64_t timeUs = STEP_US;
         std::uint8_t group = 0;
-        while (m_packer.add(makeSample(group, MAX_CHANNELS, timeUs).view()) ==
+        while (m_packer.add(makeSample(group, FILL_CHANNELS, timeUs).view()) ==
                SamplesPacker::AddResult::OK)
         {
             if (++group == FEW_GROUPS)
@@ -318,7 +321,7 @@ namespace
         }
         const std::uint32_t samples = m_packer.samples();
         // Asking again changes nothing.
-        EXPECT_EQ(m_packer.add(makeSample(group, MAX_CHANNELS, timeUs).view()),
+        EXPECT_EQ(m_packer.add(makeSample(group, FILL_CHANNELS, timeUs).view()),
                   SamplesPacker::AddResult::FULL);
         EXPECT_EQ(m_packer.samples(), samples);
     }
@@ -328,7 +331,7 @@ namespace
         m_packer.begin(UINT32_MAX, UINT32_MAX);
         std::uint8_t group = 0;
         std::int64_t timeUs = -FAR_US;
-        while (m_packer.add(makeSample(group, MAX_CHANNELS, timeUs, LOW_COUNT).view()) ==
+        while (m_packer.add(makeSample(group, FILL_CHANNELS, timeUs, LOW_COUNT).view()) ==
                SamplesPacker::AddResult::OK)
         {
             group = static_cast<std::uint8_t>((group + 1) % MAX_GROUPS);
@@ -341,6 +344,44 @@ namespace
         std::size_t size = 0;
         ASSERT_TRUE(pb_get_encoded_size(&size, telemetry_Samples_fields, &record));
         EXPECT_LE(size, datalink::RELIABLE_PAYLOAD_SIZE);
+    }
+
+    TEST_F(TelemetrySamplesPackerTest, TheWidestSampleFitsAnEmptyRecord)
+    {
+        m_packer.begin(UINT32_MAX, UINT32_MAX);
+        const OwnedSample widest = makeSample(LAST_GROUP, MAX_CHANNELS, -FAR_US, LOW_COUNT);
+
+        ASSERT_EQ(m_packer.add(widest.view()), SamplesPacker::AddResult::OK);
+
+        const telemetry_Samples &record = m_packer.finish(UINT32_MAX);
+        EXPECT_EQ(record.rows.size, WIDEST_ROW_SIZE);
+        std::array<std::uint8_t, MAX_GROUPS> channels{};
+        channels.at(LAST_GROUP) = MAX_CHANNELS;
+        const auto rows = readAll(record, channels);
+        ASSERT_EQ(rows.size(), 1U);
+        EXPECT_EQ(countsOf(rows.front(), LAST_GROUP), widest.counts);
+        std::size_t size = 0;
+        ASSERT_TRUE(pb_get_encoded_size(&size, telemetry_Samples_fields, &record));
+        EXPECT_LE(size, datalink::RELIABLE_PAYLOAD_SIZE);
+    }
+
+    TEST_F(TelemetrySamplesPackerTest, AWideAndASmallSampleTakeTwoRecords)
+    {
+        const OwnedSample wide = makeSample(LAST_GROUP, MAX_CHANNELS, -FAR_US, LOW_COUNT);
+        const OwnedSample small = makeSample(0, 3, -FAR_US, BASE_A);
+        m_packer.begin(1, 1);
+        ASSERT_EQ(m_packer.add(wide.view()), SamplesPacker::AddResult::OK);
+
+        ASSERT_EQ(m_packer.add(small.view()), SamplesPacker::AddResult::FULL);
+
+        static_cast<void>(m_packer.finish(0));
+        m_packer.begin(1, 1);
+        ASSERT_EQ(m_packer.add(small.view()), SamplesPacker::AddResult::OK);
+        const std::array<std::uint8_t, 1> channels{3};
+        const auto rows = readAll(m_packer.finish(0), channels);
+        ASSERT_EQ(rows.size(), 1U);
+        EXPECT_EQ(rows.front().timeUs, -FAR_US);
+        EXPECT_EQ(countsOf(rows.front(), 0), small.counts);
     }
 
     TEST(TelemetrySamplesReaderTest, ATruncatedRecordIsReported)

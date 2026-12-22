@@ -2,6 +2,7 @@
 
 #include "datalink/types/node_id.hpp"
 #include "diag/services/diag_manager.hpp"
+#include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/linux/abs_telemetry_writer.hpp"
 #include "telemetry/linux/csv_telemetry_writer.hpp"
 #include "telemetry/linux/csv_writer_factory.hpp"
@@ -14,6 +15,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -142,6 +144,37 @@ namespace
         ASSERT_EQ(writer.write(row), WriteResult::OK);
 
         EXPECT_NE(Read(writer.path()).find("0.000001,1,12,,,100\n"), std::string::npos);
+        writer.close();
+    }
+
+    TEST_F(CsvTelemetryWriterTest, AGroupOfTheMostChannelsHasAColumnEach)
+    {
+        StartInfo start = startInfo();
+        start.groups = {
+            GroupInfo{.path = "wide", .naturalHz = 50, .appliedHz = 50, .channels = {}}};
+        GroundRow row;
+        row.timeUs = 1;
+        row.config = 1;
+        for (std::size_t channel = 0; channel < MAX_CHANNELS; ++channel)
+        {
+            start.groups.front().channels.push_back(
+                {.name = "c" + std::to_string(channel), .unit = "u", .scale = 0.5F});
+            row.samples[0].push_back(static_cast<std::int16_t>(channel));
+        }
+        CsvTelemetryWriter writer{m_diag, m_folder};
+        ASSERT_EQ(writer.open(start), WriteResult::OK);
+
+        ASSERT_EQ(writer.write(row), WriteResult::OK);
+
+        const std::string text = Read(writer.path());
+        const std::size_t end = text.find('\n');
+        ASSERT_NE(end, std::string::npos);
+        const std::string header = text.substr(0, end);
+        const std::string line = text.substr(end + 1, text.size() - end - 2);
+        // time, config, lost, then a cell per channel
+        EXPECT_EQ(std::ranges::count(header, ',') + 1, 78);
+        EXPECT_EQ(std::ranges::count(line, ',') + 1, 78);
+        EXPECT_EQ(line.substr(line.rfind(',') + 1), "37");
         writer.close();
     }
 

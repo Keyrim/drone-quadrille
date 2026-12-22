@@ -19,8 +19,8 @@ constexpr std::uint32_t SAMPLES_ID = 19;     ///< telemetry.Samples
 /** @brief The most groups a drone has: the groups of a row are a mask of 32 bits */
 constexpr std::size_t MAX_GROUPS = 32;
 
-/** @brief The most channels a group has */
-constexpr std::size_t MAX_CHANNELS = 5;
+/** @brief The most channels a group has: a sample of as many fits a record alone */
+constexpr std::size_t MAX_CHANNELS = 75;
 
 /** @brief The channels of a group in one part of its description: a part fits one record */
 constexpr std::size_t CHANNELS_PER_PART = 3;
@@ -43,6 +43,19 @@ constexpr std::size_t CONFIG_ENTRIES_PER_PART = 4;
 
 /** @brief The size of the rows in a record, in bytes */
 constexpr std::size_t ROWS_SIZE = 160;
+
+/** @brief The most bytes the time of the first row of a record takes: a difference of 0 */
+constexpr std::size_t FIRST_TIME_MAX_SIZE = 1;
+
+/** @brief The most bytes the mask of the groups of a row takes: a varint of MAX_GROUPS bits */
+constexpr std::size_t MASK_MAX_SIZE = 5;
+
+/** @brief The bytes of the count of a channel in a row */
+constexpr std::size_t CHANNEL_COUNT_SIZE = sizeof(std::int16_t);
+
+static_assert(FIRST_TIME_MAX_SIZE + MASK_MAX_SIZE + (CHANNEL_COUNT_SIZE * MAX_CHANNELS) <=
+                  ROWS_SIZE,
+              "a sample of MAX_CHANNELS channels must fit a record alone");
 
 /** @brief The size of each of the two queues of samples of the drone, in bytes */
 constexpr std::size_t SAMPLE_QUEUE_SIZE = 1152;

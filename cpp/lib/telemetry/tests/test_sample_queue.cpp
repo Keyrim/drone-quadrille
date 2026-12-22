@@ -135,6 +135,27 @@ namespace
         EXPECT_FALSE(queue.next(position).has_value());
     }
 
+    TEST(SampleQueueTest, TheWidestSamplesFit)
+    {
+        constexpr std::size_t WIDEST_FIT = 7;
+        SampleQueue queue;
+        std::vector<std::int16_t> counts(MAX_CHANNELS);
+        std::iota(counts.begin(), counts.end(), std::int16_t{-37});
+        for (std::size_t rank = 0; rank < WIDEST_FIT; ++rank)
+        {
+            ASSERT_TRUE(add(queue, static_cast<std::int64_t>(rank), 31, counts));
+        }
+
+        EXPECT_FALSE(add(queue, 7, 31, counts));
+
+        std::size_t position = 0;
+        for (std::size_t rank = 0; rank < WIDEST_FIT; ++rank)
+        {
+            expectNext(queue, position, static_cast<std::int64_t>(rank), 31, counts);
+        }
+        EXPECT_FALSE(queue.next(position).has_value());
+    }
+
     TEST(SampleQueueTest, ClearEmptiesIt)
     {
         SampleQueue queue;

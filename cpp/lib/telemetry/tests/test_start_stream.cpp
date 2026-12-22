@@ -8,6 +8,7 @@
 #include "telemetry.pb.h"
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/linux/abs_telemetry_writer.hpp"
+#include "telemetry/linux/ground_row.hpp"
 #include "telemetry/linux/start_info.hpp"
 #include "telemetry/linux/start_stream.hpp"
 #include "telemetry/services/samples_packer.hpp"
@@ -161,6 +162,20 @@ namespace
             m_stream.takeDescription(description(config, 1, 2, "baro", hz1, 1));
         }
 
+        /** @brief Give every part of a configuration: group 0 of MAX_CHANNELS channels, group 1
+         *         of five */
+        void describeWideAndFive()
+        {
+            constexpr std::uint8_t WIDE = MAX_CHANNELS;
+            constexpr std::uint8_t PART = CHANNELS_PER_PART;
+            for (std::uint8_t first = 0; first < WIDE; first += PART)
+            {
+                m_stream.takeDescription(partOf(1, 0, 2, "imu.wide", 50, WIDE, first, PART));
+            }
+            m_stream.takeDescription(partOf(1, 1, 2, "imu.five", 50, 5, 0, PART));
+            m_stream.takeDescription(partOf(1, 1, 2, "imu.five", 50, 5, PART, 2));
+        }
+
         /** @brief Count the lines of the log that hold a text */
         [[nodiscard]] std::size_t logged(std::string_view text) const
         {
@@ -281,6 +296,26 @@ namespace
         EXPECT_EQ(logged("does not decode"), 1U);
         ASSERT_EQ(m_writer.rows.size(), 1U);
         EXPECT_EQ(m_writer.rows.front().timeUs, 2000);
+    }
+
+    TEST_F(StartStreamTest, AWideRowSplitInTwoRecordsIsOneRow)
+    {
+        describeWideAndFive();
+        ASSERT_EQ(m_writer.opened.size(), 1U);
+        const Sample wide{.timeUs = 1000, .group = 0, .counts = {7}, .channels = MAX_CHANNELS};
+        const Sample five{.timeUs = 1000, .group = 1, .counts = {9}, .channels = 5};
+
+        m_stream.takeSamples(record(1, 0, {wide}));
+        m_stream.takeSamples(record(1, 0, {five}));
+        m_stream.flush();
+
+        ASSERT_EQ(m_writer.rows.size(), 1U);
+        const GroundRow &row = m_writer.rows.front();
+        ASSERT_EQ(row.samples.size(), 2U);
+        EXPECT_EQ(row.samples.at(0).size(), 75U);
+        EXPECT_EQ(row.samples.at(0).front(), 7);
+        EXPECT_EQ(row.samples.at(1).size(), 5U);
+        EXPECT_EQ(row.samples.at(1).front(), 9);
     }
 
     TEST_F(StartStreamTest, TheRatesOfEachConfigAreGiven)
@@ -450,6 +485,8 @@ namespace
         m_stream.takeDescription(fivePart(1, 100, 4, 3)); // past the channels of the group
 
         EXPECT_EQ(logged("description"), 3U);
+        // Refused for the count held for the group, not as too many for any group
+        EXPECT_EQ(logged("of 6 channels where imu.five"), 1U);
         EXPECT_TRUE(m_writer.opened.empty());
 
         m_stream.takeDescription(fivePart(1, 100, 3, 2));

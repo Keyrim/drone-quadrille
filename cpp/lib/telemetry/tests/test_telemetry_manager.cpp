@@ -1,5 +1,6 @@
 #include "capture_log_sink.hpp"
 #include "fake_uplink.hpp"
+#include "numbered_channels.hpp"
 
 #include "diag/services/diag_manager.hpp"
 #include "telemetry.pb.h"
@@ -97,6 +98,29 @@ namespace
             out.rate_hz = entry.hz;
         }
         return config;
+    }
+
+    /** @brief Check the 25 parts of the description of the group of index 2, of 75 channels,
+     *         from `head` on
+     *  @return The names they give, in their order */
+    std::vector<std::string> namesOfTheWidestParts(const FakeUplink &uplink, std::size_t head)
+    {
+        std::vector<std::string> names;
+        for (std::size_t part = 0; part < 25; ++part)
+        {
+            const telemetry_Description &described = uplink.descriptions.at(head + part);
+            // The group, its channels, the first of the part and those of the part
+            EXPECT_EQ((std::array<std::size_t, 4>{described.index,
+                                                  described.channel_count,
+                                                  described.first_channel,
+                                                  described.channels_count}),
+                      (std::array<std::size_t, 4>{2, 75, part * 3, 3}));
+            for (std::size_t i = 0; i < described.channels_count; ++i)
+            {
+                names.emplace_back(described.channels[i].name);
+            }
+        }
+        return names;
     }
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
@@ -493,6 +517,23 @@ namespace
         EXPECT_STREQ(tail.path, head.path);
         EXPECT_EQ(tail.natural_hz, head.natural_hz);
         EXPECT_EQ(tail.applied_hz, head.applied_hz);
+    }
+
+    TEST_F(TelemetryManagerTest, TheWidestGroupTakesTwentyFiveParts)
+    {
+        static constexpr auto NAMES = numberedNames<MAX_CHANNELS>();
+        static constexpr auto MOST = numberedChannels(NAMES, 0.5F);
+        const TelemetryGroup wide{m_imu.createGroup("wide", NATURAL_HZ, MOST)};
+
+        apply(1, {entry("imu", 500)});
+
+        ASSERT_EQ(m_uplink.descriptions.size(), 27U);
+        const std::vector<std::string> names = namesOfTheWidestParts(m_uplink, 2);
+        ASSERT_EQ(names.size(), MOST.size());
+        for (std::size_t channel = 0; channel < names.size(); ++channel)
+        {
+            EXPECT_EQ(names[channel], MOST.at(channel).name);
+        }
     }
 
     TEST_F(TelemetryManagerTest, APartRefusedGoesAtTheNextPass)
