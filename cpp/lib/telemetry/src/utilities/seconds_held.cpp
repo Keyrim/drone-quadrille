@@ -17,25 +17,20 @@ namespace quadrille::telemetry
 namespace
 {
 
-    /** @brief The records over which samples are placed, to find the rows of one */
-    constexpr std::size_t ESTIMATED_RECORDS = 12; // a multiple of 2, 3 and 4 records per row
-
-    /** @brief The bytes of the counts of a channel */
-    constexpr std::size_t COUNT_SIZE = 2;
-
     /** @brief The microseconds of a second */
     constexpr std::int64_t SECOND_US = 1'000'000;
 
     /**
-     * @brief The rows that ESTIMATED_RECORDS records hold, their samples placed as SamplesPacker
+     * @brief The rows that the records of the slots hold, their samples placed as SamplesPacker
      *        places them. A record also leaves before a row that comes FLUSH_PERIOD or more after
      *        its first row, as the manager sends it
      * @param groups The groups; in each row, one sample of each that is due, in their order
      * @param fastest The highest rate of the groups, above 0: a row per period of it
-     * @return The whole rows, the one cut by the end not counted; when the first row is not whole,
-     *         the share of its samples that are placed
+     * @param slots The records the drone holds, above 0
+     * @return The whole rows placed before a sample needs a record more than `slots`; when the
+     *         first row is not whole, the share of its samples that are placed
      */
-    float rowsPlaced(std::span<const GroupLoad> groups, std::uint32_t fastest)
+    float rowsPlaced(std::span<const GroupLoad> groups, std::uint32_t fastest, std::size_t slots)
     {
         const std::size_t laterTimeSize =
             detail::varintSize(detail::zigzag(SECOND_US / static_cast<std::int64_t>(fastest)));
@@ -58,7 +53,7 @@ namespace
         {
             if (closedSize > 0 && age >= flushRows)
             {
-                if (++records == ESTIMATED_RECORDS)
+                if (++records == slots)
                 {
                     return static_cast<float>(rows);
                 }
@@ -68,18 +63,20 @@ namespace
             }
             for (const GroupLoad &group : groups)
             {
-                // Not due: its rate has no new period in this row. Every group is due in row 0
-                if (group.hz == 0 || (rows * group.hz) % fastest >= group.hz)
+                // Not due: its rate has no new period in this row. Every group is due in row 0.
+                // The rows of a second repeat: taken in their second, the product is under 2^32
+                // for every rate of 16 bits, however many rows the slots hold
+                if (group.hz == 0 || ((rows % fastest) * group.hz) % fastest >= group.hz)
                 {
                     continue;
                 }
                 const std::uint32_t bit = 1U << group.index;
-                const std::size_t sampleSize = COUNT_SIZE * group.channels;
+                const std::size_t sampleSize = CHANNEL_COUNT_SIZE * group.channels;
                 const std::size_t rowSize =
                     timeSize + detail::varintSize(mask | bit) + countsSize + sampleSize;
                 if (closedSize + rowSize > ROWS_SIZE)
                 {
-                    if (++records == ESTIMATED_RECORDS)
+                    if (++records == slots)
                     {
                         if (rows > 0)
                         {
@@ -122,8 +119,11 @@ std::optional<float> estimateSecondsHeld(std::span<const GroupLoad> groups, std:
     {
         return std::nullopt;
     }
-    const float rowsPerRecord = rowsPlaced(groups, fastest) / static_cast<float>(ESTIMATED_RECORDS);
-    return static_cast<float>(slots) * rowsPerRecord / static_cast<float>(fastest);
+    if (slots == 0)
+    {
+        return 0.0F;
+    }
+    return rowsPlaced(groups, fastest, slots) / static_cast<float>(fastest);
 }
 
 } // namespace quadrille::telemetry

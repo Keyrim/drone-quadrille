@@ -909,7 +909,8 @@ namespace
         {
             FAIL() << "nothing is on";
         }
-        EXPECT_NEAR(*held, 64.0F / 3.0F / 10.0F, 0.01F);
+        // 21 whole rows of 3 records each
+        EXPECT_NEAR(*held, 2.1F, 0.001F);
     }
 
     TEST(SecondsHeld, ARecordLeavesBeforeItIsFullAtASlowRate)
@@ -943,7 +944,8 @@ namespace
         {
             FAIL() << "nothing is on";
         }
-        EXPECT_NEAR(*held, 64.0F / 3.0F / 5.0F, 0.01F);
+        // 21 whole rows of 3 records each
+        EXPECT_NEAR(*held, 4.2F, 0.001F);
     }
 
     TEST(SecondsHeld, ASlowWideGroupBesideAFastOne)
@@ -960,7 +962,7 @@ namespace
         EXPECT_LE(*held, 0.65F);
     }
 
-    TEST(SecondsHeld, ARowOfMoreRecordsThanEstimated)
+    TEST(SecondsHeld, ARowOfManyRecords)
     {
         std::array<GroupLoad, 32> groups{};
         for (std::size_t index = 0; index < groups.size(); ++index)
@@ -989,6 +991,69 @@ namespace
         }
         EXPECT_GT(*held, 0.5F);
         EXPECT_LE(*held, 0.65F);
+    }
+
+    TEST(SecondsHeld, ManySlowWideGroupsBesideAFastOne)
+    {
+        std::array<GroupLoad, 21> groups{};
+        groups.at(0) = load(1000, 3, 0);
+        for (std::size_t index = 1; index < groups.size(); ++index)
+        {
+            groups.at(index) = load(1, 75, static_cast<std::uint8_t>(index));
+        }
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_GT(*held, 0.7F);
+        EXPECT_LE(*held, 0.81F);
+    }
+
+    TEST(SecondsHeld, RowsThatShareRecordsAndAreCut)
+    {
+        const std::array<GroupLoad, 3> groups{
+            {load(10, 46, 0), load(100, 12, 1), load(250, 32, 2)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 0.456F, 0.001F);
+    }
+
+    TEST(SecondsHeld, AFirstRowThatIsNotWholeCountsForItsShare)
+    {
+        std::array<GroupLoad, 32> groups{};
+        for (std::size_t index = 0; index < groups.size(); ++index)
+        {
+            groups.at(index) = load(1, 75, static_cast<std::uint8_t>(index));
+        }
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 8);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 8.0F / 32.0F, 0.001F);
+    }
+
+    TEST(SecondsHeld, NoSlotHoldsNothing)
+    {
+        const std::array<GroupLoad, 1> groups{{load(5, 3, 0)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 0);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_EQ(*held, 0.0F);
     }
 
     TEST(SecondsHeld, NothingOnIsEmpty)
