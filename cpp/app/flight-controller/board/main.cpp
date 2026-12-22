@@ -109,7 +109,7 @@ constexpr UBaseType_t ATTITUDE_PRIORITY = configMAX_PRIORITIES - 3U;
 constexpr std::size_t ATTITUDE_STACK_BYTES = 4096;
 
 /** @brief The priority of the object of datalink, which also reads its UART: below the control
- *         loop: what comes by the UART can wait for it */
+ *         loop. What comes by the UART can wait for it */
 constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 4U;
 
 /** @brief The size of the stack of the object of datalink, in bytes: 4 KB, as the task of
