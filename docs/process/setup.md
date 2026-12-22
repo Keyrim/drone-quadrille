@@ -164,12 +164,11 @@ changed or moved on the drone, or when something magnetic is added near it.
    once it has seen the one before, with a beep, and says when a face is not a new
    one.
 3. Do not touch the drone: the offsets of the gyroscope, and the level.
-4. Show its five other faces up, in the order said, each held still against
-   something until the beep: the accelerometer. Go from one to the next without
-   laying the drone flat in between, and not too fast: these turns give the scale
-   of the gyroscope.
-5. Turn it slowly in every direction, upside down too, until the beep: the compass.
-   It lasts 30 s at least, and the script tells how many of 8 directions it saw.
+4. Show its five other faces up, each held still against something until the beep:
+   the accelerometer.
+5. Turn it slowly in every direction, upside down too, until the beep: the compass,
+   and the scale of the gyroscope. It lasts 30 s at least, and the script tells how
+   many of 8 directions it saw.
 
 It prints the quality of each value, then the values: write them in
 [drone_imu_config.hpp](../../cpp/lib/imu/include/imu/stm32f405/drone_imu_config.hpp)

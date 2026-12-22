@@ -34,11 +34,17 @@ STILL_ACCELERATION = 0.3  # m/s^2, around the mean
 STILL_LINES = 6  # on each side of a line that is still
 STILL_TIME = 1.0  # s, the least of a still part: less than the owner is asked
 START_TIME = 3.0  # s, the least of the first one
+START_USED = 5.0  # s, the most of it that is used: its end may be the start of a slow turn
 START_BEFORE = 0.5  # s, when the first one has begun: later, the board was moved to it
 FACE_COS = 0.8  # the least share of the gravity along the axis of a face
 FACE_LINES = 20  # the least of a face, the board moving, to check the accelerometer on it
 FACE_RATE = 2.0  # rad/s, the most of them
-TURN_TIME = 15.0  # s, the longest between two still parts for the scale of the gyroscope
+TURN_LINES = 72  # 2 s, of a turn for the scale of the gyroscope: short enough for its offset
+TURN_EVERY = 24  # lines, between the starts of two turns
+TURN_AROUND = 4  # lines, on each side of an end of a turn, for the gravity there
+TURN_GRAVITY = 0.05  # of the gravity, the most that the hand adds there
+TURN_LEAST = 0.3  # rad, less tells nothing
+TURN_OUT = 3  # times the median gap, a turn is left out: the hand pushed the board
 EARTH_FIELD = (25, 65)  # uT
 LEAST_FIELD = 15.0  # uT, under that of the Earth anywhere: less is the noise of a board at rest
 FIELD_LINES = 5  # the least in each of the 8 directions
@@ -47,22 +53,21 @@ FIELD_SHARE = 0.2  # the least of the field along each axis, to be in one of the
 
 MOST_RATE_OFFSET = math.radians(5)  # rad/s
 MOST_TILT = 10  # degrees, of the board at the start
-LEAST_TURN = 60  # degrees around each axis, as the gravity sees them
+LEAST_TURN = 150  # degrees around each axis, as the gravity sees them, all the turns together
 MOST_GRAVITY_GAP = 0.01  # of the gravity, on a face
-MOST_TURN_GAP = 3  # degrees, between the gyroscope and the gravity after a turn
+MOST_TURN_GAP = 3  # degrees, the median, between the gyroscope and the gravity after a turn
 MOST_FIELD_SPREAD = 0.03  # of the field, its standard deviation
 SCALES = (0.8, 1.2)
 
 GUIDE_LINES = 10  # between two looks of the guide at the record
-GUIDE_START = 5.0  # s, still at the start
+GUIDE_START = 6.0  # s, still at the start
 GUIDE_HOLD = 54  # lines, 1.5 s, of a face held
 GUIDE_TURNS = (30.0, 180.0)  # s, the least and the most of the turns in every direction
 FIRST_LINE = 15.0  # s, the most before it: the reset of the board, then the J-Link
 SILENCE = 3.0  # s, the most between two lines
 
 AXES = ("its X arrow", "its Y arrow", "the axis out of its chips")
-# On the drone, and on the GY-86 (its mounting: docs/hardware/hardware.md). In this order, the board
-# turns on its edge like a wheel, then over: the gravity sees it turn around its three axes.
+# On the drone, and on the GY-86 (its mounting: docs/hardware/hardware.md), in the order asked.
 FACES = {
     (2, 1): "the top up (the chips up)",
     (1, -1): "the nose up (the Y arrow down)",
@@ -196,7 +201,7 @@ def read_file(path):
     return read(Path(path).read_bytes().decode(errors="replace").replace("\r", ""))
 
 
-def still_parts(samples, rest, most_rate):
+def still_parts(samples, rest, most_rate, tremor=STILL_TREMOR):
     """Returns the parts of the record where the board does not move, as (first, end)."""
 
     def is_still(k):
@@ -204,7 +209,7 @@ def still_parts(samples, rest, most_rate):
         rate = mean([s.rate for s in around])
         acceleration = mean([s.acceleration for s in around])
         return math.dist(rate, rest) < most_rate and all(
-            math.dist(s.rate, rate) < STILL_TREMOR
+            math.dist(s.rate, rate) < tremor
             and math.dist(s.acceleration, acceleration) < STILL_ACCELERATION
             for s in around
         )
@@ -222,11 +227,14 @@ def still_parts(samples, rest, most_rate):
 
 
 def start_of(samples):
-    """Returns the still part at the start, or None: later, the board was moved to it."""
-    parts = still_parts(samples, (0.0, 0.0, 0.0), 3 * STILL_RATE)
+    """Returns the still part at the start, or None: later, the board was moved to it. It is on the
+    ground, where no hand trembles."""
+    parts = still_parts(samples, (0.0, 0.0, 0.0), 3 * STILL_RATE, tremor=STILL_RATE)
     if not parts:
         return None
     first, end = parts[0]
+    while samples[end - 1].time - samples[first].time > START_USED:
+        end -= 1
     if (
         samples[first].time - samples[0].time > START_BEFORE
         or samples[end - 1].time - samples[first].time < START_TIME
@@ -287,45 +295,57 @@ def gravity_gaps(samples, parts, correction):
     return {f: statistics.median(g) for f, g in gaps.items() if len(g) >= FACE_LINES}
 
 
-def turns_between(samples, parts, correction):
-    """Returns the turns from a still part to the next: up before, the turn, and up after."""
+def turns_of(samples, correction, offset):
+    """Returns turns taken all along the record: up before, the turn, and up after."""
     turns = []
-    for (first, end), (next_first, next_end) in zip(parts, parts[1:]):
-        # From the middle of a part to the middle of the next: the mean of a part is there.
-        spans = samples[(first + end) // 2 : (next_first + next_end) // 2]
-        if spans[-1].time - spans[0].time < TURN_TIME and all(s.hole < MOST_HOLE for s in spans):
-            before, after = (
-                unit(correction.of(mean([s.acceleration for s in samples[a:b]])))
-                for a, b in ((first, end), (next_first, next_end))
+    for first in range(TURN_AROUND, len(samples) - TURN_LINES - TURN_AROUND, TURN_EVERY):
+        last = first + TURN_LINES
+        ends = [
+            correction.of(
+                mean([s.acceleration for s in samples[k - TURN_AROUND : k + TURN_AROUND + 1]])
             )
-            turns.append((before, [(s.step, s.rate) for s in spans], after))
+            for k in (first, last)
+        ]
+        turn = samples[first + 1 : last + 1]
+        if (
+            all(abs(norm(end) / GRAVITY - 1) < TURN_GRAVITY for end in ends)
+            and all(s.hole < MOST_HOLE for s in samples[first - TURN_AROUND : last + TURN_AROUND + 1])
+            and sum(math.dist(s.rate, offset) * s.step for s in turn) > TURN_LEAST
+        ):
+            turns.append((unit(ends[0]), [(s.step, s.rate) for s in turn], unit(ends[1])))
     return turns
 
 
-def gyroscope_scale(turns, offset):
-    """Returns the scale, or None, and how far the gravity saw the board turn, in degrees, around
-    each axis: a turn around the vertical tells nothing of the scale."""
-
-    def gaps(scale):
-        return [
-            c - a
-            for before, spans, after in turns
-            for c, a in zip(carried(before, spans, offset, scale), after)
-        ]
-
-    if not turns:
-        return None, (0.0, 0.0, 0.0)
-    slopes = slopes_of(gaps, [1.0] * 3)
-    information = [
-        [dot(a, b) + (1e-6 if a is b else 0.0) for b in slopes] for a in slopes
+def turn_gaps(turns, offset, scale):
+    """Returns, for each turn, up by the gyroscope less up by the accelerometer."""
+    return [
+        tuple(c - a for c, a in zip(carried(before, turn, offset, scale), after))
+        for before, turn, after in turns
     ]
-    seen = []
-    for i in range(3):
-        column = solve(information, [1.0 if k == i else 0.0 for k in range(3)])
-        seen.append(math.degrees(1 / math.sqrt(column[i])))
-    if min(seen) < LEAST_TURN:
-        return None, seen
-    return least_squares(gaps, [1.0] * 3), seen
+
+
+def turns_seen(turns, offset):
+    """Returns how far the gravity saw the board turn, in degrees, around each axis: a turn around
+    the vertical tells nothing of the scale."""
+    if not turns:
+        return [0.0] * 3
+    slopes = slopes_of(lambda s: [g for gap in turn_gaps(turns, offset, s) for g in gap], [1.0] * 3)
+    information = [[dot(a, b) + (1e-6 if a is b else 0.0) for b in slopes] for a in slopes]
+    columns = [solve(information, [float(k == i) for k in range(3)]) for i in range(3)]
+    return [math.degrees(1 / math.sqrt(column[i])) for i, column in enumerate(columns)]
+
+
+def gyroscope_scale(turns, offset):
+    """Returns the scale, and the median gap left, in degrees."""
+    kept = turns
+    for _ in range(3):
+        scale = least_squares(
+            lambda s, kept=kept: [g for gap in turn_gaps(kept, offset, s) for g in gap], [1.0] * 3
+        )
+        gaps = [norm(gap) for gap in turn_gaps(turns, offset, scale)]
+        median = statistics.median(gaps)
+        kept = [turn for turn, gap in zip(turns, gaps) if gap <= TURN_OUT * median]
+    return tuple(scale), math.degrees(median)
 
 
 def compass(fields):
@@ -421,28 +441,24 @@ def calibrate(samples):
                     f"hold the board more still with {FACES[face]}, the gravity is {gap:.1f} % off there"
                 )
 
-    # The turns between them: the scale of the gyroscope.
-    # They need the start, for the offset, and the faces, for the gravity.
-    rate_scale = None
+    # The turns, all along: the scale of the gyroscope. They need the start, for its offset, and the
+    # faces, for the gravity.
+    rate_scale = (1.0, 1.0, 1.0)
     if start is not None and not missing:
-        turns = turns_between(samples, parts, acceleration)
-        rate_scale, seen = gyroscope_scale(turns, rate_offset)
-        problems += [
-            f"go from a face to the next without laying it flat in between: it turned too little "
-            f"around {name}"
-            for name, angle in zip(AXES, seen)
-            if angle < LEAST_TURN
+        turns = turns_of(samples, acceleration, rate_offset)
+        little = [
+            name
+            for name, seen in zip(AXES, turns_seen(turns, rate_offset))
+            if seen < LEAST_TURN
         ]
-    if rate_scale is not None:
-        left = max(
-            math.degrees(math.dist(carried(before, spans, rate_offset, rate_scale), after))
-            for before, spans, after in turns
-        )
-        quality.append(f"gyroscope: the gravity within {left:.1f} deg after each of {len(turns)} turns")
-        if left > MOST_TURN_GAP:
-            problems.append(
-                f"turn the board more slowly between the faces, the gyroscope is {left:.0f} deg off"
-            )
+        problems += [f"turn the board more around {name} at the end" for name in little]
+        if not little:
+            rate_scale, gap = gyroscope_scale(turns, rate_offset)
+            quality.append(f"gyroscope: the gravity within {gap:.1f} deg after {len(turns)} turns")
+            if gap > MOST_TURN_GAP:
+                problems.append(
+                    f"turn the board more slowly, the gyroscope is {gap:.0f} deg off after 2 s"
+                )
 
     # Every direction: the compass.
     corrected, field, seen = fields_of(samples)
@@ -489,7 +505,7 @@ def calibrate(samples):
             problems.append(f"start on level ground, the board was tilted by {tilt:.0f} deg")
 
     corrections = {
-        "gyroscope": Correction(rate_offset, tuple(rate_scale or (1.0, 1.0, 1.0))),
+        "gyroscope": Correction(rate_offset, rate_scale),
         "accelerometer": acceleration,
         "compass": field or Correction(),
     }
@@ -551,15 +567,14 @@ def guide(record, say):
         while record.duration() < GUIDE_START:
             record.more()
         start = start_of(record.samples)
-        if start is None or start[1] < len(record.samples):
+        still = [] if start is None else record.samples[start[0] : start[1]]
+        if not still or still[-1].time - still[0].time < START_USED - 0.1:
             raise RecordError("Leave the drone still at the start, it moved: run the script again.")
-        still = record.samples[start[0] : start[1]]
         rest = mean([s.rate for s in still])
         last = face_of(mean([s.acceleration for s in still]))
 
         say(
-            "\a2. Show each face up, against something, and hold it still until the beep. Go from one\n"
-            "   to the next without laying the drone flat in between, and not too fast."
+            "\a2. Show each face up, against something, and hold it still until the beep, in any order."
         )
         left = [face for face in FACES if face != last]
         while left:
@@ -573,8 +588,12 @@ def guide(record, say):
             say("\a      Seen." if last == asked else f"\a      Seen, {FACES[last]}.")
 
         say("3. Turn it slowly in every direction, upside down too, until the beep.")
+        parts = still_parts(record.samples, rest, STILL_RATE)
+        faces = [mean([s.acceleration for s in record.samples[a:b]]) for a, b in parts]
+        correction = accelerometer(faces) or Correction()
         began = record.duration()
         most = 0
+        asked = None
         while True:
             for _ in range(3):
                 record.more()
@@ -583,8 +602,16 @@ def guide(record, say):
                 most = seen
                 say(f"   The compass saw {seen} of 8 directions.")
             turned = record.duration() - began
-            if (seen == 8 and turned > GUIDE_TURNS[0]) or turned > GUIDE_TURNS[1]:
+            if turned > GUIDE_TURNS[1]:
                 break
+            if seen == 8 and turned > GUIDE_TURNS[0]:
+                turns = turns_seen(turns_of(record.samples, correction, rest), rest)
+                least = min(range(3), key=lambda i: turns[i])
+                if turns[least] >= LEAST_TURN:
+                    break
+                if asked != least:
+                    asked = least
+                    say(f"   Turn it more around {AXES[least]}.")
         say("\aDone.")
     except RecordError as error:
         say(f"\aERROR: {error}")

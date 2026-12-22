@@ -116,11 +116,12 @@ class Board:
             self.turn(axis, angle)
             self.hold(3)
 
-    def tumble(self, seconds=60):
-        """Turns slowly in every direction."""
+    def tumble(self, seconds=60, axes=(1, 1, 1)):
+        """Turns slowly in every direction, around some of its axes."""
         for k in range(round(seconds / PERIOD)):
             t = k * PERIOD
-            self.step((math.sin(0.31 * t), 0.9 * math.cos(0.23 * t), 0.8 * math.sin(0.17 * t + 1)))
+            rate = (math.sin(0.31 * t), 0.9 * math.cos(0.23 * t), 0.8 * math.sin(0.17 * t + 1))
+            self.step(tuple(a * r for a, r in zip(axes, rate)))
 
 
 def whole_record():
@@ -208,7 +209,21 @@ class ImuCalibrationTest(unittest.TestCase):
             board.hold(3)
         board.tumble()
 
-        self.assert_refused(board, "around its X arrow", "around its Y arrow", "around the axis")
+        self.assert_the_values(board.lines)
+
+    def test_the_faces_may_be_shown_from_flat(self):
+        # As with a cable at the bench of 2026-12-22: back to flat between two faces, and slowly.
+        board = Board()
+        board.hold(20)
+        for axis, angle in ((X, QUARTER), (X, -QUARTER), (Y, QUARTER), (Y, -QUARTER)):
+            board.turn(axis, angle, 5)
+            board.hold(8)
+            board.turn(axis, -angle, 5)
+        board.turn(X, 2 * QUARTER, 6)
+        board.hold(3)
+        board.tumble()
+
+        self.assert_the_values(board.lines)
 
     def test_the_order_of_the_script_is_enough(self):
         board = Board()
@@ -330,24 +345,9 @@ class ImuCalibrationTest(unittest.TestCase):
         board = Board()
         board.hold(5)
         board.show(SIX_FACES[:-1])
-        board.tumble()
+        board.tumble(axes=(0, 1, 1))
 
-        problems = self.assert_refused(board, "around its X arrow")
-        self.assertEqual(len(problems), 1, problems)
-
-    def test_says_how_to_go_from_a_face_to_the_next(self):
-        # Back to flat between two faces: no turn on the edge, that the gravity would see.
-        board = Board()
-        board.hold(5)
-        for axis, angle in ((X, QUARTER), (X, -QUARTER), (Y, QUARTER), (Y, -QUARTER)):
-            board.turn(axis, angle)
-            board.hold(3)
-            board.turn(axis, -angle)
-        board.turn(X, 2 * QUARTER)
-        board.hold(3)
-        board.tumble()
-
-        self.assert_refused(board, "around the axis out of its chips", "without laying it flat")
+        self.assert_refused(board, "around its X arrow")
 
     def test_refuses_a_field_seen_from_too_few_directions(self):
         board = Board()
@@ -395,7 +395,7 @@ class ImuCalibrationTest(unittest.TestCase):
 
     def test_refuses_turns_that_the_gyroscope_did_not_follow(self):
         board = Board()
-        board.most_rate = 1.4
+        board.most_rate = 0.4
         board.hold(5)
         board.show()
         board.tumble()
