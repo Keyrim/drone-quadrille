@@ -1,7 +1,15 @@
 // flight-controller, board variant: the flight software on the flight controller board. Its logs
 // go to RTT, and to the backend through the Wi-Fi module, by the reliable delivery, and so does its
-// telemetry.
+// telemetry. imu reads the GY-86 and baro the BMP581 on the I2C1 bus they share, rc listens to the
+// iBUS receiver on UART4, attitude takes the samples of imu; each publishes to telemetry.
 
+#include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/null_attitude_listener.hpp"
+#include "attitude/types/attitude_event.hpp"
+#include "baro/services/baro_manager.hpp"
+#include "baro/services/bmp581_backend.hpp"
+#include "baro/services/null_baro_listener.hpp"
+#include "baro/types/baro_event.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/models/datalink_buffers.hpp"
@@ -19,10 +27,22 @@
 #include "diag/services/ground_log_sink.hpp"
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
+#include "i2c/services/i2c_bus_port.hpp"
+#include "i2c/services/shared_i2c_bus.hpp"
+#include "i2c/stm32f405/i2c1_bus.hpp"
+#include "imu/services/gy86_backend.hpp"
+#include "imu/services/imu_manager.hpp"
+#include "imu/stm32f405/drone_imu_config.hpp"
+#include "imu/stm32f405/pa15_data_ready.hpp"
+#include "imu/types/imu_event.hpp"
+#include "rc/services/ibus_backend.hpp"
+#include "rc/services/rc_manager.hpp"
+#include "rc/types/rc_event.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
+#include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/types/telemetry_event.hpp"
 #include "time/services/time_manager.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
@@ -38,12 +58,14 @@
 #include <task.h>
 
 #include <act_ao/active_object.hpp>
+#include <act_os/critical_section.hpp>
 #include <act_os/thread.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace
 {
@@ -72,34 +94,62 @@ constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
 /** @brief The size of the stack of the thread of the timers, in bytes */
 constexpr std::size_t TIMERS_STACK_BYTES = 1024;
 
-/** @brief The priority of the object of datalink, which also reads its UART: below the thread of
- *         the timers */
-constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 3U;
+/** @brief The priority of the object of imu: the highest below the thread of the timers, so that
+ *         its next read starts on time (ADR-0007) */
+constexpr UBaseType_t IMU_PRIORITY = configMAX_PRIORITIES - 2U;
+
+/** @brief The size of the stack of the object of imu, in bytes */
+constexpr std::size_t IMU_STACK_BYTES = 4096;
+
+/** @brief The priority of the object of attitude, the control loop: below imu, whose samples wake
+ *         it */
+constexpr UBaseType_t ATTITUDE_PRIORITY = configMAX_PRIORITIES - 3U;
+
+/** @brief The size of the stack of the object of attitude, in bytes */
+constexpr std::size_t ATTITUDE_STACK_BYTES = 4096;
+
+/** @brief The priority of the object of datalink, which also reads its UART: below the control
+ *         loop, which what comes by it can wait for */
+constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 4U;
 
 /** @brief The size of the stack of the object of datalink, in bytes: 4 KB, as the task of
  *         datalink had before it */
 constexpr std::size_t DATALINK_STACK_BYTES = 4096;
 
-/** @brief The priority of the object of telemetry: below datalink, which its passes send through,
- *         as the task of telemetry had */
-constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 4U;
+/** @brief The priority of the object of rc: that of datalink, below the control loop */
+constexpr UBaseType_t RC_PRIORITY = configMAX_PRIORITIES - 4U;
+
+/** @brief The size of the stack of the object of rc, in bytes */
+constexpr std::size_t RC_STACK_BYTES = 4096;
+
+/** @brief The priority of the object of baro: that of datalink, below the control loop */
+constexpr UBaseType_t BARO_PRIORITY = configMAX_PRIORITIES - 4U;
+
+/** @brief The size of the stack of the object of baro, in bytes */
+constexpr std::size_t BARO_STACK_BYTES = 4096;
+
+/** @brief The priority of the object of telemetry: below datalink, which its passes send
+ *         through */
+constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 5U;
 
 /** @brief The size of the stack of the object of telemetry, in bytes: 2 KB, as the task of
  *         telemetry had before it */
 constexpr std::size_t TELEMETRY_STACK_BYTES = 2048;
 
 /** @brief The depth of the stack of the start-up task, in words: 4 KB. It runs the start of
- *         datalink and its logs through GroundLogSink, about 1.4 KB used, measured on the board */
+ *         datalink and its logs through GroundLogSink, about 1.4 KB used, measured on the board
+ *         before it also started imu, baro, rc and attitude */
 constexpr std::size_t START_STACK_DEPTH = 1024;
 
 /** @brief The priority of the start-up task: below the object of datalink, which may run its first
  *         turn while the task adds the sink of the ground */
-constexpr UBaseType_t START_PRIORITY = configMAX_PRIORITIES - 4U;
+constexpr UBaseType_t START_PRIORITY = configMAX_PRIORITIES - 5U;
 
 // The program lives as long as the board runs: its objects are static, made before the
-// scheduler starts, but datalink, which needs the identity of the board, and the sink of the
-// ground, which needs datalink started: the start-up task makes them in their place. The object
-// of datalink is made before datalink, which posts to it.
+// scheduler starts, but datalink, which needs the identity of the board, the sink of the ground,
+// which needs datalink started, telemetry, and the managers given a node of its tree: the start-up
+// task makes them in their place. The object of a manager is made before the manager, which posts
+// to it.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
 quadrille::time::TimeManager timeManager;
@@ -136,6 +186,46 @@ std::optional<quadrille::telemetry::DatalinkTelemetryUplink> uplink;
 std::optional<quadrille::telemetry::TelemetryManager> telemetryManager;
 std::optional<quadrille::telemetry::DatalinkTelemetry> datalinkTelemetry;
 std::optional<quadrille::telemetry::TelemetryConfigReceiver> configReceiver;
+quadrille::i2c::I2c1Bus i2cBus;
+// The section of the arbiter: its own, never the one of the bus.
+act::os::CriticalSection i2cGuard;
+quadrille::i2c::SharedI2cBus sharedI2cBus{i2cBus, i2cGuard};
+// imu takes the first port, so that it goes first when both want the bus.
+quadrille::i2c::I2cBusPort imuPort{sharedI2cBus};
+quadrille::i2c::I2cBusPort baroPort{sharedI2cBus};
+quadrille::attitude::NullAttitudeListener attitudeListener;
+act::ao::ActiveObject<quadrille::attitude::AttitudeEvent,
+                      quadrille::attitude::AttitudeManager::QUEUE_CAPACITY>
+    attitudeThread;
+act::os::ThreadStack<ATTITUDE_STACK_BYTES> attitudeStack;
+/** @brief Made by the start-up task, once telemetry is started, as the three managers below */
+std::optional<quadrille::attitude::AttitudeManager> attitudeManager;
+quadrille::imu::Pa15DataReady imuDataReady;
+quadrille::imu::Gy86Backend imuBackend{imuPort, imuDataReady};
+act::ao::ActiveObject<quadrille::imu::ImuEvent, quadrille::imu::ImuManager::QUEUE_CAPACITY>
+    imuThread;
+act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
+std::optional<quadrille::imu::ImuManager> imuManager;
+quadrille::baro::Bmp581Backend baroBackend{baroPort};
+quadrille::baro::NullBaroListener baroListener;
+act::ao::ActiveObject<quadrille::baro::BaroEvent, quadrille::baro::BaroManager::QUEUE_CAPACITY>
+    baroThread;
+act::os::ThreadStack<BARO_STACK_BYTES> baroStack;
+std::optional<quadrille::baro::BaroManager> baroManager;
+static_assert(0 < quadrille::rc::IbusBackend::RECEIVE_RING_SIZE &&
+                  quadrille::rc::IbusBackend::RECEIVE_RING_SIZE <=
+                      quadrille::uart::UsartPort::MAX_RING_SIZE,
+              "the receive ring of a port is not empty, and moved by one transfer of the DMA");
+std::array<std::uint8_t, quadrille::rc::IbusBackend::RECEIVE_RING_SIZE> rcReceiveRing{};
+// An empty send ring: the receiver is only listened to.
+quadrille::uart::UsartPort rcPort{quadrille::uart::UsartId::UART_4,
+                                  quadrille::rc::IbusBackend::BAUD,
+                                  rcReceiveRing,
+                                  std::span<std::uint8_t>{}};
+quadrille::rc::IbusBackend rcBackend{rcPort};
+act::ao::ActiveObject<quadrille::rc::RcEvent, quadrille::rc::RcManager::QUEUE_CAPACITY> rcThread;
+act::os::ThreadStack<RC_STACK_BYTES> rcStack;
+std::optional<quadrille::rc::RcManager> rcManager;
 std::array<StackType_t, START_STACK_DEPTH> startStack{};
 StaticTask_t startTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -144,13 +234,95 @@ StaticTask_t startTaskBuffer{};
 const std::array<quadrille::datalink::LinkConfig, 1> links{
     {{.link = &uartLink, .timing = quadrille::datalink::UART_TIMING}}};
 
+/** @brief What startComponents() answers */
+enum class StartComponentsResult : std::uint8_t
+{
+    OK,          ///< The bus is set up, and the four managers and their objects are started
+    NO_I2C_BUS,  ///< The bus of imu and baro is not set up: nothing is started
+    NO_ATTITUDE, ///< attitude did not start: neither did imu, baro and rc
+    NO_IMU,      ///< imu did not start: neither did baro and rc
+    NO_BARO,     ///< baro did not start: neither did rc
+    NO_RC,       ///< rc did not start
+};
+
+/**
+ * @brief Set the I2C1 bus up, then start attitude, then its object, then imu, baro and rc the same
+ *        way, each once the one before succeeded (CPP-21)
+ * @note A sensor or a radio that does not answer is no failure: its component watches it from its
+ *       thread.
+ * @param parent The node of telemetry each manager makes its node under, before the first
+ *        configuration of telemetry is applied
+ * @return OK, or the first step that failed, its reason logged; what started before runs on
+ */
+[[nodiscard]] StartComponentsResult startComponents(quadrille::telemetry::TelemetryNode &parent)
+{
+    const quadrille::diag::Logger &logger = diagManager.rootLogger();
+    if (i2cBus.init() != quadrille::i2c::I2c1Bus::InitResult::OK)
+    {
+        logger.error() << "the clock of APB1 does not allow the I2C fast mode: no sensor, no rc";
+        return StartComponentsResult::NO_I2C_BUS;
+    }
+
+    // attitude before imu, whose listener it is.
+    quadrille::attitude::AttitudeManager &attitude =
+        attitudeManager.emplace(clocks, diagManager, parent, attitudeThread, attitudeListener);
+    if (!attitude.init())
+    {
+        logger.error() << "attitude did not start: no attitude, no sensor, no rc";
+        return StartComponentsResult::NO_ATTITUDE;
+    }
+    attitudeThread.start(
+        attitude,
+        {.name = "attitude", .priority = ATTITUDE_PRIORITY, .stack = attitudeStack});
+
+    quadrille::imu::ImuManager &imu = imuManager.emplace(clocks,
+                                                         diagManager,
+                                                         parent,
+                                                         imuThread,
+                                                         imuBackend,
+                                                         attitude,
+                                                         quadrille::imu::DRONE_IMU_CONFIG);
+    if (!imu.init())
+    {
+        logger.error() << "imu did not start: no imu, no baro, no rc";
+        return StartComponentsResult::NO_IMU;
+    }
+    imuThread.start(imu, {.name = "imu", .priority = IMU_PRIORITY, .stack = imuStack});
+
+    quadrille::baro::BaroManager &baro =
+        baroManager.emplace(clocks, diagManager, parent, baroThread, baroBackend, baroListener);
+    if (!baro.init())
+    {
+        logger.error() << "baro did not start: no baro, no rc";
+        return StartComponentsResult::NO_BARO;
+    }
+    baroThread.start(baro, {.name = "baro", .priority = BARO_PRIORITY, .stack = baroStack});
+
+    // Nothing takes the commands of the pilot yet: rc publishes them only.
+    quadrille::rc::RcManager &rc =
+        rcManager.emplace(clocks,
+                          diagManager,
+                          parent,
+                          rcThread,
+                          rcBackend,
+                          std::span<quadrille::rc::AbsRcListener *const>{});
+    if (!rc.init())
+    {
+        logger.error() << "rc did not start: no rc";
+        return StartComponentsResult::NO_RC;
+    }
+    rcThread.start(rc, {.name = "rc", .priority = RC_PRIORITY, .stack = rcStack});
+    return StartComponentsResult::OK;
+}
+
 /**
  * @brief Read the identity of the board, start datalink over its UART, then its object, add the
- *        sink of the ground to diag, then start telemetry, then its object, each once the one
- *        before succeeded (CPP-21)
- * @note On a failure, logs on RTT what stays on the board, and leaves nothing started that is
- *       not used: datalink, then its object, are stopped when the sink or telemetry is not
- *       started.
+ *        sink of the ground to diag, then start telemetry, then its object, then the components
+ *        that publish to it (startComponents()), then receive the configuration of telemetry,
+ *        each once the one before succeeded (CPP-21)
+ * @note On a failure, logs on RTT what stays on the board. datalink, then its object, are stopped
+ *       when the sink or telemetry is not started. When a component is not started, what started
+ *       runs on, and the configuration of telemetry is not received.
  */
 void startGroundLog()
 {
@@ -212,6 +384,10 @@ void startGroundLog()
         {.name = "telemetry", .priority = TELEMETRY_PRIORITY, .stack = telemetryStack});
     // The groups are made before the configuration can come, which refuses a group made after.
     datalinkTelemetry.emplace(telemetry.root(), links.size());
+    if (startComponents(telemetry.root()) != StartComponentsResult::OK)
+    {
+        return;
+    }
     configReceiver.emplace(datalink, telemetry, diagManager, configStreams.streams());
     logger.info() << "flight-controller-board started, identity "
                   << quadrille::datalink::NodeIdText{self.id}.text();
@@ -231,9 +407,9 @@ void publishCounters()
                                uplink->samplesCounters());
 }
 
-/** @brief The start-up task: starts the log of the ground and telemetry, then publishes the
- *         counters of datalink for ever, while the threads of the timers, of datalink and of
- *         telemetry run */
+/** @brief The start-up task: starts the log of the ground, telemetry and the components that
+ *         publish to it, then publishes the counters of datalink for ever, while the threads of
+ *         the objects and of the timers run */
 void startTask(void * /*unused*/)
 {
     startGroundLog();
