@@ -26,16 +26,19 @@ std::vector<CheckPhase> checkPhases(bool shortened)
     // The drone holds about 6 s of rows of check.fast at 100 Hz in TELEMETRY_SLOTS records, and
     // the unit test about 0.8 s in its 8
     const GroundConfig fastAt100{.entries = {{.path = "check.fast", .hz = 100}}};
+    // The rates of the first two phases make no more records in a second, RELIABLE_RETRY, than
+    // the drone has slots (49.8 and 64.8): a record the relay drops is sent again only that much
+    // later, and the drone holds the records made meanwhile
     return {
         {.name = "all of the rates",
-         .config = {.entries = {{.path = "check", .hz = 250}}},
-         .applied = {250, 50, 50},
+         .config = {.entries = {{.path = "check", .hz = 250}, {.path = "check.wide", .hz = 25}}},
+         .applied = {250, 25, 50},
          .length = pick(seconds{5}, seconds{1})},
         {.name = "each its rate",
          .config = {.entries = {{.path = "check.fast", .hz = 1000},
-                                {.path = "check.wide", .hz = 25},
+                                {.path = "check.wide", .hz = 5},
                                 {.path = "check.slow", .hz = 0}}},
-         .applied = {1000, 25, 0},
+         .applied = {1000, 5, 0},
          .length = pick(seconds{5}, seconds{1})},
         {.name = "off",
          .config = {.entries = {{.path = "root", .hz = 0}}},
