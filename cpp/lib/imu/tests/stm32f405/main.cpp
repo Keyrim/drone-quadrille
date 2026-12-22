@@ -1,19 +1,22 @@
 // imu-board-check: the IMU of the flight controller board, read through the GY-86 on I2C1 and its
-// data ready on PA15, and watched on RTT. It logs each change of the state of the IMU, the values
-// every 100 samples and a counts line every 1000 (rate, samples without values, samples missed,
-// stack free), followed by the time between the last two samples. Unplug the GY-86 and plug it
-// back to see the IMU lost, then recovered.
+// data ready on PA15, and watched on RTT. It logs each change of the state of the IMU and of its
+// compass, the values every 100 samples and a counts line every 1000 (rate, samples without values,
+// samples missed, stack free), followed by the time between the last two samples, then by the calls
+// of the compass over the same samples. Unplug the GY-86 and plug it back to see the IMU lost, then
+// recovered.
 
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
 #include "i2c/stm32f405/i2c1_bus.hpp"
+#include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/gy86_backend.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/stm32f405/pa15_data_ready.hpp"
+#include "imu/types/compass_state.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
@@ -39,6 +42,8 @@
 namespace
 {
 
+using quadrille::imu::CompassData;
+using quadrille::imu::CompassState;
 using quadrille::imu::ImuData;
 using quadrille::imu::ImuState;
 using quadrille::imu::Vector3;
@@ -114,8 +119,8 @@ void writeWithNorm(TStream &stream,
 
 /**
  * @brief The listener of the IMU: logs, in the thread of the object of imu, the changes of state,
- *        the values every VALUES_EVERY samples and the counts line every RATE_EVERY, both counted
- *        from the last MEASURING
+ *        those of the compass included, the values every VALUES_EVERY samples and the counts lines
+ *        every RATE_EVERY, both counted from the last MEASURING
  */
 class CheckListener final : public quadrille::imu::AbsImuListener
 {
@@ -156,6 +161,9 @@ class CheckListener final : public quadrille::imu::AbsImuListener
                 m_missedAtLastLine = m_manager != nullptr ? m_manager->missedSamples() : 0U;
                 m_rateTime = m_clock.now();
                 m_lastSampleTime.reset();
+                m_field.reset();
+                m_compassCalls = 0;
+                m_compassWithoutField = 0;
             }
             return;
         }
@@ -188,7 +196,7 @@ class CheckListener final : public quadrille::imu::AbsImuListener
             {
                 auto line = m_logger.info();
                 line << "imu:";
-                writeWithNorm(line, "field", "uT", data.measures.magneticField);
+                writeWithNorm(line, "field", "uT", m_field);
             }
         }
         if (m_samples % RATE_EVERY == 0)
@@ -197,11 +205,27 @@ class CheckListener final : public quadrille::imu::AbsImuListener
         }
     }
 
+    void onCompassData(const CompassData &data) override
+    {
+        if (!m_compassState.has_value() || *m_compassState != data.state)
+        {
+            m_compassState = data.state;
+            m_logger.info() << "compass: " << quadrille::imu::compassStateName(data.state);
+        }
+        m_field = data.magneticField;
+        ++m_compassCalls;
+        if (!data.magneticField.has_value())
+        {
+            ++m_compassWithoutField;
+        }
+    }
+
   private:
     /** @brief Log, over the same span (since the last such line, or since MEASURING for the first
      *         one after it), the samples a second, the samples without values and the samples
      *         missed; then the stack left free in the thread of imu, which runs this call. Then the
-     *         time between the last two samples. Starts the next span. */
+     *         time between the last two samples, and the calls of the compass over the span.
+     *         Starts the next span. */
     void logRate()
     {
         const std::uint32_t missed = m_manager != nullptr ? m_manager->missedSamples() : 0U;
@@ -217,6 +241,10 @@ class CheckListener final : public quadrille::imu::AbsImuListener
                         << static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr))
                         << " words of stack free";
         m_logger.info() << "imu: " << m_lastSpan.count() << " us between the last two samples";
+        m_logger.info() << "compass: " << m_compassCalls << " calls, " << m_compassWithoutField
+                        << " without a field";
+        m_compassCalls = 0;
+        m_compassWithoutField = 0;
         m_withoutValues = 0;
         m_missedAtLastLine = missed;
     }
@@ -233,6 +261,11 @@ class CheckListener final : public quadrille::imu::AbsImuListener
     std::optional<act::os::Clock::time_point> m_lastSampleTime;
     /** @brief The time between the last two samples */
     act::os::Clock::duration m_lastSpan{0};
+    std::optional<CompassState> m_compassState;
+    /** @brief The field of the last call of the compass since MEASURING, none before the first */
+    std::optional<Vector3> m_field;
+    std::uint32_t m_compassCalls{0};
+    std::uint32_t m_compassWithoutField{0};
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler

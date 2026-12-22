@@ -4,11 +4,13 @@
 
 #include "diag/services/diag_manager.hpp"
 #include "imu/constants/imu_timings.hpp"
+#include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/models/imu_measures.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_backend.hpp"
 #include "imu/services/imu_manager.hpp"
+#include "imu/types/compass_state.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/types/step_result.hpp"
@@ -43,8 +45,10 @@ namespace
     constexpr ImuMeasures MEASURES{
         .angularRate = Vector3{.x = 1.0F, .y = 2.0F, .z = 3.0F},
         .acceleration = Vector3{.x = 4.0F, .y = 5.0F, .z = 6.0F},
-        .magneticField = Vector3{.x = 7.0F, .y = 8.0F, .z = 9.0F},
     };
+
+    /** @brief The field the backend gives, each axis its own value */
+    constexpr Vector3 FIELD{.x = 7.0F, .y = 8.0F, .z = 9.0F};
 
     /** @brief Check a measure against the one expected */
     void expectVector(const std::optional<Vector3> &actual, const std::optional<Vector3> &expected)
@@ -223,7 +227,87 @@ namespace
         EXPECT_EQ(data.time, act::os::Clock::time_point{milliseconds{2}});
         expectVector(data.measures.angularRate, MEASURES.angularRate);
         expectVector(data.measures.acceleration, MEASURES.acceleration);
-        expectVector(data.measures.magneticField, MEASURES.magneticField);
+    }
+
+    TEST_F(ImuManagerTest, ATurnTellsTheCompassAfterItsSample)
+    {
+        measuring();
+        m_backend.compassTurnValue = true;
+        m_backend.fieldValue = FIELD;
+        m_logical.advance(milliseconds{2});
+        m_backend.fireDataReady();
+        m_logical.advance(milliseconds{1});
+        pump();
+
+        m_backend.finish(StepResult::OK);
+        pump();
+
+        ASSERT_EQ(m_listener.compass.size(), 1U);
+        const CompassData &compass = m_listener.compass.back();
+        EXPECT_EQ(compass.state, CompassState::MEASURING);
+        expectVector(compass.magneticField, FIELD);
+        // The time of its sample, told just before it.
+        EXPECT_EQ(compass.time, act::os::Clock::time_point{milliseconds{2}});
+        EXPECT_EQ(m_listener.data.back().time, compass.time);
+        EXPECT_EQ(m_listener.dataBeforeCompass.back(), m_listener.data.size());
+    }
+
+    TEST_F(ImuManagerTest, NoCompassOutOfItsTurns)
+    {
+        m_backend.fieldValue = FIELD;
+        measuring();
+
+        sample(StepResult::OK);
+        lostAndBack();
+
+        EXPECT_TRUE(m_listener.compass.empty());
+    }
+
+    TEST_F(ImuManagerTest, AFailedReadTellsNoCompass)
+    {
+        measuring();
+        m_backend.compassTurnValue = true;
+        m_backend.fieldValue = FIELD;
+
+        for (std::uint32_t i = 0; i < READ_FAILURES; ++i)
+        {
+            sample(StepResult::NO_ANSWER);
+        }
+
+        ASSERT_EQ(m_listener.data.back().state, ImuState::LOST);
+        EXPECT_TRUE(m_listener.compass.empty());
+    }
+
+    TEST_F(ImuManagerTest, ACompassThatFailsIsLostThenBack)
+    {
+        measuring();
+        m_backend.compassTurnValue = true;
+
+        m_backend.compassValue = StepResult::NO_ANSWER;
+        sample(StepResult::OK);
+        m_backend.compassValue = StepResult::OK;
+        m_backend.fieldValue = FIELD;
+        sample(StepResult::OK);
+
+        ASSERT_EQ(m_listener.compass.size(), 2U);
+        EXPECT_EQ(m_listener.compass[0].state, CompassState::LOST);
+        EXPECT_FALSE(m_listener.compass[0].magneticField.has_value());
+        EXPECT_EQ(m_listener.compass[1].state, CompassState::MEASURING);
+        expectVector(m_listener.compass[1].magneticField, FIELD);
+        // The IMU does not follow its compass.
+        EXPECT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+    }
+
+    TEST_F(ImuManagerTest, AnOverflowKeepsTheCompassMeasuring)
+    {
+        measuring();
+        m_backend.compassTurnValue = true;
+
+        sample(StepResult::OK);
+
+        ASSERT_EQ(m_listener.compass.size(), 1U);
+        EXPECT_EQ(m_listener.compass[0].state, CompassState::MEASURING);
+        EXPECT_FALSE(m_listener.compass[0].magneticField.has_value());
     }
 
     TEST_F(ImuManagerTest, AFailedReadGivesNoValues)
@@ -239,7 +323,6 @@ namespace
         EXPECT_EQ(data.state, ImuState::MEASURING);
         EXPECT_FALSE(data.measures.angularRate.has_value());
         EXPECT_FALSE(data.measures.acceleration.has_value());
-        EXPECT_FALSE(data.measures.magneticField.has_value());
     }
 
     TEST_F(ImuManagerTest, AStepPastItsDeadlineIsAborted)

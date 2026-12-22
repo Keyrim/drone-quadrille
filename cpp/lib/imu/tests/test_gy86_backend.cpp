@@ -258,14 +258,14 @@ namespace
         const ImuMeasures measures = m_backend.measures();
         ASSERT_TRUE(measures.acceleration.has_value());
         ASSERT_TRUE(measures.angularRate.has_value());
-        ASSERT_TRUE(measures.magneticField.has_value());
+        ASSERT_TRUE(m_backend.magneticField().has_value());
         EXPECT_NEAR(valueOf(measures.acceleration).x, 9.80665, NEAR);
         EXPECT_NEAR(valueOf(measures.acceleration).y, 0.0, NEAR);
         EXPECT_NEAR(valueOf(measures.angularRate).x, 0.174533, NEAR);
         EXPECT_NEAR(valueOf(measures.angularRate).y, 0.0, NEAR);
-        EXPECT_NEAR(valueOf(measures.magneticField).x, 100.0, NEAR);
-        EXPECT_NEAR(valueOf(measures.magneticField).y, -50.0, NEAR);
-        EXPECT_NEAR(valueOf(measures.magneticField).z, 0.0, NEAR);
+        EXPECT_NEAR(valueOf(m_backend.magneticField()).x, 100.0, NEAR);
+        EXPECT_NEAR(valueOf(m_backend.magneticField()).y, -50.0, NEAR);
+        EXPECT_NEAR(valueOf(m_backend.magneticField()).z, 0.0, NEAR);
     }
 
     TEST_F(Gy86BackendTest, ReadOrdersTheAxesOfTheChips)
@@ -290,10 +290,10 @@ namespace
         ASSERT_TRUE(measures.angularRate.has_value());
         EXPECT_NEAR(valueOf(measures.angularRate).y, 2 * 0.174533, NEAR);
         EXPECT_NEAR(valueOf(measures.angularRate).z, -0.174533, NEAR);
-        ASSERT_TRUE(measures.magneticField.has_value());
-        EXPECT_NEAR(valueOf(measures.magneticField).x, 10.0, NEAR);
-        EXPECT_NEAR(valueOf(measures.magneticField).z, 20.0, NEAR);
-        EXPECT_NEAR(valueOf(measures.magneticField).y, 30.0, NEAR);
+        ASSERT_TRUE(m_backend.magneticField().has_value());
+        EXPECT_NEAR(valueOf(m_backend.magneticField()).x, 10.0, NEAR);
+        EXPECT_NEAR(valueOf(m_backend.magneticField()).z, 20.0, NEAR);
+        EXPECT_NEAR(valueOf(m_backend.magneticField()).y, 30.0, NEAR);
     }
 
     TEST_F(Gy86BackendTest, TheCompassIsReadAt42ThenEvery14)
@@ -309,13 +309,45 @@ namespace
         EXPECT_EQ(transfersOf(1), 2);
     }
 
+    TEST_F(Gy86BackendTest, OnlyATurnIsToldAsOne)
+    {
+        configure();
+        EXPECT_FALSE(m_backend.isCompassTurn());
+
+        for (std::uint32_t i = 1; i <= 60; ++i)
+        {
+            read();
+            EXPECT_EQ(m_backend.isCompassTurn(), i == 42 || i == 56) << "read " << i;
+        }
+    }
+
+    TEST_F(Gy86BackendTest, AnAbortedCompassReadIsNoTurn)
+    {
+        configure();
+        readTimes(41);
+        ASSERT_EQ(m_backend.read(), StepResult::OK);
+        m_bus.completeOne(); // the MPU-6050; the read of the compass is held
+        ASSERT_TRUE(m_bus.pending());
+        m_backend.abort();
+
+        for (std::uint32_t i = 43; i <= 56; ++i)
+        {
+            read();
+            EXPECT_EQ(m_backend.isCompassTurn(), i == 56) << "read " << i;
+        }
+    }
+
     TEST_F(Gy86BackendTest, TheTurnsStartAgainAfterAConfigure)
     {
         configure();
-        readTimes(50);
+        readTimes(56);
+        ASSERT_TRUE(m_backend.isCompassTurn());
 
         configure();
 
+        // Nothing of before the configure is left.
+        EXPECT_FALSE(m_backend.isCompassTurn());
+        EXPECT_FALSE(m_backend.magneticField().has_value());
         EXPECT_EQ(transfersOf(41), 41);
         EXPECT_EQ(transfersOf(1), 2);
     }
@@ -341,24 +373,24 @@ namespace
 
         read();
 
-        ASSERT_TRUE(m_backend.measures().magneticField.has_value());
-        EXPECT_NEAR(valueOf(m_backend.measures().magneticField).x, 100.0, NEAR);
+        ASSERT_TRUE(m_backend.magneticField().has_value());
+        EXPECT_NEAR(valueOf(m_backend.magneticField()).x, 100.0, NEAR);
     }
 
     TEST_F(Gy86BackendTest, AFailedCompassReadEmptiesTheField)
     {
         configure();
         readTimes(FIRST_TURN);
-        ASSERT_TRUE(m_backend.measures().magneticField.has_value());
+        ASSERT_TRUE(m_backend.magneticField().has_value());
         m_bus.compassPresent = false;
         readTimes(TURN_EVERY - 1);
-        EXPECT_TRUE(m_backend.measures().magneticField.has_value());
+        EXPECT_TRUE(m_backend.magneticField().has_value());
         putInt16(m_bus.mpu(), 0x43, 164);
 
         read(); // the next turn
 
         EXPECT_EQ(m_listener.results.back(), StepResult::OK);
-        EXPECT_FALSE(m_backend.measures().magneticField.has_value());
+        EXPECT_FALSE(m_backend.magneticField().has_value());
         ASSERT_TRUE(m_backend.measures().angularRate.has_value());
         EXPECT_NEAR(valueOf(m_backend.measures().angularRate).x, 0.174533, NEAR);
         EXPECT_EQ(m_backend.compassResult(), StepResult::NO_ANSWER);
@@ -371,7 +403,10 @@ namespace
 
         readTimes(FIRST_TURN);
 
-        EXPECT_FALSE(m_backend.measures().magneticField.has_value());
+        // The compass answered: a turn, OK, with no field.
+        EXPECT_TRUE(m_backend.isCompassTurn());
+        EXPECT_EQ(m_backend.compassResult(), StepResult::OK);
+        EXPECT_FALSE(m_backend.magneticField().has_value());
         EXPECT_TRUE(m_backend.measures().acceleration.has_value());
     }
 
@@ -399,7 +434,7 @@ namespace
     {
         configure();
         readTimes(FIRST_TURN + TURN_EVERY - 1);
-        ASSERT_TRUE(m_backend.measures().magneticField.has_value());
+        ASSERT_TRUE(m_backend.magneticField().has_value());
         putInt16(m_bus.mpu(), 0x43, 164);  // angular rate X
         m_bus.busyFrom = m_bus.starts + 1; // the read of the MPU-6050 starts, its compass does not
 
@@ -408,7 +443,7 @@ namespace
         read();
 
         EXPECT_EQ(m_backend.compassResult(), StepResult::BUS_ERROR);
-        EXPECT_FALSE(m_backend.measures().magneticField.has_value());
+        EXPECT_FALSE(m_backend.magneticField().has_value());
         ASSERT_TRUE(m_backend.measures().angularRate.has_value());
         EXPECT_NEAR(valueOf(m_backend.measures().angularRate).x, 0.174533, NEAR);
     }
@@ -446,7 +481,7 @@ namespace
 
         EXPECT_EQ(m_bus.starts, 42); // the MPU-6050 only
         EXPECT_EQ(static_cast<int>(m_bus.writes.size()), compassStartsBefore);
-        EXPECT_FALSE(m_backend.measures().magneticField.has_value());
+        EXPECT_FALSE(m_backend.magneticField().has_value());
         EXPECT_EQ(m_backend.compassResult(), StepResult::WRONG_DEVICE);
     }
 
@@ -460,7 +495,9 @@ namespace
         readTimes(FIRST_TURN);
 
         EXPECT_EQ(m_bus.starts, 42);
-        EXPECT_FALSE(m_backend.measures().magneticField.has_value());
+        // Its turns are told all the same, with no field.
+        EXPECT_TRUE(m_backend.isCompassTurn());
+        EXPECT_FALSE(m_backend.magneticField().has_value());
         EXPECT_EQ(m_backend.compassResult(), StepResult::NO_ANSWER);
     }
 

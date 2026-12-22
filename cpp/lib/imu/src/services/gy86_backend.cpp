@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <span>
 
 namespace quadrille::imu
@@ -277,7 +278,7 @@ void Gy86Backend::onTransferDone(i2c::TransferResult result)
             }
             m_mpuRaw = m_mpuRx;
             ++m_readCount;
-            if (isTurn() && m_compassConfigured)
+            if (isCompassTurn() && m_compassConfigured)
             {
                 startCompass();
             }
@@ -360,11 +361,6 @@ void Gy86Backend::startEntry(std::size_t index)
     }
 }
 
-bool Gy86Backend::isTurn() const
-{
-    return m_readCount >= COMPASS_FIRST_READ && m_readCount % COMPASS_EVERY == 0;
-}
-
 void Gy86Backend::startCompass()
 {
     m_step = Step::COMPASS;
@@ -386,35 +382,44 @@ void Gy86Backend::startCompass()
 
 ImuMeasures Gy86Backend::measures() const
 {
-    ImuMeasures measures;
+    return {
+        .angularRate = vectorAt(m_mpuRaw, GYRO_OFFSET, DEGREES_TO_RADIANS / GYRO_LSB_PER_DPS),
+        .acceleration = vectorAt(m_mpuRaw, ACCEL_OFFSET, GRAVITY / ACCEL_LSB_PER_G),
+    };
+}
 
-    measures.acceleration = vectorAt(m_mpuRaw, ACCEL_OFFSET, GRAVITY / ACCEL_LSB_PER_G);
-    measures.angularRate = vectorAt(m_mpuRaw, GYRO_OFFSET, DEGREES_TO_RADIANS / GYRO_LSB_PER_DPS);
+bool Gy86Backend::isCompassTurn() const
+{
+    return m_readCount >= COMPASS_FIRST_READ && m_readCount % COMPASS_EVERY == 0;
+}
 
-    if (m_compassValid && m_compassResult == StepResult::OK)
+std::optional<Vector3> Gy86Backend::magneticField() const
+{
+    if (!m_compassValid || m_compassResult != StepResult::OK)
     {
-        // The HMC5883L gives X, Z, Y.
-        const std::int16_t rawX = int16At(m_compassRaw, 0);
-        const std::int16_t rawZ = int16At(m_compassRaw, AXIS_SIZE);
-        const std::int16_t rawY = int16At(m_compassRaw, (2 * AXIS_SIZE));
-        if (rawX != COMPASS_OVERFLOW && rawY != COMPASS_OVERFLOW && rawZ != COMPASS_OVERFLOW)
+        return std::nullopt;
+    }
+    // The HMC5883L gives X, Z, Y.
+    const std::int16_t rawX = int16At(m_compassRaw, 0);
+    const std::int16_t rawZ = int16At(m_compassRaw, AXIS_SIZE);
+    const std::int16_t rawY = int16At(m_compassRaw, (2 * AXIS_SIZE));
+    if (rawX == COMPASS_OVERFLOW || rawY == COMPASS_OVERFLOW || rawZ == COMPASS_OVERFLOW)
+    {
+        return std::nullopt;
+    }
+    constexpr float SCALE = MICROTESLA_PER_GAUSS / COMPASS_LSB_PER_GAUSS;
+    const std::array<float, 3> field{static_cast<float>(rawX) * SCALE,
+                                     static_cast<float>(rawY) * SCALE,
+                                     static_cast<float>(rawZ) * SCALE};
+    std::array<float, 3> mapped{};
+    for (std::size_t row = 0; row < 3; ++row)
+    {
+        for (std::size_t column = 0; column < 3; ++column)
         {
-            constexpr float SCALE = MICROTESLA_PER_GAUSS / COMPASS_LSB_PER_GAUSS;
-            const std::array<float, 3> field{static_cast<float>(rawX) * SCALE,
-                                             static_cast<float>(rawY) * SCALE,
-                                             static_cast<float>(rawZ) * SCALE};
-            std::array<float, 3> mapped{};
-            for (std::size_t row = 0; row < 3; ++row)
-            {
-                for (std::size_t column = 0; column < 3; ++column)
-                {
-                    mapped[row] += COMPASS_TO_MPU[row][column] * field[column];
-                }
-            }
-            measures.magneticField = Vector3{.x = mapped[0], .y = mapped[1], .z = mapped[2]};
+            mapped[row] += COMPASS_TO_MPU[row][column] * field[column];
         }
     }
-    return measures;
+    return Vector3{.x = mapped[0], .y = mapped[1], .z = mapped[2]};
 }
 
 StepResult Gy86Backend::compassResult() const

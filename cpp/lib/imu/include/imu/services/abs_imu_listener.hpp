@@ -1,5 +1,6 @@
 #pragma once
 
+#include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
 
 namespace quadrille::imu
@@ -18,6 +19,16 @@ class AbsImuListener
      * @param data The data; valid only during the call
      */
     virtual void onImuData(const ImuData &data) = 0;
+
+    /**
+     * @brief The compass had its turn: a new field, or none when it failed or overflowed
+     * @note Called from the thread of the object of imu, just after onImuData() for the sample of
+     *       the same step, with its time: at each turn of the compass while MEASURING, whether it
+     *       answered or not. Not called when the IMU is not MEASURING, which onImuData() tells,
+     *       nor for a turn whose step failed or was aborted. It must be short and never wait.
+     * @param data The data; valid only during the call
+     */
+    virtual void onCompassData(const CompassData &data) = 0;
 
   protected:
     /** @brief Not destroyed through this interface */

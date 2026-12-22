@@ -4,6 +4,7 @@
 #include "i2c/services/abs_i2c_listener.hpp"
 #include "i2c/types/transfer_result.hpp"
 #include "imu/models/imu_measures.hpp"
+#include "imu/models/vector3.hpp"
 #include "imu/services/abs_data_ready_listener.hpp"
 #include "imu/services/abs_data_ready_pin.hpp"
 #include "imu/services/abs_imu_backend.hpp"
@@ -13,6 +14,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace quadrille::imu
 {
@@ -20,8 +22,8 @@ namespace quadrille::imu
 /**
  * @brief The backend of the GY-86: its MPU-6050 at 0x68 and, behind the bypass of the MPU-6050,
  *        its HMC5883L at 0x1E, over an I2C bus and the data ready pin of the MPU-6050
- * @note The raw bytes are kept by the interrupt of the end of each transfer; measures() converts
- *       them in the task. No allocation.
+ * @note The raw bytes are kept by the interrupt of the end of each transfer; measures() and
+ *       magneticField() convert them in the task. No allocation.
  */
 class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private AbsDataReadyListener
 {
@@ -71,9 +73,14 @@ class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private A
     /** @copydoc AbsImuBackend::abort */
     void abort() override;
 
-    /** @copydoc AbsImuBackend::measures
-     *  @note The field is empty while the compass fails, or when an axis overflows. */
+    /** @copydoc AbsImuBackend::measures */
     [[nodiscard]] ImuMeasures measures() const override;
+
+    /** @copydoc AbsImuBackend::isCompassTurn */
+    [[nodiscard]] bool isCompassTurn() const override;
+
+    /** @copydoc AbsImuBackend::magneticField */
+    [[nodiscard]] std::optional<Vector3> magneticField() const override;
 
     /** @copydoc AbsImuBackend::compassResult
      *  @note A failure of the configure is kept until the next configure. */
@@ -105,9 +112,6 @@ class Gy86Backend : public AbsImuBackend, private i2c::AbsI2cListener, private A
 
     /** @brief Start the transfer of an entry of the configure, a failure ends the step */
     void startEntry(std::size_t index);
-
-    /** @return Whether the last read that ended OK is a turn of the compass */
-    [[nodiscard]] bool isTurn() const;
 
     /** @brief Start the read of the compass; a bus that refuses it fails the compass, not the step:
      *         the step ends OK, with the sample of the MPU-6050 kept */

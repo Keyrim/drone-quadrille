@@ -20,6 +20,7 @@
 #include "i2c/services/i2c_bus_port.hpp"
 #include "i2c/services/shared_i2c_bus.hpp"
 #include "i2c/stm32f405/i2c1_bus.hpp"
+#include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/services/abs_data_ready_listener.hpp"
 #include "imu/services/abs_data_ready_pin.hpp"
@@ -57,6 +58,7 @@ namespace
 
 using quadrille::baro::BaroData;
 using quadrille::baro::BaroState;
+using quadrille::imu::CompassData;
 using quadrille::imu::ImuData;
 using quadrille::imu::ImuState;
 
@@ -237,6 +239,11 @@ class ImuCheckListener final : public quadrille::imu::AbsImuListener
         {
             logRate();
         }
+    }
+
+    /** @brief Nothing: the compass is read in the step of its sample, whose delay is measured */
+    void onCompassData(const CompassData & /*data*/) override
+    {
     }
 
   private:

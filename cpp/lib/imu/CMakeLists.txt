@@ -7,6 +7,7 @@ add_library(quadrille-imu STATIC
     src/services/gy86_backend.cpp
     src/services/imu_manager.cpp
     src/services/imu_state_machine.cpp
+    src/types/compass_state.cpp
     src/types/imu_state.cpp
     src/types/imu_step.cpp
     src/types/step_result.cpp
