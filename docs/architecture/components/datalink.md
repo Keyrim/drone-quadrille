@@ -812,7 +812,7 @@ total. In those 53 284, as measured, from the sizes of its symbols in the ELF:
 So the node of one link, its buffers, link, object and manager, takes
 about 30.7 KB. Without telemetry, the program takes 72 404 bytes of flash,
 the `text` and the `data` that `arm-none-eabi-size` prints for its ELF;
-with telemetry, 108 508 bytes.
+with telemetry, 109 164 bytes.
 
 The program of the Wi-Fi module, `gateway`, runs the buffers of two
 links, 16 nodes, 4 neighbours each, a window of 16 on both links, and 64
