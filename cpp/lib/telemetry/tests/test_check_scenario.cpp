@@ -34,6 +34,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace quadrille::telemetry
 {
@@ -297,6 +298,32 @@ namespace
         ASSERT_EQ(verdict.write(row), AbsTelemetryWriter::WriteResult::OK);
 
         EXPECT_EQ(verdict.report().wrongValues, 1U);
+    }
+
+    TEST(CheckVerdictTest, GroupsOfOneRateInTwoRowsOfATimeAreApart)
+    {
+        CheckVerdict verdict;
+        StartInfo start;
+        for (const std::string_view path : {CheckGroups::WIDE_PATH, CheckGroups::SLOW_PATH})
+        {
+            start.groups.push_back(GroupInfo{.path = std::string{path},
+                                             .naturalHz = CheckGroups::SLOW_HZ,
+                                             .appliedHz = CheckGroups::SLOW_HZ,
+                                             .channels = {ChannelInfo{}}});
+        }
+        ASSERT_EQ(verdict.open(start), AbsTelemetryWriter::WriteResult::OK);
+        verdict.onConfig(1,
+                         std::array<std::uint16_t, 2>{CheckGroups::SLOW_HZ, CheckGroups::SLOW_HZ});
+        GroundRow wide;
+        wide.config = 1;
+        wide.samples[0] = {expectedCount(CheckGroups::WIDE_PATH, 0, 0)};
+        GroundRow slow;
+        slow.config = 1;
+        slow.samples[1] = {expectedCount(CheckGroups::SLOW_PATH, 0, 0)};
+        ASSERT_EQ(verdict.write(wide), AbsTelemetryWriter::WriteResult::OK);
+        ASSERT_EQ(verdict.write(slow), AbsTelemetryWriter::WriteResult::OK);
+
+        EXPECT_EQ(verdict.report().apart, 1U);
     }
 
     TEST_F(CheckScenarioTest, TheScenarioPasses)
