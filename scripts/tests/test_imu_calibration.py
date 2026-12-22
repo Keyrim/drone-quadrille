@@ -116,11 +116,16 @@ class Board:
             self.turn(axis, angle)
             self.hold(3)
 
-    def tumble(self, seconds=60, axes=(1, 1, 1)):
-        """Turns slowly in every direction, around some of its axes."""
+    def tumble(self, seconds=60, axes=(1, 1, 1), jerk=0):
+        """Turns slowly in every direction, around some of its axes. A jerk, in m/s^2, comes each
+        second."""
         for k in range(round(seconds / PERIOD)):
             t = k * PERIOD
             rate = (math.sin(0.31 * t), 0.9 * math.cos(0.23 * t), 0.8 * math.sin(0.17 * t + 1))
+            if jerk and k % 36 == 0:
+                self.push = tuple(self.random.uniform(-jerk, jerk) for _ in range(3))
+            elif k % 36 == 8:
+                self.push = (0, 0, 0)
             self.step(tuple(a * r for a, r in zip(axes, rate)))
 
 
@@ -293,6 +298,43 @@ class ImuCalibrationTest(unittest.TestCase):
 
         self.assert_refused(board, "at the start")
 
+    def test_refuses_a_start_that_creeps(self):
+        # One degree a second: neither the offset of the gyroscope nor the level.
+        board = Board()
+        board.turn(Y, math.radians(6), 6)
+        board.show()
+        board.tumble()
+
+        self.assert_refused(board, "at the start")
+
+    def test_refuses_a_start_in_the_hand(self):
+        board = Board()
+        board.tremor = 0.04
+        board.hold(5)
+        board.tremor = 0.0
+        board.show()
+        board.tumble()
+
+        self.assert_refused(board, "at the start")
+
+    def test_a_hole_as_the_debugger_attaches_is_not_a_start_that_moves(self):
+        board = Board()
+        board.random.seed(2)
+        board.hold(6)
+        del board.lines[1:11]
+        board.show()
+        board.tumble()
+
+        self.assert_the_values(board.lines)
+
+    def test_the_jerks_of_the_hand_do_not_move_the_values(self):
+        board = Board()
+        board.hold(5)
+        board.show()
+        board.tumble(jerk=4)
+
+        self.assert_the_values(board.lines)
+
     def test_refuses_a_start_that_turns_steadily(self):
         board = Board()
         board.rate_offset = (0.09, 0.0, 0.02)
@@ -463,6 +505,42 @@ class GuideTest(unittest.TestCase):
 
         self.assertTrue(is_done, said)
         self.assertNotIn("already", said)
+
+    def test_says_why_it_does_not_see_a_face(self):
+        between = Board()
+        between.hold(6)
+        between.turn(X, QUARTER / 2)
+        between.hold(15)
+        shaken = Board()
+        shaken.hold(6)
+        shaken.turn(X, QUARTER)
+        shaken.tremor = 0.3
+        shaken.hold(15)
+
+        self.assertIn("between two faces", self.guide(between)[1])
+        self.assertIn("hold it still, against", self.guide(shaken)[1])
+
+    def test_asks_for_the_turns_that_miss(self):
+        board = Board()
+        board.hold(6)
+        board.show(ORDER_OF_THE_SCRIPT)
+        board.tumble(axes=(0, 1, 1))
+
+        is_done, said = self.guide(board)
+
+        self.assertFalse(is_done)
+        self.assertIn("more around its X arrow", said)
+
+    def test_says_at_once_that_the_compass_overflows(self):
+        board = Board()
+        board.compass_offset = (0.0, 0.0, -100.0)
+        board.most_field = 130
+        board.hold(8)
+
+        is_done, said = self.guide(board)
+
+        self.assertFalse(is_done)
+        self.assertIn("something magnetic", said)
 
     def test_says_that_the_start_moved(self):
         board = Board()

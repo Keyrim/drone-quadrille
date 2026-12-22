@@ -35,6 +35,8 @@ STILL_LINES = 6  # on each side of a line that is still
 STILL_TIME = 1.0  # s, the least of a still part: less than the owner is asked
 START_TIME = 3.0  # s, the least of the first one
 START_USED = 5.0  # s, the most of it that is used: its end may be the start of a slow turn
+START_TREMOR = 0.02  # rad/s, around the mean: on the ground, under 0.003 at the bench
+START_DRIFT = 0.1  # m/s^2, from its first second to its last: 0.6 degree of tilt
 START_BEFORE = 0.5  # s, when the first one has begun: later, the board was moved to it
 FACE_COS = 0.8  # the least share of the gravity along the axis of a face
 FACE_LINES = 20  # the least of a face, the board moving, to check the accelerometer on it
@@ -62,6 +64,7 @@ SCALES = (0.8, 1.2)
 GUIDE_LINES = 10  # between two looks of the guide at the record
 GUIDE_START = 6.0  # s, still at the start
 GUIDE_HOLD = 54  # lines, 1.5 s, of a face held
+GUIDE_HINT = 360  # lines, 10 s, without a face before the guide says why
 GUIDE_TURNS = (30.0, 180.0)  # s, the least and the most of the turns in every direction
 FIRST_LINE = 15.0  # s, the most before it: the reset of the board, then the J-Link
 SILENCE = 3.0  # s, the most between two lines
@@ -76,6 +79,8 @@ FACES = {
     (0, -1): "the right side up (the X arrow down)",
     (2, -1): "upside down (the chips down)",
 }
+
+COMPASS_OVERFLOWS = "something magnetic is too close to the GY-86, its compass overflows: move it away"
 
 LINE = re.compile(
     r"CAL (\d+) (\d+)" + r" (-?\d+)" * 6 + r"(?:" + r" (-?\d+)" * 3 + r"| (none|lost))\s*$"
@@ -229,7 +234,7 @@ def still_parts(samples, rest, most_rate, tremor=STILL_TREMOR):
 def start_of(samples):
     """Returns the still part at the start, or None: later, the board was moved to it. It is on the
     ground, where no hand trembles."""
-    parts = still_parts(samples, (0.0, 0.0, 0.0), 3 * STILL_RATE, tremor=STILL_RATE)
+    parts = still_parts(samples, (0.0, 0.0, 0.0), 3 * STILL_RATE, tremor=START_TREMOR)
     if not parts:
         return None
     first, end = parts[0]
@@ -239,6 +244,13 @@ def start_of(samples):
         samples[first].time - samples[0].time > START_BEFORE
         or samples[end - 1].time - samples[first].time < START_TIME
     ):
+        return None
+    still = samples[first:end]
+    ends = (
+        [s for s in still if s.time - still[0].time < 1],
+        [s for s in still if still[-1].time - s.time < 1],
+    )
+    if math.dist(*(mean([s.acceleration for s in lines]) for lines in ends)) > START_DRIFT:
         return None
     return first, end
 
@@ -438,7 +450,8 @@ def calibrate(samples):
             )
             if gap > 100 * MOST_GRAVITY_GAP:
                 problems.append(
-                    f"hold the board more still with {FACES[face]}, the gravity is {gap:.1f} % off there"
+                    f"hold the board more still with {FACES[face]}, the gravity is {gap:.1f} % off "
+                    "there; at the end, turn it around itself, not at arm's length"
                 )
 
     # The turns, all along: the scale of the gyroscope. They need the start, for its offset, and the
@@ -468,10 +481,7 @@ def calibrate(samples):
         problems.append("check the wires of the GY-86: its compass does not answer")
     elif unread.count("none") > MOST_UNREAD:
         field = None
-        problems.append(
-            "take what is magnetic away from the GY-86: something magnetic is too close to its "
-            "compass, which overflows"
-        )
+        problems.append(COMPASS_OVERFLOWS)
     elif seen < 8:
         field = None
         problems.append(
@@ -544,20 +554,30 @@ class Record:
         self.samples = self.written[: len(self.samples) + GUIDE_LINES]
         if sum(s.field == "lost" for s in self.samples) > MOST_UNREAD:
             raise RecordError("The compass of the GY-86 does not answer: check its wires.")
+        if sum(s.field == "none" for s in self.samples) > MOST_UNREAD:
+            raise RecordError(COMPASS_OVERFLOWS)
 
     def duration(self):
         return self.samples[-1].time - self.samples[0].time if self.samples else 0.0
 
 
-def next_face(record, rest, last):
-    """Waits until the board is held still on another face than the last one, and returns it."""
+def next_face(record, rest, last, say):
+    """Waits until the board is held still on another face than the last one, and returns it. Says
+    why when it does not come."""
+    told = len(record.samples)
     while True:
         record.more()
         held = record.samples[-GUIDE_HOLD:]
-        if still_parts(held, rest, STILL_RATE) == [(0, len(held))]:
-            face = face_of(mean([s.acceleration for s in held]))
-            if face not in (None, last):
-                return face
+        face = face_of(mean([s.acceleration for s in held]))
+        is_still = still_parts(held, rest, STILL_RATE) == [(0, len(held))]
+        if is_still and face not in (None, last):
+            return face
+        if len(record.samples) - told > GUIDE_HINT:
+            told = len(record.samples)
+            if not is_still:
+                say("      Not seen yet: hold it still, against something.")
+            elif face is None:
+                say("      It is between two faces: turn it on to one.")
 
 
 def guide(record, say):
@@ -580,10 +600,10 @@ def guide(record, say):
         while left:
             asked = left[0]
             say(f"   {FACES[asked]}")
-            last = next_face(record, rest, last)
+            last = next_face(record, rest, last, say)
             while last not in left:
                 say(f"      This is {FACES[last]}, already seen.")
-                last = next_face(record, rest, last)
+                last = next_face(record, rest, last, say)
             left.remove(last)
             say("\a      Seen." if last == asked else f"\a      Seen, {FACES[last]}.")
 
@@ -656,4 +676,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
