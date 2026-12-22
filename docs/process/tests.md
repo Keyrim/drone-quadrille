@@ -60,9 +60,10 @@ second, it logs the state, the three angles and the state of the heading. Every 
 turns, each second, it logs the samples missed and without values, the samples written
 over, the turns without sample, the longest turn, the longest delay from the data
 ready of a sample to the end of its turn, the stack left in both threads and the
-learnt offset of the gyroscope. While the IMU is lost, the turns, and so the lines,
-come ten times slower. It grades nothing: the bench reads its logs, as the
-[manual test](#manual-tests) says.
+learnt offset of the gyroscope. The longest turn is the time that passes: the
+interruptions of `imu` are in it, and the log lines that the turn writes itself. While
+the IMU is lost, the turns, and so the lines, come ten times slower. It grades
+nothing: the bench reads its logs, as the [manual test](#manual-tests) says.
 
 `baro-board-check` is the program of its own beside `imu-board-check`: the check of
 [baro](../architecture/components/baro.md) and of the shared bus of

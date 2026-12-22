@@ -89,14 +89,15 @@ What weighs on the choice:
 
 The control loop is run by the manager of one component,
 [attitude](../architecture/components/attitude.md#the-loop), in a thread of
-its own that the IMU wakes, as [decided by the owner](#decided-by-the-owner),
-with the [calls made without the owner](#calls-made-without-the-owner).
+its own that the IMU wakes, with a timer as a backup, as
+[decided by the owner](#decided-by-the-owner), with the
+[calls made without the owner](#calls-made-without-the-owner).
 
 ### Decided by the owner
 
 - The loop has a thread of its own. No chain of calls goes from a sensor to
   the motors.
-- The sample of the IMU wakes it.
+- The sample of the IMU wakes it, with a timer as a backup.
 - One component, `attitude`, takes the place of `attitude-estimation` and
   `attitude-control`. Its manager runs the loop, and owns a service that
   estimates and one that controls.
@@ -105,8 +106,8 @@ with the [calls made without the owner](#calls-made-without-the-owner).
 
 The owner approved them with the design as a whole.
 
-- The backup: a timer of the logical clock makes a turn when the IMU gave
-  nothing for 10 ms, the time after which `imu` says that it is lost.
+- The time of the backup: a turn when the IMU gave nothing for 10 ms of the
+  logical clock, the time after which `imu` says that it is lost.
 - The priorities on the board, of the 8 of FreeRTOS. `imu` is above
   `attitude`, so that the read of the next sample starts on time while the
   loop calculates; what can wait for a turn of the loop is below:

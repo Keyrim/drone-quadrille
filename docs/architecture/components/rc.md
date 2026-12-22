@@ -249,11 +249,10 @@ On the flight controller board, the object is an
 `act::ao::ActiveObject<RcEvent, RcManager::QUEUE_CAPACITY>`, with a stack of
 4 KB, of which `RC_STACK_BYTES` of
 [rc-board-check](../../../cpp/lib/rc/tests/stm32f405/main.cpp) gives what was
-used on the bench. Its priority is the one of the object of
-[baro](baro.md#the-active-object), below the one of
-[attitude](attitude.md#the-active-object): a frame comes every 7 ms, and can
-wait for a turn of the control loop. `rc-board-check`, which runs without
-`attitude`, gives it the priority that `baro-board-check` gives to `baro`.
+used on the bench. Its priority is in
+[ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#calls-made-without-the-owner).
+`rc-board-check`, which runs without `attitude`, gives it the priority that
+`baro-board-check` gives to `baro`.
 
 ### The logs
 
