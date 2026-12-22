@@ -72,7 +72,9 @@ A queue is a `StepActiveObject`
 ([step_active_object.hpp](../../../cpp/lib/sim/include/sim/services/step_active_object.hpp)),
 which the program gives to a manager in place of an `act::ao::ActiveObject`: the
 manager sees no difference. A post from another thread, that of a timer of the
-system clock, waits for the next step.
+system clock, waits for the next step. `flight-controller-sim` runs
+[imu](imu.md), [baro](baro.md) and [attitude](attitude.md) in the steps, their
+queues emptied in that order.
 
 The program makes its managers once `init()` returned, then calls `startSteps()`:
 until then, the time moves on and no measure is given. It calls `stop()` first when it
@@ -92,10 +94,12 @@ done, and nothing is called after it, while the components stop and are destroye
 
 The program names the topics it wants in `SimConfig`
 ([sim_config.hpp](../../../cpp/lib/sim/include/sim/models/sim_config.hpp)), none by
-default. Two things that gz-transport does in silence are told:
+default: `flight-controller-sim` names those of the drone `quad` in the world
+`flight`. Two things that gz-transport does in silence are told:
 
 - a topic that it never finds: `silentTopics()` names each sensor that gave nothing in
-  the first second of simulated time;
+  the first second of simulated time. `flight-controller-sim` logs an error for each,
+  then ends in failure;
 - a message that it drops when the drone is too slow: `missingSamples()` counts the
   samples of the IMU missing in their times, but not those dropped after a reset.
 

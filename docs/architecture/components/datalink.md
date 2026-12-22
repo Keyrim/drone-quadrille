@@ -155,7 +155,7 @@ free:
 
 | Node                    | Thread of the timers                                       | Object of `datalink`                               |
 | ----------------------- | ---------------------------------------------------------- | -------------------------------------------------- |
-| Flight controller board | `Tim5TimerManager`, `configMAX_PRIORITIES - 1`, 1024 bytes | `configMAX_PRIORITIES - 3`, 4096 bytes, 1024 words |
+| Flight controller board | `Tim5TimerManager`, `configMAX_PRIORITIES - 1`, 1024 bytes | `configMAX_PRIORITIES - 4`, 4096 bytes, 1024 words |
 | Wi-Fi module            | `TimerManager`, `configMAX_PRIORITIES - 3`, 3072 bytes     | `configMAX_PRIORITIES - 5`, 3584 bytes             |
 | Laptop                  | `TimerManager`, named `timers`                             | Named `datalink`                                   |
 
@@ -797,8 +797,9 @@ are estimated from the sizes of the storage, not measured on a board.
 
 On the flight controller board, a record held takes 216 bytes. The
 program of the board, `flight-controller-board`, takes 53 284 bytes of
-RAM without telemetry (13 952 of `.data`, 39 332 of `.bss`) of its 128 KB;
-[telemetry](telemetry.md#the-memory-on-the-board) says what it adds and the
+RAM (13 952 of `.data`, 39 332 of `.bss`) without telemetry and the
+components that publish to it;
+[telemetry](telemetry.md#the-memory-on-the-board) says what they add and the
 total. In those 53 284, as measured, from the sizes of its symbols in the ELF:
 
 | Part                                                                                                      | RAM          |
@@ -810,9 +811,8 @@ total. In those 53 284, as measured, from the sizes of its symbols in the ELF:
 | `DatalinkManager`                                                                                         | 1 328 B      |
 
 So the node of one link, its buffers, link, object and manager, takes
-about 30.7 KB. Without telemetry, the program takes 72 404 bytes of flash,
-the `text` and the `data` that `arm-none-eabi-size` prints for its ELF;
-with telemetry, 109 164 bytes.
+about 30.7 KB. That program takes 72 404 bytes of flash, the `text` and the
+`data` that `arm-none-eabi-size` prints for its ELF.
 
 The program of the Wi-Fi module, `gateway`, runs the buffers of two
 links, 16 nodes, 4 neighbours each, a window of 16 on both links, and 64
@@ -844,7 +844,10 @@ through the sink:
 | Wi-Fi module            | `sys_evt` of ESP-IDF, "connected"  | 2304 bytes | 1400 bytes              |
 
 On the board, the thread of `datalink` was measured before it read the UART
-too; what it leaves since is in [Variants](#variants).
+too; what it leaves since is in [Variants](#variants). The start-up task of
+the board was measured without telemetry and the components that publish to it;
+what it leaves with them is in
+[telemetry](telemetry.md#the-memory-on-the-board).
 
 The path of a line through the sink, estimated rather than measured, takes
 about 750 bytes of stack on top of the `LogStream` of the log: the sink

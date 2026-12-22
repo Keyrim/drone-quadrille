@@ -18,6 +18,7 @@ approval.
   - [The compass](#the-compass)
   - [The correction](#the-correction)
   - [The active object](#the-active-object)
+  - [The telemetry](#the-telemetry)
   - [The logs](#the-logs)
 - [Debt](#debt)
 - [Rules not followed](#rules-not-followed)
@@ -100,17 +101,21 @@ its two clocks, `time::Clocks` ([time](time.md)).
 | `Gy86Backend`   | The [GY-86 board](../../hardware/hardware.md#gy-86-board): its MPU-6050 and its HMC5883L over [i2c](i2c.md), and its data ready pin. Portable code. |
 | `SimImuBackend` | The IMU and the compass of a simulated drone, in [sim](sim.md#the-simulated-sensors). It never fails.                                               |
 
-On the flight controller board, the program gives `Gy86Backend` an
-`I2c1Bus` and a `Pa15DataReady`, and the manager an `act::ao::ActiveObject`,
-the timer manager of the board, for both clocks, and `DRONE_IMU_CONFIG`.
+On the flight controller board, the program `flight-controller` gives
+`Gy86Backend` a port of the [shared bus](i2c.md#the-shared-bus) and a
+`Pa15DataReady`, and the manager an `act::ao::ActiveObject`, the timer
+manager of the board, for both clocks, and `DRONE_IMU_CONFIG`.
 `Pa15DataReady` and `DRONE_IMU_CONFIG` are the code of the board, in
 `stm32f405/`; the rest builds on every node and is tested on the laptop.
-The program makes and starts the bus before `imu`, and does not start
+The program makes and starts the bus before `imu`, and starts no sensor
 without it.
 
-`imu` is not in the program `flight-controller` yet: it joins it with
-[attitude](attitude.md). It runs in its test program,
-`imu-board-check`, and in simulation in `attitude-sim-check`, both described in
+In simulation, it gives the manager a queue of [the step](sim.md#the-step),
+and an `ImuConfig` with no value: Gazebo gives the measures in the axes of the
+drone.
+
+The test programs of `imu` are `imu-board-check` on the board, and
+`attitude-sim-check` in simulation, both described in
 [tests](../../process/tests.md#manual-tests).
 
 ## Inside
@@ -345,6 +350,22 @@ EXTI line 15, on the rising edge.
 
 The handler `EXTI15_10_IRQHandler` serves the lines 10 to 15 of EXTI. A later
 user of a line from 10 to 14 must share it.
+
+### The telemetry
+
+`ImuManager` is given a node of [telemetry](telemetry.md#the-tree-and-its-paths),
+under which it makes its own, `imu`. It publishes its measures in its thread,
+just after the listener is told, with the time of the sample. An empty measure, a
+failed read and a change of state publish nothing.
+
+| Group       | Channels      | Unit    | Natural rate | Scale  | Offset |
+| ----------- | ------------- | ------- | ------------ | ------ | ------ |
+| `imu.gyro`  | `x`, `y`, `z` | `rad/s` | 1000 Hz      | 0.0011 | 0      |
+| `imu.accel` | `x`, `y`, `z` | `m/s^2` | 1000 Hz      | 0.005  | 0      |
+| `imu.mag`   | `x`, `y`, `z` | `uT`    | 71 Hz        | 0.01   | 0      |
+
+Each scale holds the full range that `Gy86Backend` sets, with
+[the correction](#the-correction).
 
 ### The logs
 

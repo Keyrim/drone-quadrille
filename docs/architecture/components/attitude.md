@@ -15,6 +15,7 @@ approval.
   - [The filter](#the-filter)
   - [The state](#the-state)
   - [The state of the heading](#the-state-of-the-heading)
+  - [The telemetry](#the-telemetry)
   - [The logs](#the-logs)
 - [Debt](#debt)
 - [Rules not followed](#rules-not-followed)
@@ -70,8 +71,11 @@ of the drone. The program gives it its thread, an
 [active object](#the-active-object), and the timer managers of its clocks,
 `time::Clocks` ([time](time.md)).
 
-`attitude` is not in the program `flight-controller` yet: it joins it with `imu`. It
-runs in its test programs, `attitude-board-check` on the board and
+The program `flight-controller` runs `attitude` on the board and in simulation, and
+gives it a `NullAttitudeListener`, which does nothing: nothing takes the attitude yet,
+it is only published.
+
+The test programs of `attitude` are `attitude-board-check` on the board and
 `attitude-sim-check` in simulation, against the exact attitude, described in
 [tests](../../process/tests.md#manual-tests).
 
@@ -89,7 +93,7 @@ The control loop makes a turn at each sample of the IMU, in a thread of its own
    the estimator the sample, or the change of state, then the field of the compass,
    read in the step of that sample or before.
 3. At the end of the turn, the manager tells its listener the attitude that the
-   estimator made, if any.
+   estimator made, if any, then [publishes](#the-telemetry) it.
 
 There is one place per kind of data, the IMU and the compass: the last deposit wins,
 and is given to the estimator once. The places are written and taken under one
@@ -211,6 +215,22 @@ A start with no accepted field takes the nose for the north, and is `DRIFTING`: 
 drone with no compass still has its roll and its pitch. The first field accepted
 then gives the heading at once. After a heading that was `CORRECTED` once, a
 field accepted again brings it back slowly.
+
+### The telemetry
+
+`AttitudeManager` is given a node of
+[telemetry](telemetry.md#the-tree-and-its-paths), under which it makes its own,
+`attitude`. It publishes the attitude just after the listener is told, with the
+same time, and only while the state is `READY`.
+
+| Group             | Channels        | Unit    | Natural rate | Scale  | Offset |
+| ----------------- | --------------- | ------- | ------------ | ------ | ------ |
+| `attitude.angles` | `roll`, `pitch` | `deg`   | 1000 Hz      | 0.01   | 0      |
+| `attitude.angles` | `heading`       | `deg`   | 1000 Hz      | 0.01   | 180    |
+| `attitude.rate`   | `x`, `y`, `z`   | `rad/s` | 1000 Hz      | 0.0011 | 0      |
+
+The offset of the heading puts 0 to 360° on 16 bits. The angles are calculated only
+when their group is on.
 
 ### The logs
 

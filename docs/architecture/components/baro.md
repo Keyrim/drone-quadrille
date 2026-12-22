@@ -15,6 +15,7 @@ approval.
   - [The public state](#the-public-state)
   - [The backend](#the-backend)
   - [The active object](#the-active-object)
+  - [The telemetry](#the-telemetry)
   - [The logs](#the-logs)
 - [Debt](#debt)
 - [Rules not followed](#rules-not-followed)
@@ -71,20 +72,21 @@ two clocks, `time::Clocks` ([time](time.md)).
 | `Bmp581Backend`  | The [BMP581](../../hardware/hardware.md#barometer) over [i2c](i2c.md). Portable code.       |
 | `SimBaroBackend` | The barometer of a simulated drone, in [sim](sim.md#the-simulated-sensors). It never fails. |
 
-On the flight controller board, the program gives `Bmp581Backend` a port of
-the shared bus, `I2cBusPort`, and the manager an `act::ao::ActiveObject` and
-the timer manager of the board, for both clocks. In
-`baro-board-check` the port of [imu](imu.md) is made first, so that it goes
-first when both wait ([i2c](i2c.md#the-shared-bus)).
-`baro` holds no code of the board: it builds on every node and is tested on
-the laptop. The program makes the
-shared bus and its ports before `baro`, and does not start without it
-([i2c](i2c.md#the-shared-bus)).
+On the flight controller board, the program `flight-controller` gives
+`Bmp581Backend` a port of the shared bus, `I2cBusPort`, and the manager an
+`act::ao::ActiveObject` and the timer manager of the board, for both clocks.
+The port of [imu](imu.md) is made first, so that it goes first when both wait
+([i2c](i2c.md#the-shared-bus)). `baro` holds no code of the board: it builds
+on every node and is tested on the laptop. The program makes the shared bus
+and its ports before `baro`, and starts no sensor without them. In simulation,
+it gives the manager a queue of [the step](sim.md#the-step).
 
-`baro` is not in the program `flight-controller` yet: it joins it with
-[imu](imu.md) and [attitude](attitude.md). It runs in its test program,
-`baro-board-check`, together with `imu`, and in simulation in `attitude-sim-check`,
-both described in [tests](../../process/tests.md#manual-tests).
+In both, the listener is a `NullBaroListener`, which does nothing: nothing takes
+the pressure yet ([attitude](attitude.md#debt)), it is only published.
+
+The test programs of `baro` are `baro-board-check` on the board, together with
+`imu`, and `attitude-sim-check` in simulation, both described in
+[tests](../../process/tests.md#manual-tests).
 
 ## Inside
 
@@ -242,6 +244,20 @@ of 4 KB. Its priority is in
 [ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#decision).
 `baro-board-check`, which runs without `attitude`, sets it just below the one of
 `imu`.
+
+### The telemetry
+
+`BaroManager` is given a node of [telemetry](telemetry.md#the-tree-and-its-paths),
+under which it makes its own, `baro`. It publishes its measures as
+[imu](imu.md#the-telemetry) does, after the listener is told.
+
+| Group              | Channels | Unit   | Natural rate | Scale | Offset  |
+| ------------------ | -------- | ------ | ------------ | ----- | ------- |
+| `baro.pressure`    | `p`      | `Pa`   | 50 Hz        | 0.5   | 101 325 |
+| `baro.temperature` | `t`      | `degC` | 50 Hz        | 0.01  | 0       |
+
+The offset is the pressure at sea level. A pressure out of 84 941 to
+117 708 Pa is published saturated; the listener is told the measure itself.
 
 ### The logs
 

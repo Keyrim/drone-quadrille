@@ -125,16 +125,19 @@ row. Any spreadsheet opens it, and so does `pandas.read_csv` or a plotting
 tool; a file is written as the rows come, so it may be opened while the
 `backend` runs. Which groups are sent, and at what rate, is the YAML file,
 `telemetry.yaml` in the working directory of the `backend`, or the path given as
-its second argument: `cpp/config/telemetry.yaml` is the example, every rate 0.
+its second argument: `cpp/config/telemetry.yaml` is the example, which turns on the
+groups of the sensors, of the radio and of the attitude.
 Save the file, and the `backend` sends the new rates to every drone within a
 second; its log of the ground says if the file is refused
 ([telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file)).
 
 ## Simulation
 
-To run the simulation, in the devcontainer, start Gazebo, whose clock the
-simulated drone waits for, then the `backend`, then the drone, each in a
-terminal of its own:
+To run the simulation, in the devcontainer, start Gazebo, then the `backend`,
+then `flight-controller-sim`, each in a terminal of its own. The last one waits
+for the clock of Gazebo and reads the sensors of the drone in its world: when
+they give nothing, it
+[ends in failure](../architecture/components/sim.md#the-simulated-sensors).
 
 ```sh
 scripts/gazebo.sh [--headless]
