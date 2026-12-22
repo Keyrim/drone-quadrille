@@ -374,7 +374,7 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   ([the active object](#the-active-object)): a handler later than that may
   find more calls of one timer waiting than the queue holds, and the post
   refused fails its assertion.
-- A field may be up to a period of the compass, about 14 ms, older than its
+- A field may be up to a period of the compass, about 13 ms, older than its
   time says: the compass measures on its own, and its data ready is not wired.
   At 200 °/s of yaw, that is about 3° of heading. Accepted by the owner until a
   flight mode uses the heading.
