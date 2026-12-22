@@ -83,6 +83,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
         SOURCES
             tests/test_check_groups.cpp
             tests/test_check_scenario.cpp
+            tests/test_counts.cpp
             tests/test_csv_field.cpp
             tests/test_csv_telemetry_writer.cpp
             tests/test_datalink_telemetry.cpp

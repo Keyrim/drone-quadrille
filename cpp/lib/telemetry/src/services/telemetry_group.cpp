@@ -70,6 +70,10 @@ namespace
         {
             return "its scale is not finite and positive";
         }
+        if (!std::isfinite(channel.offset))
+        {
+            return "its offset is not finite";
+        }
         return nullptr;
     }
 
@@ -181,7 +185,8 @@ bool TelemetryGroup::publishLocked(act::os::Clock::time_point time, std::span<co
         m_tree.m_sink.reserve(time, m_index, static_cast<std::uint8_t>(m_channels.size()));
     for (std::size_t channel = 0; channel < counts.size(); ++channel)
     {
-        counts[channel] = toCount(values[channel], m_channels[channel].scale);
+        const ChannelSpec &spec = m_channels[channel];
+        counts[channel] = toCount(values[channel], spec.scale, spec.offset);
     }
     return true;
 }

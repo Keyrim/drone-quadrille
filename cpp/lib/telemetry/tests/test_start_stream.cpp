@@ -230,6 +230,22 @@ namespace
         EXPECT_EQ(m_writer.closes, 1);
     }
 
+    TEST_F(StartStreamTest, TheOffsetOfAChannelReachesTheStart)
+    {
+        telemetry_Description part = description(1, 0, 1, "baro", 50, 2);
+        // The second channel sets none
+        part.channels[0].offset = 101325.0F;
+
+        m_stream.takeDescription(part);
+        m_stream.takeSamples(record(1, 0, {gyro(1000, 1)}));
+        m_stream.flush();
+
+        ASSERT_EQ(m_writer.opened.size(), 1U);
+        const GroupInfo &group = m_writer.opened.front().groups.at(0);
+        EXPECT_FLOAT_EQ(group.channels.at(0).offset, 101325.0F);
+        EXPECT_FLOAT_EQ(group.channels.at(1).offset, 0.0F);
+    }
+
     TEST_F(StartStreamTest, RowsAreWrittenOnceAWindowOlderThanTheNewest)
     {
         describeConfig(1, 250, 50);

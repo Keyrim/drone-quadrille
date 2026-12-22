@@ -12,9 +12,10 @@ namespace quadrille::telemetry
 /** @brief One signal of a group, as the drone described it */
 struct ChannelInfo
 {
-    std::string name; ///< The name of the channel
-    std::string unit; ///< Its unit; may be empty
-    float scale{};    ///< The value of one count
+    std::string name;   ///< The name of the channel
+    std::string unit;   ///< Its unit; may be empty
+    float scale{};      ///< The value of one count
+    float offset{0.0F}; ///< The value of the count 0
 };
 
 /** @brief One group of a start, as the drone described it */

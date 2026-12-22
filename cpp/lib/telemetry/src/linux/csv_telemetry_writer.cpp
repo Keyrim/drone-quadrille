@@ -7,6 +7,7 @@
 #include "telemetry/utilities/counts.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -47,6 +48,48 @@ namespace
                            negative ? "-" : "",
                            magnitude / MICROSECONDS,
                            magnitude % MICROSECONDS);
+    }
+
+    /** @brief The most decimals of a cell */
+    constexpr int MAX_DECIMALS = 6;
+
+    /** @brief How far from a whole number, relative to itself, a scale may be to count as whole */
+    constexpr double WHOLE_TOLERANCE = 1e-4;
+
+    /**
+     * @brief The decimals of the cells of a channel: the fewest that make its scale whole
+     * @param scale The value of one count
+     * @return From 0 to MAX_DECIMALS; MAX_DECIMALS when no fewer make the scale whole
+     */
+    int decimalsOf(float scale)
+    {
+        constexpr double TEN = 10.0;
+        double scaled = scale;
+        for (int decimals = 0; decimals < MAX_DECIMALS; ++decimals)
+        {
+            if (std::abs(scaled - std::round(scaled)) <= WHOLE_TOLERANCE * std::abs(scaled))
+            {
+                return decimals;
+            }
+            scaled *= TEN;
+        }
+        return MAX_DECIMALS;
+    }
+
+    /**
+     * @brief Write the value of a cell
+     * @param value The value of a channel
+     * @param decimals The decimals of the cell
+     * @return The text; a value that rounds to 0 has no sign
+     */
+    std::string cellOf(float value, int decimals)
+    {
+        std::string text = std::format("{:.{}f}", value, decimals);
+        if (text.starts_with('-') && text.find_first_not_of("-0.") == std::string::npos)
+        {
+            text.erase(0, 1);
+        }
+        return text;
     }
 
     /** @brief The name of the file of a start, for a time of the laptop */
@@ -132,8 +175,10 @@ CsvTelemetryWriter::WriteResult CsvTelemetryWriter::write(const GroundRow &row)
         for (std::size_t channel = 0; channel < group.channels.size() && channel < counts.size();
              ++channel)
         {
-            const float value = fromCount(counts.at(channel), group.channels.at(channel).scale);
-            values.at(m_firstColumn.at(index) + channel) = std::format("{:.6g}", value);
+            const ChannelInfo &info = group.channels.at(channel);
+            values.at(m_firstColumn.at(index) + channel) =
+                cellOf(fromCount(counts.at(channel), info.scale, info.offset),
+                       decimalsOf(info.scale));
         }
     }
     return writeLine(values);

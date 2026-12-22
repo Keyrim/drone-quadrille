@@ -555,6 +555,47 @@ namespace
         EXPECT_EQ(refusals(), 4U);
     }
 
+    TEST_F(TelemetryTreeTest, AnOffsetThatIsNotFiniteIsRefused)
+    {
+        static constexpr std::array<ChannelSpec, 1> INFINITE{
+            {{.name = "v",
+              .unit = "",
+              .scale = 1.0F,
+              .offset = std::numeric_limits<float>::infinity()}}};
+        static constexpr std::array<ChannelSpec, 1> NOT_A_NUMBER{
+            {{.name = "v",
+              .unit = "",
+              .scale = 1.0F,
+              .offset = std::numeric_limits<float>::quiet_NaN()}}};
+
+        const TelemetryGroup infinite = m_tree.root().createGroup("a", NATURAL_HZ, INFINITE);
+        const TelemetryGroup notANumber = m_tree.root().createGroup("b", NATURAL_HZ, NOT_A_NUMBER);
+
+        EXPECT_FALSE(infinite.isValid());
+        EXPECT_FALSE(notANumber.isValid());
+        EXPECT_EQ(refusals(), 2U);
+        EXPECT_EQ(std::ranges::count_if(m_log.lines,
+                                        [](const std::string &line) {
+                                            return line.find("its offset is not finite") !=
+                                                   std::string::npos;
+                                        }),
+                  2);
+    }
+
+    TEST_F(TelemetryTreeTest, TheCountsOfAGroupAreCountedFromItsOffset)
+    {
+        static constexpr std::array<ChannelSpec, 1> PRESSURE{
+            {{.name = "p", .unit = "Pa", .scale = 0.5F, .offset = 101325.0F}}};
+        TelemetryGroup group = m_tree.root().createGroup("baro", NATURAL_HZ, PRESSURE);
+        const std::array<RateEntry, 1> entries{{{.path = "root", .hz = NATURAL_HZ}}};
+        ASSERT_TRUE(m_tree.applyRates(entries).changed);
+
+        EXPECT_TRUE(group.publish(at(0), {101324.0F}));
+
+        ASSERT_EQ(m_sink.samples.size(), 1U);
+        EXPECT_EQ(m_sink.samples.front().counts, std::vector<std::int16_t>{-2});
+    }
+
     TEST_F(TelemetryTreeTest, AGroupAfterTheFirstConfigIsRefused)
     {
         const TelemetryGroup before = m_tree.root().createGroup("before", NATURAL_HZ, ONE);
