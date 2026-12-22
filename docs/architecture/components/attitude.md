@@ -129,7 +129,9 @@ program owns it, and starts it once `init()` succeeded. The events, `AttitudeEve
 are the wake-up of a deposit and the call of the backup, with the number of its
 start. The wake-up follows the rule of the data ready of `imu`, its flag included;
 the call of the backup, the one of the timers of `imu`. The object holds
-`AttitudeManager::QUEUE_CAPACITY` events, two of each kind, while the loop keeps up.
+`AttitudeManager::QUEUE_CAPACITY` events: every one that can wait, even when the loop
+does not keep up, as counted in
+[attitude_manager.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_manager.hpp).
 
 On the flight controller board, the object is an
 `act::ao::ActiveObject<AttitudeEvent, AttitudeManager::QUEUE_CAPACITY>`, with a stack

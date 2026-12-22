@@ -33,8 +33,14 @@ namespace
     /** @brief The samples told without waiting, once READY */
     constexpr std::uint32_t SAMPLES = 20'000;
 
-    /** @brief The longest wait for READY, on a loaded machine: longer, the loop does not run */
-    constexpr std::chrono::seconds LONGEST_START{30};
+    /** @brief The bursts of samples whose last one is waited for, once READY */
+    constexpr std::uint32_t BURSTS = 100'000;
+
+    /** @brief The samples of a burst at most */
+    constexpr std::uint32_t LONGEST_BURST = 8;
+
+    /** @brief The longest wait for the loop, on a loaded machine: longer, it does not run */
+    constexpr std::chrono::seconds LONGEST_WAIT{30};
 
     /** @brief The rate around Z of the sample of a time: its sign says if the time, in
      *         milliseconds, is even */
@@ -46,7 +52,7 @@ namespace
     }
 
     /** @brief A listener that checks each attitude told, in the thread of the object; only
-     *         isReady is read by another thread while it runs */
+     *         lastTime is read by another thread while it runs */
     class CheckingListener final : public AbsAttitudeListener
     {
       public:
@@ -57,74 +63,127 @@ namespace
                 return;
             }
             ++ready;
-            if (data.time <= m_lastTime)
+            if (data.time <= lastTime.load())
             {
                 ++notLater;
             }
-            m_lastTime = data.time;
             // The offset learnt, taken off the rate, is too small to change its sign.
             if (!data.angularRate.has_value() || data.angularRate->z * rateAt(data.time) <= 0.0F)
             {
                 ++torn;
             }
-            isReady.store(true);
+            lastTime.store(data.time);
         }
 
-        std::atomic<bool> isReady{false}; ///< Whether READY was told
-        std::uint32_t ready{0};           ///< The READY ones told
-        std::uint32_t notLater{0};        ///< Those not later than the one before
-        std::uint32_t torn{0};            ///< Those whose rate is not that of their time
-
-      private:
-        act::os::Clock::time_point m_lastTime;
+        /** @brief The time of the last READY one told; zero before the first */
+        std::atomic<act::os::Clock::time_point> lastTime;
+        std::uint32_t ready{0};    ///< The READY ones told
+        std::uint32_t notLater{0}; ///< Those not later than the one before
+        std::uint32_t torn{0};     ///< Those whose rate is not that of their time
     };
 
-    TEST(AttitudeThreads, NoSampleIsTornNorLostUncounted)
+    /** @brief The attitude in the thread of its object; that of the test is that of imu */
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class AttitudeThreadsTest : public testing::Test
     {
-        // Never moved: the backup does not fire.
-        act::timer::ManualTimerManager clock;
-        diag::CaptureLogSink sink;
-        diag::DiagManager diag{{.system = clock, .logical = clock}, sink};
-        CheckingListener listener;
-        act::ao::ActiveObject<AttitudeEvent, AttitudeManager::QUEUE_CAPACITY> events;
-        AttitudeManager manager{{.system = clock, .logical = clock}, diag, events, listener};
-        ASSERT_TRUE(diag.init());
-        ASSERT_TRUE(manager.init());
-        events.start(manager);
-
-        // This thread is that of imu.
-        MadeUpImu imu;
-        std::uint32_t samples = 0;
-        const auto tellSample = [&] {
-            const float rate = rateAt(imu.time + MadeUpImu::PERIOD);
-            manager.onImuData(imu.sample({.x = 0.0F, .y = 0.0F, .z = rate}, LEVEL_UP));
-            ++samples;
-            if (samples % COMPASS_EVERY == 0)
-            {
-                manager.onCompassData(imu.compass(imu::CompassState::MEASURING, LEVEL_FIELD));
-            }
-        };
-        manager.onImuData(imu.change(imu::ImuState::MEASURING));
-        // The start needs START_SAMPLES samples taken: a loaded machine could write them all over.
-        const auto deadline = std::chrono::steady_clock::now() + LONGEST_START;
-        while (!listener.isReady.load() && std::chrono::steady_clock::now() < deadline)
+      protected:
+        void SetUp() override
         {
-            tellSample();
-            std::this_thread::yield();
+            ASSERT_TRUE(m_diag.init());
+            ASSERT_TRUE(m_manager.init());
+            m_events.start(m_manager);
+            m_manager.onImuData(m_imu.change(imu::ImuState::MEASURING));
+            // The start needs START_SAMPLES samples taken: a loaded machine could write them all
+            // over.
+            const auto deadline = std::chrono::steady_clock::now() + LONGEST_WAIT;
+            while (!isReady() && std::chrono::steady_clock::now() < deadline)
+            {
+                tellSample();
+                std::this_thread::yield();
+            }
+            ASSERT_TRUE(isReady());
         }
-        EXPECT_TRUE(listener.isReady.load());
+
+        void TearDown() override
+        {
+            // Before the manager, its handler, is destroyed.
+            m_events.stop();
+        }
+
+        /** @brief imu tells a sample, and a field every COMPASS_EVERY */
+        void tellSample()
+        {
+            const float rate = rateAt(m_imu.time + MadeUpImu::PERIOD);
+            m_manager.onImuData(m_imu.sample({.x = 0.0F, .y = 0.0F, .z = rate}, LEVEL_UP));
+            ++m_samples;
+            if (m_samples % COMPASS_EVERY == 0)
+            {
+                m_manager.onCompassData(m_imu.compass(imu::CompassState::MEASURING, LEVEL_FIELD));
+            }
+        }
+
+        /** @brief Whether a READY attitude was told */
+        [[nodiscard]] bool isReady() const
+        {
+            return m_listener.lastTime.load() != act::os::Clock::time_point{};
+        }
+
+        /** @brief Wait until the attitude of the last sample is told
+         *  @return Whether it was, within LONGEST_WAIT */
+        [[nodiscard]] bool waitForLastSample() const
+        {
+            const auto deadline = std::chrono::steady_clock::now() + LONGEST_WAIT;
+            while (m_listener.lastTime.load() != m_imu.time)
+            {
+                if (std::chrono::steady_clock::now() >= deadline)
+                {
+                    return false;
+                }
+                std::this_thread::yield();
+            }
+            return true;
+        }
+
+        act::timer::ManualTimerManager m_clock; ///< Never moved: the backup does not fire
+        diag::CaptureLogSink m_sink;
+        diag::DiagManager m_diag{{.system = m_clock, .logical = m_clock}, m_sink};
+        CheckingListener m_listener;
+        act::ao::ActiveObject<AttitudeEvent, AttitudeManager::QUEUE_CAPACITY> m_events;
+        AttitudeManager m_manager{
+            {.system = m_clock, .logical = m_clock}, m_diag, m_events, m_listener};
+        MadeUpImu m_imu;
+        std::uint32_t m_samples{0}; ///< The samples told
+    };
+
+    TEST_F(AttitudeThreadsTest, NoSampleIsTornNorLostUncounted)
+    {
         for (std::uint32_t k = 0; k < SAMPLES; ++k)
         {
             tellSample();
         }
         // Handles what waits, then ends the thread: what the listener holds can be read.
-        events.stop();
+        m_events.stop();
 
-        EXPECT_EQ(listener.ready + AttitudeEstimator::START_SAMPLES - 1 +
-                      manager.overwrittenSamples(),
-                  samples);
-        EXPECT_EQ(listener.notLater, 0U);
-        EXPECT_EQ(listener.torn, 0U);
+        EXPECT_EQ(m_listener.ready + AttitudeEstimator::START_SAMPLES - 1 +
+                      m_manager.overwrittenSamples(),
+                  m_samples);
+        EXPECT_EQ(m_listener.notLater, 0U);
+        EXPECT_EQ(m_listener.torn, 0U);
+    }
+
+    TEST_F(AttitudeThreadsTest, TheLastSampleOfABurstGetsItsTurn)
+    {
+        // It may come while a turn of the burst takes its wake-up and its deposits, where no test
+        // can stop the loop: enough bursts end there. Without a turn of its own, it would wait for
+        // the backup, which never fires here.
+        for (std::uint32_t burst = 0; burst < BURSTS; ++burst)
+        {
+            for (std::uint32_t k = 0; k <= burst % LONGEST_BURST; ++k)
+            {
+                tellSample();
+            }
+            ASSERT_TRUE(waitForLastSample()) << "burst " << burst;
+        }
     }
 
 } // namespace

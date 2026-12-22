@@ -20,7 +20,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <variant>
 
 namespace quadrille::diag
 {
@@ -44,10 +43,13 @@ class AttitudeManager : public act::foundation::AbsManager,
                         private AbsAttitudeListener // of its own estimator
 {
   public:
-    /** @brief The events the object of attitude holds, two of each kind: the wake-up of imu handled
-     *         and the next one, the call of the backup started again since and the current one; a
-     *         program declares its object with it */
-    static constexpr std::size_t QUEUE_CAPACITY = 2 * std::variant_size_v<AttitudeEvent>;
+    /** @brief The events the object of attitude holds: every one that can wait, the one handled
+     *         included, even when the turns last longer than BACKUP_PERIOD. 2 wake-ups of imu, the
+     *         one handled and the next; 3 calls of the backup, those of its last three starts; 1
+     *         call more, of an older start, where the thread of the timers can be paused between
+     *         taking a call and posting it, as on the laptop. A program declares its object with
+     *         it */
+    static constexpr std::size_t QUEUE_CAPACITY = 2 + 3 + 1;
 
   public:
     /**

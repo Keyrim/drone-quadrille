@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <vector>
 
 namespace quadrille::attitude
@@ -23,6 +24,10 @@ class RecordingAttitudeListener final : public AbsAttitudeListener
     void onAttitude(const AttitudeData &data) override
     {
         this->data.push_back(data);
+        if (duringCall)
+        {
+            duringCall();
+        }
     }
 
     /** @return The last data told; there must be one */
@@ -38,7 +43,8 @@ class RecordingAttitudeListener final : public AbsAttitudeListener
         return anglesOf(last().orientation.value_or(Quaternion{}));
     }
 
-    std::vector<AttitudeData> data; ///< The data told, in order
+    std::vector<AttitudeData> data;   ///< The data told, in order
+    std::function<void()> duringCall; ///< What a test does in each call, once the data is kept
 };
 
 } // namespace quadrille::attitude

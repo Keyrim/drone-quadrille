@@ -19,6 +19,7 @@
 #include <act_foundation/pointer_callback.hpp>
 #include <act_timer/manual_timer_manager.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -178,6 +179,34 @@ namespace
         EXPECT_EQ(m_manager.overwrittenSamples(), 0U);
     }
 
+    TEST_F(AttitudeManagerTest, AFieldAsksForNoTurn)
+    {
+        ready();
+
+        field(LEVEL_FIELD);
+
+        EXPECT_EQ(m_events.pending(), 0U);
+    }
+
+    TEST_F(AttitudeManagerTest, TheListenerIsToldOnceTheFieldIsGiven)
+    {
+        ready();
+        still(AttitudeEstimator::DRIFTING_SAMPLES);
+        ASSERT_EQ(last().heading, HeadingState::DRIFTING);
+        // The logs show at once that a field is accepted; the attitude told, at the next sample.
+        std::size_t corrected = 0;
+        m_listener.duringCall = [&] {
+            corrected = m_sink.linesWith({"the heading is corrected by the compass"});
+        };
+        sample({}, LEVEL_UP);
+        field(LEVEL_FIELD);
+
+        turn();
+
+        EXPECT_EQ(corrected, 1U);
+        EXPECT_EQ(last().time, m_imu.time);
+    }
+
     TEST_F(AttitudeManagerTest, AFieldIsGivenOnce)
     {
         ready();
@@ -299,6 +328,37 @@ namespace
 
         EXPECT_EQ(m_listener.data.size(), told + 1);
         EXPECT_EQ(m_manager.turnsWithoutSample(), 0U);
+    }
+
+    TEST_F(AttitudeManagerTest, TheQueueHoldsTheEventsOfTurnsLongerThanTheBackup)
+    {
+        ready();
+        // The backup is about to fire as the first turn starts, and each turn lasts longer than it:
+        // the call of its own start comes before its end.
+        m_logical.advance(BACKUP_PERIOD - milliseconds{1});
+        std::size_t mostPending = 0;
+        m_listener.duringCall = [&] {
+            m_logical.advance(BACKUP_PERIOD);
+            mostPending = std::max(mostPending, m_events.pending());
+        };
+        sample({}, LEVEL_UP);
+        // Once the wake-up is cleared, before the turn starts the backup again: imu, then the
+        // backup.
+        m_logical.beforeNextStartOrStop(act::foundation::PointerCallback<>::Of([this] {
+            sample({}, LEVEL_UP);
+            m_logical.advance(milliseconds{1});
+        }));
+        ASSERT_TRUE(m_events.runOne());
+        // The next wake-up, the call that came before the turn started the backup, and its own.
+        EXPECT_EQ(m_events.pending(), 3U);
+
+        // The next turn, with those two calls still behind it, gets a wake-up and a call more.
+        m_logical.beforeNextStartOrStop(
+            act::foundation::PointerCallback<>::Of([this] { sample({}, LEVEL_UP); }));
+        ASSERT_TRUE(m_events.runOne());
+
+        EXPECT_EQ(mostPending, 5U);
+        EXPECT_EQ(m_events.refusedCount(), 0U);
     }
 
     TEST_F(AttitudeManagerTest, TheImuLostThenBack)
