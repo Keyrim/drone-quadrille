@@ -85,8 +85,8 @@ which its component publishes it. A **channel** has a name, a unit and a
 **scale**, the value of one count in the unit. The sizes are in
 [telemetry_constants.hpp](../../../cpp/lib/telemetry/include/telemetry/constants/telemetry_constants.hpp).
 Those of the names, the units and the paths are choices. A group holds up to
-`MAX_CHANNELS` channels, as many as a sample can have in one record: a sample
-is never cut. The description of a group does not limit it: it goes in
+`MAX_CHANNELS` channels, no more than a sample can have in one record: a
+sample is never cut. The description of a group does not limit it: it goes in
 [parts](#the-messages-and-the-rows).
 
 The nodes and the groups are members of their owners and linked into a list
@@ -226,13 +226,12 @@ its applied rate, then the seconds of a cut its slots hold at those rates, and
 the paths of the file that name no node of the tree, which it ignores.
 `estimateSecondsHeld()`
 ([seconds_held.hpp](../../../cpp/lib/telemetry/include/telemetry/utilities/seconds_held.hpp))
-computes them by placing whole samples in the records, each group at its own
+computes them by placing whole samples over the slots, each group at its own
 rate, as the packer does. The flush period bounds the figure: a record leaves
 once its first sample is `FLUSH_PERIOD` old, so at a light load it holds the
-rows of that period, not `ROWS_SIZE` bytes of them. The figure is an estimate
-over a few records: above what the slots hold by a few percent at the most
-seen, and below it, up to several times, with a fast group beside many slow
-wide ones, since the placing starts with a row that has every group.
+rows of that period, not `ROWS_SIZE` bytes of them. The figure is what the
+slots hold when the first row has every group, within about a tenth of what
+they hold on average.
 
 ### The messages and the rows
 
@@ -339,8 +338,8 @@ assembler, by the copy being applied and by the plan, beside the record being
 packed, the tree, the lock and the timer of the passes. The slots are the
 bulk, and the owner's choice of 64 sets what a cut holds ([Risks](#risks)).
 
-`telemetry-board-check` measures on the board what
-[its test](../../process/tests.md#manual-tests) logs:
+The figures of the board, measured by `telemetry-board-check`, run as
+[its manual test](../../process/tests.md#manual-tests) says:
 
 - the calls of `publish()` of a cycle take 65 to 66 us at the longest, with a
   sample of 75 channels, one of 3 and one of 2;
@@ -425,16 +424,15 @@ configuration, a channel that came already being kept as it first came. The
 writer is told a configuration once a part of every group came under it, and
 the rates are those of these parts. A part that is not valid, or whose path or
 count of channels is not the one held for its group, is dropped with a warning.
-Records that come before are held, up to a limit, then decoded: a
-record is never refused for coming before its description, as after a restart
-of the `backend`. A record of a start never seen closes the stream kept, and
-opens another: the rows held of the old start go to its file, the new start
-to a new one. The receiver remembers the last `CLOSED_STARTS_KEPT` starts it closed for a
-drone,
-and drops a record of one of them, logged once per start, so that a stray
-record never replaces the file of the current start. When a drone is lost, the
-receiver writes the rows it holds and keeps the file open: heard again with
-the same start, the drone goes on in the same file.
+Records that come before the writer opens are held, up to a limit, then
+decoded: a record is never refused for coming before its description, as after
+a restart of the `backend`. A record of a start never seen closes the stream
+kept, and opens another: the rows held of the old start go to its file, the new
+start to a new one. The receiver remembers the last `CLOSED_STARTS_KEPT` starts
+it closed for a drone, and drops a record of one of them, logged once per
+start, so that a stray record never replaces the file of the current start.
+When a drone is lost, the receiver writes the rows it holds and keeps the file
+open: heard again with the same start, the drone goes on in the same file.
 
 ### The order of the rows
 
@@ -519,14 +517,16 @@ on the network, started fresh: the verdict checks one start of one drone.
 - A wide group fills records badly: from 39 channels, a record holds one of
   its samples. 40 channels at 250 Hz take 250 records a second, more than the
   link carries.
-- When a record is dropped on the way, `datalink` sends it again
-  `RELIABLE_RETRY`, 1 s, later, and the slots are held from the missing record
-  on: with 64 slots, above 64 records a second, samples are lost at each record
-  dropped. A wide group reaches it sooner: 75 channels at 50 Hz alone make 50
-  records a second; with `check.fast` at 250 Hz beside it, 100, since a wide
-  sample closes the record begun before it.
+- A record dropped on the way holds its stream until `datalink` sends it
+  again ([datalink](datalink.md#limitations)): with 64 slots, above 64 records
+  a second, samples are lost at each record dropped. A wide group reaches it
+  sooner: 75 channels at 50 Hz alone make 50 records a second; with
+  `check.fast` at 250 Hz beside it, 100, since a wide sample closes the record
+  begun before it.
 - A large group waits longer for its file: at most about 80 parts of
-  descriptions a second go through their 4 slots. The samples that come
+  descriptions a second go through their 4 slots, which are acknowledged once
+  per `RELIABLE_ACK_PERIOD`, 50 ms
+  ([datalink](datalink.md#the-reliable-delivery)). The samples that come
   meanwhile are held by the ground, up to a limit.
 - A cut holds what its slots hold: 64 slots of `ROWS_SIZE` bytes of rows,
   about 1.9 s of the IMU (9 channels at 250 Hz), about 0.7 s of the whole loop
@@ -568,5 +568,5 @@ on the network, started fresh: the verdict checks one start of one drone.
 - The check programs send no logs to the ground.
 - The check with the board passes on the first run after a reset of the Wi-Fi
   module, 5 runs of 5, and loses samples in the later ones, 6 runs of 6,
-  whatever the size of the groups. The cause is TBD, blocked by a study of the
+  with or without a wide group. The cause is TBD, blocked by a study of the
   path through the Wi-Fi module when a second ground node comes.
