@@ -51,4 +51,15 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
             quadrille-diag-stm32f405
             stm32f405-device
     )
+
+    # The program of the calibration: the raw measures on RTT, for scripts/calibrate-imu.sh.
+    quadrille_stm32f405_executable(imu-calibration-record tests/stm32f405/calibration_record.cpp)
+    target_link_libraries(imu-calibration-record
+        PRIVATE
+            quadrille-imu-stm32f405
+            quadrille-i2c-stm32f405
+            quadrille-time-stm32f405
+            quadrille-diag-stm32f405
+            stm32f405-device
+    )
 endif()
