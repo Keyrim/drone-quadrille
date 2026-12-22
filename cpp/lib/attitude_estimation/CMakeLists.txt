@@ -5,6 +5,9 @@
 
 add_library(quadrille-attitude-estimation STATIC
     src/services/attitude_filter.cpp
+    src/services/attitude_manager.cpp
+    src/types/attitude_state.cpp
+    src/types/heading_state.cpp
     src/utilities/angles_of.cpp
     src/utilities/rotations.cpp
 )
@@ -19,6 +22,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
         SOURCES
             tests/test_angles_of.cpp
             tests/test_attitude_filter.cpp
+            tests/test_attitude_manager.cpp
             tests/test_rotations.cpp
         LIBS quadrille-attitude-estimation quadrille-diag-linux
     )

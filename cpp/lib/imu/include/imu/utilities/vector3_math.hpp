@@ -45,14 +45,14 @@ namespace quadrille::imu
  * @brief Add to a vector another one times a value
  * @param base The vector added to
  * @param value What the other is multiplied by
- * @param vector The other vector
- * @return base + value × vector
+ * @param added The other vector
+ * @return base + value × added
  */
-[[nodiscard]] inline Vector3 addScaled(const Vector3 &base, float value, const Vector3 &vector)
+[[nodiscard]] inline Vector3 addScaled(const Vector3 &base, float value, const Vector3 &added)
 {
-    return {.x = base.x + (value * vector.x),
-            .y = base.y + (value * vector.y),
-            .z = base.z + (value * vector.z)};
+    return {.x = base.x + (value * added.x),
+            .y = base.y + (value * added.y),
+            .z = base.z + (value * added.z)};
 }
 
 } // namespace quadrille::imu

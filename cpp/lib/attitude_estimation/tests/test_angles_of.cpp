@@ -36,6 +36,9 @@ namespace
         EXPECT_NEAR(std::remainder(actual.heading - expected.heading, 360.0F), 0.0F, NEAR);
     }
 
+    // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the angles are
+    // the cases themselves, each read where it is used
+
     TEST(AnglesOfTest, TheNoseToTheNorth)
     {
         expectNear(turnedBy({}), {.roll = 0.0F, .pitch = 0.0F, .heading = 0.0F});
@@ -95,6 +98,8 @@ namespace
         EXPECT_TRUE(std::isfinite(angles.roll));
         EXPECT_TRUE(std::isfinite(angles.heading));
     }
+
+    // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
 
 } // namespace
 } // namespace quadrille::attitude_estimation
