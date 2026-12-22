@@ -429,6 +429,78 @@ namespace
         EXPECT_EQ(m_uplink.descriptions.size(), 3U);
     }
 
+    TEST_F(TelemetryManagerTest, AGroupIsDescribedInParts)
+    {
+        const TelemetryGroup five{m_imu.createGroup("five", NATURAL_HZ, FIVE)};
+
+        apply(1, {entry("imu", 500)});
+
+        ASSERT_EQ(m_uplink.descriptions.size(), 4U);
+        EXPECT_EQ(m_uplink.descriptions[0].channel_count, 2U);
+        EXPECT_EQ(m_uplink.descriptions[0].first_channel, 0U);
+
+        const telemetry_Description &head = m_uplink.descriptions[2];
+        EXPECT_EQ(head.index, 2U);
+        EXPECT_EQ(head.channel_count, 5U);
+        EXPECT_EQ(head.first_channel, 0U);
+        ASSERT_EQ(head.channels_count, 3U);
+        EXPECT_STREQ(head.channels[0].name, "a");
+        EXPECT_STREQ(head.channels[2].name, "c");
+
+        const telemetry_Description &tail = m_uplink.descriptions[3];
+        EXPECT_EQ(tail.index, 2U);
+        EXPECT_EQ(tail.channel_count, 5U);
+        EXPECT_EQ(tail.first_channel, 3U);
+        ASSERT_EQ(tail.channels_count, 2U);
+        EXPECT_STREQ(tail.channels[0].name, "d");
+        EXPECT_STREQ(tail.channels[1].name, "e");
+        EXPECT_STREQ(tail.path, head.path);
+        EXPECT_EQ(tail.natural_hz, head.natural_hz);
+        EXPECT_EQ(tail.applied_hz, head.applied_hz);
+    }
+
+    TEST_F(TelemetryManagerTest, APartRefusedGoesAtTheNextPass)
+    {
+        const TelemetryGroup five{m_imu.createGroup("five", NATURAL_HZ, FIVE)};
+        m_uplink.descriptionResults = {SendResult::OK,
+                                       SendResult::OK,
+                                       SendResult::OK,
+                                       SendResult::FULL};
+        apply(1, {entry("imu", 500)});
+        ASSERT_EQ(m_uplink.descriptions.size(), 4U);
+
+        pass();
+
+        ASSERT_EQ(m_uplink.descriptions.size(), 5U);
+        EXPECT_EQ(m_uplink.descriptions[3].first_channel, 3U);
+        EXPECT_EQ(m_uplink.descriptions[4].index, 2U);
+        EXPECT_EQ(m_uplink.descriptions[4].first_channel, 3U);
+
+        pass();
+        EXPECT_EQ(m_uplink.descriptions.size(), 5U);
+    }
+
+    TEST_F(TelemetryManagerTest, ANewConfigDescribesFromTheFirstPart)
+    {
+        const TelemetryGroup five{m_imu.createGroup("five", NATURAL_HZ, FIVE)};
+        m_uplink.descriptionResults = {SendResult::OK,
+                                       SendResult::OK,
+                                       SendResult::OK,
+                                       SendResult::FULL};
+        apply(1, {entry("imu", 500)});
+        ASSERT_EQ(m_uplink.descriptions.size(), 4U);
+
+        apply(2, {entry("imu", 250)});
+
+        ASSERT_EQ(m_uplink.descriptions.size(), 8U);
+        EXPECT_EQ(m_uplink.descriptions[4].config, 2U);
+        EXPECT_EQ(m_uplink.descriptions[4].index, 0U);
+        EXPECT_EQ(m_uplink.descriptions[4].first_channel, 0U);
+        EXPECT_EQ(m_uplink.descriptions[6].index, 2U);
+        EXPECT_EQ(m_uplink.descriptions[6].first_channel, 0U);
+        EXPECT_EQ(m_uplink.descriptions[7].first_channel, 3U);
+    }
+
     TEST_F(TelemetryManagerTest, ANewConfigSendsTheRowsOfTheOldOneFirst)
     {
         apply(1, {entry("imu", 1000)});

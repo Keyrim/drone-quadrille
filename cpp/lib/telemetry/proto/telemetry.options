@@ -10,7 +10,9 @@ telemetry.Description.index int_size:IS_8
 telemetry.Description.path max_size:25
 telemetry.Description.natural_hz int_size:IS_16
 telemetry.Description.applied_hz int_size:IS_16
-telemetry.Description.channels max_count:5
+telemetry.Description.channels max_count:3
+telemetry.Description.channel_count int_size:IS_8
+telemetry.Description.first_channel int_size:IS_8
 telemetry.Channel.name max_size:9
 telemetry.Channel.unit max_size:7
 telemetry.Samples msgid:19

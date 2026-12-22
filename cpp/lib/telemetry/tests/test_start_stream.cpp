@@ -69,6 +69,7 @@ namespace
         std::memcpy(made.path, path.data(), path.size());
         made.natural_hz = 1000;
         made.applied_hz = appliedHz;
+        made.channel_count = channels;
         made.channels_count = channels;
         for (std::uint8_t i = 0; i < channels; ++i)
         {
@@ -77,6 +78,47 @@ namespace
             made.channels[i].scale = 0.5F;
         }
         return made;
+    }
+
+    /** @brief A part of the description of a group of `channelCount` channels: `channels` of
+     *         them, from `first` on, named from 'a' + first */
+    telemetry_Description partOf(std::uint32_t config,
+                                 std::uint8_t index,
+                                 std::uint8_t groups,
+                                 std::string_view path,
+                                 std::uint16_t appliedHz,
+                                 std::uint8_t channelCount,
+                                 std::uint8_t first,
+                                 std::uint8_t channels)
+    {
+        telemetry_Description made = description(config, index, groups, path, appliedHz, channels);
+        made.channel_count = channelCount;
+        made.first_channel = first;
+        for (std::uint8_t i = 0; i < channels; ++i)
+        {
+            made.channels[i].name[0] = static_cast<char>('a' + first + i);
+        }
+        return made;
+    }
+
+    /** @brief A part of `imu.five`, the only group, of 5 channels */
+    telemetry_Description fivePart(std::uint32_t config,
+                                   std::uint16_t appliedHz,
+                                   std::uint8_t first,
+                                   std::uint8_t channels)
+    {
+        return partOf(config, 0, 1, "imu.five", appliedHz, 5, first, channels);
+    }
+
+    /** @brief The names of the channels of a group, one after the other */
+    std::string namesOf(const GroupInfo &group)
+    {
+        std::string names;
+        for (const ChannelInfo &channel : group.channels)
+        {
+            names += channel.name;
+        }
+        return names;
     }
 
     /** @brief A record of samples, made by the packer as the drone makes it */
@@ -354,6 +396,73 @@ namespace
 
         EXPECT_TRUE(m_writer.rows.empty());
         EXPECT_EQ(m_writer.closes, 1);
+    }
+
+    TEST_F(StartStreamTest, PartsInAnyOrderMakeTheGroup)
+    {
+        m_stream.takeDescription(fivePart(1, 100, 3, 2));
+        EXPECT_TRUE(m_writer.opened.empty());
+
+        m_stream.takeDescription(fivePart(1, 100, 0, 3));
+
+        ASSERT_EQ(m_writer.opened.size(), 1U);
+        ASSERT_EQ(m_writer.opened.front().groups.size(), 1U);
+        EXPECT_EQ(namesOf(m_writer.opened.front().groups.front()), "abcde");
+    }
+
+    TEST_F(StartStreamTest, APartTwiceIsTakenOnce)
+    {
+        m_stream.takeDescription(fivePart(1, 100, 0, 3));
+        m_stream.takeDescription(fivePart(1, 100, 0, 3));
+        EXPECT_TRUE(m_writer.opened.empty());
+
+        m_stream.takeDescription(fivePart(1, 100, 3, 2));
+
+        ASSERT_EQ(m_writer.opened.size(), 1U);
+        EXPECT_EQ(namesOf(m_writer.opened.front().groups.front()), "abcde");
+    }
+
+    TEST_F(StartStreamTest, PartsOfTwoConfigsCompleteOneAnother)
+    {
+        m_stream.takeDescription(fivePart(1, 100, 0, 3));
+        m_stream.takeDescription(fivePart(2, 50, 3, 2));
+
+        ASSERT_EQ(m_writer.opened.size(), 1U);
+        EXPECT_EQ(namesOf(m_writer.opened.front().groups.front()), "abcde");
+        ASSERT_EQ(m_writer.configs.size(), 2U);
+        EXPECT_EQ(m_writer.configs.at(0).first, 1U);
+        EXPECT_EQ(m_writer.configs.at(0).second, (std::vector<std::uint16_t>{100}));
+        EXPECT_EQ(m_writer.configs.at(1).first, 2U);
+        EXPECT_EQ(m_writer.configs.at(1).second, (std::vector<std::uint16_t>{50}));
+
+        m_stream.takeDescription(fivePart(2, 50, 0, 3));
+
+        EXPECT_EQ(m_writer.opened.size(), 1U);
+        EXPECT_EQ(m_writer.configs.size(), 2U);
+    }
+
+    TEST_F(StartStreamTest, APartThatDoesNotMatchIsDropped)
+    {
+        m_stream.takeDescription(fivePart(1, 100, 0, 3));
+
+        m_stream.takeDescription(partOf(1, 0, 1, "imu.other", 100, 5, 3, 2)); // another path
+        m_stream.takeDescription(partOf(1, 0, 1, "imu.five", 100, 6, 3, 2));  // another count
+        m_stream.takeDescription(fivePart(1, 100, 4, 3)); // past the channels of the group
+
+        EXPECT_EQ(logged("description"), 3U);
+        EXPECT_TRUE(m_writer.opened.empty());
+
+        m_stream.takeDescription(fivePart(1, 100, 3, 2));
+        ASSERT_EQ(m_writer.opened.size(), 1U);
+        EXPECT_EQ(namesOf(m_writer.opened.front().groups.front()), "abcde");
+    }
+
+    TEST_F(StartStreamTest, ADescriptionWithoutTheCountOfChannelsIsDropped)
+    {
+        m_stream.takeDescription(partOf(1, 0, 1, "imu.five", 100, 0, 0, 3));
+
+        EXPECT_EQ(logged("description"), 1U);
+        EXPECT_TRUE(m_writer.opened.empty());
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

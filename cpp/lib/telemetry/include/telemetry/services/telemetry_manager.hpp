@@ -225,11 +225,17 @@ class TelemetryManager : public act::foundation::AbsManager,
     /** @brief Send the record being made, and begin another */
     void sendRecord();
 
-    /** @brief Send the descriptions not sent yet, until the uplink refuses one */
+    /** @brief Send the parts of the descriptions not sent yet, until the uplink refuses one */
     void sendDescriptions();
 
-    /** @brief Make the description of a group @return False when the group does not exist */
-    [[nodiscard]] bool describe(std::size_t index, telemetry_Description &out);
+    /**
+     * @brief Make a part of the description of a group
+     * @param index The group
+     * @param first The index in the group of the first channel of the part, at most its count
+     * @param out The part, zeroed by the caller
+     * @return False when the group does not exist
+     */
+    [[nodiscard]] bool describe(std::size_t index, std::size_t first, telemetry_Description &out);
 
     /** @brief Warn of the samples lost, at most once per LOST_WARNING_PERIOD */
     void reportLost();
@@ -269,7 +275,8 @@ class TelemetryManager : public act::foundation::AbsManager,
     std::uint32_t m_lostCarry{0};
     std::uint32_t m_lostUnreported{0};
     std::optional<act::os::Clock::time_point> m_lastLostWarning; ///< On the system clock
-    std::size_t m_describeNext{0};
+    std::size_t m_describeNext{0};                               ///< The next group to describe
+    std::size_t m_describeFirst{0}; ///< The first channel of its next part
     bool m_configured{false};
     std::uint32_t m_config{0};
 

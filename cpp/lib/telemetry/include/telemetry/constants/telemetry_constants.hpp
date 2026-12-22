@@ -19,8 +19,11 @@ constexpr std::uint32_t SAMPLES_ID = 19;     ///< telemetry.Samples
 /** @brief The most groups a drone has: the groups of a row are a mask of 32 bits */
 constexpr std::size_t MAX_GROUPS = 32;
 
-/** @brief The most channels a group has: the description of a group fits one record */
+/** @brief The most channels a group has */
 constexpr std::size_t MAX_CHANNELS = 5;
+
+/** @brief The channels of a group in one part of its description */
+constexpr std::size_t CHANNELS_PER_PART = 3;
 
 /** @brief The size of the name of a channel, in characters */
 constexpr std::size_t NAME_SIZE = 8;
@@ -50,8 +53,9 @@ constexpr std::uint32_t MAX_RATE_HZ = 65'535;
 // The sizes above are those of telemetry.options, and the ids those of the generated messages.
 static_assert(sizeof(telemetry_Samples::rows.bytes) == ROWS_SIZE,
               "telemetry.options: Samples.rows max_size must be ROWS_SIZE");
-static_assert(sizeof(telemetry_Description::channels) / sizeof(telemetry_Channel) == MAX_CHANNELS,
-              "telemetry.options: Description.channels max_count must be MAX_CHANNELS");
+static_assert(sizeof(telemetry_Description::channels) / sizeof(telemetry_Channel) ==
+                  CHANNELS_PER_PART,
+              "telemetry.options: Description.channels max_count must be CHANNELS_PER_PART");
 static_assert(sizeof(telemetry_Channel::name) == NAME_SIZE + 1,
               "telemetry.options: Channel.name max_size must be NAME_SIZE + 1");
 static_assert(sizeof(telemetry_Channel::unit) == UNIT_SIZE + 1,

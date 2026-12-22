@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -54,25 +55,9 @@ void StartStream::takeDescription(const telemetry_Description &description)
     {
         return;
     }
-    const std::size_t index = description.index;
-    if (!m_groups.at(index).has_value())
-    {
-        GroupInfo group;
-        group.path = textOf(description.path);
-        group.naturalHz = static_cast<std::uint16_t>(description.natural_hz);
-        group.appliedHz = static_cast<std::uint16_t>(description.applied_hz);
-        for (std::size_t i = 0; i < description.channels_count; ++i)
-        {
-            const telemetry_Channel &channel =
-                description.channels[i]; // NOLINT(*-pro-bounds-constant-array-index)
-            group.channels.push_back(ChannelInfo{.name = textOf(channel.name),
-                                                 .unit = textOf(channel.unit),
-                                                 .scale = channel.scale});
-        }
-        m_channels.at(index) = static_cast<std::uint8_t>(description.channels_count);
-        m_groups.at(index) = std::move(group);
-    }
+    keep(description);
 
+    const std::size_t index = description.index;
     ConfigRates &rates = m_configs[description.config];
     if (rates.appliedHz.empty())
     {
@@ -88,15 +73,50 @@ void StartStream::takeDescription(const telemetry_Description &description)
     advance();
 }
 
+void StartStream::keep(const telemetry_Description &part)
+{
+    std::optional<Group> &held = m_groups.at(part.index);
+    if (!held.has_value())
+    {
+        Group made;
+        made.info.path = textOf(part.path);
+        made.info.naturalHz = static_cast<std::uint16_t>(part.natural_hz);
+        made.info.appliedHz = static_cast<std::uint16_t>(part.applied_hz);
+        made.info.channels.resize(part.channel_count);
+        made.came.assign(part.channel_count, false);
+        made.missing = part.channel_count;
+        m_channels.at(part.index) = static_cast<std::uint8_t>(part.channel_count);
+        held = std::move(made);
+    }
+    for (std::size_t i = 0; i < part.channels_count; ++i)
+    {
+        const std::size_t at = part.first_channel + i;
+        if (held->came.at(at))
+        {
+            continue;
+        }
+        const telemetry_Channel &channel =
+            part.channels[i]; // NOLINT(*-pro-bounds-constant-array-index)
+        held->info.channels.at(at) = ChannelInfo{.name = textOf(channel.name),
+                                                 .unit = textOf(channel.unit),
+                                                 .scale = channel.scale};
+        held->came.at(at) = true;
+        --held->missing;
+    }
+}
+
 bool StartStream::accept(const telemetry_Description &description)
 {
     if (description.groups == 0 || description.groups > MAX_GROUPS ||
         description.index >= description.groups || description.channels_count == 0 ||
-        description.channels_count > MAX_CHANNELS)
+        description.channel_count == 0 || description.channel_count > MAX_CHANNELS ||
+        description.first_channel + description.channels_count > description.channel_count)
     {
         m_logger.warning() << "description dropped: group " << description.index << " of "
                            << description.groups << " with " << description.channels_count
-                           << " channels, start " << m_start << " of node " << m_drone;
+                           << " channels from " << description.first_channel << " of "
+                           << description.channel_count << ", start " << m_start << " of node "
+                           << m_drone;
         return false;
     }
     if (m_groups.empty())
@@ -110,13 +130,24 @@ bool StartStream::accept(const telemetry_Description &description)
                            << " has " << m_groups.size();
         return false;
     }
+    const std::optional<Group> &held = m_groups.at(description.index);
+    if (held.has_value() && (held->info.path != textOf(description.path) ||
+                             held->info.channels.size() != description.channel_count))
+    {
+        m_logger.warning() << "description dropped: group " << description.index << " of "
+                           << description.channel_count << " channels where " << held->info.path
+                           << " has " << held->info.channels.size() << ", start " << m_start
+                           << " of node " << m_drone;
+        return false;
+    }
     return true;
 }
 
 void StartStream::advance()
 {
-    if (m_state == State::WAITING &&
-        std::ranges::all_of(m_groups, [](const auto &group) { return group.has_value(); }))
+    if (m_state == State::WAITING && std::ranges::all_of(m_groups, [](const auto &group) {
+            return group.has_value() && group->missing == 0;
+        }))
     {
         open();
     }
@@ -135,7 +166,7 @@ void StartStream::open()
     {
         if (group.has_value())
         {
-            info.groups.push_back(*group);
+            info.groups.push_back(group->info);
         }
     }
     if (m_writer.open(info) != AbsTelemetryWriter::WriteResult::OK)
