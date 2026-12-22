@@ -179,7 +179,7 @@ wire soldered:
 | Unplug and plug back, 9 times                                        | Each loss within 10 ms, back to `MEASURING` about 100 to 200 ms after the plug; no bus stuck, no `recover()`. One bounce: lost, back after 0 retries, lost again 140 ms later.                        |
 | Stack of the task of `imu`                                           | After the unplugs and the values lines, with the task of `imu` before its active object; the stack of the active object is in the table of 2026-12-20 below.                                          |
 | 179 s, the driver of I2C1 waiting only for the STOP a transfer asked | No sample without values, no compass failure.                                                                                                                                                         |
-| Axes of the compass, X to the north                                  | Not checked: only X to the north was read; see the Debt of [imu](../architecture/components/imu.md#debt).                                                                                             |
+| Axes of the compass, X to the north                                  | Only X to the north was read, which does not check them. The axes: [GY-86 board](../hardware/hardware.md#gy-86-board).                                                                                |
 
 What the bench measured of the barometer and the shared bus, on 2026-12-14 and
 2026-12-15, with the barometer at `0x47`. On the bench, the barometer and the

@@ -109,6 +109,19 @@ the [wiring](#wiring) says. Unplugged, the board loses its power: plugged
 back, the MPU-6050 is asleep, its registers at their defaults and its bypass
 off.
 
+Its axes are X and Y along the arrows printed on it, and Z out of the face of
+the chips. The gyroscope, the accelerometer and the compass all have them,
+checked by turning the board by hand: the field and the gravity turn as the
+gyroscope says.
+
+On the drone, it is mounted with its chips up and its X arrow to the left:
+
+| Direction of the drone | Axis of the GY-86 board |
+| ---------------------- | ----------------------- |
+| Forward                | −Y                      |
+| Left                   | +X                      |
+| Up                     | +Z                      |
+
 ## Barometer
 
 Replaces the MS5611 of the GY-86 board, on the same I2C bus.

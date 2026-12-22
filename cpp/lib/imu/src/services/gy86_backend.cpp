@@ -107,7 +107,7 @@ namespace
     /**
      * @brief The axes of the compass in those of the MPU-6050: row i gives the axis i of the
      *        MPU-6050 from the axes X, Y, Z of the compass
-     * @note The identity until the bench says otherwise.
+     * @note The identity: the two chips have the same axes on the GY-86 board.
      */
     constexpr std::array<std::array<float, 3>, 3> COMPASS_TO_MPU{{
         {1.0F, 0.0F, 0.0F},

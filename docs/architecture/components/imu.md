@@ -51,10 +51,11 @@ at each turn of [the compass](#the-compass), slower than the samples:
 A field is told once: the compass has a call of its own because a field copied
 in each sample would be taken for a new measure at each one.
 
-The axes are those of the MPU-6050, as printed on the GY-86 board; the
-compass is turned into them by a fixed matrix in `Gy86Backend`
-([gy86_backend.cpp](../../../cpp/lib/imu/src/services/gy86_backend.cpp)), the
-identity today: its axes are not checked ([Debt](#debt)).
+The axes are those of the
+[GY-86 board](../../hardware/hardware.md#gy-86-board). A fixed matrix in
+`Gy86Backend`
+([gy86_backend.cpp](../../../cpp/lib/imu/src/services/gy86_backend.cpp)) turns
+the compass into those of the MPU-6050: the identity, as they are the same.
 
 When the listener is called, and why a call is short, is the contract of
 `AbsImuListener`, in
@@ -333,16 +334,16 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   it is `MEASURING` again, each place marked by a `TBD` comment in
   `ImuManager`. TBD; blocked by the system errors of
   [diag](diag.md), which has none yet.
-- The axes of the drone: the measurements are in the axes of the MPU-6050.
-  TBD; blocked by the mounting of the GY-86 on the drone and by the
-  calibration, itself a TBD of
+- The axes of the drone: the measurements are in the axes of the GY-86 board,
+  which are not those of the drone
+  ([mounting](../../hardware/hardware.md#gy-86-board)). TBD: what turns them;
+  blocked by the design of `attitude-estimation`.
+- The calibration: the measurements are given as the chips measure them. On
+  the bench, the gyroscope gives about 1 °/s on X and Z at rest, the
+  accelerometer 10.2 m/s² with X up and 9.4 m/s² with Z up, and the compass has
+  an offset of about 12 µT, most of it on Y. TBD; blocked by the component that
+  runs a calibration, itself a TBD of
   [logical components](../logical-components.md#components).
-- The axes of the compass, checked against the north, and its calibration
-  (its offset). TBD; blocked by a check away from the metal of the bench. The
-  one measure of the bench, with the X arrow of the GY-86 to the north: X
-  +19 µT, the largest horizontal component, but Y −16 µT where about 0 was
-  expected. The one evidence for an axis: flat, the field Z is negative with
-  the acceleration Z positive (+9.4 m/s²), so the Z axes agree.
 
 ## Rules not followed
 
