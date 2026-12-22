@@ -29,6 +29,12 @@ target_link_libraries(quadrille-telemetry
     PRIVATE quadrille-warnings
 )
 
+# What the tests and the board checks of a component that publishes are given: a telemetry that
+# sends nothing, and one that records, on the laptop only.
+add_library(telemetry-test-support INTERFACE)
+target_include_directories(telemetry-test-support INTERFACE tests)
+target_link_libraries(telemetry-test-support INTERFACE quadrille-telemetry)
+
 if(QUADRILLE_NODE STREQUAL "linux" OR QUADRILLE_NODE STREQUAL "stm32f405")
     # The groups the test programs of the drone publish, each channel a known function of the time
     # of its sample, which the ground checks.

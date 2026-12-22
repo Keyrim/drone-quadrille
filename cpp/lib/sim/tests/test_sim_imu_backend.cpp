@@ -1,3 +1,4 @@
+#include "silent_telemetry.hpp"
 #include "sim/services/sim_imu_backend.hpp"
 
 #include "capture_log_sink.hpp"
@@ -87,8 +88,10 @@ namespace
         imu::RecordingImuListener m_listener;
         SimImuBackend m_backend;
         StepActiveObject<imu::ImuEvent, imu::ImuManager::QUEUE_CAPACITY> m_events;
+        telemetry::SilentTelemetry m_telemetry{m_diag};
         imu::ImuManager m_manager{{.system = m_system, .logical = m_logical},
                                   m_diag,
+                                  m_telemetry.root(),
                                   m_events,
                                   m_backend,
                                   m_listener,

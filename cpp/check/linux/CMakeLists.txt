@@ -32,4 +32,4 @@ target_compile_definitions(telemetry-sim-check
 quadrille_linux_executable(attitude-sim-check attitude_sim_check_main.cpp)
 target_link_libraries(attitude-sim-check PRIVATE
     attitude-check quadrille-sim quadrille-imu quadrille-baro quadrille-attitude
-    quadrille-time-linux quadrille-diag-linux)
+    quadrille-time-linux quadrille-diag-linux telemetry-test-support)

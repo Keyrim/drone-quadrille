@@ -18,6 +18,7 @@
 #include "imu/types/imu_event.hpp"
 #include "recording_baro_listener.hpp"
 #include "recording_imu_listener.hpp"
+#include "silent_telemetry.hpp"
 #include "sim/constants/sim_timings.hpp"
 #include "sim/models/sensor_topics.hpp"
 #include "sim/services/sim_manager.hpp"
@@ -389,8 +390,14 @@ namespace
         baro::BaroManager m_baro{
             m_clocks, m_diag, m_baroEvents, m_sim.baroBackend(), m_baroListener};
         PassingListener m_imuListener{m_attitude};
-        imu::ImuManager m_imu{
-            m_clocks, m_diag, m_imuEvents, m_sim.imuBackend(), m_imuListener, imu::ImuConfig{}};
+        telemetry::SilentTelemetry m_telemetry{m_diag};
+        imu::ImuManager m_imu{m_clocks,
+                              m_diag,
+                              m_telemetry.root(),
+                              m_imuEvents,
+                              m_sim.imuBackend(),
+                              m_imuListener,
+                              imu::ImuConfig{}};
     };
 
     TEST_F(SimSensorsTest, ABurstOfSamplesIsWorkedThroughOneByOne)

@@ -29,6 +29,7 @@
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/types/imu_event.hpp"
+#include "silent_telemetry.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/services/step_active_object.hpp"
 #include "sim/utilities/sensor_topics_of.hpp"
@@ -381,7 +382,15 @@ int main()
     }
     // Neutral: Gazebo gives the measures in the axes of the drone, and their bias is what a
     // calibration leaves.
-    ImuManager imu{clocks, diag, imuEvents, sim.imuBackend(), check, quadrille::imu::ImuConfig{}};
+    // imu is given its node; nothing is sent.
+    quadrille::telemetry::SilentTelemetry telemetry{diag};
+    ImuManager imu{clocks,
+                   diag,
+                   telemetry.root(),
+                   imuEvents,
+                   sim.imuBackend(),
+                   check,
+                   quadrille::imu::ImuConfig{}};
     if (!imu.init())
     {
         logger.error() << "imu did not start";

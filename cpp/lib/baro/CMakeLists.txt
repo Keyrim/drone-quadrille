@@ -39,5 +39,6 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
             quadrille-time-stm32f405
             quadrille-diag-stm32f405
             stm32f405-device
+            telemetry-test-support
     )
 endif()
