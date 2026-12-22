@@ -161,6 +161,15 @@ From a terminal, this stops the motors, and `true` allows them again:
 gz topic -t /quad/enable -m gz.msgs.Boolean -p 'data: false'
 ```
 
+To see the attitude that the code of the drone estimates, next to the exact one, start
+Gazebo, then this, and move the drone:
+
+```sh
+cpp/build/linux/check/linux/attitude-sim-check
+```
+
+[The manual tests](tests.md#manual-tests) say what it logs, and the gaps expected.
+
 SIGINT or SIGTERM stops a program cleanly. The drone and the `backend`
 find each other by the beacons each broadcasts to the port of the
 discovery, `QUADRILLE_DATALINK_PORT` of

@@ -95,10 +95,10 @@ What differs between the nodes is given by the program: the thread of
 `imu`, an [active object](#the-active-object), and the timer managers of
 its two clocks, `time::Clocks` ([time](time.md)).
 
-| Backend       | What it is                                                                                                                                            |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Gy86Backend` | The [GY-86 board](../../hardware/hardware.md#gy-86-board): its MPU-6050 and its HMC5883L over [i2c](i2c.md), and its data ready pin. Portable code.   |
-| TBD           | The virtual backend, which plays the errors of the real one in simulation; blocked by the step of [sim](sim.md) that gives it the measures of Gazebo. |
+| Backend         | What it is                                                                                                                                          |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Gy86Backend`   | The [GY-86 board](../../hardware/hardware.md#gy-86-board): its MPU-6050 and its HMC5883L over [i2c](i2c.md), and its data ready pin. Portable code. |
+| `SimImuBackend` | The IMU and the compass of a simulated drone, in [sim](sim.md#the-simulated-sensors). It never fails.                                               |
 
 On the flight controller board, the program gives `Gy86Backend` an
 `I2c1Bus` and a `Pa15DataReady`, and the manager an `act::ao::ActiveObject`,
@@ -110,7 +110,8 @@ without it.
 
 `imu` is not in the program `flight-controller` yet: it joins it with
 [attitude](attitude.md). It runs in its test program,
-`imu-board-check`, described in [tests](../../process/tests.md#manual-tests).
+`imu-board-check`, and in simulation in `attitude-sim-check`, both described in
+[tests](../../process/tests.md#manual-tests).
 
 ## Inside
 
@@ -208,7 +209,7 @@ and tells the data ready. Each step answers once with a `StepResult`
 `OK`, or a failure shared by every backend. A step ends in an interrupt, so
 the backend never waits. The state machine chains the steps: the handling of
 the errors is written once, and tested on the laptop with a fake backend that
-fails the step a test asks. That fake is nearly the virtual backend.
+fails the step a test asks.
 
 What is proper to one IMU hides in its steps. For `Gy86Backend`
 ([gy86_backend.hpp](../../../cpp/lib/imu/include/imu/services/gy86_backend.hpp)):

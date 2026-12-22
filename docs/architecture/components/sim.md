@@ -9,6 +9,8 @@ approval.
 
 - [Code](#code)
 - [Time](#time)
+- [The step](#the-step)
+- [The simulated sensors](#the-simulated-sensors)
 - [The drone and the world](#the-drone-and-the-world)
 - [Rules not followed](#rules-not-followed)
 - [Risks](#risks)
@@ -33,25 +35,72 @@ before it is known.
 
 The drone follows the clock of Gazebo, and Gazebo does not wait for it. TBD:
 a lockstep, where Gazebo waits at each step for the motor commands of each
-drone; blocked by the control loop, whose motor commands are the answer of
-the drone.
+drone; blocked by the control, whose motor commands are the answer of the
+drone.
 
 The first time of Gazebo sets the time of the timers; a later one moves
 it by the difference, with one call per deadline in the way, at its time,
-in the thread of gz-transport, with the mutex of `SimManager` held: a step
-longer than a period, or several steps received at once, as when the
-simulation is accelerated, misses none. A time that is not later does
-nothing. The calls of a timer and `stop()` never overlap: that mutex is
-held while a time is taken. `stop()` returns once a time being taken is
-done, and no time is taken after it: the program calls it first when it
-stops, so no timer of the logical clock is called while the components
-stop and are destroyed.
+in [the step](#the-step): a step longer than a period, or several steps
+received at once, as when the simulation is accelerated, misses none. A
+time that is not later calls no timer.
 
 A reset of the world in Gazebo starts its time again from zero, and the
 logical clock never goes back: a reset during a flight stops the
 `flight-controller` of each simulated drone. TBD: how the reset is
-detected; until then, the logical clock stands still after a reset, until
-the time of Gazebo passes the time it had.
+detected; until then, the logical clock stands still after a reset, and no
+measure is given, until the time of Gazebo passes the time it had.
+
+## The step
+
+In simulation, one thread runs the components that the time of the flight
+paces, in the same order at each run
+([ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md)):
+that of gz-transport, which gives every message of Gazebo, one at a time.
+`SimManager` does all of the work of a message before it takes the next one:
+
+1. The logical clock moves to the time of the message, that of its step: the
+   timers that are due post in the queues.
+2. The measure, if the message has one, is given to its
+   [simulated sensor](#the-simulated-sensors).
+3. The queues are emptied, in the order that the program gave them, and again until
+   none has a message.
+
+So a stop of Gazebo, then hundreds of messages at once, loses no sample: each is
+worked through before the next one is taken.
+
+A queue is a `StepActiveObject`
+([step_active_object.hpp](../../../cpp/lib/sim/include/sim/services/step_active_object.hpp)),
+which the program gives to a manager in place of an `act::ao::ActiveObject`: the
+manager sees no difference. A post from another thread, that of a timer of the
+system clock, waits for the next step.
+
+The program makes its managers once `init()` returned, then calls `startSteps()`:
+until then, the time moves on and no measure is given. It calls `stop()` first when it
+stops: a mutex is held during a step, so `stop()` returns once the one that runs is
+done, and nothing is called after it, while the components stop and are destroyed.
+
+## The simulated sensors
+
+`sim` gives the backends of [imu](imu.md#variants) and of [baro](baro.md#variants),
+`imuBackend()` and `baroBackend()`. Each step of a backend ends within its own call.
+
+| Sensor        | How it is read                                                                                                                                                    |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The IMU       | Its message is the data ready, and the read gives its values.                                                                                                     |
+| The compass   | A read of the IMU is a turn of the compass when a field came since the last one.                                                                                  |
+| The barometer | [baro](baro.md) reads on its own timer, and gets the last pressure; no temperature. Before the first one, the read ends in `NO_DATA`, as the BMP581 just started. |
+
+The program names the topics it wants in `SimConfig`
+([sim_config.hpp](../../../cpp/lib/sim/include/sim/models/sim_config.hpp)), none by
+default. Two things that gz-transport does in silence are told:
+
+- a topic that it never finds: `silentTopics()` names each sensor that gave nothing in
+  the first second of simulated time;
+- a message that it drops when the drone is too slow: `missingSamples()` counts the
+  samples of the IMU missing in their times.
+
+TBD: the simulated failures of the sensors; blocked by the scenarios of the
+simulation, not designed yet.
 
 ## The drone and the world
 
@@ -81,9 +130,12 @@ sets the pose of the drone: the gyroscope does not see such a move.
 - A push of the mouse that spins the drone above about 50 rad/s, faster than the
   gyroscope measures, can make the physics diverge at a step of 1 ms: Gazebo then stops
   with an error of ODE, and its window stays. Close it, and start Gazebo again.
+- One thread hides the races between two components, which each have a thread on the
+  board: [the tests of attitude](../../process/tests.md) look for one.
+- With several Gazebo at once on the laptop, a topic may never be found: the sensor is
+  told silent. Start again, with one.
 - Without lockstep, a laptop that cannot keep up lets the physics run
   ahead of the control loop, and the flight in simulation differs from
   the flight on the drone.
-- When the `flight-controller` stops while Gazebo publishes, a message of
-  the clock already being handled may still run in `SimManager` after it
-  is gone: gz-transport does not wait for it.
+- When a program stops while Gazebo publishes, a message already being handled may
+  still run in `SimManager` after it is gone: gz-transport does not wait for it.
