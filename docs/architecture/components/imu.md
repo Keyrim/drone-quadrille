@@ -370,6 +370,10 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   calibration started from the ground, whose values the drone keeps, as
   [pre-flight](../../specs/scenarios/pre-flight.md#calibration) asks; blocked by
   `params`, which does not exist yet.
+- The values of `DRONE_IMU_CONFIG` are provisional: found at the desk, whose metal
+  turns the field by 3 to 6° from one record to the next. TBD: those of the drone,
+  found outside; blocked by the GY-86 board, not fixed for good on the drone yet, and
+  by the raw measures, which reach the laptop through the J-Link and its wires only.
 
 ## Rules not followed
 
