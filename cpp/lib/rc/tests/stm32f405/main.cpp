@@ -26,6 +26,7 @@
 #include "rc/services/rc_manager.hpp"
 #include "rc/types/rc_event.hpp"
 #include "rc/types/rc_state.hpp"
+#include "silent_telemetry.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
@@ -232,7 +233,8 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
 // starts, and started by main(). The listener and rcManager are made before the init() of
-// diagManager: their constructors only create a logger and a timer, which do not need it started.
+// diagManager: their constructors only create loggers, a timer and a group of telemetry, which do
+// not need it started.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
 quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
@@ -256,7 +258,10 @@ act::ao::ActiveObject<quadrille::rc::RcEvent, quadrille::rc::RcManager::QUEUE_CA
 act::os::ThreadStack<RC_STACK_BYTES> rcStack;
 RcCheckListener rcListener{timers, diagManager, ibus};
 std::array<quadrille::rc::AbsRcListener *, 1> rcListeners{&rcListener};
-quadrille::rc::RcManager rcManager{clocks, diagManager, rcEvents, ibus, rcListeners};
+/** @brief rc is given its node; nothing is sent */
+quadrille::telemetry::SilentTelemetry silentTelemetry{diagManager};
+quadrille::rc::RcManager rcManager{
+    clocks, diagManager, silentTelemetry.root(), rcEvents, ibus, rcListeners};
 std::array<StackType_t, COUNTS_STACK_DEPTH> countsStack{};
 StaticTask_t countsTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
