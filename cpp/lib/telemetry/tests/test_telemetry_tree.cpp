@@ -1,11 +1,12 @@
 #include "capture_log_sink.hpp"
+#include "numbered_channels.hpp"
+#include "owned_sample.hpp"
 #include "recording_sample_sink.hpp"
 
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/models/channel_spec.hpp"
-#include "telemetry/models/queued_sample.hpp"
 #include "telemetry/models/rate_entry.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
@@ -87,12 +88,12 @@ namespace
             ASSERT_TRUE(m_diag.init());
         }
 
-        /** @brief The times of the samples pushed, in milliseconds */
-        [[nodiscard]] std::vector<std::int64_t> pushedTimesUs() const
+        /** @brief The times of the samples kept, in microseconds */
+        [[nodiscard]] std::vector<std::int64_t> keptTimesUs() const
         {
             std::vector<std::int64_t> times;
             times.reserve(m_sink.samples.size());
-            for (const QueuedSample &sample : m_sink.samples)
+            for (const OwnedSample &sample : m_sink.samples)
             {
                 times.push_back(sample.time.time_since_epoch().count());
             }
@@ -292,7 +293,7 @@ namespace
             gyro.publish(at(ms * MS), {0.0F, 0.0F, 0.0F});
         }
 
-        EXPECT_EQ(pushedTimesUs(), (std::vector<std::int64_t>{0, 4 * MS, 8 * MS}));
+        EXPECT_EQ(keptTimesUs(), (std::vector<std::int64_t>{0, 4 * MS, 8 * MS}));
     }
 
     TEST_F(TelemetryTreeTest, TwoGroupsAtOneRateKeepTheSameTimes)
@@ -310,7 +311,7 @@ namespace
 
         std::vector<std::int64_t> firstTimes;
         std::vector<std::int64_t> secondTimes;
-        for (const QueuedSample &sample : m_sink.samples)
+        for (const OwnedSample &sample : m_sink.samples)
         {
             (sample.group == first.index() ? firstTimes : secondTimes)
                 .push_back(sample.time.time_since_epoch().count());
@@ -335,7 +336,7 @@ namespace
 
         std::vector<std::int64_t> slowTimes;
         std::vector<std::int64_t> fastTimes;
-        for (const QueuedSample &sample : m_sink.samples)
+        for (const OwnedSample &sample : m_sink.samples)
         {
             (sample.group == slow.index() ? slowTimes : fastTimes)
                 .push_back(sample.time.time_since_epoch().count());
@@ -358,7 +359,7 @@ namespace
         {
             gyro.publish(at(FAR_US + (ms * MS)), {0.0F});
         }
-        EXPECT_EQ(pushedTimesUs(),
+        EXPECT_EQ(keptTimesUs(),
                   (std::vector<std::int64_t>{FAR_US, FAR_US + (4 * MS), FAR_US + (8 * MS)}));
 
         m_sink.samples.clear();
@@ -366,7 +367,7 @@ namespace
         {
             gyro.publish(at(ms * MS), {0.0F});
         }
-        EXPECT_EQ(pushedTimesUs(), (std::vector<std::int64_t>{-12 * MS, -8 * MS, -4 * MS}));
+        EXPECT_EQ(keptTimesUs(), (std::vector<std::int64_t>{-12 * MS, -8 * MS, -4 * MS}));
     }
 
     TEST_F(TelemetryTreeTest, ValuesBecomeCounts)
@@ -378,11 +379,11 @@ namespace
         gyro.publish(at(0), {1.23F, -0.5F, 0.0F});
 
         ASSERT_EQ(m_sink.samples.size(), 1U);
-        const QueuedSample &sample = m_sink.samples.front();
+        const OwnedSample &sample = m_sink.samples.front();
         EXPECT_EQ(sample.counts[0], 123);
         EXPECT_EQ(sample.counts[1], -50);
         EXPECT_EQ(sample.counts[2], 0);
-        EXPECT_EQ(sample.channels, 3);
+        EXPECT_EQ(sample.counts.size(), 3U);
         EXPECT_EQ(sample.group, gyro.index());
     }
 
@@ -414,15 +415,10 @@ namespace
 
     TEST_F(TelemetryTreeTest, TooManyChannelsAreRefused)
     {
-        static constexpr std::array<ChannelSpec, MAX_CHANNELS + 1> SIX{
-            {{.name = "a", .unit = "", .scale = 1.0F},
-             {.name = "b", .unit = "", .scale = 1.0F},
-             {.name = "c", .unit = "", .scale = 1.0F},
-             {.name = "d", .unit = "", .scale = 1.0F},
-             {.name = "e", .unit = "", .scale = 1.0F},
-             {.name = "f", .unit = "", .scale = 1.0F}}};
+        static constexpr auto NAMES = numberedNames<MAX_CHANNELS + 1>();
+        static constexpr auto TOO_MANY = numberedChannels(NAMES, 1.0F);
 
-        const TelemetryGroup tooMany = m_tree.root().createGroup("many", NATURAL_HZ, SIX);
+        const TelemetryGroup tooMany = m_tree.root().createGroup("many", NATURAL_HZ, TOO_MANY);
         const TelemetryGroup none = m_tree.root().createGroup("none", NATURAL_HZ, {});
 
         EXPECT_FALSE(tooMany.isValid());
@@ -431,13 +427,34 @@ namespace
         EXPECT_EQ(m_tree.groupCount(), 0U);
     }
 
+    TEST_F(TelemetryTreeTest, AGroupOfTheMostChannelsIsMade)
+    {
+        static constexpr auto NAMES = numberedNames<MAX_CHANNELS>();
+        static constexpr auto MOST = numberedChannels(NAMES, 0.5F);
+
+        TelemetryGroup group = m_tree.root().createGroup("most", NATURAL_HZ, MOST);
+        ASSERT_TRUE(group.isValid());
+        const std::array<RateEntry, 1> entries{{{.path = "root", .hz = NATURAL_HZ}}};
+        ASSERT_TRUE(m_tree.applyRates(entries).changed);
+        std::array<float, MAX_CHANNELS> values{};
+        values.back() = 37.0F;
+
+        EXPECT_TRUE(group.publish(at(0), values));
+
+        ASSERT_EQ(m_sink.samples.size(), 1U);
+        ASSERT_EQ(m_sink.samples.front().counts.size(), 75U);
+        EXPECT_EQ(m_sink.samples.front().counts.back(), 74);
+        EXPECT_EQ(refusals(), 0U);
+    }
+
     TEST_F(TelemetryTreeTest, ANameTooLongIsRefused)
     {
         static constexpr std::array<ChannelSpec, 1> LONG_CHANNEL{
-            {{.name = "toolongname", .unit = "", .scale = 1.0F}}};
+            {{.name = "a-name-of-17-char", .unit = "", .scale = 1.0F}}};
         static constexpr std::array<ChannelSpec, 1> LONG_UNIT{
-            {{.name = "v", .unit = "toolong", .scale = 1.0F}}};
-        TelemetryNode node = m_tree.root().createNode("a-component-with-a-long");
+            {{.name = "v", .unit = "unit-of-9", .scale = 1.0F}}};
+        // With its group, a path of 33 characters
+        TelemetryNode node = m_tree.root().createNode("a-component-with-a-long-name");
 
         const TelemetryGroup channel = m_tree.root().createGroup("g", NATURAL_HZ, LONG_CHANNEL);
         const TelemetryGroup unit = m_tree.root().createGroup("h", NATURAL_HZ, LONG_UNIT);
@@ -447,6 +464,19 @@ namespace
         EXPECT_FALSE(unit.isValid());
         EXPECT_FALSE(path.isValid());
         EXPECT_EQ(refusals(), 3U);
+    }
+
+    TEST_F(TelemetryTreeTest, TextsOfTheirFullSizeAreTaken)
+    {
+        static constexpr std::array<ChannelSpec, 1> FULL_CHANNEL{
+            {{.name = "a-name-of-16-chr", .unit = "unit-of8", .scale = 1.0F}}};
+        // With its group, a path of 32 characters
+        TelemetryNode node = m_tree.root().createNode("a-component-with-a-long-nam");
+
+        const TelemetryGroup group = node.createGroup("name", NATURAL_HZ, FULL_CHANNEL);
+
+        EXPECT_TRUE(group.isValid());
+        EXPECT_EQ(refusals(), 0U);
     }
 
     TEST_F(TelemetryTreeTest, AnInvalidNameIsRefused)

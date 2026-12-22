@@ -1,7 +1,6 @@
 #include "telemetry/linux/csv_telemetry_writer.hpp"
 
 #include "diag/services/diag_manager.hpp"
-#include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/linux/csv_field.hpp"
 #include "telemetry/linux/ground_row.hpp"
 #include "telemetry/linux/start_info.hpp"
@@ -130,7 +129,7 @@ CsvTelemetryWriter::WriteResult CsvTelemetryWriter::write(const GroundRow &row)
             continue;
         }
         const GroupInfo &group = m_groups.at(index);
-        for (std::size_t channel = 0; channel < group.channels.size() && channel < MAX_CHANNELS;
+        for (std::size_t channel = 0; channel < group.channels.size() && channel < counts.size();
              ++channel)
         {
             const float value = fromCount(counts.at(channel), group.channels.at(channel).scale);

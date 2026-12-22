@@ -1,5 +1,6 @@
 #include "capture_log_sink.hpp"
 #include "fake_uplink.hpp"
+#include "numbered_channels.hpp"
 
 #include "diag/services/diag_manager.hpp"
 #include "telemetry.pb.h"
@@ -9,6 +10,7 @@
 #include "telemetry/models/rate_entry.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/config_assembler.hpp"
+#include "telemetry/services/sample_queue.hpp"
 #include "telemetry/services/samples_reader.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
@@ -54,6 +56,14 @@ namespace
     constexpr std::array<ChannelSpec, 2> PAIR{
         {{.name = "x", .unit = "m", .scale = 0.01F}, {.name = "y", .unit = "m", .scale = 0.01F}}};
 
+    constexpr std::array<ChannelSpec, 5> FIVE{{{.name = "a", .unit = "m", .scale = 0.01F},
+                                               {.name = "b", .unit = "m", .scale = 0.01F},
+                                               {.name = "c", .unit = "m", .scale = 0.01F},
+                                               {.name = "d", .unit = "m", .scale = 0.01F},
+                                               {.name = "e", .unit = "m", .scale = 0.01F}}};
+
+    constexpr std::array<ChannelSpec, 1> ONE{{{.name = "a", .unit = "m", .scale = 0.01F}}};
+
     act::os::Clock::time_point at(std::int64_t us)
     {
         return act::os::Clock::time_point{microseconds{us}};
@@ -66,9 +76,9 @@ namespace
     }
 
     /** @brief A group that is on */
-    GroupLoad load(std::uint16_t hz, std::uint8_t channels)
+    GroupLoad load(std::uint16_t hz, std::uint8_t channels, std::uint8_t index)
     {
-        return GroupLoad{.hz = hz, .channels = channels};
+        return GroupLoad{.hz = hz, .channels = channels, .index = index};
     }
 
     /** @brief A part of a configuration */
@@ -88,6 +98,29 @@ namespace
             out.rate_hz = entry.hz;
         }
         return config;
+    }
+
+    /** @brief Check the 25 parts of the description of the group of index 2, of 75 channels,
+     *         from `head` on
+     *  @return The names they give, in their order */
+    std::vector<std::string> namesOfTheWidestParts(const FakeUplink &uplink, std::size_t head)
+    {
+        std::vector<std::string> names;
+        for (std::size_t part = 0; part < 25; ++part)
+        {
+            const telemetry_Description &described = uplink.descriptions.at(head + part);
+            // The group, its channels, the first of the part and those of the part
+            EXPECT_EQ((std::array<std::size_t, 4>{described.index,
+                                                  described.channel_count,
+                                                  described.first_channel,
+                                                  described.channels_count}),
+                      (std::array<std::size_t, 4>{2, 75, part * 3, 3}));
+            for (std::size_t i = 0; i < described.channels_count; ++i)
+            {
+                names.emplace_back(described.channels[i].name);
+            }
+        }
+        return names;
     }
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
@@ -223,6 +256,42 @@ namespace
         EXPECT_EQ(linesWith("nowhere names no node, ignored"), 1U);
     }
 
+    TEST_F(TelemetryManagerTest, AFullConfigOfTheLongestPathsIsApplied)
+    {
+        // With its group, a path of 32 characters
+        TelemetryNode node = m_manager.createNode("a-component-with-a-long-nam");
+        const TelemetryGroup group = node.createGroup("name", NATURAL_HZ, PAIR);
+        ASSERT_TRUE(group.isValid());
+        const std::string path = "a-component-with-a-long-nam.name";
+        ASSERT_EQ(path.size(), PATH_SIZE);
+        // 31 paths of 32 characters that name no node, then that of the group
+        std::array<std::string, MAX_CONFIG_ENTRIES> paths;
+        for (std::size_t i = 0; i + 1 < paths.size(); ++i)
+        {
+            paths.at(i) = "no-node-" + std::to_string(i);
+            paths.at(i).resize(PATH_SIZE, 'x');
+        }
+        paths.back() = path;
+
+        for (std::size_t index = 0; index < 8; ++index)
+        {
+            const std::size_t first = index * CONFIG_ENTRIES_PER_PART;
+            m_manager.takeConfigPart(part(1,
+                                          static_cast<std::uint8_t>(index),
+                                          8,
+                                          {entry(paths.at(first), 100),
+                                           entry(paths.at(first + 1), 100),
+                                           entry(paths.at(first + 2), 100),
+                                           entry(paths.at(first + 3), 100)}));
+        }
+        pump();
+
+        EXPECT_EQ(m_manager.stats().config, 1U);
+        EXPECT_EQ(group.appliedHz(), 100);
+        ASSERT_EQ(m_uplink.descriptions.size(), 3U);
+        EXPECT_EQ(std::string_view{m_uplink.descriptions[2].path}, path);
+    }
+
     TEST_F(TelemetryManagerTest, AnEqualConfigKeepsItsNumberAndDescribesAgain)
     {
         apply(1, {entry("imu", 500)});
@@ -339,7 +408,10 @@ namespace
     TEST_F(TelemetryManagerTest, AQueueFullIsCountedLost)
     {
         apply(1, {entry("imu", 1000)});
-        Publish(m_gyro, 0, SAMPLE_QUEUE + 1);
+        constexpr std::size_t FIT =
+            SAMPLE_QUEUE_SIZE / (SampleQueue::HEADER_SIZE + (2 * PAIR.size()));
+        static_assert(FIT == 82);
+        Publish(m_gyro, 0, FIT + 1);
         pass();
         passAfter(FLUSH_PERIOD);
 
@@ -353,6 +425,40 @@ namespace
         EXPECT_EQ(m_uplink.samples[0].lost, 1U);
         EXPECT_EQ(m_manager.stats().queueDropped, 1U);
         EXPECT_EQ(m_manager.stats().samplesLost, 1U);
+    }
+
+    TEST_F(TelemetryManagerTest, AWideSampleRefusedLeavesPlaceForASmallOne)
+    {
+        constexpr std::size_t FIT =
+            SAMPLE_QUEUE_SIZE / (SampleQueue::HEADER_SIZE + (2 * FIVE.size()));
+        TelemetryGroup five{m_imu.createGroup("five", NATURAL_HZ, FIVE)};
+        TelemetryGroup one{m_imu.createGroup("one", NATURAL_HZ, ONE)};
+        apply(1, {entry("imu", 1000)});
+        for (std::size_t i = 0; i <= FIT; ++i)
+        {
+            five.publish(at(static_cast<std::int64_t>(i) * MS), {1.0F, 2.0F, 3.0F, 4.0F, 5.0F});
+        }
+        one.publish(at(0), {1.0F});
+        pass();
+        passAfter(FLUSH_PERIOD);
+
+        EXPECT_EQ(m_manager.stats().queueDropped, 1U);
+        EXPECT_EQ(m_manager.stats().samplesLost, 1U);
+        const std::array<std::uint8_t, 4> channels{2, 2, FIVE.size(), ONE.size()};
+        std::size_t fives = 0;
+        std::size_t ones = 0;
+        for (const telemetry_Samples &record : m_uplink.samples)
+        {
+            SamplesReader reader{record, channels};
+            DecodedRow row;
+            while (reader.next(row) == SamplesReader::ReadResult::OK)
+            {
+                fives += (row.mask >> five.index()) & 1U;
+                ones += (row.mask >> one.index()) & 1U;
+            }
+        }
+        EXPECT_EQ(fives, FIT);
+        EXPECT_EQ(ones, 1U);
     }
 
     TEST_F(TelemetryManagerTest, AWrongCountOfValuesIsCountedLost)
@@ -381,6 +487,95 @@ namespace
 
         pass();
         EXPECT_EQ(m_uplink.descriptions.size(), 3U);
+    }
+
+    TEST_F(TelemetryManagerTest, AGroupIsDescribedInParts)
+    {
+        const TelemetryGroup five{m_imu.createGroup("five", NATURAL_HZ, FIVE)};
+
+        apply(1, {entry("imu", 500)});
+
+        ASSERT_EQ(m_uplink.descriptions.size(), 4U);
+        EXPECT_EQ(m_uplink.descriptions[0].channel_count, 2U);
+        EXPECT_EQ(m_uplink.descriptions[0].first_channel, 0U);
+
+        const telemetry_Description &head = m_uplink.descriptions[2];
+        EXPECT_EQ(head.index, 2U);
+        EXPECT_EQ(head.channel_count, 5U);
+        EXPECT_EQ(head.first_channel, 0U);
+        ASSERT_EQ(head.channels_count, 3U);
+        EXPECT_STREQ(head.channels[0].name, "a");
+        EXPECT_STREQ(head.channels[2].name, "c");
+
+        const telemetry_Description &tail = m_uplink.descriptions[3];
+        EXPECT_EQ(tail.index, 2U);
+        EXPECT_EQ(tail.channel_count, 5U);
+        EXPECT_EQ(tail.first_channel, 3U);
+        ASSERT_EQ(tail.channels_count, 2U);
+        EXPECT_STREQ(tail.channels[0].name, "d");
+        EXPECT_STREQ(tail.channels[1].name, "e");
+        EXPECT_STREQ(tail.path, head.path);
+        EXPECT_EQ(tail.natural_hz, head.natural_hz);
+        EXPECT_EQ(tail.applied_hz, head.applied_hz);
+    }
+
+    TEST_F(TelemetryManagerTest, TheWidestGroupTakesTwentyFiveParts)
+    {
+        static constexpr auto NAMES = numberedNames<MAX_CHANNELS>();
+        static constexpr auto MOST = numberedChannels(NAMES, 0.5F);
+        const TelemetryGroup wide{m_imu.createGroup("wide", NATURAL_HZ, MOST)};
+
+        apply(1, {entry("imu", 500)});
+
+        ASSERT_EQ(m_uplink.descriptions.size(), 27U);
+        const std::vector<std::string> names = namesOfTheWidestParts(m_uplink, 2);
+        ASSERT_EQ(names.size(), MOST.size());
+        for (std::size_t channel = 0; channel < names.size(); ++channel)
+        {
+            EXPECT_EQ(names[channel], MOST.at(channel).name);
+        }
+    }
+
+    TEST_F(TelemetryManagerTest, APartRefusedGoesAtTheNextPass)
+    {
+        const TelemetryGroup five{m_imu.createGroup("five", NATURAL_HZ, FIVE)};
+        m_uplink.descriptionResults = {SendResult::OK,
+                                       SendResult::OK,
+                                       SendResult::OK,
+                                       SendResult::FULL};
+        apply(1, {entry("imu", 500)});
+        ASSERT_EQ(m_uplink.descriptions.size(), 4U);
+
+        pass();
+
+        ASSERT_EQ(m_uplink.descriptions.size(), 5U);
+        EXPECT_EQ(m_uplink.descriptions[3].first_channel, 3U);
+        EXPECT_EQ(m_uplink.descriptions[4].index, 2U);
+        EXPECT_EQ(m_uplink.descriptions[4].first_channel, 3U);
+
+        pass();
+        EXPECT_EQ(m_uplink.descriptions.size(), 5U);
+    }
+
+    TEST_F(TelemetryManagerTest, ANewConfigDescribesFromTheFirstPart)
+    {
+        const TelemetryGroup five{m_imu.createGroup("five", NATURAL_HZ, FIVE)};
+        m_uplink.descriptionResults = {SendResult::OK,
+                                       SendResult::OK,
+                                       SendResult::OK,
+                                       SendResult::FULL};
+        apply(1, {entry("imu", 500)});
+        ASSERT_EQ(m_uplink.descriptions.size(), 4U);
+
+        apply(2, {entry("imu", 250)});
+
+        ASSERT_EQ(m_uplink.descriptions.size(), 8U);
+        EXPECT_EQ(m_uplink.descriptions[4].config, 2U);
+        EXPECT_EQ(m_uplink.descriptions[4].index, 0U);
+        EXPECT_EQ(m_uplink.descriptions[4].first_channel, 0U);
+        EXPECT_EQ(m_uplink.descriptions[6].index, 2U);
+        EXPECT_EQ(m_uplink.descriptions[6].first_channel, 0U);
+        EXPECT_EQ(m_uplink.descriptions[7].first_channel, 3U);
     }
 
     TEST_F(TelemetryManagerTest, ANewConfigSendsTheRowsOfTheOldOneFirst)
@@ -631,7 +826,7 @@ namespace
 
     TEST(SecondsHeld, ThreeGroupsOfThreeChannels)
     {
-        const std::array<GroupLoad, 3> groups{{load(250, 3), load(250, 3), load(250, 3)}};
+        const std::array<GroupLoad, 3> groups{{load(250, 3, 0), load(250, 3, 1), load(250, 3, 2)}};
 
         const std::optional<float> held = estimateSecondsHeld(groups, 64);
 
@@ -645,14 +840,14 @@ namespace
 
     TEST(SecondsHeld, TheEightGroupsOfTheLoop)
     {
-        const std::array<GroupLoad, 8> groups{{load(250, 3),
-                                               load(250, 3),
-                                               load(250, 3),
-                                               load(250, 3),
-                                               load(250, 3),
-                                               load(250, 3),
-                                               load(250, 3),
-                                               load(250, 6)}};
+        const std::array<GroupLoad, 8> groups{{load(250, 3, 0),
+                                               load(250, 3, 1),
+                                               load(250, 3, 2),
+                                               load(250, 3, 3),
+                                               load(250, 3, 4),
+                                               load(250, 3, 5),
+                                               load(250, 3, 6),
+                                               load(250, 6, 7)}};
 
         const std::optional<float> held = estimateSecondsHeld(groups, 64);
 
@@ -666,7 +861,7 @@ namespace
 
     TEST(SecondsHeld, ALightLoadIsBoundedByTheFlushPeriod)
     {
-        const std::array<GroupLoad, 1> groups{{load(100, 3)}};
+        const std::array<GroupLoad, 1> groups{{load(100, 3, 0)}};
 
         const std::optional<float> held = estimateSecondsHeld(groups, 64);
 
@@ -678,9 +873,192 @@ namespace
         EXPECT_LT(*held, 6.5F);
     }
 
+    TEST(SecondsHeld, AWideGroupFillsARecordAlone)
+    {
+        const std::array<GroupLoad, 1> groups{{load(250, 40, 0)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 64.0F / 250.0F, 0.001F);
+    }
+
+    TEST(SecondsHeld, TheWidestGroupOfTheLastIndex)
+    {
+        const std::array<GroupLoad, 1> groups{{load(50, 75, 31)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 64.0F / 50.0F, 0.001F);
+    }
+
+    TEST(SecondsHeld, ARowOverSeveralRecords)
+    {
+        const std::array<GroupLoad, 3> groups{{load(10, 75, 0), load(10, 75, 1), load(10, 75, 2)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        // 21 whole rows of 3 records each
+        EXPECT_NEAR(*held, 2.1F, 0.001F);
+    }
+
+    TEST(SecondsHeld, ARecordLeavesBeforeItIsFullAtASlowRate)
+    {
+        std::array<GroupLoad, 32> groups{};
+        for (std::size_t index = 0; index < groups.size(); ++index)
+        {
+            groups.at(index) = load(5, 3, static_cast<std::uint8_t>(index));
+        }
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 6.4F, 0.01F);
+    }
+
+    TEST(SecondsHeld, TheTailOfARowOverThreeRecordsLeavesAlone)
+    {
+        std::array<GroupLoad, 32> groups{};
+        for (std::size_t index = 0; index < groups.size(); ++index)
+        {
+            groups.at(index) = load(5, 5, static_cast<std::uint8_t>(index));
+        }
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        // 21 whole rows of 3 records each
+        EXPECT_NEAR(*held, 4.2F, 0.001F);
+    }
+
+    TEST(SecondsHeld, ASlowWideGroupBesideAFastOne)
+    {
+        const std::array<GroupLoad, 2> groups{{load(1000, 3, 0), load(25, 75, 1)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_GT(*held, 0.5F);
+        EXPECT_LE(*held, 0.65F);
+    }
+
+    TEST(SecondsHeld, ARowOfManyRecords)
+    {
+        std::array<GroupLoad, 32> groups{};
+        for (std::size_t index = 0; index < groups.size(); ++index)
+        {
+            groups.at(index) = load(1, 75, static_cast<std::uint8_t>(index));
+        }
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 2.0F, 0.01F);
+    }
+
+    TEST(SecondsHeld, EachGroupAtItsOwnRate)
+    {
+        const std::array<GroupLoad, 3> groups{{load(250, 3, 0), load(50, 75, 1), load(50, 2, 2)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_GT(*held, 0.5F);
+        EXPECT_LE(*held, 0.65F);
+    }
+
+    TEST(SecondsHeld, ManySlowWideGroupsBesideAFastOne)
+    {
+        std::array<GroupLoad, 21> groups{};
+        groups.at(0) = load(1000, 3, 0);
+        for (std::size_t index = 1; index < groups.size(); ++index)
+        {
+            groups.at(index) = load(1, 75, static_cast<std::uint8_t>(index));
+        }
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_GT(*held, 0.7F);
+        EXPECT_LE(*held, 0.81F);
+    }
+
+    TEST(SecondsHeld, RowsThatShareRecordsAndAreCut)
+    {
+        const std::array<GroupLoad, 3> groups{
+            {load(10, 46, 0), load(100, 12, 1), load(250, 32, 2)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 64);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 0.456F, 0.001F);
+    }
+
+    TEST(SecondsHeld, AFirstRowThatIsNotWholeCountsForItsShare)
+    {
+        std::array<GroupLoad, 32> groups{};
+        for (std::size_t index = 0; index < groups.size(); ++index)
+        {
+            groups.at(index) = load(1, 75, static_cast<std::uint8_t>(index));
+        }
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 8);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_NEAR(*held, 8.0F / 32.0F, 0.001F);
+    }
+
+    TEST(SecondsHeld, NoSlotHoldsNothing)
+    {
+        const std::array<GroupLoad, 1> groups{{load(5, 3, 0)}};
+
+        const std::optional<float> held = estimateSecondsHeld(groups, 0);
+
+        if (!held.has_value())
+        {
+            FAIL() << "nothing is on";
+        }
+        EXPECT_EQ(*held, 0.0F);
+    }
+
     TEST(SecondsHeld, NothingOnIsEmpty)
     {
-        const std::array<GroupLoad, 2> off{{load(0, 3), load(0, 3)}};
+        const std::array<GroupLoad, 2> off{{load(0, 3, 0), load(0, 3, 1)}};
 
         EXPECT_FALSE(estimateSecondsHeld(off, 64).has_value());
         EXPECT_FALSE(estimateSecondsHeld({}, 64).has_value());
@@ -700,22 +1078,6 @@ namespace
         EXPECT_EQ(entries[1].path, "b");
         EXPECT_EQ(entries[1].hz, 2);
         EXPECT_EQ(assembler.number(), 3U);
-    }
-
-    TEST(ConfigAssembler, AWholeOfTooManyEntriesIsMalformed)
-    {
-        ConfigAssembler assembler;
-        const std::initializer_list<RateEntry> five{entry("a", 1),
-                                                    entry("b", 1),
-                                                    entry("c", 1),
-                                                    entry("d", 1),
-                                                    entry("e", 1)};
-        for (std::uint8_t index = 0; index < 6; ++index)
-        {
-            EXPECT_EQ(assembler.take(part(1, index, 7, five)), ConfigAssembler::TakeResult::OK);
-        }
-
-        EXPECT_EQ(assembler.take(part(1, 6, 7, five)), ConfigAssembler::TakeResult::MALFORMED);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

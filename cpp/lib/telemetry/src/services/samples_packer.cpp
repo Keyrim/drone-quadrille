@@ -18,9 +18,6 @@ namespace quadrille::telemetry
 namespace
 {
 
-    /** @brief The bytes of the counts of a channel */
-    constexpr std::size_t COUNT_SIZE = 2;
-
     /** @brief The bits of a byte */
     constexpr unsigned BYTE_BITS = 8;
 
@@ -51,21 +48,14 @@ SamplesPacker::AddResult SamplesPacker::add(const QueuedSample &sample)
 {
     const std::int64_t timeUs = sample.time.time_since_epoch().count();
     const std::uint32_t bit = 1U << sample.group;
-    const std::size_t channels = std::min<std::size_t>(sample.channels, MAX_CHANNELS);
+    const std::size_t channels = std::min(sample.counts.size(), MAX_CHANNELS);
     const bool joins = m_rowOpen && m_rowTimeUs == timeUs && (m_mask & bit) == 0U;
 
     // The bytes of the row the sample joins or opens, with the sample in it.
     std::size_t rowSize = 0;
     if (joins)
     {
-        std::size_t dataSize = (channels * COUNT_SIZE);
-        for (std::size_t group = 0; group < MAX_GROUPS; ++group)
-        {
-            if ((m_mask & (1U << group)) != 0U)
-            {
-                dataSize += m_channels.at(group) * COUNT_SIZE;
-            }
-        }
+        const std::size_t dataSize = (m_countsUsed + channels) * CHANNEL_COUNT_SIZE;
         rowSize = detail::varintSize(detail::zigzag(difference(m_rowTimeUs, m_previousTimeUs))) +
                   detail::varintSize(m_mask | bit) + dataSize;
     }
@@ -74,7 +64,7 @@ SamplesPacker::AddResult SamplesPacker::add(const QueuedSample &sample)
         const std::int64_t previous = m_rowOpen ? m_rowTimeUs : m_previousTimeUs;
         const std::int64_t delta = m_hasRow ? difference(timeUs, previous) : 0;
         rowSize = detail::varintSize(detail::zigzag(delta)) + detail::varintSize(bit) +
-                  (channels * COUNT_SIZE);
+                  (channels * CHANNEL_COUNT_SIZE);
     }
 
     if (joins)
@@ -101,11 +91,16 @@ SamplesPacker::AddResult SamplesPacker::add(const QueuedSample &sample)
         m_rowOpen = true;
         m_rowTimeUs = timeUs;
         m_mask = 0;
+        m_countsUsed = 0;
     }
 
     m_mask |= bit;
     m_channels.at(sample.group) = static_cast<std::uint8_t>(channels);
-    std::copy_n(sample.counts.begin(), channels, m_counts.at(sample.group).begin());
+    m_first.at(sample.group) = static_cast<std::uint8_t>(m_countsUsed);
+    // The row with the sample fits the record: its counts fit m_counts
+    std::ranges::copy(sample.counts.first(channels),
+                      std::span{m_counts}.subspan(m_countsUsed).begin());
+    m_countsUsed += channels;
     ++m_samples;
     return AddResult::OK;
 }
@@ -145,7 +140,7 @@ void SamplesPacker::closeRow()
         }
         for (std::size_t channel = 0; channel < m_channels.at(group); ++channel)
         {
-            const auto count = static_cast<std::uint16_t>(m_counts.at(group).at(channel));
+            const auto count = static_cast<std::uint16_t>(m_counts.at(m_first.at(group) + channel));
             out[size++] = static_cast<std::uint8_t>(count & BYTE_MASK);
             out[size++] = static_cast<std::uint8_t>(count >> BYTE_BITS);
         }

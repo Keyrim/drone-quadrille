@@ -32,7 +32,7 @@ class AbsTelemetryUplink
     [[nodiscard]] virtual SendResult sendSamples(const telemetry_Samples &record) = 0;
 
     /**
-     * @brief Send the description of a group
+     * @brief Send a part of the description of a group
      * @param record The record; copied when taken
      * @return OK when taken, else why not
      */

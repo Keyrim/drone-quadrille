@@ -37,7 +37,7 @@ class TelemetryGroup
   public:
     /**
      * @brief Publish a sample: keep or drop it by the rate of the group, turn the values into
-     *        counts, and push it to the sink
+     *        counts, and put it in the sink
      * @param time The time of the sample, on the logical clock
      * @param values One value per channel; a wrong count drops the sample and counts it lost
      * @return True when the sample passed the gate of the rate, queued or counted lost; false when
@@ -108,7 +108,7 @@ class TelemetryGroup
     void setAppliedHz(std::uint16_t hz);
 
     /**
-     * @brief Keep or drop a sample by the rate, and push it
+     * @brief Keep or drop a sample by the rate, and put it in the sink
      * @param time The time of the sample
      * @param values One value per channel
      * @return True when the sample passed the gate

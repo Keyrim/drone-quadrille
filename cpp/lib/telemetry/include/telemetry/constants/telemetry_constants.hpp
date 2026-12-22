@@ -19,30 +19,46 @@ constexpr std::uint32_t SAMPLES_ID = 19;     ///< telemetry.Samples
 /** @brief The most groups a drone has: the groups of a row are a mask of 32 bits */
 constexpr std::size_t MAX_GROUPS = 32;
 
-/** @brief The most channels a group has: the description of a group fits one record */
-constexpr std::size_t MAX_CHANNELS = 5;
+/** @brief The most channels a group has: a sample of as many fits a record alone */
+constexpr std::size_t MAX_CHANNELS = 75;
 
-/** @brief The size of the name of a channel, in characters */
-constexpr std::size_t NAME_SIZE = 8;
+/** @brief The channels of a group in one part of its description: a part fits one record */
+constexpr std::size_t CHANNELS_PER_PART = 3;
 
-/** @brief The size of the unit of a channel, in characters */
-constexpr std::size_t UNIT_SIZE = 6;
+/** @brief The size of the name of a channel, in characters: a choice */
+constexpr std::size_t NAME_SIZE = 16;
 
-/** @brief The size of the path of a group, in characters: `root`, or names of [a-z0-9_-] joined by
- *         dots */
-constexpr std::size_t PATH_SIZE = 24;
+/** @brief The size of the unit of a channel, in characters: a choice */
+constexpr std::size_t UNIT_SIZE = 8;
+
+/** @brief The size of the path of a group, in characters, a choice: `root`, or names of
+ *         [a-z0-9_-] joined by dots */
+constexpr std::size_t PATH_SIZE = 32;
 
 /** @brief The most entries a configuration has */
 constexpr std::size_t MAX_CONFIG_ENTRIES = 32;
 
 /** @brief The entries of a configuration in one message */
-constexpr std::size_t CONFIG_ENTRIES_PER_PART = 5;
+constexpr std::size_t CONFIG_ENTRIES_PER_PART = 4;
 
 /** @brief The size of the rows in a record, in bytes */
 constexpr std::size_t ROWS_SIZE = 160;
 
-/** @brief The samples each of the two queues of the drone holds */
-constexpr std::size_t SAMPLE_QUEUE = 48;
+/** @brief The most bytes the time of the first row of a record takes: a difference of 0 */
+constexpr std::size_t FIRST_TIME_MAX_SIZE = 1;
+
+/** @brief The most bytes the mask of the groups of a row takes: a varint of MAX_GROUPS bits */
+constexpr std::size_t MASK_MAX_SIZE = 5;
+
+/** @brief The bytes of the count of a channel in a row */
+constexpr std::size_t CHANNEL_COUNT_SIZE = sizeof(std::int16_t);
+
+static_assert(FIRST_TIME_MAX_SIZE + MASK_MAX_SIZE + (CHANNEL_COUNT_SIZE * MAX_CHANNELS) <=
+                  ROWS_SIZE,
+              "a sample of MAX_CHANNELS channels must fit a record alone");
+
+/** @brief The size of each of the two queues of samples of the drone, in bytes */
+constexpr std::size_t SAMPLE_QUEUE_SIZE = 1152;
 
 /** @brief The highest rate of a group, in Hz */
 constexpr std::uint32_t MAX_RATE_HZ = 65'535;
@@ -50,8 +66,9 @@ constexpr std::uint32_t MAX_RATE_HZ = 65'535;
 // The sizes above are those of telemetry.options, and the ids those of the generated messages.
 static_assert(sizeof(telemetry_Samples::rows.bytes) == ROWS_SIZE,
               "telemetry.options: Samples.rows max_size must be ROWS_SIZE");
-static_assert(sizeof(telemetry_Description::channels) / sizeof(telemetry_Channel) == MAX_CHANNELS,
-              "telemetry.options: Description.channels max_count must be MAX_CHANNELS");
+static_assert(sizeof(telemetry_Description::channels) / sizeof(telemetry_Channel) ==
+                  CHANNELS_PER_PART,
+              "telemetry.options: Description.channels max_count must be CHANNELS_PER_PART");
 static_assert(sizeof(telemetry_Channel::name) == NAME_SIZE + 1,
               "telemetry.options: Channel.name max_size must be NAME_SIZE + 1");
 static_assert(sizeof(telemetry_Channel::unit) == UNIT_SIZE + 1,

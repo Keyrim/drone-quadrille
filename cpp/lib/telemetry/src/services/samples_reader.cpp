@@ -20,6 +20,15 @@ namespace
 
 } // namespace
 
+std::span<const std::int16_t> DecodedRow::countsOf(std::size_t group) const
+{
+    if (group >= MAX_GROUPS || (mask & (std::uint32_t{1} << group)) == 0U)
+    {
+        return {};
+    }
+    return std::span{counts}.subspan(first.at(group), channels.at(group));
+}
+
 SamplesReader::SamplesReader(const telemetry_Samples &record,
                              std::span<const std::uint8_t> channelsOfGroup)
     : m_record(record),
@@ -54,6 +63,7 @@ SamplesReader::ReadResult SamplesReader::next(DecodedRow &row)
     DecodedRow decoded;
     decoded.timeUs = timeUs;
     decoded.mask = static_cast<std::uint32_t>(mask);
+    std::size_t used = 0; // the counts of the row read so far
     for (std::size_t group = 0; group < MAX_GROUPS; ++group)
     {
         if ((mask & (std::uint64_t{1} << group)) == 0U)
@@ -66,16 +76,18 @@ SamplesReader::ReadResult SamplesReader::next(DecodedRow &row)
         {
             return ReadResult::UNKNOWN_GROUP;
         }
-        if (position + (channels * 2) > bytes.size())
+        if (position + (channels * CHANNEL_COUNT_SIZE) > bytes.size())
         {
             return ReadResult::TRUNCATED;
         }
+        decoded.first.at(group) = static_cast<std::uint8_t>(used);
+        decoded.channels.at(group) = static_cast<std::uint8_t>(channels);
         for (std::size_t channel = 0; channel < channels; ++channel)
         {
             const auto low = static_cast<std::uint16_t>(bytes[position]);
             const auto high = static_cast<std::uint16_t>(bytes[position + 1] << BYTE_BITS);
-            decoded.counts.at(group).at(channel) = static_cast<std::int16_t>(low | high);
-            position += 2;
+            decoded.counts.at(used++) = static_cast<std::int16_t>(low | high);
+            position += CHANNEL_COUNT_SIZE;
         }
     }
 

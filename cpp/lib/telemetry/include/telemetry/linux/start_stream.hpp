@@ -21,10 +21,12 @@ namespace quadrille::telemetry
 /**
  * @brief One start of one drone on the ground: keeps its descriptions, then turns its records
  *        into rows in order of time, and writes them
- * @note Once every group is described, the writer is opened with the groups, and given the rates
- *       of each configuration whose descriptions are whole. A record that comes before is held,
- *       as it came, up to MAX_HELD_RECORDS, then decoded; past that it is dropped, counted and
- *       logged once. No datalink and no thread: the caller calls it from one thread at a time.
+ * @note The description of a group comes in parts, in any order and under any configuration.
+ *       Once every channel of every group came, the writer is opened with the groups, and given
+ *       the rates of each configuration of which a part of every group came. A record that comes
+ *       before is held, as it came, up to MAX_HELD_RECORDS, then decoded; past that it is
+ *       dropped, counted and logged once. No datalink and no thread: the caller calls it from one
+ *       thread at a time.
  */
 class StartStream
 {
@@ -46,9 +48,10 @@ class StartStream
 
   public:
     /**
-     * @brief Take the description of a group; a description that is broken, or that holds a
-     *        group already described under the same configuration, is dropped
-     * @param description The description
+     * @brief Take a part of the description of a group; a part that is broken, or that does not
+     *        match what is held of its group, is dropped with a warning; a channel that came
+     *        already is kept as it first came
+     * @param description The part
      */
     void takeDescription(const telemetry_Description &description);
 
@@ -81,6 +84,14 @@ class StartStream
         CLOSED   ///< flush() was called
     };
 
+    /** @brief A group as its parts tell it */
+    struct Group
+    {
+        GroupInfo info;         ///< Its channels are all there, empty until their part came
+        std::vector<bool> came; ///< Which channels came
+        std::size_t missing{0}; ///< How many did not
+    };
+
     /** @brief The rates one configuration applied, as its descriptions tell them */
     struct ConfigRates
     {
@@ -90,10 +101,13 @@ class StartStream
         bool given{false};                    ///< The writer was told
     };
 
-    /** @brief Check a description, and fix the count of groups with the first @return Whether */
+    /** @brief Check a part, and fix the count of groups with the first @return Whether */
     [[nodiscard]] bool accept(const telemetry_Description &description);
 
-    /** @brief Open the writer when every group is described, and give the configurations whole */
+    /** @brief Keep the channels of an accepted part; the first part of a group makes it */
+    void keep(const telemetry_Description &part);
+
+    /** @brief Open the writer when no group misses a channel, and give the configurations whole */
     void advance();
 
     /** @brief Open the writer, then decode the records held */
@@ -114,7 +128,7 @@ class StartStream
     datalink::NodeId m_drone;
     std::uint32_t m_start;
     State m_state{State::WAITING};
-    std::vector<std::optional<GroupInfo>> m_groups; ///< By index; its size is the count of groups
+    std::vector<std::optional<Group>> m_groups;     ///< By index; its size is the count of groups
     std::map<std::uint32_t, ConfigRates> m_configs; ///< By number of configuration
     std::array<std::uint8_t, MAX_GROUPS> m_channels{}; ///< The channels of each group
     std::vector<telemetry_Samples> m_held;             ///< The records held, in order of arrival

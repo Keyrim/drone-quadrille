@@ -26,6 +26,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +34,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace quadrille::telemetry
 {
@@ -45,7 +47,7 @@ namespace
     /** @brief The records of descriptions the drone holds, as its programs */
     constexpr std::size_t DESCRIPTION_SLOTS = 4;
     /** @brief The places of the sender of the configuration per drone, as the backend */
-    constexpr std::size_t CONFIG_SLOTS = 16;
+    constexpr std::size_t CONFIG_SLOTS = 18;
     /** @brief The longest a configuration takes from its setting to its description */
     constexpr act::os::Clock::duration APPLIED_WITHIN = std::chrono::seconds{1};
     /** @brief The cycles of the check in a step of datalink: one a millisecond */
@@ -279,6 +281,50 @@ namespace
 
         TamperingWriterFactory m_tamperingWriters{m_verdict};
     };
+
+    TEST(CheckVerdictTest, ASampleNotOfTheChannelsOfItsGroupIsOneWrongValue)
+    {
+        CheckVerdict verdict;
+        StartInfo start;
+        start.groups.push_back(GroupInfo{.path = std::string{CheckGroups::SLOW_PATH},
+                                         .naturalHz = CheckGroups::SLOW_HZ,
+                                         .appliedHz = CheckGroups::SLOW_HZ,
+                                         .channels = {ChannelInfo{}, ChannelInfo{}}});
+        ASSERT_EQ(verdict.open(start), AbsTelemetryWriter::WriteResult::OK);
+        verdict.onConfig(1, std::array<std::uint16_t, 1>{CheckGroups::SLOW_HZ});
+        GroundRow row;
+        row.config = 1;
+        row.samples[0] = {expectedCount(CheckGroups::SLOW_PATH, 0, 0)}; // one count short
+        ASSERT_EQ(verdict.write(row), AbsTelemetryWriter::WriteResult::OK);
+
+        EXPECT_EQ(verdict.report().wrongValues, 1U);
+    }
+
+    TEST(CheckVerdictTest, GroupsOfOneRateInTwoRowsOfATimeAreApart)
+    {
+        CheckVerdict verdict;
+        StartInfo start;
+        for (const std::string_view path : {CheckGroups::WIDE_PATH, CheckGroups::SLOW_PATH})
+        {
+            start.groups.push_back(GroupInfo{.path = std::string{path},
+                                             .naturalHz = CheckGroups::SLOW_HZ,
+                                             .appliedHz = CheckGroups::SLOW_HZ,
+                                             .channels = {ChannelInfo{}}});
+        }
+        ASSERT_EQ(verdict.open(start), AbsTelemetryWriter::WriteResult::OK);
+        verdict.onConfig(1,
+                         std::array<std::uint16_t, 2>{CheckGroups::SLOW_HZ, CheckGroups::SLOW_HZ});
+        GroundRow wide;
+        wide.config = 1;
+        wide.samples[0] = {expectedCount(CheckGroups::WIDE_PATH, 0, 0)};
+        GroundRow slow;
+        slow.config = 1;
+        slow.samples[1] = {expectedCount(CheckGroups::SLOW_PATH, 0, 0)};
+        ASSERT_EQ(verdict.write(wide), AbsTelemetryWriter::WriteResult::OK);
+        ASSERT_EQ(verdict.write(slow), AbsTelemetryWriter::WriteResult::OK);
+
+        EXPECT_EQ(verdict.report().apart, 1U);
+    }
 
     TEST_F(CheckScenarioTest, TheScenarioPasses)
     {

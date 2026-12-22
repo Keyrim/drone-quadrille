@@ -1,22 +1,20 @@
 #pragma once
 
-#include "telemetry/constants/telemetry_constants.hpp"
-
 #include <act_os/clock.hpp>
 
-#include <array>
 #include <cstdint>
+#include <span>
 
 namespace quadrille::telemetry
 {
 
-/** @brief A sample of a group, as the queue of telemetry holds it */
+/** @brief A sample of a group, as the queue of telemetry gives it: a view, valid as long as the
+ *         queue it was read from */
 struct QueuedSample
 {
-    act::os::Clock::time_point time;                 ///< The time of the sample, logical
-    std::array<std::int16_t, MAX_CHANNELS> counts{}; ///< Its counts, the first `channels`
-    std::uint8_t group{};                            ///< The index of its group
-    std::uint8_t channels{};                         ///< The channels of its group
+    act::os::Clock::time_point time;      ///< The time of the sample, logical
+    std::uint8_t group{};                 ///< The index of its group
+    std::span<const std::int16_t> counts; ///< Its counts, one per channel of its group
 };
 
 } // namespace quadrille::telemetry

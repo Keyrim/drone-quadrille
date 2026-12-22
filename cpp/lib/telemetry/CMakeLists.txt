@@ -9,6 +9,7 @@ add_library(quadrille-telemetry STATIC
     src/services/config_assembler.cpp
     src/services/datalink_telemetry.cpp
     src/services/datalink_telemetry_uplink.cpp
+    src/services/sample_queue.cpp
     src/services/samples_packer.cpp
     src/services/sample_gate.cpp
     src/services/samples_reader.cpp
@@ -87,6 +88,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_datalink_telemetry.cpp
             tests/test_ground_config.cpp
             tests/test_row_reorder.cpp
+            tests/test_sample_queue.cpp
             tests/test_samples_packer.cpp
             tests/test_start_stream.cpp
             tests/test_telemetry_manager.cpp

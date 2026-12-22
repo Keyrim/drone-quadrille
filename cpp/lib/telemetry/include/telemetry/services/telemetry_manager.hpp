@@ -8,6 +8,7 @@
 #include "telemetry/models/telemetry_stats.hpp"
 #include "telemetry/services/abs_sample_sink.hpp"
 #include "telemetry/services/config_assembler.hpp"
+#include "telemetry/services/sample_queue.hpp"
 #include "telemetry/services/samples_packer.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/services/telemetry_tree.hpp"
@@ -26,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <variant>
 
 namespace quadrille::diag
@@ -166,13 +168,6 @@ class TelemetryManager : public act::foundation::AbsManager,
         std::size_t count{};
     };
 
-    /** @brief A queue of samples; the thread empties it after packing it */
-    struct SampleQueue
-    {
-        std::array<QueuedSample, SAMPLE_QUEUE> samples{};
-        std::size_t count{};
-    };
-
     /**
      * @brief From the call of the timer: post the pass due unless one waits
      * @note A wake-up: a refusal is counted by the object, and clears the flag, so that the next
@@ -203,10 +198,13 @@ class TelemetryManager : public act::foundation::AbsManager,
     /** @brief The pass: apply a configuration whole, pack the samples, send what is due */
     void pass();
 
-    /** @brief Keep a sample in the queue being filled, or count it lost when it is full */
-    void push(const QueuedSample &sample) override;
+    /** @brief Give the place of a sample in the queue being filled, or count it lost when it does
+     *         not fit */
+    std::span<std::int16_t> reserve(act::os::Clock::time_point time,
+                                    std::uint8_t group,
+                                    std::uint8_t channels) override;
 
-    /** @brief Count samples lost before they were pushed */
+    /** @brief Count samples lost before a place was asked for them */
     void countLost(std::uint32_t samples) override;
 
     /** @brief Take a whole configuration out of the assembler, if there is one @return Whether */
@@ -227,11 +225,17 @@ class TelemetryManager : public act::foundation::AbsManager,
     /** @brief Send the record being made, and begin another */
     void sendRecord();
 
-    /** @brief Send the descriptions not sent yet, until the uplink refuses one */
+    /** @brief Send the parts of the descriptions not sent yet, until the uplink refuses one */
     void sendDescriptions();
 
-    /** @brief Make the description of a group @return False when the group does not exist */
-    [[nodiscard]] bool describe(std::size_t index, telemetry_Description &out);
+    /**
+     * @brief Make a part of the description of a group
+     * @param index The group
+     * @param first The index in the group of the first channel of the part, at most its count
+     * @param out The part, zeroed by the caller
+     * @return False when the group does not exist
+     */
+    [[nodiscard]] bool describe(std::size_t index, std::size_t first, telemetry_Description &out);
 
     /** @brief Warn of the samples lost, at most once per LOST_WARNING_PERIOD */
     void reportLost();
@@ -257,7 +261,7 @@ class TelemetryManager : public act::foundation::AbsManager,
 
     // Guarded by the lock of telemetry
     std::array<SampleQueue, 2> m_queues{}; ///< One fills while the thread packs the other
-    std::size_t m_filling{0};              ///< The queue the groups push to
+    std::size_t m_filling{0};              ///< The queue the groups fill
     std::uint32_t m_pendingLost{0};
     ConfigAssembler m_assembler;
     bool m_configWhole{false};
@@ -271,7 +275,8 @@ class TelemetryManager : public act::foundation::AbsManager,
     std::uint32_t m_lostCarry{0};
     std::uint32_t m_lostUnreported{0};
     std::optional<act::os::Clock::time_point> m_lastLostWarning; ///< On the system clock
-    std::size_t m_describeNext{0};
+    std::size_t m_describeNext{0};                               ///< The next group to describe
+    std::size_t m_describeFirst{0}; ///< The first channel of its next part
     bool m_configured{false};
     std::uint32_t m_config{0};
 

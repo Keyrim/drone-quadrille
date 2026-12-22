@@ -31,7 +31,7 @@ namespace
         row.timeUs = timeUs;
         row.config = config;
         row.lost = lost;
-        row.samples[group].at(0) = count;
+        row.samples[group] = {count};
         return row;
     }
 

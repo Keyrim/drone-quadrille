@@ -10,6 +10,7 @@
 #include "telemetry/models/telemetry_stats.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/config_assembler.hpp"
+#include "telemetry/services/sample_queue.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/types/telemetry_event.hpp"
@@ -189,18 +190,18 @@ void TelemetryManager::take(const TelemetryConfigWhole & /*whole*/)
     pass();
 }
 
-void TelemetryManager::push(const QueuedSample &sample)
+std::span<std::int16_t> TelemetryManager::reserve(act::os::Clock::time_point time,
+                                                  std::uint8_t group,
+                                                  std::uint8_t channels)
 {
-    SampleQueue &queue = m_queues.at(m_filling);
-    if (queue.count >= SAMPLE_QUEUE)
+    const std::span<std::int16_t> counts = m_queues.at(m_filling).add(time, group, channels);
+    if (counts.empty())
     {
         ++m_stats.queueDropped;
         ++m_stats.samplesLost;
         ++m_pendingLost;
-        return;
     }
-    queue.samples.at(queue.count) = sample;
-    ++queue.count;
+    return counts;
 }
 
 void TelemetryManager::countLost(std::uint32_t samples)
@@ -293,6 +294,7 @@ void TelemetryManager::startConfig()
     }
     m_packer.begin(m_start, m_config);
     m_describeNext = 0;
+    m_describeFirst = 0;
     logConfig();
     for (std::size_t entry = 0; entry < m_applying.count; ++entry)
     {
@@ -319,7 +321,8 @@ void TelemetryManager::logConfig()
         m_logger.info() << "config " << m_config << ": " << group->node().path(buffer) << ' '
                         << group->appliedHz() << " Hz";
         loads.at(on) = GroupLoad{.hz = group->appliedHz(),
-                                 .channels = static_cast<std::uint8_t>(group->channels().size())};
+                                 .channels = static_cast<std::uint8_t>(group->channels().size()),
+                                 .index = static_cast<std::uint8_t>(index)};
         ++on;
     }
     const std::optional<float> held = estimateSecondsHeld({loads.data(), on}, m_sampleSlots);
@@ -336,11 +339,12 @@ void TelemetryManager::logConfig()
 void TelemetryManager::packQueue(std::size_t queue)
 {
     SampleQueue &packing = m_queues.at(queue);
-    for (std::size_t i = 0; i < packing.count; ++i)
+    std::size_t position = 0;
+    while (const std::optional<QueuedSample> sample = packing.next(position))
     {
-        pack(packing.samples.at(i));
+        pack(*sample);
     }
-    packing.count = 0;
+    packing.clear();
 }
 
 void TelemetryManager::pack(const QueuedSample &sample)
@@ -397,16 +401,24 @@ void TelemetryManager::sendDescriptions()
     while (m_describeNext < count)
     {
         telemetry_Description description = telemetry_Description_init_zero;
-        if (describe(m_describeNext, description) &&
-            m_uplink.sendDescription(description) != AbsTelemetryUplink::SendResult::OK)
+        if (describe(m_describeNext, m_describeFirst, description))
         {
-            break;
+            if (m_uplink.sendDescription(description) != AbsTelemetryUplink::SendResult::OK)
+            {
+                break;
+            }
+            m_describeFirst += CHANNELS_PER_PART;
+            if (m_describeFirst < description.channel_count)
+            {
+                continue;
+            }
         }
+        m_describeFirst = 0;
         ++m_describeNext;
     }
 }
 
-bool TelemetryManager::describe(std::size_t index, telemetry_Description &out)
+bool TelemetryManager::describe(std::size_t index, std::size_t first, telemetry_Description &out)
 {
     const TelemetryGroup *group = m_tree.group(index);
     if (group == nullptr)
@@ -423,13 +435,17 @@ bool TelemetryManager::describe(std::size_t index, telemetry_Description &out)
     out.natural_hz = group->naturalHz();
     out.applied_hz = group->appliedHz();
     const std::span<const ChannelSpec> channels = group->channels();
-    out.channels_count = static_cast<pb_size_t>(channels.size());
-    for (std::size_t i = 0; i < channels.size(); ++i)
+    const std::span<const ChannelSpec> part =
+        channels.subspan(first, std::min(channels.size() - first, CHANNELS_PER_PART));
+    out.channel_count = static_cast<std::uint8_t>(channels.size());
+    out.first_channel = static_cast<std::uint8_t>(first);
+    out.channels_count = static_cast<pb_size_t>(part.size());
+    for (std::size_t i = 0; i < part.size(); ++i)
     {
         telemetry_Channel &channel = out.channels[i]; // NOLINT(*-pro-bounds-constant-array-index)
-        copyTextToField(channel.name, channels[i].name);
-        copyTextToField(channel.unit, channels[i].unit);
-        channel.scale = channels[i].scale;
+        copyTextToField(channel.name, part[i].name);
+        copyTextToField(channel.unit, part[i].unit);
+        channel.scale = part[i].scale;
     }
     return true;
 }

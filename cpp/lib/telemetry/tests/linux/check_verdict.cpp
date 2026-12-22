@@ -44,6 +44,30 @@ namespace
     }
 
     /**
+     * @brief Count the wrong values of a sample of a group
+     * @return The counts not equal to expectedCount(); 1 for a sample whose counts are not as
+     *         many as the channels of its group, which are then not compared
+     */
+    std::uint32_t wrongValuesOf(const GroupInfo &group,
+                                std::span<const std::int16_t> counts,
+                                std::int64_t timeUs)
+    {
+        if (counts.size() != group.channels.size())
+        {
+            return 1;
+        }
+        std::uint32_t wrong = 0;
+        for (std::size_t channel = 0; channel < counts.size(); ++channel)
+        {
+            if (counts[channel] != expectedCount(group.path, channel, timeUs))
+            {
+                ++wrong;
+            }
+        }
+        return wrong;
+    }
+
+    /**
      * @brief The times of the samples a group publishes, and those its rate keeps
      * @note The verdict computes, from the time of a sample, the period of the rate it falls in,
      *       as SampleGate does, to check it.
@@ -165,13 +189,7 @@ CheckVerdict::Report CheckVerdict::report() const
                 continue;
             }
             const GroupInfo &info = m_groups.at(group);
-            for (std::size_t channel = 0; channel < info.channels.size(); ++channel)
-            {
-                if (counts.at(channel) != expectedCount(info.path, channel, row.timeUs))
-                {
-                    ++report.wrongValues;
-                }
-            }
+            report.wrongValues += wrongValuesOf(info, counts, row.timeUs);
             times[{row.config, group}].push_back(row.timeUs);
         }
     }

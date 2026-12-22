@@ -1,10 +1,8 @@
 #pragma once
 
-#include "telemetry/constants/telemetry_constants.hpp"
-
-#include <array>
 #include <cstdint>
 #include <map>
+#include <vector>
 
 namespace quadrille::telemetry
 {
@@ -16,7 +14,7 @@ struct GroundRow
     std::uint32_t config{}; ///< The number of the configuration its record was made under
     std::uint32_t lost{};   ///< The samples lost just before the row
     /** @brief The counts of the groups in the row, by index of group */
-    std::map<std::uint8_t, std::array<std::int16_t, MAX_CHANNELS>> samples;
+    std::map<std::uint8_t, std::vector<std::int16_t>> samples;
 };
 
 } // namespace quadrille::telemetry

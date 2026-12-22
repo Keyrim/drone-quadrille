@@ -16,8 +16,18 @@ struct DecodedRow
 {
     std::int64_t timeUs{}; ///< The logical time of the row, in microseconds
     std::uint32_t mask{};  ///< Bit i: the group of index i is in it
-    std::array<std::array<std::int16_t, MAX_CHANNELS>, MAX_GROUPS> counts{}; ///< The counts of the
-                                                                             ///< groups in the mask
+    /** @brief The counts of the groups of the mask, one after the other */
+    std::array<std::int16_t, ROWS_SIZE / 2> counts{};
+    std::array<std::uint8_t, MAX_GROUPS> first{};    ///< Where the counts of each group start
+    std::array<std::uint8_t, MAX_GROUPS> channels{}; ///< How many counts each group has
+
+    /**
+     * @brief Get the counts of a group
+     * @param group The index of the group
+     * @return Its counts, valid as long as this row is not changed; empty for a group that is not
+     *         in the mask
+     */
+    [[nodiscard]] std::span<const std::int16_t> countsOf(std::size_t group) const;
 };
 
 /** @brief Reads the rows of a record of telemetry.Samples, one after the other */

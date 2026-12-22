@@ -28,7 +28,7 @@ message Channel {
   float scale = 3;
 }
 
-// Drone to backend: one group.
+// Drone to backend: a part of the description of one group.
 message Description {
   // The start of the drone this description belongs to.
   uint32 start = 1;
@@ -42,7 +42,12 @@ message Description {
   // The rate the group can give, and the rate applied, in Hz.
   uint32 natural_hz = 6;
   uint32 applied_hz = 7;
+  // Some channels of the group, those from first_channel on.
   repeated Channel channels = 8;
+  // The count of channels of the group.
+  uint32 channel_count = 9;
+  // The index in the group of the first of channels.
+  uint32 first_channel = 10;
 }
 
 // Drone to backend: rows of samples.

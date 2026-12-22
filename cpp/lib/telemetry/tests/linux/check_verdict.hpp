@@ -30,8 +30,10 @@ class CheckVerdict final : public AbsTelemetryWriter
     /** @brief What the rows tell, since the start was opened */
     struct Report
     {
-        std::uint32_t rows{};        ///< The rows written
-        std::uint32_t wrongValues{}; ///< The counts not equal to expectedCount()
+        std::uint32_t rows{}; ///< The rows written
+        /** @brief The counts not equal to expectedCount(), and one for each sample whose counts
+         *         are not as many as the channels of its group */
+        std::uint32_t wrongValues{};
         /** @brief The samples at a time their rate does not keep: at the natural rate, a time
          *         it is not published; below, but the first of the configuration, not the first
          *         of its period; or of a group off */

@@ -3,7 +3,6 @@
 #include "diag/services/logger.hpp"
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/models/channel_spec.hpp"
-#include "telemetry/models/queued_sample.hpp"
 #include "telemetry/services/abs_sample_sink.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/services/telemetry_tree.hpp"
@@ -177,15 +176,13 @@ bool TelemetryGroup::publishLocked(act::os::Clock::time_point time, std::span<co
         return true;
     }
 
-    QueuedSample sample;
-    sample.time = time;
-    sample.group = m_index;
-    sample.channels = static_cast<std::uint8_t>(m_channels.size());
-    for (std::size_t channel = 0; channel < m_channels.size(); ++channel)
+    // Empty when there is no place: the sink then counted the sample lost
+    const std::span<std::int16_t> counts =
+        m_tree.m_sink.reserve(time, m_index, static_cast<std::uint8_t>(m_channels.size()));
+    for (std::size_t channel = 0; channel < counts.size(); ++channel)
     {
-        sample.counts[channel] = toCount(values[channel], m_channels[channel].scale);
+        counts[channel] = toCount(values[channel], m_channels[channel].scale);
     }
-    m_tree.m_sink.push(sample);
     return true;
 }
 
