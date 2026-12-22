@@ -22,24 +22,24 @@ constexpr std::size_t MAX_GROUPS = 32;
 /** @brief The most channels a group has */
 constexpr std::size_t MAX_CHANNELS = 5;
 
-/** @brief The channels of a group in one part of its description */
+/** @brief The channels of a group in one part of its description: a part fits one record */
 constexpr std::size_t CHANNELS_PER_PART = 3;
 
-/** @brief The size of the name of a channel, in characters */
-constexpr std::size_t NAME_SIZE = 8;
+/** @brief The size of the name of a channel, in characters: a choice */
+constexpr std::size_t NAME_SIZE = 16;
 
-/** @brief The size of the unit of a channel, in characters */
-constexpr std::size_t UNIT_SIZE = 6;
+/** @brief The size of the unit of a channel, in characters: a choice */
+constexpr std::size_t UNIT_SIZE = 8;
 
-/** @brief The size of the path of a group, in characters: `root`, or names of [a-z0-9_-] joined by
- *         dots */
-constexpr std::size_t PATH_SIZE = 24;
+/** @brief The size of the path of a group, in characters, a choice: `root`, or names of
+ *         [a-z0-9_-] joined by dots */
+constexpr std::size_t PATH_SIZE = 32;
 
 /** @brief The most entries a configuration has */
 constexpr std::size_t MAX_CONFIG_ENTRIES = 32;
 
 /** @brief The entries of a configuration in one message */
-constexpr std::size_t CONFIG_ENTRIES_PER_PART = 5;
+constexpr std::size_t CONFIG_ENTRIES_PER_PART = 4;
 
 /** @brief The size of the rows in a record, in bytes */
 constexpr std::size_t ROWS_SIZE = 160;

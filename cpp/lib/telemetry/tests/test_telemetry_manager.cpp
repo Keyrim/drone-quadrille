@@ -232,6 +232,42 @@ namespace
         EXPECT_EQ(linesWith("nowhere names no node, ignored"), 1U);
     }
 
+    TEST_F(TelemetryManagerTest, AFullConfigOfTheLongestPathsIsApplied)
+    {
+        // With its group, a path of 32 characters
+        TelemetryNode node = m_manager.createNode("a-component-with-a-long-nam");
+        const TelemetryGroup group = node.createGroup("name", NATURAL_HZ, PAIR);
+        ASSERT_TRUE(group.isValid());
+        const std::string path = "a-component-with-a-long-nam.name";
+        ASSERT_EQ(path.size(), PATH_SIZE);
+        // 31 paths of 32 characters that name no node, then that of the group
+        std::array<std::string, MAX_CONFIG_ENTRIES> paths;
+        for (std::size_t i = 0; i + 1 < paths.size(); ++i)
+        {
+            paths.at(i) = "no-node-" + std::to_string(i);
+            paths.at(i).resize(PATH_SIZE, 'x');
+        }
+        paths.back() = path;
+
+        for (std::size_t index = 0; index < 8; ++index)
+        {
+            const std::size_t first = index * CONFIG_ENTRIES_PER_PART;
+            m_manager.takeConfigPart(part(1,
+                                          static_cast<std::uint8_t>(index),
+                                          8,
+                                          {entry(paths.at(first), 100),
+                                           entry(paths.at(first + 1), 100),
+                                           entry(paths.at(first + 2), 100),
+                                           entry(paths.at(first + 3), 100)}));
+        }
+        pump();
+
+        EXPECT_EQ(m_manager.stats().config, 1U);
+        EXPECT_EQ(group.appliedHz(), 100);
+        ASSERT_EQ(m_uplink.descriptions.size(), 3U);
+        EXPECT_EQ(std::string_view{m_uplink.descriptions[2].path}, path);
+    }
+
     TEST_F(TelemetryManagerTest, AnEqualConfigKeepsItsNumberAndDescribesAgain)
     {
         apply(1, {entry("imu", 500)});
@@ -891,22 +927,6 @@ namespace
         EXPECT_EQ(entries[1].path, "b");
         EXPECT_EQ(entries[1].hz, 2);
         EXPECT_EQ(assembler.number(), 3U);
-    }
-
-    TEST(ConfigAssembler, AWholeOfTooManyEntriesIsMalformed)
-    {
-        ConfigAssembler assembler;
-        const std::initializer_list<RateEntry> five{entry("a", 1),
-                                                    entry("b", 1),
-                                                    entry("c", 1),
-                                                    entry("d", 1),
-                                                    entry("e", 1)};
-        for (std::uint8_t index = 0; index < 6; ++index)
-        {
-            EXPECT_EQ(assembler.take(part(1, index, 7, five)), ConfigAssembler::TakeResult::OK);
-        }
-
-        EXPECT_EQ(assembler.take(part(1, 6, 7, five)), ConfigAssembler::TakeResult::MALFORMED);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

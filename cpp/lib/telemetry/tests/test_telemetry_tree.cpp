@@ -434,10 +434,11 @@ namespace
     TEST_F(TelemetryTreeTest, ANameTooLongIsRefused)
     {
         static constexpr std::array<ChannelSpec, 1> LONG_CHANNEL{
-            {{.name = "toolongname", .unit = "", .scale = 1.0F}}};
+            {{.name = "a-name-of-17-char", .unit = "", .scale = 1.0F}}};
         static constexpr std::array<ChannelSpec, 1> LONG_UNIT{
-            {{.name = "v", .unit = "toolong", .scale = 1.0F}}};
-        TelemetryNode node = m_tree.root().createNode("a-component-with-a-long");
+            {{.name = "v", .unit = "unit-of-9", .scale = 1.0F}}};
+        // With its group, a path of 33 characters
+        TelemetryNode node = m_tree.root().createNode("a-component-with-a-long-name");
 
         const TelemetryGroup channel = m_tree.root().createGroup("g", NATURAL_HZ, LONG_CHANNEL);
         const TelemetryGroup unit = m_tree.root().createGroup("h", NATURAL_HZ, LONG_UNIT);
@@ -447,6 +448,19 @@ namespace
         EXPECT_FALSE(unit.isValid());
         EXPECT_FALSE(path.isValid());
         EXPECT_EQ(refusals(), 3U);
+    }
+
+    TEST_F(TelemetryTreeTest, TextsOfTheirFullSizeAreTaken)
+    {
+        static constexpr std::array<ChannelSpec, 1> FULL_CHANNEL{
+            {{.name = "a-name-of-16-chr", .unit = "unit-of8", .scale = 1.0F}}};
+        // With its group, a path of 32 characters
+        TelemetryNode node = m_tree.root().createNode("a-component-with-a-long-nam");
+
+        const TelemetryGroup group = node.createGroup("name", NATURAL_HZ, FULL_CHANNEL);
+
+        EXPECT_TRUE(group.isValid());
+        EXPECT_EQ(refusals(), 0U);
     }
 
     TEST_F(TelemetryTreeTest, AnInvalidNameIsRefused)

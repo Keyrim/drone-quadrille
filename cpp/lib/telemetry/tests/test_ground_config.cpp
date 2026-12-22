@@ -270,9 +270,9 @@ namespace
         const std::vector<telemetry_Config> parts = splitConfig(makeConfig(11), 4);
 
         ASSERT_EQ(parts.size(), 3U);
-        expectPart(parts.at(0), 0, 0, 5);
-        expectPart(parts.at(1), 1, 5, 5);
-        expectPart(parts.at(2), 2, 10, 1);
+        expectPart(parts.at(0), 0, 0, 4);
+        expectPart(parts.at(1), 1, 4, 4);
+        expectPart(parts.at(2), 2, 8, 3);
     }
 
     TEST(GroundConfigParts, AConfigOfWholePartsHasNoEmptyOne)

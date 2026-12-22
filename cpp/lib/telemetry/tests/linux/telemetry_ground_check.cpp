@@ -65,7 +65,7 @@ namespace
     /** @brief The blocks queued: the records a drone holds come at once when it joins again */
     constexpr std::size_t RECEIVED = 64;
     /** @brief The places of the sender of the configuration per drone, as the backend */
-    constexpr std::size_t CONFIG_SLOTS = 16;
+    constexpr std::size_t CONFIG_SLOTS = 18;
     /** @brief The longest wait for a flight controller: the program must end */
     constexpr std::chrono::seconds DRONE_WAIT{60};
     /** @brief The longest a configuration may take from its setting to its description */

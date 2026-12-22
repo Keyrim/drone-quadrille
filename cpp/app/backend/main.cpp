@@ -57,9 +57,9 @@ constexpr std::size_t IN_FLIGHT = 256; ///< The DATA in flight, all its neighbou
 constexpr std::size_t RECEIVED = 64;   ///< The blocks queued, for the backlog of the drones
 constexpr const char *DEFAULT_LOG_FOLDER = "logs";
 constexpr const char *DEFAULT_TELEMETRY_FILE = "telemetry.yaml";
-/** @brief The places of the sender of the configuration, per drone: 7 parts for a configuration
+/** @brief The places of the sender of the configuration, per drone: 8 parts for a configuration
  *         of MAX_CONFIG_ENTRIES entries, and room for the one before it */
-constexpr std::size_t CONFIG_SLOTS = 16;
+constexpr std::size_t CONFIG_SLOTS = 18;
 
 /**
  * @brief Block SIGINT and SIGTERM in this thread, and in each thread it makes from now on, so

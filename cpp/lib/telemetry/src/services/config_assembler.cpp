@@ -63,6 +63,8 @@ bool ConfigAssembler::assemble()
         const telemetry_Config &part = m_held.at(index);
         for (const telemetry_ConfigEntry &held : std::span{part.entries}.first(part.entries_count))
         {
+            // Guards a change of the sizes: MAX_PARTS parts may then hold more entries than
+            // the whole has places.
             if (count >= MAX_CONFIG_ENTRIES)
             {
                 return false;

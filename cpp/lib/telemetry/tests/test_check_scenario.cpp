@@ -46,7 +46,7 @@ namespace
     /** @brief The records of descriptions the drone holds, as its programs */
     constexpr std::size_t DESCRIPTION_SLOTS = 4;
     /** @brief The places of the sender of the configuration per drone, as the backend */
-    constexpr std::size_t CONFIG_SLOTS = 16;
+    constexpr std::size_t CONFIG_SLOTS = 18;
     /** @brief The longest a configuration takes from its setting to its description */
     constexpr act::os::Clock::duration APPLIED_WITHIN = std::chrono::seconds{1};
     /** @brief The cycles of the check in a step of datalink: one a millisecond */

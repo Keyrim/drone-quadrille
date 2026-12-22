@@ -79,8 +79,8 @@ class TelemetryConfigStore final : public act::ao::AbsActiveObjectHandler<Config
      *        the program once the store is made; must outlive the store
      * @param storage The streams and the places of the records of the sender, one stream per
      *                drone at once (see ReliableSenderBuffers); must outlive the store. The
-     *                backend gives it 16 places per drone: a configuration of
-     *                MAX_CONFIG_ENTRIES entries is 7 parts.
+     *                backend gives it 18 places per drone: a configuration of
+     *                MAX_CONFIG_ENTRIES entries is 8 parts.
      */
     TelemetryConfigStore(time::Clocks clocks,
                          datalink::DatalinkManager &datalink,
