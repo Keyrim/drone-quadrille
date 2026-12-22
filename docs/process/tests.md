@@ -344,8 +344,9 @@ after the flight:
 | Not checked                                         | The drone moved with the mouse in the window.                                      |
 
 What the bench measured of `flight-controller-board`, on 2026-12-22, on commits
-`3af13a6` and `63a4ab4`, at rest, the GY-86 and the barometer plugged, no radio on, with
-a temporary build that reads the stacks and the time of the processor:
+`3af13a6` and `63a4ab4`, at rest, the GY-86 and the barometer plugged, no radio on. The
+run with the example YAML file is one of the program itself. The samples over 415 s, the
+stacks and the time of the processor are of temporary builds that read them:
 
 | Check                           | Measured                                                                                                                                                                                                                                                                                    |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -357,8 +358,8 @@ a temporary build that reads the stacks and the time of the processor:
 | Stacks                          | Free, at least, of 1024 words: 805 for `imu`, 690 for `attitude`, 685 for `baro`, 437 for `datalink`, 979 for `rc`, which received no frame. The timers: 159 words of 256. `telemetry` and the start-up task: [telemetry](../architecture/components/telemetry.md#the-memory-on-the-board). |
 | Not checked                     | `rc` with the radio on, a sensor unplugged while the program runs, and the board turned by hand.                                                                                                                                                                                            |
 
-What the `backend` wrote of `flight-controller-sim`, on 2026-12-22, on commit `fa21ad1`,
-in Gazebo without its window, over a flight of 37 s with the example YAML file:
+What was measured of `flight-controller-sim`, on 2026-12-22, on commit `fa21ad1`, in
+Gazebo without its window, over a flight of 37 s with the example YAML file:
 
 | Check                            | Measured                                                                                                                    |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |

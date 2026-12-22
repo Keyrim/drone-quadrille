@@ -120,11 +120,11 @@ only, not the ground: the sinks are added once it runs. Each board starts
 `datalink` in its program, after `diag`, with its identity read from its
 hardware ([datalink](datalink.md#nodes)), and adds its `GroundLogSink` over
 64 slots. When the start fails, the program logs the error on its own
-port and runs on without the ground, its lines staying on that port. On
-the flight controller board, nothing is relayed anyway. On the Wi-Fi
-module, a start that fails, or no network configured, relays nothing; a
-sink that cannot be added leaves `datalink` running, which relays the
-drone data.
+port, and its lines stay on that port. On the flight controller board,
+nothing is relayed anyway, and the components of the drone do not start
+either ([telemetry](telemetry.md#debt)). On the Wi-Fi module, a start that
+fails, or no network configured, relays nothing; a sink that cannot be
+added leaves `datalink` running, which relays the drone data.
 
 The Wi-Fi module relays the lines of the flight controller board without
 holding them, and sends its own through its `GroundLogSink`. A line it
@@ -168,6 +168,17 @@ holds it until the `backend` acknowledges it.
   RAM the flight software will want
   ([the memory of datalink](datalink.md#the-memory)): the count is
   revisited with the rate of its logs.
+- The slots keep the oldest lines and refuse the new ones: while no `backend`
+  is heard, lines that repeat keep out the ones that matter. Two do so on the
+  flight controller board. In a cut, once the rates of
+  [telemetry](telemetry.md#the-thread-and-its-pass) are applied, its warning of
+  the samples lost, one a second, fills the 64 slots about 66 s after its
+  start. For a sensor unplugged, the debug line of each failed retry of
+  [imu](imu.md#the-logs) or [baro](baro.md#the-logs), 10 a second, fills them in
+  about 6 s. These times are calculated from the periods, not measured. A loss
+  of `imu` or of `rc` later in the cut then reaches RTT only, and the ground
+  reads the count of the lines lost. TBD: how it is avoided; blocked by the
+  owner's choice.
 - On the flight controller board, the 64 slots are in `.data`, not
   `.bss`, as a stream of the reliable delivery starts two counters at 1:
   they take 13.9 KB of flash more, and are copied to RAM at each reset.

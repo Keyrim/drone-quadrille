@@ -575,7 +575,9 @@ on the network, started fresh: the verdict checks one start of one drone.
   a drone that sends a group whole: with a warning for a group of 1 to 3
   channels, while one of 4 or 5 does not decode, and `datalink` counts it as
   malformed, with no log. A `backend` that reads a group whole may take the
-  first part of a wide group for the group, and write wrong values.
+  first part of a wide group for the group, and write wrong values. A
+  `backend` that does not know the offset of a channel ignores it, with no
+  log: the pressure reads 101 325 Pa too low, the heading 180° too low.
 
 ## Debt
 
@@ -583,6 +585,13 @@ on the network, started fresh: the verdict checks one start of one drone.
   yet: only the logs and the samples are.
 - The telemetry of the Wi-Fi module is not made.
 - The check programs send no logs to the ground.
+- On the flight controller board, the components that take a node of the tree,
+  `imu`, `baro`, `rc` and `attitude`, are made after `datalink` and
+  `telemetry`: when the identity is not read, or when `datalink`, the sink of
+  the ground or `telemetry` does not start, none of them does
+  (`startProgram()` of
+  [main.cpp](../../../cpp/app/flight-controller/board/main.cpp)). It is settled
+  before `flight` drives the motors.
 - The check with the board passes on the first run after a reset of the Wi-Fi
   module, 7 runs of 7, and loses samples in the later ones, 6 runs of 6,
   with or without a wide group. The cause is TBD, blocked by a study of the

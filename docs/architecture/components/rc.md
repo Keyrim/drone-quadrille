@@ -126,9 +126,9 @@ the board: it builds on every node and is tested on the laptop, over
 `FakeUartPort` of [uart](uart.md#variants), `ManualActiveObject` of
 `act_ao` and `ManualTimerManager` of `act_timer`.
 
-The program gives `rc` no listener: nothing takes the commands yet, they are
-only published. In simulation, `flight-controller` runs without `rc`, as nothing
-plays the radio ([debt](#debt)).
+The program gives `rc` no listener: the commands are only published. TBD: what
+takes them; blocked by `flight`. In simulation, `flight-controller` runs without
+`rc`, as nothing plays the radio ([debt](#debt)).
 
 The test program of `rc` is `rc-board-check`, described in
 [tests](../../process/tests.md#manual-tests).

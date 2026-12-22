@@ -81,8 +81,8 @@ on every node and is tested on the laptop. The program makes the shared bus
 and its ports before `baro`, and starts no sensor without them. In simulation,
 it gives the manager a queue of [the step](sim.md#the-step).
 
-In both, the listener is a `NullBaroListener`, which does nothing: nothing takes
-the pressure yet ([attitude](attitude.md#debt)), it is only published.
+In both, the listener is a `NullBaroListener`: the pressure is only published.
+TBD: what takes it; blocked by the altitude of `attitude`.
 
 The test programs of `baro` are `baro-board-check` on the board, together with
 `imu`, and `attitude-sim-check` in simulation, both described in
@@ -332,3 +332,5 @@ after a configure, or after a reset quicker than `READ_FAILURES` reads.
   find more calls of one timer waiting than the queue holds, and the post
   refused fails its assertion.
 - The object of `baro` adds its stack to the RAM of the board.
+- Above about 1 500 m, under 84 941 Pa, the pressure published is saturated
+  ([the telemetry](#the-telemetry)): the ground no longer sees it change.

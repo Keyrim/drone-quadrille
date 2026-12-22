@@ -72,8 +72,8 @@ of the drone. The program gives it its thread, an
 `time::Clocks` ([time](time.md)).
 
 The program `flight-controller` runs `attitude` on the board and in simulation, and
-gives it a `NullAttitudeListener`, which does nothing: nothing takes the attitude yet,
-it is only published.
+gives it a `NullAttitudeListener`: the attitude is only published. TBD: what takes
+it; blocked by `flight`.
 
 The test programs of `attitude` are `attitude-board-check` on the board and
 `attitude-sim-check` in simulation, against the exact attitude, described in
