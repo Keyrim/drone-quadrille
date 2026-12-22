@@ -109,7 +109,7 @@ constexpr UBaseType_t ATTITUDE_PRIORITY = configMAX_PRIORITIES - 3U;
 constexpr std::size_t ATTITUDE_STACK_BYTES = 4096;
 
 /** @brief The priority of the object of datalink, which also reads its UART: below the control
- *         loop, which what comes by it can wait for */
+ *         loop: what comes by the UART can wait for it */
 constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 4U;
 
 /** @brief The size of the stack of the object of datalink, in bytes: 4 KB, as the task of
@@ -132,13 +132,13 @@ constexpr std::size_t BARO_STACK_BYTES = 4096;
  *         through */
 constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 5U;
 
-/** @brief The size of the stack of the object of telemetry, in bytes: 2 KB, as the task of
- *         telemetry had before it */
-constexpr std::size_t TELEMETRY_STACK_BYTES = 2048;
+/** @brief The size of the stack of the object of telemetry, in bytes: 3 KB, of which 1.7 KB used,
+ *         measured on the board with the groups of the four components */
+constexpr std::size_t TELEMETRY_STACK_BYTES = 3072;
 
-/** @brief The depth of the stack of the start-up task, in words: 4 KB. It runs the start of
- *         datalink and its logs through GroundLogSink, about 1.4 KB used, measured on the board
- *         before it also started imu, baro, rc and attitude */
+/** @brief The depth of the stack of the start-up task, in words: 4 KB. It starts datalink,
+ *         telemetry, imu, baro, rc and attitude: about 1.4 KB used, measured on the board with
+ *         all of them */
 constexpr std::size_t START_STACK_DEPTH = 1024;
 
 /** @brief The priority of the start-up task: below the object of datalink, which may run its first
@@ -324,7 +324,7 @@ enum class StartComponentsResult : std::uint8_t
  *       when the sink or telemetry is not started. When a component is not started, what started
  *       runs on, and the configuration of telemetry is not received.
  */
-void startGroundLog()
+void startProgram()
 {
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
     quadrille::datalink::NodeIdentity self{};
@@ -386,6 +386,8 @@ void startGroundLog()
     datalinkTelemetry.emplace(telemetry.root(), links.size());
     if (startComponents(telemetry.root()) != StartComponentsResult::OK)
     {
+        // With no receiver of the configuration, no group is ever turned on.
+        logger.error() << "the configuration of telemetry is not received: no telemetry is sent";
         return;
     }
     configReceiver.emplace(datalink, telemetry, diagManager, configStreams.streams());
@@ -407,12 +409,11 @@ void publishCounters()
                                uplink->samplesCounters());
 }
 
-/** @brief The start-up task: starts the log of the ground, telemetry and the components that
- *         publish to it, then publishes the counters of datalink for ever, while the threads of
- *         the objects and of the timers run */
+/** @brief The start-up task: starts the program (startProgram()), then publishes the counters of
+ *         datalink for ever, while the threads of the objects and of the timers run */
 void startTask(void * /*unused*/)
 {
-    startGroundLog();
+    startProgram();
     for (;;)
     {
         vTaskDelay(COUNTERS_PERIOD);
