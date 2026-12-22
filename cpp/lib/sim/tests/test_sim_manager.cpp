@@ -147,7 +147,7 @@ namespace
             return m_calls;
         }
 
-        SimManager m_sim{CLOCK_TOPIC};
+        SimManager m_sim{{.clockTopic = CLOCK_TOPIC}};
         std::mutex m_callsMutex;
         std::vector<Duration> m_calls;
         gz::transport::Node m_gazebo;
@@ -180,7 +180,8 @@ namespace
     TEST_F(SimManagerTest, InitFailsWithoutTheClockOfGazebo)
     {
         constexpr std::chrono::milliseconds shortTimeout{200};
-        SimManager alone{"/quadrille/test/no_clock", shortTimeout};
+        SimManager alone{
+            {.clockTopic = "/quadrille/test/no_clock", .firstClockTimeout = shortTimeout}};
 
         EXPECT_FALSE(alone.init());
     }
