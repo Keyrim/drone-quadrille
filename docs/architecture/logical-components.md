@@ -27,7 +27,7 @@ block-beta
     space:7
     space plan space flight space:3
     space:7
-    att_est["attitude-estimation"] space att_ctl["attitude-control"] space:3 estop
+    space attitude space:4 estop
     space:7
     imu baro gps motor power space rc
     space:7
@@ -43,16 +43,14 @@ block-beta
     ui -- "stop button" --> estop
     plan -- "setpoint" --> flight
     estop -- "stop" --> flight
-    flight -- "setpoint" --> att_ctl
-    att_est -- "drone state" --> flight
-    att_est -- "drone state" --> att_ctl
-    imu --> att_est
-    baro -- "measurements" --> att_est
-    gps --> att_est
+    flight <--> attitude
+    imu --> attitude
+    baro -- "measurements" --> attitude
+    gps --> attitude
     rc -- "pilot commands" --> flight
     rc -- "arm switch" --> estop
     power -- "battery" --> flight
-    att_ctl -- "motor commands" --> motor
+    attitude -- "motor commands" --> motor
     estop -- "motor cut" --> motor
     motor --> esc
     esc -- "battery voltage" --> power
@@ -64,7 +62,8 @@ block-beta
 ```
 
 Arrows with no label: `imu` and `gps` pass measurements, as `baro` does,
-and `motor` passes the motor commands on to `esc`.
+`motor` passes the motor commands on to `esc`, and `flight` passes the
+setpoint down to `attitude`, which passes the state of the drone up to it.
 
 The components below serve the others, and their arrows to them are not
 drawn. `telemetry` and `diag` take from every component of the drone and
@@ -101,8 +100,7 @@ block-beta
 | `motor`               | The motors: the motor commands applied, and the motor cut.                                                                                                    |
 | `power`               | The power of the drone, the battery voltage first; read from the ESC today, from something else later.                                                        |
 | `esc`                 | The ESC: the motor commands sent to it, and what it reports.                                                                                                  |
-| `attitude-estimation` | The state of the drone, from the measurements.                                                                                                                |
-| `attitude-control`    | Motor commands, from a setpoint and the state of the drone, under the motor cap.                                                                              |
+| `attitude`            | The state of the drone, from the measurements, and the motor commands, from a setpoint and that state, under the motor cap.                                   |
 | `flight`              | The phases of a flight, arming, the flight modes and the failsafes; the setpoint, from the pilot commands or `plan`.                                          |
 | `plan`                | The flight plan, turned into setpoints.                                                                                                                       |
 | `estop`               | The emergency stop: the motor cut ordered by the pilot, whatever `flight` does.                                                                               |

@@ -1,0 +1,224 @@
+#pragma once
+
+#include "attitude/models/quaternion.hpp"
+#include "attitude/services/attitude_filter.hpp"
+#include "imu/models/vector3.hpp"
+#include "true_turns.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <numbers>
+#include <optional>
+#include <random>
+
+namespace quadrille::attitude
+{
+
+/** @brief How a drone turns: its true angular rate, in rad/s, in its axes, at a time in seconds */
+namespace turns
+{
+
+    /** @brief Nothing turns */
+    inline imu::Vector3 still(float /*time*/)
+    {
+        return {};
+    }
+
+    /** @brief Slow turns in every direction */
+    inline imu::Vector3 everyDirection(float time)
+    {
+        // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): three
+        // sines of no common period
+        return {.x = std::sin(0.31F * time),
+                .y = 0.9F * std::cos(0.23F * time),
+                .z = 0.8F * std::sin((0.17F * time) + 1.0F)};
+        // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
+    }
+
+} // namespace turns
+
+/**
+ * @brief A drone whose true orientation is known: it turns as the test says, and gives the filter
+ *        what its sensors would measure, with their noise, at 1 kHz
+ */
+class MadeUpFlight
+{
+  public:
+    /** @brief The true angular rate at a time of a run, as those of turns */
+    using Rate = std::function<imu::Vector3(float)>;
+
+    /**
+     * @brief Constructor
+     * @param filter The filter tested; must outlive the flight
+     */
+    explicit MadeUpFlight(AttitudeFilter &filter)
+        : m_filter(filter)
+    {
+    }
+
+    /**
+     * @brief Turn the drone at once, with nothing measured: where a test begins
+     * @param rotation The axis, in the axes of the drone, times the angle in radians
+     */
+    void place(const imu::Vector3 &rotation)
+    {
+        m_truth = truth::times(m_truth, truth::around(truth::from(rotation)));
+    }
+
+    /**
+     * @brief Start the filter on what a still drone measures
+     * @param off What the filter believes wrong: its measures are turned by it; an axis times an
+     *        angle in radians
+     */
+    void start(const imu::Vector3 &off = {})
+    {
+        const truth::Turn wrong = truth::around(truth::from(off));
+        std::optional<imu::Vector3> field;
+        if (!isCompassSilent)
+        {
+            field = truth::toFloats(truth::turned(wrong, truth::from(measuredField())));
+        }
+        m_filter.start(noisy(truth::toFloats(truth::turned(wrong, seen(GRAVITY_IN_ROOM))),
+                             ACCELERATION_NOISE * MEAN_OF_100),
+                       field);
+    }
+
+    /**
+     * @brief Fly, a sample every millisecond, a field every 14
+     * @param seconds For how long
+     * @param rateOf How the drone turns
+     */
+    void run(float seconds, const Rate &rateOf)
+    {
+        const auto samples = static_cast<int>(std::lround(seconds / SPAN));
+        for (int k = 0; k < samples; ++k)
+        {
+            const float time = static_cast<float>(k) * SPAN;
+            turnTruth(time, rateOf);
+            measure(rateOf(time + SPAN));
+            worstGap = std::max(worstGap, gap());
+            worstTilt = std::max(worstTilt, tilt());
+        }
+    }
+
+    /** @return The angle between the orientation of the filter and the true one, in degrees */
+    [[nodiscard]] double gap() const
+    {
+        return truth::angleOf(truth::times(truth::undone(m_truth), found())) * DEGREES;
+    }
+
+    /** @return The angle between up as the filter has it and the true one, in degrees */
+    [[nodiscard]] double tilt() const
+    {
+        return truth::angleBetween(seen(GRAVITY_IN_ROOM),
+                                   truth::turned(truth::undone(found()), GRAVITY_IN_ROOM)) *
+               DEGREES;
+    }
+
+    /** @brief Forget the worst gaps: they are kept from now on */
+    void forgetWorst()
+    {
+        worstGap = 0.0;
+        worstTilt = 0.0;
+    }
+
+    imu::Vector3 gyroscopeOffset; ///< What the calibration left on the gyroscope, in rad/s
+    imu::Vector3 push;            ///< The acceleration of the drone, in the room, in m/s^2
+    bool isThrustAlone{false};    ///< The altitude held: only the thrust is seen, along Z
+    float fieldTurn{0.0F};        ///< What turns the field around the vertical, in radians
+    bool isCompassSilent{false};  ///< No field at all
+    float noise{1.0F};            ///< What the noises are multiplied by
+    double worstGap{0.0};         ///< The worst gap() since forgetWorst(), in degrees
+    double worstTilt{0.0};        ///< The worst tilt() since forgetWorst(), in degrees
+
+  private:
+    static constexpr double DEGREES = 180.0 / std::numbers::pi;
+    static constexpr float SPAN = 0.001F;              ///< Between two samples, in seconds
+    static constexpr int PARTS = 10;                   ///< The steps of the truth in a sample
+    static constexpr int FIELD_EVERY = 14;             ///< Samples
+    static constexpr double RATE_NOISE = 0.003;        ///< rad/s
+    static constexpr double ACCELERATION_NOISE = 0.05; ///< m/s^2
+    static constexpr double FIELD_NOISE = 0.4;         ///< uT
+    static constexpr double MEAN_OF_100 = 0.1;         ///< The noise left on a mean of 100
+    static constexpr unsigned SEED = 1;
+
+    static constexpr truth::Vector GRAVITY_IN_ROOM{.x = 0.0, .y = 0.0, .z = 9.81}; ///< m/s^2
+    /** @brief The field of the Earth, 48 uT, 64 degrees down, as in France */
+    static constexpr truth::Vector FIELD_IN_ROOM{.x = 0.0, .y = 21.0, .z = -43.0};
+
+    /** @brief The orientation of the filter */
+    [[nodiscard]] truth::Turn found() const
+    {
+        const Quaternion found = m_filter.orientation();
+        return {.w = found.w, .v = {.x = found.x, .y = found.y, .z = found.z}};
+    }
+
+    /** @brief A vector of the room, in the axes of the drone */
+    [[nodiscard]] truth::Vector seen(const truth::Vector &room) const
+    {
+        return truth::turned(truth::undone(m_truth), room);
+    }
+
+    /** @brief Turn the drone for a sample, in small steps */
+    void turnTruth(float time, const Rate &rateOf)
+    {
+        constexpr float PART = SPAN / PARTS;
+        for (int part = 0; part < PARTS; ++part)
+        {
+            const imu::Vector3 rate = rateOf(time + ((static_cast<float>(part) + 0.5F) * PART));
+            place({.x = rate.x * PART, .y = rate.y * PART, .z = rate.z * PART});
+        }
+    }
+
+    /** @brief Give the filter a sample, and a field at its turn */
+    void measure(const imu::Vector3 &rate)
+    {
+        m_filter.step(noisy({.x = rate.x + gyroscopeOffset.x,
+                             .y = rate.y + gyroscopeOffset.y,
+                             .z = rate.z + gyroscopeOffset.z},
+                            RATE_NOISE),
+                      noisy(acceleration(), ACCELERATION_NOISE),
+                      SPAN);
+        ++m_samples;
+        if (m_samples % FIELD_EVERY == 0 && !isCompassSilent)
+        {
+            // Refused or not, the tests read what it does to the orientation.
+            static_cast<void>(m_filter.takeField(measuredField()));
+        }
+    }
+
+    [[nodiscard]] imu::Vector3 acceleration() const
+    {
+        if (isThrustAlone)
+        {
+            const double share = seen(GRAVITY_IN_ROOM).z / GRAVITY_IN_ROOM.z;
+            return truth::toFloats({.x = 0.0, .y = 0.0, .z = GRAVITY_IN_ROOM.z / share});
+        }
+        return truth::toFloats(seen({.x = push.x, .y = push.y, .z = GRAVITY_IN_ROOM.z + push.z}));
+    }
+
+    [[nodiscard]] imu::Vector3 measuredField()
+    {
+        const truth::Turn disturbed = truth::around({.x = 0.0, .y = 0.0, .z = fieldTurn});
+        return noisy(truth::toFloats(seen(truth::turned(disturbed, FIELD_IN_ROOM))), FIELD_NOISE);
+    }
+
+    [[nodiscard]] imu::Vector3 noisy(const imu::Vector3 &value, double deviation)
+    {
+        std::normal_distribution<double> draw(0.0, deviation);
+        const auto next = [&] { return noise * static_cast<float>(draw(m_random)); };
+        const float x = next();
+        const float y = next();
+        const float z = next();
+        return {.x = value.x + x, .y = value.y + y, .z = value.z + z};
+    }
+
+    AttitudeFilter &m_filter;
+    truth::Turn m_truth;
+    int m_samples{0};
+    // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a fixed seed, so that a run is reproducible
+    std::mt19937 m_random{SEED};
+};
+
+} // namespace quadrille::attitude
