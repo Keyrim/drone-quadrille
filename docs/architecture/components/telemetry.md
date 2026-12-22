@@ -229,8 +229,10 @@ the paths of the file that name no node of the tree, which it ignores.
 computes them by placing whole samples in the records, each group at its own
 rate, as the packer does. The flush period bounds the figure: a record leaves
 once its first sample is `FLUSH_PERIOD` old, so at a light load it holds the
-rows of that period, not `ROWS_SIZE` bytes of them. The figure is a lower
-bound: the placing starts with a row that has every group.
+rows of that period, not `ROWS_SIZE` bytes of them. The figure is an estimate
+over a few records: above what the slots hold by a few percent at the most
+seen, and below it, up to several times, with a fast group beside many slow
+wide ones, since the placing starts with a row that has every group.
 
 ### The messages and the rows
 
@@ -341,8 +343,7 @@ bulk, and the owner's choice of 64 sets what a cut holds ([Risks](#risks)).
 [its test](../../process/tests.md#manual-tests) logs:
 
 - the calls of `publish()` of a cycle take 65 to 66 us at the longest, with a
-  sample of 75 channels, one of 3 and one of 2, against 24 to 30 us with groups
-  of 3, 5 and 2 channels;
+  sample of 75 channels, one of 3 and one of 2;
 - the longest send of a record by the thread of `telemetry` takes 731 to
   935 us over the runs;
 - the stack of the thread of `telemetry` keeps 149 words of 512 free at the
@@ -566,5 +567,6 @@ on the network, started fresh: the verdict checks one start of one drone.
 - The telemetry of the Wi-Fi module is not made.
 - The check programs send no logs to the ground.
 - The check with the board passes on the first run after a reset of the Wi-Fi
-  module, 5 runs of 5, and loses samples in the later ones, 6 runs of 6, with a
-  group of 75 channels as with groups of 5 at most. The cause is TBD.
+  module, 5 runs of 5, and loses samples in the later ones, 6 runs of 6,
+  whatever the size of the groups. The cause is TBD, blocked by a study of the
+  path through the Wi-Fi module when a second ground node comes.
