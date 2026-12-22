@@ -343,7 +343,7 @@ The figures of the board, measured by `telemetry-board-check`, run as
 
 - the calls of `publish()` of a cycle take 65 to 66 us at the longest, with a
   sample of 75 channels, one of 3 and one of 2;
-- the longest send of a record by the thread of `telemetry` takes 731 to
+- the longest send of a record by the thread of `telemetry` takes 689 to
   935 us over the runs;
 - the stack of the thread of `telemetry` keeps 149 words of 512 free at the
   lowest, and that of the task of the check that publishes, 2 KB too,
@@ -518,11 +518,11 @@ on the network, started fresh: the verdict checks one start of one drone.
   its samples. 40 channels at 250 Hz take 250 records a second, more than the
   link carries.
 - A record dropped on the way holds its stream until `datalink` sends it
-  again ([datalink](datalink.md#limitations)): with 64 slots, above 64 records
-  a second, samples are lost at each record dropped. A wide group reaches it
-  sooner: 75 channels at 50 Hz alone make 50 records a second; with
-  `check.fast` at 250 Hz beside it, 100, since a wide sample closes the record
-  begun before it.
+  again ([datalink](datalink.md#limitations)), and every slot from that record
+  on stays taken meanwhile: with 64 slots, above 64 records a second, samples
+  are lost at each record dropped. A wide group reaches it sooner: 75 channels
+  at 50 Hz alone make 50 records a second; with `check.fast` at 250 Hz beside
+  it, 100, since a wide sample closes the record begun before it.
 - A large group waits longer for its file: at most about 80 parts of
   descriptions a second go through their 4 slots, which are acknowledged once
   per `RELIABLE_ACK_PERIOD`, 50 ms
@@ -567,6 +567,6 @@ on the network, started fresh: the verdict checks one start of one drone.
 - The telemetry of the Wi-Fi module is not made.
 - The check programs send no logs to the ground.
 - The check with the board passes on the first run after a reset of the Wi-Fi
-  module, 5 runs of 5, and loses samples in the later ones, 6 runs of 6,
+  module, 7 runs of 7, and loses samples in the later ones, 6 runs of 6,
   with or without a wide group. The cause is TBD, blocked by a study of the
   path through the Wi-Fi module when a second ground node comes.
