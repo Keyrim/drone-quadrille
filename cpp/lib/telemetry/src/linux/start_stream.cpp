@@ -109,7 +109,8 @@ bool StartStream::accept(const telemetry_Description &description)
 {
     if (description.groups == 0 || description.groups > MAX_GROUPS ||
         description.index >= description.groups || description.channels_count == 0 ||
-        description.channel_count == 0 || description.channel_count > MAX_CHANNELS ||
+        description.channels_count > CHANNELS_PER_PART || description.channel_count == 0 ||
+        description.channel_count > MAX_CHANNELS ||
         description.first_channel + description.channels_count > description.channel_count)
     {
         m_logger.warning() << "description dropped: group " << description.index << " of "
@@ -134,10 +135,11 @@ bool StartStream::accept(const telemetry_Description &description)
     if (held.has_value() && (held->info.path != textOf(description.path) ||
                              held->info.channels.size() != description.channel_count))
     {
-        m_logger.warning() << "description dropped: group " << description.index << " of "
-                           << description.channel_count << " channels where " << held->info.path
-                           << " has " << held->info.channels.size() << ", start " << m_start
-                           << " of node " << m_drone;
+        m_logger.warning() << "description dropped: group " << description.index << ", "
+                           << textOf(description.path) << " of " << description.channel_count
+                           << " channels where " << held->info.path << " has "
+                           << held->info.channels.size() << ", start " << m_start << " of node "
+                           << m_drone;
         return false;
     }
     return true;

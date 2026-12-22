@@ -485,13 +485,26 @@ namespace
         m_stream.takeDescription(fivePart(1, 100, 4, 3)); // past the channels of the group
 
         EXPECT_EQ(logged("description"), 3U);
-        // Refused for the count held for the group, not as too many for any group
-        EXPECT_EQ(logged("of 6 channels where imu.five"), 1U);
+        // Each tells what came and what is held: the path alone differs in the first, the count
+        // alone in the second, refused for the group, not as too many for any group
+        EXPECT_EQ(logged("imu.other of 5 channels where imu.five has 5"), 1U);
+        EXPECT_EQ(logged("imu.five of 6 channels where imu.five has 5"), 1U);
         EXPECT_TRUE(m_writer.opened.empty());
 
         m_stream.takeDescription(fivePart(1, 100, 3, 2));
         ASSERT_EQ(m_writer.opened.size(), 1U);
         EXPECT_EQ(namesOf(m_writer.opened.front().groups.front()), "abcde");
+    }
+
+    TEST_F(StartStreamTest, APartOfMoreChannelsThanItsArrayIsDropped)
+    {
+        telemetry_Description part = fivePart(1, 100, 0, 3);
+        part.channels_count = CHANNELS_PER_PART + 1; // within the channels of the group
+
+        m_stream.takeDescription(part);
+
+        EXPECT_EQ(logged("description"), 1U);
+        EXPECT_TRUE(m_writer.opened.empty());
     }
 
     TEST_F(StartStreamTest, ADescriptionWithoutTheCountOfChannelsIsDropped)

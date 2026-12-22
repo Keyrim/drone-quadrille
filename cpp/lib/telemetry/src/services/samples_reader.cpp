@@ -76,7 +76,7 @@ SamplesReader::ReadResult SamplesReader::next(DecodedRow &row)
         {
             return ReadResult::UNKNOWN_GROUP;
         }
-        if (position + (channels * 2) > bytes.size())
+        if (position + (channels * CHANNEL_COUNT_SIZE) > bytes.size())
         {
             return ReadResult::TRUNCATED;
         }
@@ -87,7 +87,7 @@ SamplesReader::ReadResult SamplesReader::next(DecodedRow &row)
             const auto low = static_cast<std::uint16_t>(bytes[position]);
             const auto high = static_cast<std::uint16_t>(bytes[position + 1] << BYTE_BITS);
             decoded.counts.at(used++) = static_cast<std::int16_t>(low | high);
-            position += 2;
+            position += CHANNEL_COUNT_SIZE;
         }
     }
 

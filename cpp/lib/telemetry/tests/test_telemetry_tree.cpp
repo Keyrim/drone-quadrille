@@ -88,7 +88,7 @@ namespace
             ASSERT_TRUE(m_diag.init());
         }
 
-        /** @brief The times of the samples kept, in milliseconds */
+        /** @brief The times of the samples kept, in microseconds */
         [[nodiscard]] std::vector<std::int64_t> keptTimesUs() const
         {
             std::vector<std::int64_t> times;

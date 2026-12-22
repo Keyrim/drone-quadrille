@@ -176,7 +176,7 @@ bool TelemetryGroup::publishLocked(act::os::Clock::time_point time, std::span<co
         return true;
     }
 
-    // No place: the sink counted the sample lost
+    // Empty when there is no place: the sink then counted the sample lost
     const std::span<std::int16_t> counts =
         m_tree.m_sink.reserve(time, m_index, static_cast<std::uint8_t>(m_channels.size()));
     for (std::size_t channel = 0; channel < counts.size(); ++channel)

@@ -18,9 +18,6 @@ namespace quadrille::telemetry
 namespace
 {
 
-    /** @brief The bytes of the counts of a channel */
-    constexpr std::size_t COUNT_SIZE = 2;
-
     /** @brief The bits of a byte */
     constexpr unsigned BYTE_BITS = 8;
 
@@ -58,7 +55,7 @@ SamplesPacker::AddResult SamplesPacker::add(const QueuedSample &sample)
     std::size_t rowSize = 0;
     if (joins)
     {
-        const std::size_t dataSize = (m_countsUsed + channels) * COUNT_SIZE;
+        const std::size_t dataSize = (m_countsUsed + channels) * CHANNEL_COUNT_SIZE;
         rowSize = detail::varintSize(detail::zigzag(difference(m_rowTimeUs, m_previousTimeUs))) +
                   detail::varintSize(m_mask | bit) + dataSize;
     }
@@ -67,7 +64,7 @@ SamplesPacker::AddResult SamplesPacker::add(const QueuedSample &sample)
         const std::int64_t previous = m_rowOpen ? m_rowTimeUs : m_previousTimeUs;
         const std::int64_t delta = m_hasRow ? difference(timeUs, previous) : 0;
         rowSize = detail::varintSize(detail::zigzag(delta)) + detail::varintSize(bit) +
-                  (channels * COUNT_SIZE);
+                  (channels * CHANNEL_COUNT_SIZE);
     }
 
     if (joins)
