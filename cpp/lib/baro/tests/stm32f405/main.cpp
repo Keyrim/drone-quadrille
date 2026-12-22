@@ -27,6 +27,7 @@
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/gy86_backend.hpp"
 #include "imu/services/imu_manager.hpp"
+#include "imu/stm32f405/drone_imu_config.hpp"
 #include "imu/stm32f405/pa15_data_ready.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
@@ -429,7 +430,8 @@ act::ao::ActiveObject<quadrille::imu::ImuEvent, quadrille::imu::ImuManager::QUEU
     imuEvents;
 act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
 ImuCheckListener imuListener{timers, diagManager, dataReady};
-quadrille::imu::ImuManager imuManager{clocks, diagManager, imuEvents, gy86, imuListener};
+quadrille::imu::ImuManager imuManager{
+    clocks, diagManager, imuEvents, gy86, imuListener, quadrille::imu::DRONE_IMU_CONFIG};
 quadrille::baro::Bmp581Backend bmp581{baroPort};
 act::ao::ActiveObject<quadrille::baro::BaroEvent, quadrille::baro::BaroManager::QUEUE_CAPACITY>
     baroEvents;

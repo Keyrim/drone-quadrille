@@ -3,7 +3,10 @@
 #include "diag/services/diag_manager.hpp"
 #include "imu/constants/imu_timings.hpp"
 #include "imu/models/compass_data.hpp"
+#include "imu/models/imu_config.hpp"
 #include "imu/models/imu_data.hpp"
+#include "imu/models/imu_measures.hpp"
+#include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_backend.hpp"
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/imu_state_machine.hpp"
@@ -50,12 +53,15 @@ ImuManager::ImuManager(time::Clocks clocks,
                        diag::DiagManager &diag,
                        act::ao::AbsActiveObject<ImuEvent> &events,
                        AbsImuBackend &backend,
-                       AbsImuListener &listener)
+                       AbsImuListener &listener,
+                       const ImuConfig &config)
     : m_clocks(clocks),
       m_logger(diag.createLogger("imu")),
       m_events(events),
       m_backend(backend),
       m_listener(listener),
+      m_isConfigValid(isValid(config)),
+      m_correction(config),
       m_stepDeadline(clocks.system,
                      [this](act::timer::Timer::StartId start) { post(ImuStepDeadline{start}); }),
       m_watchdog(clocks.logical,
@@ -66,6 +72,11 @@ ImuManager::ImuManager(time::Clocks clocks,
 
 bool ImuManager::init()
 {
+    if (!m_isConfigValid)
+    {
+        m_logger.error() << "not started: the configuration of the measures is not valid";
+        return false;
+    }
     // Posted before the backend starts: its first data ready comes after the start in the queue.
     post(ImuStart{});
     if (m_backend.start(*this) != AbsImuBackend::StartResult::OK)
@@ -281,7 +292,15 @@ void ImuManager::tell(const Actions &actions)
         ImuData data{.state = m_machine.publicState(), .time = m_sampleTime, .measures = {}};
         if (actions.sample == ImuStateMachine::Sample::WITH_VALUES)
         {
-            data.measures = m_backend.measures();
+            const ImuMeasures raw = m_backend.measures();
+            if (raw.angularRate.has_value())
+            {
+                data.measures.angularRate = m_correction.angularRate(*raw.angularRate);
+            }
+            if (raw.acceleration.has_value())
+            {
+                data.measures.acceleration = m_correction.acceleration(*raw.acceleration);
+            }
         }
         m_listener.onImuData(data);
         if (actions.sample == ImuStateMachine::Sample::WITH_VALUES && m_backend.isCompassTurn())
@@ -319,7 +338,11 @@ void ImuManager::tellCompass()
     if (m_backend.compassResult() == StepResult::OK)
     {
         data.state = CompassState::MEASURING;
-        data.magneticField = m_backend.magneticField();
+        const std::optional<Vector3> raw = m_backend.magneticField();
+        if (raw.has_value())
+        {
+            data.magneticField = m_correction.magneticField(*raw);
+        }
     }
     m_listener.onCompassData(data);
 }

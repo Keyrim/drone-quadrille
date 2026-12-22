@@ -12,6 +12,7 @@ the owner's approval.
 - [Code model](#code-model)
 - [Build, test, flash, debug](#build-test-flash-debug)
 - [Logs](#logs)
+- [Calibrate the IMU](#calibrate-the-imu)
 - [Before a push](#before-a-push)
 - [Hardware](#hardware)
 - [AI assistants](#ai-assistants)
@@ -146,6 +147,37 @@ discovery, `QUADRILLE_DATALINK_PORT` of
 simulated drone logs `heartbeat <n>` every second, so that its lines keep
 reaching the file while the `backend` is away. TBD: whether this line
 stays; blocked by the owner's choice.
+
+## Calibrate the IMU
+
+`scripts/calibrate-imu.sh` finds the values of `DRONE_IMU_CONFIG`
+([imu](../architecture/components/imu.md#the-correction)) again. It takes about
+2 minutes, with the laptop and the J-Link, outside, at a few metres from cars and
+from anything made of iron: the compass sees them. Do it when the GY-86 board is
+changed or moved on the drone, or when something magnetic is added near it.
+
+1. Fix the GY-86 on the drone, the battery and the motors in place: the compass
+   sees them, and the level is that of the GY-86 on the drone. Done on the GY-86
+   alone, it is done again once it is fixed.
+2. Put the drone on level ground, as it lands, and run the script. It flashes
+   `imu-calibration-record`, then follows the measures live: it says each gesture
+   once it has seen the one before, with a beep, and says when a face is not a new
+   one.
+3. Do not touch the drone: the offsets of the gyroscope, and the level.
+4. Show its five other faces up, each held still against something until the beep:
+   the accelerometer.
+5. Turn it slowly in every direction, upside down too, until the beep: the compass,
+   and the scale of the gyroscope. Turn it around itself, not at arm's length. It
+   lasts 30 s at least, and the script tells how many of 8 directions it saw.
+
+It prints the quality of each value, then the values: write them in
+[drone_imu_config.hpp](../../cpp/lib/imu/include/imu/stm32f405/drone_imu_config.hpp)
+in the place of the ones before, with the day and the place. When the record is
+not good enough, it prints what to do again instead. It names each face on the
+drone and on the GY-86 ([mounting](../hardware/hardware.md#gy-86-board)). The
+record stays in `cpp/build/imu-calibration/`, and `scripts/imu_calibration.py`
+computes the values from it again. The board keeps the recording program: flash
+the one it had.
 
 ## Before a push
 

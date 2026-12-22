@@ -73,7 +73,8 @@ class AbsImuBackend
 
     /**
      * @brief Get the values of the last read that ended OK
-     * @return The measures; each empty when the chips did not give it
+     * @return The measures, not corrected, in the axes of the sensors; each empty when the chips
+     *         did not give it
      */
     [[nodiscard]] virtual ImuMeasures measures() const = 0;
 
@@ -87,8 +88,9 @@ class AbsImuBackend
 
     /**
      * @brief Get the field of the last turn of the compass
-     * @return The magnetic field, in microtesla; empty when the compass failed, when an axis
-     *         overflowed, or before its first turn since the last configure
+     * @return The magnetic field, in microtesla, not corrected, in the axes of the sensors, those
+     *         of the measures; empty when the compass failed, when an axis overflowed, or before
+     * its first turn since the last configure
      */
     [[nodiscard]] virtual std::optional<Vector3> magneticField() const = 0;
 

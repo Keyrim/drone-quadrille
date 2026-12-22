@@ -18,8 +18,8 @@ struct CompassData
      *  @note The compass measures on its own: the field may be older, by up to one of its
      *        periods. */
     act::os::Clock::time_point time;
-    /** @brief The magnetic field, in microtesla, in the axes of the MPU-6050 as printed on the
-     *         GY-86; empty when LOST, or when an axis overflowed */
+    /** @brief The magnetic field, in microtesla, calibrated, in the axes of the drone, X forward,
+     *         Y left, Z up; empty when LOST, or when an axis overflowed */
     std::optional<Vector3> magneticField;
 };
 

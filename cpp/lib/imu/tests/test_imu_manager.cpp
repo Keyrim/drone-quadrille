@@ -5,11 +5,13 @@
 #include "diag/services/diag_manager.hpp"
 #include "imu/constants/imu_timings.hpp"
 #include "imu/models/compass_data.hpp"
+#include "imu/models/imu_config.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/models/imu_measures.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_backend.hpp"
 #include "imu/services/imu_manager.hpp"
+#include "imu/types/axis.hpp"
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
@@ -50,6 +52,24 @@ namespace
     /** @brief The field the backend gives, each axis its own value */
     constexpr Vector3 FIELD{.x = 7.0F, .y = 8.0F, .z = 9.0F};
 
+    /** @brief What corrects the measures in a drone: each sensor its own offset, and the X of the
+     *         sensors to the left, their Z up */
+    constexpr ImuConfig DRONE_CONFIG{
+        .mounting = {.forward = Axis::MINUS_Y, .left = Axis::PLUS_X, .up = Axis::PLUS_Z},
+        .gyroscope = {.offset = {.x = 0.5F, .y = 0.5F, .z = 0.5F},
+                      .scale = {.x = 2.0F, .y = 2.0F, .z = 2.0F}},
+        .accelerometer = {.offset = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                          .scale = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
+        .compass = {.offset = {.x = 2.0F, .y = 2.0F, .z = 2.0F},
+                    .scale = {.x = 3.0F, .y = 3.0F, .z = 3.0F}},
+        .up = {},
+    };
+
+    /** @brief MEASURES and FIELD once corrected by DRONE_CONFIG */
+    constexpr Vector3 DRONE_RATE{.x = -3.0F, .y = 1.0F, .z = 5.0F};
+    constexpr Vector3 DRONE_ACCELERATION{.x = -4.0F, .y = 3.0F, .z = 5.0F};
+    constexpr Vector3 DRONE_FIELD{.x = -18.0F, .y = 15.0F, .z = 21.0F};
+
     /** @brief Check a measure against the one expected */
     void expectVector(const std::optional<Vector3> &actual, const std::optional<Vector3> &expected)
     {
@@ -66,9 +86,19 @@ namespace
     class ImuManagerTest : public ::testing::Test
     {
       protected:
-        /** @param capacity The most events the object of imu holds, the one handled included */
-        explicit ImuManagerTest(std::size_t capacity = ImuManager::QUEUE_CAPACITY)
-            : m_events(capacity)
+        /**
+         * @param capacity The most events the object of imu holds, the one handled included
+         * @param config What corrects the measures: nothing, unless the test says otherwise
+         */
+        explicit ImuManagerTest(std::size_t capacity = ImuManager::QUEUE_CAPACITY,
+                                const ImuConfig &config = {})
+            : m_events(capacity),
+              m_manager({.system = m_system, .logical = m_logical},
+                        m_diag,
+                        m_events,
+                        m_backend,
+                        m_listener,
+                        config)
         {
         }
 
@@ -157,8 +187,34 @@ namespace
         act::ao::ManualActiveObject<ImuEvent> m_events;
         FakeImuBackend m_backend;
         RecordingImuListener m_listener;
-        ImuManager m_manager{
-            {.system = m_system, .logical = m_logical}, m_diag, m_events, m_backend, m_listener};
+        ImuManager m_manager;
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class ImuManagerOfTheDroneTest : public ImuManagerTest
+    {
+      protected:
+        /** @brief The measures are corrected as in a drone */
+        ImuManagerOfTheDroneTest()
+            : ImuManagerTest(ImuManager::QUEUE_CAPACITY, DRONE_CONFIG)
+        {
+        }
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class ImuManagerMirroredTest : public ImuManagerTest
+    {
+      protected:
+        /** @brief The mounting is a mirror, which no board can be */
+        ImuManagerMirroredTest()
+            : ImuManagerTest(ImuManager::QUEUE_CAPACITY,
+                             {.mounting = {.left = Axis::MINUS_Y},
+                              .gyroscope = {},
+                              .accelerometer = {},
+                              .compass = {},
+                              .up = {}})
+        {
+        }
     };
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
@@ -309,6 +365,55 @@ namespace
         ASSERT_EQ(m_listener.compass.size(), 1U);
         EXPECT_EQ(m_listener.compass[0].state, CompassState::MEASURING);
         EXPECT_FALSE(m_listener.compass[0].magneticField.has_value());
+    }
+
+    TEST_F(ImuManagerOfTheDroneTest, TheMeasuresAreCorrected)
+    {
+        m_backend.measuresValue = MEASURES;
+
+        measuring();
+
+        const ImuMeasures &measures = m_listener.data.back().measures;
+        expectVector(measures.angularRate, DRONE_RATE);
+        expectVector(measures.acceleration, DRONE_ACCELERATION);
+    }
+
+    TEST_F(ImuManagerOfTheDroneTest, TheFieldIsCorrected)
+    {
+        measuring();
+        m_backend.compassTurnValue = true;
+        m_backend.fieldValue = FIELD;
+
+        sample(StepResult::OK);
+
+        ASSERT_EQ(m_listener.compass.size(), 1U);
+        expectVector(m_listener.compass[0].magneticField, DRONE_FIELD);
+    }
+
+    TEST_F(ImuManagerOfTheDroneTest, AnEmptyMeasureStaysEmpty)
+    {
+        m_backend.measuresValue = MEASURES;
+        measuring();
+        m_backend.compassTurnValue = true;
+
+        sample(StepResult::OK);
+        m_backend.measuresValue = {};
+        sample(StepResult::OK);
+
+        ASSERT_EQ(m_listener.compass.size(), 2U);
+        EXPECT_FALSE(m_listener.compass[0].magneticField.has_value());
+        EXPECT_FALSE(m_listener.data.back().measures.angularRate.has_value());
+        EXPECT_FALSE(m_listener.data.back().measures.acceleration.has_value());
+    }
+
+    TEST_F(ImuManagerMirroredTest, AConfigurationThatIsNotValidDoesNotStart)
+    {
+        EXPECT_FALSE(m_manager.init());
+        pump();
+
+        EXPECT_EQ(m_backend.starts, 0U);
+        EXPECT_EQ(m_backend.probes, 0U);
+        EXPECT_EQ(m_sink.linesWith({"not started", "configuration"}), 1U);
     }
 
     TEST_F(ImuManagerTest, AFailedReadGivesNoValues)

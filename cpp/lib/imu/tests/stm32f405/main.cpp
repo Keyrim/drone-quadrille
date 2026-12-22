@@ -15,6 +15,7 @@
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/gy86_backend.hpp"
 #include "imu/services/imu_manager.hpp"
+#include "imu/stm32f405/drone_imu_config.hpp"
 #include "imu/stm32f405/pa15_data_ready.hpp"
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_event.hpp"
@@ -286,7 +287,8 @@ act::ao::ActiveObject<quadrille::imu::ImuEvent, quadrille::imu::ImuManager::QUEU
     imuEvents;
 act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
 CheckListener listener{timers, diagManager};
-quadrille::imu::ImuManager imuManager{clocks, diagManager, imuEvents, backend, listener};
+quadrille::imu::ImuManager imuManager{
+    clocks, diagManager, imuEvents, backend, listener, quadrille::imu::DRONE_IMU_CONFIG};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /** @brief Stop here, for good: the start-up failed */

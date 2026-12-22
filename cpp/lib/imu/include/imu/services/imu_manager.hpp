@@ -1,7 +1,9 @@
 #pragma once
 
 #include "diag/services/logger.hpp"
+#include "imu/models/imu_config.hpp"
 #include "imu/services/abs_imu_backend_listener.hpp"
+#include "imu/services/imu_correction.hpp"
 #include "imu/services/imu_state_machine.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
@@ -65,12 +67,14 @@ class ImuManager : public act::foundation::AbsManager,
      * @param backend The chips of the IMU; must outlive the manager
      * @param listener Told each sample, each turn of the compass and each change of state; must
      *        outlive the manager
+     * @param config What turns the measures of the backend into those of the drone; copied
      */
     ImuManager(time::Clocks clocks,
                diag::DiagManager &diag,
                act::ao::AbsActiveObject<ImuEvent> &events,
                AbsImuBackend &backend,
-               AbsImuListener &listener);
+               AbsImuListener &listener,
+               const ImuConfig &config);
 
     /** @brief Nothing special */
     ~ImuManager() override = default;
@@ -81,7 +85,8 @@ class ImuManager : public act::foundation::AbsManager,
      *        object, by a probe
      * @note Called once, before the object starts. Whatever the chips answer, the IMU is started:
      *       one missing is LOST, and probed again until it answers.
-     * @return false when the backend did not start, the reason logged; else true
+     * @return false when the configuration is not valid, as isValid() says, or when the backend did
+     *         not start, the reason logged; else true
      */
     bool init() override;
 
@@ -241,6 +246,9 @@ class ImuManager : public act::foundation::AbsManager,
 
     /** @brief The time of the data ready of the read that runs, or that ran last */
     act::os::Clock::time_point m_sampleTime;
+    /** @brief Whether the configuration can be used: else, init() fails */
+    bool m_isConfigValid;
+    ImuCorrection m_correction;
     /** @brief The state last told to the listener */
     ImuState m_state{ImuState::STARTING};
     /** @brief The retries failed since the IMU was lost, a missing data ready included: the run

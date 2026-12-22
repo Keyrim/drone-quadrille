@@ -5,6 +5,7 @@
 
 add_library(quadrille-imu STATIC
     src/services/gy86_backend.cpp
+    src/services/imu_correction.cpp
     src/services/imu_manager.cpp
     src/services/imu_state_machine.cpp
     src/types/compass_state.cpp
@@ -22,6 +23,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(imu-tests
         SOURCES
             tests/test_gy86_backend.cpp
+            tests/test_imu_correction.cpp
             tests/test_imu_manager.cpp
             tests/test_imu_state_machine.cpp
         LIBS quadrille-imu quadrille-diag-linux
@@ -42,6 +44,17 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     # The test program of the board: the values, the loss and the recovery of the IMU on RTT.
     quadrille_stm32f405_executable(imu-board-check tests/stm32f405/main.cpp)
     target_link_libraries(imu-board-check
+        PRIVATE
+            quadrille-imu-stm32f405
+            quadrille-i2c-stm32f405
+            quadrille-time-stm32f405
+            quadrille-diag-stm32f405
+            stm32f405-device
+    )
+
+    # The program of the calibration: the raw measures on RTT, for scripts/calibrate-imu.sh.
+    quadrille_stm32f405_executable(imu-calibration-record tests/stm32f405/calibration_record.cpp)
+    target_link_libraries(imu-calibration-record
         PRIVATE
             quadrille-imu-stm32f405
             quadrille-i2c-stm32f405

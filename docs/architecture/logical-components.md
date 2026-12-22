@@ -94,7 +94,7 @@ block-beta
 
 | Component             | Responsibility                                                                                                                                                |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `imu`                 | Angular rates, accelerations and magnetic field, from the IMU and the compass.                                                                                |
+| `imu`                 | Angular rates, accelerations and magnetic field, from the IMU and the compass, calibrated, in the axes of the drone.                                          |
 | `baro`                | Pressure, from the barometer.                                                                                                                                 |
 | `gps`                 | Position and velocity, from the GPS.                                                                                                                          |
 | `rc`                  | The pilot commands and the switches of the radio, whatever the path of the radio link.                                                                        |
@@ -118,5 +118,8 @@ block-beta
 | `ui`                  | What the pilot sees and does on the web page.                                                                                                                 |
 | `sim`                 | What exists on the simulation platform only: the hardware and the time played by Gazebo, the radio of each simulated drone, and the exact state of the drone. |
 
-TBD: which component runs a calibration; blocked by the study of what each
-sensor needs.
+The calibration of the IMU is computed on the laptop, by a script
+([setup](../process/setup.md#calibrate-the-imu)), and applied by `imu`.
+
+TBD: which component runs a calibration started from the ground; blocked by the
+study of what each sensor needs.
