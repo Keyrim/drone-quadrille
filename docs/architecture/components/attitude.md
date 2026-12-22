@@ -136,7 +136,7 @@ does not keep up, as counted in
 On the flight controller board, the object is an
 `act::ao::ActiveObject<AttitudeEvent, AttitudeManager::QUEUE_CAPACITY>`, with a stack
 of 4 KB. Its priority is just below the one of the object of `imu`
-([ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#calls-made-without-the-owner)).
+([ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#decision)).
 
 ### The filter
 

@@ -250,7 +250,7 @@ On the flight controller board, the object is an
 4 KB, of which `RC_STACK_BYTES` of
 [rc-board-check](../../../cpp/lib/rc/tests/stm32f405/main.cpp) gives what was
 used on the bench. Its priority is in
-[ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#calls-made-without-the-owner).
+[ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#decision).
 `rc-board-check`, which runs without `attitude`, gives it the priority that
 `baro-board-check` gives to `baro`.
 

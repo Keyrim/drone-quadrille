@@ -239,7 +239,7 @@ the logical time of the moment.
 On the flight controller board, the object is an
 `act::ao::ActiveObject<BaroEvent, BaroManager::QUEUE_CAPACITY>`, with a stack
 of 4 KB. Its priority is in
-[ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#calls-made-without-the-owner).
+[ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#decision).
 `baro-board-check`, which runs without `attitude`, sets it just below the one of
 `imu`.
 

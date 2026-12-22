@@ -332,7 +332,7 @@ On the flight controller board, the object is an
 `act::ao::ActiveObject<ImuEvent, ImuManager::QUEUE_CAPACITY>`, with a stack
 of 4 KB. Its priority is the highest below the thread of the timers, above
 the one of the control loop
-([ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#calls-made-without-the-owner)).
+([ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#decision)).
 
 The data ready is `Pa15DataReady`
 ([pa15_data_ready.hpp](../../../cpp/lib/imu/include/imu/stm32f405/pa15_data_ready.hpp)):
