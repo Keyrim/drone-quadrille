@@ -1,14 +1,17 @@
 // attitude-board-check: the attitude of the drone, from the GY-86 of the flight controller board,
-// watched on RTT. It logs, every 100 samples of the IMU, the state of the attitude, the roll, the
-// pitch, the heading and what the heading follows; and, every 1000, the samples missed and without
-// values, the longest call of the estimation, the stack left, then the offset of the gyroscope
-// it learnt. Turn the board by hand to see the angles follow.
+// watched on RTT. imu and attitude each run in the thread of their object. The loop of attitude
+// logs, every 100 turns, the state of the attitude, the roll, the pitch, the heading and what the
+// heading follows; and, every 1000, the samples missed and without values, the samples written
+// over, the turns without sample, the longest turn, the longest delay from a sample to the end of
+// its turn, the stack left in both threads, then the offset of the gyroscope it learnt. Turn the
+// board by hand to see the angles follow.
 
 #include "attitude/constants/filter_settings.hpp"
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
-#include "attitude/services/attitude_estimator.hpp"
+#include "attitude/services/attitude_manager.hpp"
+#include "attitude/types/attitude_event.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/types/heading_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
@@ -35,12 +38,14 @@
 #include <portmacro.h>
 #include <task.h>
 
+#include <act_ao/abs_active_object_handler.hpp>
 #include <act_ao/active_object.hpp>
 #include <act_os/clock.hpp>
 #include <act_os/thread.hpp>
 #include <act_timer/abs_timer_manager.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -49,7 +54,9 @@ namespace
 
 using quadrille::attitude::Angles;
 using quadrille::attitude::AttitudeData;
-using quadrille::attitude::AttitudeEstimator;
+using quadrille::attitude::AttitudeEvent;
+using quadrille::attitude::AttitudeManager;
+using quadrille::attitude::AttitudeState;
 using quadrille::attitude::RADIANS;
 using quadrille::imu::CompassData;
 using quadrille::imu::ImuData;
@@ -65,17 +72,27 @@ constexpr std::size_t TIMERS_STACK_BYTES = 1024;
 /** @brief The priority of the object of imu: the highest below the thread of the timers */
 constexpr UBaseType_t IMU_PRIORITY = configMAX_PRIORITIES - 2U;
 
-/** @brief The size of the stack of the object of imu, in bytes, as in imu-board-check: the attitude
- *         is calculated and logged in it; the counts line logs what is left */
+/** @brief The size of the stack of the object of imu, in bytes, as in imu-board-check: the imu line
+ *         logs what is left */
 constexpr std::size_t IMU_STACK_BYTES = 4096;
 
-/** @brief The samples between two lines of the attitude */
+/** @brief The priority of the object of attitude, the loop: below imu, whose deposits it takes */
+constexpr UBaseType_t ATTITUDE_PRIORITY = configMAX_PRIORITIES - 3U;
+
+/** @brief The size of the stack of the object of attitude, in bytes: the attitude is calculated and
+ *         logged in it; the loop line logs what is left */
+constexpr std::size_t ATTITUDE_STACK_BYTES = 4096;
+
+/** @brief The turns of the loop between two lines of the attitude */
 constexpr std::uint32_t ATTITUDE_EVERY = 100;
 
-/** @brief The samples between two lines of the counts */
+/** @brief The turns of the loop between two lines of the counts */
 constexpr std::uint32_t COUNTS_EVERY = 1000;
 
-/** @brief The listener of the attitude: keeps the last one, which the listener of imu logs */
+/** @brief The samples between two reads of the stack left in the thread of imu */
+constexpr std::uint32_t IMU_STACK_EVERY = 1000;
+
+/** @brief The listener of the attitude: keeps the last one, which the loop logs */
 class LastAttitude final : public quadrille::attitude::AbsAttitudeListener
 {
   public:
@@ -95,27 +112,18 @@ class LastAttitude final : public quadrille::attitude::AbsAttitudeListener
 };
 
 /**
- * @brief The listener of imu: passes each call on to the attitude, and times it; then logs, out of
- *        the time measured
+ * @brief The listener of imu: passes each call on to the attitude, then keeps, for the loop to log,
+ *        what only the thread of imu may read
  */
-class TimedListener final : public quadrille::imu::AbsImuListener
+class CountingListener final : public quadrille::imu::AbsImuListener
 {
   public:
     /**
      * @brief Constructor
-     * @param clock The clock the calls are timed on; must outlive the listener
-     * @param diag The logs; must outlive the listener
      * @param attitude What each call is passed on to; must outlive the listener
-     * @param last The attitude it tells; must outlive the listener
      */
-    TimedListener(const act::timer::AbsTimerManager &clock,
-                  quadrille::diag::DiagManager &diag,
-                  AttitudeEstimator &attitude,
-                  const LastAttitude &last)
-        : m_clock(clock),
-          m_logger(diag.rootLogger().createSubLogger("attitude-check")),
-          m_attitude(attitude),
-          m_last(last)
+    explicit CountingListener(AttitudeManager &attitude)
+        : m_attitude(attitude)
     {
     }
 
@@ -131,35 +139,118 @@ class TimedListener final : public quadrille::imu::AbsImuListener
 
     void onImuData(const ImuData &data) override
     {
-        const act::os::Clock::time_point start = m_clock.now();
+        // First, so that the deposit is not delayed.
         m_attitude.onImuData(data);
-        keepLongest(m_clock.now() - start);
-        ++m_samples;
+        if (m_manager != nullptr)
+        {
+            m_missedSamples.store(m_manager->missedSamples(), std::memory_order_relaxed);
+        }
         if (data.state == ImuState::MEASURING && !data.measures.angularRate.has_value())
         {
-            ++m_withoutValues;
+            m_samplesWithoutValues.fetch_add(1, std::memory_order_relaxed);
         }
-        if (m_samples % ATTITUDE_EVERY == 0)
+        // At the first sample too: the loop may log before the thousandth.
+        if (m_samples % IMU_STACK_EVERY == 0)
+        {
+            m_stackFree.store(static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr)),
+                              std::memory_order_relaxed);
+        }
+        ++m_samples;
+    }
+
+    void onCompassData(const CompassData &data) override
+    {
+        m_attitude.onCompassData(data);
+    }
+
+    /** @return The samples imu missed since the start */
+    [[nodiscard]] std::uint32_t missedSamples() const
+    {
+        return m_missedSamples.load(std::memory_order_relaxed);
+    }
+
+    /** @return The samples without values since the start */
+    [[nodiscard]] std::uint32_t samplesWithoutValues() const
+    {
+        return m_samplesWithoutValues.load(std::memory_order_relaxed);
+    }
+
+    /** @return The words of stack left free in the thread of imu, as last read */
+    [[nodiscard]] std::uint32_t stackFree() const
+    {
+        return m_stackFree.load(std::memory_order_relaxed);
+    }
+
+  private:
+    AttitudeManager &m_attitude;
+    const quadrille::imu::ImuManager *m_manager{nullptr};
+    std::uint32_t m_samples{0}; ///< Of the thread of imu only
+    std::atomic<std::uint32_t> m_missedSamples{0};
+    std::atomic<std::uint32_t> m_samplesWithoutValues{0};
+    std::atomic<std::uint32_t> m_stackFree{0};
+};
+
+/**
+ * @brief The handler of the object of attitude: passes each call on to the attitude, and times each
+ *        turn; then logs, out of the time measured
+ */
+class TimedLoop final : public act::ao::AbsActiveObjectHandler<AttitudeEvent>
+{
+  public:
+    /**
+     * @brief Constructor
+     * @param clock The clock the turns are timed on, that of the samples; must outlive the loop
+     * @param diag The logs; must outlive the loop
+     * @param attitude What each call is passed on to; must outlive the loop
+     * @param last The attitude it tells; must outlive the loop
+     * @param imu What the thread of imu keeps for the counts; must outlive the loop
+     */
+    TimedLoop(const act::timer::AbsTimerManager &clock,
+              quadrille::diag::DiagManager &diag,
+              AttitudeManager &attitude,
+              const LastAttitude &last,
+              const CountingListener &imu)
+        : m_clock(clock),
+          m_logger(diag.rootLogger().createSubLogger("attitude-check")),
+          m_attitude(attitude),
+          m_last(last),
+          m_imu(imu)
+    {
+    }
+
+    void onStart() override
+    {
+        m_attitude.onStart();
+    }
+
+    void handle(const AttitudeEvent &event) override
+    {
+        const act::os::Clock::time_point start = m_clock.now();
+        m_attitude.handle(event);
+        const act::os::Clock::time_point end = m_clock.now();
+        m_longestTurn = std::max(m_longestTurn, end - start);
+        keepDelay(end);
+        ++m_turns;
+        if (m_turns % ATTITUDE_EVERY == 0)
         {
             logAttitude();
         }
-        if (m_samples % COUNTS_EVERY == 0)
+        if (m_turns % COUNTS_EVERY == 0)
         {
             logCounts();
         }
     }
 
-    void onCompassData(const CompassData &data) override
-    {
-        const act::os::Clock::time_point start = m_clock.now();
-        m_attitude.onCompassData(data);
-        keepLongest(m_clock.now() - start);
-    }
-
   private:
-    void keepLongest(act::os::Clock::duration call)
+    /** @brief Keep the delay of a turn that told an attitude at a sample, ended at a time */
+    void keepDelay(act::os::Clock::time_point end)
     {
-        m_longest = std::max(m_longest, call);
+        const AttitudeData &data = m_last.data();
+        if (data.time != m_lastTime && data.state == AttitudeState::READY)
+        {
+            m_longestDelay = std::max(m_longestDelay, end - data.time);
+        }
+        m_lastTime = data.time;
     }
 
     void logAttitude()
@@ -175,32 +266,46 @@ class TimedListener final : public quadrille::imu::AbsImuListener
         }
     }
 
-    /** @brief Log the counts since the last such line, and start them again */
+    /** @brief Log the counts since the last such lines, and start them again */
     void logCounts()
     {
-        const std::uint32_t missed = m_manager != nullptr ? m_manager->missedSamples() : 0U;
+        const std::uint32_t missed = m_imu.missedSamples();
+        const std::uint32_t withoutValues = m_imu.samplesWithoutValues();
         m_logger.info() << "imu: " << missed - m_missedAtLastLine << " samples missed, "
-                        << m_withoutValues << " without values; the longest call "
-                        << m_longest.count() << " us; "
+                        << withoutValues - m_withoutValuesAtLastLine << " without values; "
+                        << m_imu.stackFree() << " words of stack free";
+        const std::uint32_t overwritten = m_attitude.overwrittenSamples();
+        const std::uint32_t withoutSample = m_attitude.turnsWithoutSample();
+        m_logger.info() << "loop: " << overwritten - m_overwrittenAtLastLine << " written over, "
+                        << withoutSample - m_withoutSampleAtLastLine
+                        << " turns without sample; longest turn " << m_longestTurn.count()
+                        << " us, delay " << m_longestDelay.count() << " us; "
                         << static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr))
                         << " words of stack free";
         const Vector3 offset = m_attitude.learntOffset();
         m_logger.info() << "attitude: learnt offset (" << offset.x / RADIANS << ", "
                         << offset.y / RADIANS << ", " << offset.z / RADIANS << ") deg/s";
         m_missedAtLastLine = missed;
-        m_withoutValues = 0;
-        m_longest = {};
+        m_withoutValuesAtLastLine = withoutValues;
+        m_overwrittenAtLastLine = overwritten;
+        m_withoutSampleAtLastLine = withoutSample;
+        m_longestTurn = {};
+        m_longestDelay = {};
     }
 
     const act::timer::AbsTimerManager &m_clock;
     quadrille::diag::Logger m_logger;
-    AttitudeEstimator &m_attitude;
+    AttitudeManager &m_attitude;
     const LastAttitude &m_last;
-    const quadrille::imu::ImuManager *m_manager{nullptr};
-    act::os::Clock::duration m_longest{}; ///< The longest call since the last counts line
-    std::uint32_t m_samples{0};
-    std::uint32_t m_withoutValues{0};
+    const CountingListener &m_imu;
+    act::os::Clock::time_point m_lastTime;     ///< Of the attitude, at the last turn
+    act::os::Clock::duration m_longestTurn{};  ///< Since the last counts lines
+    act::os::Clock::duration m_longestDelay{}; ///< Since the last counts lines
+    std::uint32_t m_turns{0};
     std::uint32_t m_missedAtLastLine{0};
+    std::uint32_t m_withoutValuesAtLastLine{0};
+    std::uint32_t m_overwrittenAtLastLine{0};
+    std::uint32_t m_withoutSampleAtLastLine{0};
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
@@ -220,9 +325,12 @@ quadrille::imu::Gy86Backend backend{bus, dataReady};
 act::ao::ActiveObject<quadrille::imu::ImuEvent, quadrille::imu::ImuManager::QUEUE_CAPACITY>
     imuEvents;
 act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
+act::ao::ActiveObject<AttitudeEvent, AttitudeManager::QUEUE_CAPACITY> attitudeEvents;
+act::os::ThreadStack<ATTITUDE_STACK_BYTES> attitudeStack;
 LastAttitude lastAttitude;
-AttitudeEstimator attitudeEstimator{diagManager, lastAttitude};
-TimedListener listener{timers, diagManager, attitudeEstimator, lastAttitude};
+AttitudeManager attitudeManager{clocks, diagManager, attitudeEvents, lastAttitude};
+CountingListener listener{attitudeManager};
+TimedLoop timedLoop{timers, diagManager, attitudeManager, lastAttitude, listener};
 quadrille::imu::ImuManager imuManager{
     clocks, diagManager, imuEvents, backend, listener, quadrille::imu::DRONE_IMU_CONFIG};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -240,10 +348,10 @@ quadrille::imu::ImuManager imuManager{
 int main()
 {
     // The managers in the order of their dependencies, each used once its init() succeeded
-    // (CPP-21). Then the object of imu, the timers, and the scheduler last: a static active object
-    // is started before the scheduler, which leaves the interrupts masked until then.
-    // The counter of the time first, which the timers would start only later: the logs read it
-    // from the first one.
+    // (CPP-21). Then the objects, that of attitude before that of imu, whose calls wake it, the
+    // timers, and the scheduler last: a static active object is started before the scheduler, which
+    // leaves the interrupts masked until then. The counter of the time first, which the timers
+    // would start only later: the logs read it from the first one.
     timeCounter.start();
     if (!diagManager.init())
     {
@@ -257,7 +365,7 @@ int main()
                           "mode";
         halt();
     }
-    if (!attitudeEstimator.init())
+    if (!attitudeManager.init())
     {
         logger.error() << "attitude-board-check: attitude did not start";
         halt();
@@ -268,6 +376,9 @@ int main()
         logger.error() << "attitude-board-check: imu did not start";
         halt();
     }
+    attitudeEvents.start(
+        timedLoop,
+        {.name = "attitude", .priority = ATTITUDE_PRIORITY, .stack = attitudeStack});
     imuEvents.start(imuManager, {.name = "imu", .priority = IMU_PRIORITY, .stack = imuStack});
     timers.start({.name = "timers", .priority = TIMERS_PRIORITY, .stack = timersStack});
     logger.info() << "attitude-board-check started";
