@@ -109,7 +109,7 @@ The program makes and starts the bus before `imu`, and does not start
 without it.
 
 `imu` is not in the program `flight-controller` yet: it joins it with
-[attitude-estimation](attitude.md). It runs in its test program,
+[attitude](attitude.md). It runs in its test program,
 `imu-board-check`, described in [tests](../../process/tests.md#manual-tests).
 
 ## Inside
@@ -118,8 +118,9 @@ without it.
 
 The MPU-6050 says when a sample is ready on its INT pin, INTA on the GY-86
 board. `imu` takes that as its beat: at each data ready it reads a sample
-and gives it to its listener; the control loop, later, runs on that call.
-What paces the loop is the sensor, not a timer.
+and gives it to its listener. That call wakes the control loop, which runs in
+the thread of [attitude](attitude.md#the-loop), not in the call. What paces
+the loop is the sensor, not a timer.
 
 1. INTA rises. The interrupt of the pin reads the logical time, which is
    the time of the sample, and posts a data ready to the active object of
@@ -329,9 +330,9 @@ which the handling of the data ready reads: the latest one wins.
 
 On the flight controller board, the object is an
 `act::ao::ActiveObject<ImuEvent, ImuManager::QUEUE_CAPACITY>`, with a stack
-of 4 KB. Its priority is the highest below the thread of the timers; where
-it stands against the control loop is decided with the control loop, when
-`imu` joins the program `flight-controller`.
+of 4 KB. Its priority is the highest below the thread of the timers, above
+the one of the control loop
+([ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#calls-made-without-the-owner)).
 
 The data ready is `Pa15DataReady`
 ([pa15_data_ready.hpp](../../../cpp/lib/imu/include/imu/stm32f405/pa15_data_ready.hpp)):
@@ -435,8 +436,6 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
 - A read of the compass that never ends is aborted with its step by
   `STEP_DEADLINE`: the sample has no values, and that turn of the compass is not
   told.
-- The thread of `imu` will run the control loop: its time budget is not known
-  yet.
 - PA15 used as a data ready forbids JTAG, which the board does not use.
 - The pitfalls of the I2C of the STM32F4, in the end of a read and after a
   glitch, are those of [i2c](i2c.md#risks).

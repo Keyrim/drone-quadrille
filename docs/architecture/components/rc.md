@@ -246,16 +246,14 @@ before it takes the frames. Bytes refused are counted by the object, and
 clear the flag, so that the next ones are posted.
 
 On the flight controller board, the object is an
-`act::ao::ActiveObject<RcEvent, RcManager::QUEUE_CAPACITY>`, with the
-priority and the stack that the task of `rc` had before it: the priority
-of the object of [baro](baro.md#the-active-object), just below the one of
-[imu](imu.md#the-active-object), as its work is short, a frame every 7 ms;
-a stack of 4 KB, of which `RC_STACK_BYTES` of
-[rc-board-check](../../../cpp/lib/rc/tests/stm32f405/main.cpp) gives what
-the task used on the bench.
-`rc-board-check` sets both, as `rc` is in no other program yet. Which of
-`rc` and the control loop goes first is decided with the control loop, when
-`rc` joins `flight-controller`.
+`act::ao::ActiveObject<RcEvent, RcManager::QUEUE_CAPACITY>`, with a stack of
+4 KB, of which `RC_STACK_BYTES` of
+[rc-board-check](../../../cpp/lib/rc/tests/stm32f405/main.cpp) gives what was
+used on the bench. Its priority is the one of the object of
+[baro](baro.md#the-active-object), below the one of
+[attitude](attitude.md#the-active-object): a frame comes every 7 ms, and can
+wait for a turn of the control loop. `rc-board-check`, which runs without
+`attitude`, gives it the priority that `baro-board-check` gives to `baro`.
 
 ### The logs
 

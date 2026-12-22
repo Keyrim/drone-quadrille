@@ -39,7 +39,7 @@ which receives one model, `BaroData`
   `MEASURING`, or its read failed.
 
 The altitude is not given: it is computed from the pressure by
-`attitude-estimation`.
+[attitude](attitude.md).
 
 When the listener is called, and why a call is short, is the contract of
 `AbsBaroListener`, in
@@ -82,8 +82,7 @@ shared bus and its ports before `baro`, and does not start without it
 ([i2c](i2c.md#the-shared-bus)).
 
 `baro` is not in the program `flight-controller` yet: it joins it with
-[imu](imu.md) and [attitude-estimation](attitude.md). It runs in its
-test program,
+[imu](imu.md) and [attitude](attitude.md). It runs in its test program,
 `baro-board-check`, together with `imu`, described in
 [tests](../../process/tests.md#manual-tests).
 
@@ -195,7 +194,7 @@ For `Bmp581Backend`
   their values are in
   [bmp581_backend.cpp](../../../cpp/lib/baro/src/services/bmp581_backend.cpp),
   with their meaning: the standby, the IIR filter off (filtering is the job
-  of `attitude-estimation`), the oversampling, then the normal mode at 50 Hz;
+  of `attitude`), the oversampling, then the normal mode at 50 Hz;
 - read gets 6 bytes, the temperature then the pressure. The raw bytes are kept
   by the interrupt of the end of the transfer; `measures()` converts them in
   the thread of `baro`. A temperature or a pressure of three bytes `0x7F` is a chip that
@@ -239,8 +238,10 @@ the logical time of the moment.
 
 On the flight controller board, the object is an
 `act::ao::ActiveObject<BaroEvent, BaroManager::QUEUE_CAPACITY>`, with a stack
-of 4 KB. Its priority is just below the one of the object of `imu`: the reads
-of the IMU are the ones that pace the control loop.
+of 4 KB. Its priority is below the one of the object of
+[attitude](attitude.md#the-active-object), itself below the one of `imu`: the
+reads of the IMU are the ones that pace the control loop. `baro-board-check`,
+which runs without `attitude`, sets it just below the one of `imu`.
 
 ### The logs
 

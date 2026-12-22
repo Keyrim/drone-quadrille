@@ -1,16 +1,17 @@
-# attitude-estimation <!-- omit from toc -->
+# attitude <!-- omit from toc -->
 
 Read by: anyone who uses the attitude of the drone, or who changes how it is
 calculated.
-Changed: when the realisation of `attitude-estimation` changes, after the
-owner's approval.
+Changed: when the realisation of `attitude` changes, after the owner's
+approval.
 
 ## Table of contents <!-- omit from toc -->
 
 - [Code](#code)
 - [Variants](#variants)
 - [Inside](#inside)
-  - [The call](#the-call)
+  - [The loop](#the-loop)
+  - [The active object](#the-active-object)
   - [The filter](#the-filter)
   - [The state](#the-state)
   - [The state of the heading](#the-state-of-the-heading)
@@ -21,12 +22,13 @@ owner's approval.
 
 ## Code
 
-[`cpp/lib/attitude`](../../../cpp/lib/attitude): the
-orientation of the drone and its angular rates, from the measures of
-[imu](imu.md). A component uses it through `AttitudeEstimator`
-([attitude_estimator.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_estimator.hpp)):
-it is the listener that the program gives to `imu`, and is itself given one,
-`AbsAttitudeListener`
+[`cpp/lib/attitude`](../../../cpp/lib/attitude): the orientation of the drone and
+its angular rates, from the measures of [imu](imu.md), and the control loop, which
+goes from those measures to the motor commands. A component uses it through
+`AttitudeManager`
+([attitude_manager.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_manager.hpp)):
+it is the listener that the program gives to `imu`, runs [the loop](#the-loop), and
+is itself given a listener, `AbsAttitudeListener`
 ([abs_attitude_listener.hpp](../../../cpp/lib/attitude/include/attitude/services/abs_attitude_listener.hpp)),
 which receives one model, `AttitudeData`
 ([attitude_data.hpp](../../../cpp/lib/attitude/include/attitude/models/attitude_data.hpp)):
@@ -47,30 +49,65 @@ A calculation uses the quaternion, right at any angle. `anglesOf()`
 turns it into the [angles](../concepts.md#axes) that a person reads, for the
 logs and the ground.
 
-`AttitudeEstimator::init()` starts nothing, as everything runs in the calls of
-`imu`, and returns `true`. The program calls it before it starts `imu`.
+The manager owns the services that the loop calls:
+
+- `AttitudeEstimator`
+  ([attitude_estimator.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_estimator.hpp))
+  makes the attitude from the measures;
+- the control, which makes the motor commands from a setpoint and that attitude.
+  TBD; blocked by `motor` and `flight`, which do not exist yet.
+
+`AttitudeManager::init()` returns `true`: nothing in it can fail. The program calls
+it before it starts the object of `attitude` and that of `imu`. When it stops, it
+stops the timers before the object of `attitude`: a [backup](#the-loop) that fires
+once the object is stopped is refused, which is an assertion, as in `imu`.
 
 ## Variants
 
 None: the same code runs on every node, and is tested on the laptop. It knows
 neither the IMU nor the board: `imu` gives its measures calibrated, in the axes
-of the drone.
+of the drone. The program gives it its thread, an
+[active object](#the-active-object), and the timer managers of its clocks,
+`time::Clocks` ([time](time.md)).
 
-`attitude-estimation` is not in the program `flight-controller` yet: it joins it
-with `imu`. It runs in its test program, `attitude-board-check`, described in
+`attitude` is not in the program `flight-controller` yet: it joins it with `imu`. It
+runs in its test program, `attitude-board-check`, described in
 [tests](../../process/tests.md#manual-tests).
 
 ## Inside
 
-### The call
+### The loop
 
-`attitude-estimation` has no thread, no queue and no timer. `imu` calls it at
-each sample, in the thread of its object; it calculates, then calls its own
-listener in the same call. So the attitude is as fresh as the sample it is made
-from, and the control loop will run on that call
-([the beat of imu](imu.md#the-beat)).
+The control loop makes a turn at each sample of the IMU, in a thread of its own
+([ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md)):
 
-What expires is counted in samples: the logical time is never compared by hand
+1. `imu` calls the manager, in the thread of `imu`. The manager keeps the data, the
+   **deposit**, and posts a wake-up to its [active object](#the-active-object).
+   Nothing is calculated in that call.
+2. In the thread of `attitude`, the turn takes the deposits that are new. It gives
+   the estimator the sample, or the change of state, then the field of the compass,
+   read in the step of that sample or before.
+3. At the end of the turn, the manager tells its listener the attitude that the
+   estimator made, if any.
+
+There is one place per kind of data, the IMU and the compass: the last deposit wins,
+and is given to the estimator once. The places are written and taken under one
+`act::os::CriticalSection`, held for a copy only, so that `imu` never waits for a
+turn. A sample with values written over before a turn took it is counted,
+`overwrittenSamples()`: one lost costs little, as the next one turns the drone over
+the whole span. The deposit of the compass posts no wake-up: it comes just after a
+sample, whose wake-up serves both.
+
+The **backup** keeps the loop beating while the IMU is silent, from the power-up on:
+an `act::timer::Timer`, started again at each turn that takes data of the IMU and at
+each turn of its own. After `BACKUP_PERIOD`
+([loop_timings.hpp](../../../cpp/lib/attitude/include/attitude/constants/loop_timings.hpp)),
+it asks for a turn, counted by `turnsWithoutSample()` unless data of the IMU came in
+the meantime: the turn then takes them as any other. It is on the logical clock, so
+that a paused simulation never fires it.
+
+In the estimation, what expires is counted in samples: the logical time is never
+compared by hand
 ([CPP-22](../../../rules/coding-rules/cpp.md#cpp-22-the-logical-time-is-never-compared-by-hand)).
 The span between two samples, which the filter turns the drone over, is a
 measure and not a timeout. A sample with no values gives no call: the
@@ -78,11 +115,26 @@ orientation told before stands, and the next sample turns it over the whole span
 One whose values are not finite is taken the same way: a single one would stay in
 the orientation for good.
 
-`AttitudeEstimator` holds the states and the counts, and writes the logs.
+`AttitudeEstimator` holds the states and the counts of samples, and writes the logs.
 `AttitudeFilter`
 ([attitude_filter.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_filter.hpp))
 holds the orientation, with no clock and no log: the tests fly it on made-up
 motions, whose true orientation is known.
+
+### The active object
+
+`attitude` has its active object as [imu](imu.md#the-active-object) has its own: the
+program owns it, and starts it once `init()` succeeded. The events, `AttitudeEvent`
+([attitude_event.hpp](../../../cpp/lib/attitude/include/attitude/types/attitude_event.hpp)),
+are the wake-up of a deposit and the call of the backup, with the number of its
+start. The wake-up follows the rule of the data ready of `imu`, its flag included;
+the call of the backup, the one of the timers of `imu`. The object holds
+`AttitudeManager::QUEUE_CAPACITY` events, two of each kind, while the loop keeps up.
+
+On the flight controller board, the object is an
+`act::ao::ActiveObject<AttitudeEvent, AttitudeManager::QUEUE_CAPACITY>`, with a stack
+of 4 KB. Its priority is just below the one of the object of `imu`
+([ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#calls-made-without-the-owner)).
 
 ### The filter
 
@@ -174,7 +226,8 @@ no gravity.
 
 - The state of the drone holds no altitude, no speed and no position. TBD;
   blocked by the barometer and the [gps](../logical-components.md#components),
-  which the filter does not take yet.
+  which the filter does not take yet. Each will leave a [deposit](#the-loop), with no
+  wake-up.
 - The settings are constants. TBD: tuned from the ground; blocked by `params`,
   which does not exist yet.
 - The settings were chosen on made-up motions and on records of the board turned by
@@ -209,3 +262,11 @@ None.
   field looks like that of the Earth. It turns to the north once away.
 - **The north is magnetic**: its difference with the true one, which changes with
   the place, is not corrected. It will count to follow a position.
+- **A loss of the IMU that the loop does not see.** A change of state written over by
+  the next one is safe, as each sample carries the state. But a loss written over once
+  the IMU is back leaves nothing: the attitude stays `READY`, and the next sample
+  turns the drone over the gap at one rate. It takes a loop late by 100 ms, the
+  `RETRY_DELAY` of [imu](imu.md#the-state-machine).
+- **The name `attitude`** is narrow once an altitude or a position is held: by another
+  service here, or by a component above that gives `attitude` its setpoint. TBD;
+  blocked by the first of them to be held.
