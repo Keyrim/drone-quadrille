@@ -19,15 +19,24 @@ target_link_libraries(quadrille-attitude
 )
 
 if(QUADRILLE_NODE STREQUAL "linux")
+    # What compares the attitude with the exact one, for the check in simulation.
+    add_library(attitude-check STATIC tests/check/attitude_comparison.cpp)
+    target_include_directories(attitude-check PUBLIC tests/check)
+    target_link_libraries(attitude-check
+        PUBLIC quadrille-attitude
+        PRIVATE quadrille-warnings
+    )
+
     quadrille_unit_test(attitude-tests
         SOURCES
             tests/test_angles_of.cpp
+            tests/test_attitude_comparison.cpp
             tests/test_attitude_filter.cpp
             tests/test_attitude_estimator.cpp
             tests/test_attitude_manager.cpp
             tests/test_attitude_threads.cpp
             tests/test_rotations.cpp
-        LIBS quadrille-attitude quadrille-diag-linux
+        LIBS attitude-check quadrille-attitude quadrille-diag-linux
     )
     target_include_directories(attitude-tests PRIVATE tests ../diag/tests)
 endif()
