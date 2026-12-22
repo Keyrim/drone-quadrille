@@ -8,7 +8,8 @@ namespace quadrille::imu
 {
 
 /**
- * @brief What an IMU measures, in the axes of the MPU-6050 as printed on the GY-86
+ * @brief What an IMU measures, in the axes of its sensors out of a backend, and calibrated, in the
+ *        axes of the drone, X forward, Y left, Z up, once told to a listener
  * @note A measure is empty when it was not measured.
  */
 struct ImuMeasures
