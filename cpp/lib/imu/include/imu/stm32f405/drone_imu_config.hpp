@@ -15,10 +15,10 @@ namespace quadrille::imu
  *       gives the values again.
  */
 inline constexpr ImuConfig DRONE_IMU_CONFIG{
+    .mounting = {.forward = Axis::MINUS_Y, .left = Axis::PLUS_X, .up = Axis::PLUS_Z},
     .gyroscope = {},
     .accelerometer = {},
     .compass = {},
-    .mounting = {.forward = Axis::MINUS_Y, .left = Axis::PLUS_X, .up = Axis::PLUS_Z},
     .up = {},
 };
 

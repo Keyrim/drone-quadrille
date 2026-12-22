@@ -1,0 +1,270 @@
+"""Tests of scripts/imu_calibration.py, run as scripts/calibrate-imu.sh runs it, on made-up records.
+
+A record is made from known values: a board turned in a room of known gravity and field, seen by
+sensors of known offsets and scales, with noise. Run: python3 -m unittest discover -s scripts/tests
+"""
+
+import datetime
+import math
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "imu_calibration.py"
+
+PERIOD = 0.028  # s, between two lines
+GRAVITY = 9.80665
+FIELD = (0.0, 20.0, -43.0)  # uT, in the room: X east, Y north, Z up
+
+RATE_OFFSET = (0.017, 0.004, 0.016)
+RATE_SCALE = (1.02, 0.98, 1.01)
+ACCELERATION_OFFSET = (0.36, -0.07, -0.43)
+ACCELERATION_SCALE = (1.0, 1.01, 0.99)
+COMPASS_OFFSET = (-4.0, -12.0, -2.0)
+COMPASS_SCALE = (1.05, 0.97, 0.98)
+
+X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+QUARTER = math.pi / 2
+
+# From the chips up: X down, chips down, X up, Y down, Y up, then the chips down again.
+SIX_FACES = ((Y, QUARTER), (Y, QUARTER), (Y, QUARTER), (Z, QUARTER), (Z, 2 * QUARTER), (X, QUARTER))
+
+
+def turned(vector, axis, angle):
+    """Returns a vector fixed in the room as the board sees it once turned around its own axis."""
+    cos, sin = math.cos(angle), -math.sin(angle)
+    along = sum(a * v for a, v in zip(axis, vector)) * (1 - cos)
+    cross = (
+        axis[1] * vector[2] - axis[2] * vector[1],
+        axis[2] * vector[0] - axis[0] * vector[2],
+        axis[0] * vector[1] - axis[1] * vector[0],
+    )
+    return tuple(v * cos + c * sin + a * along for v, c, a in zip(vector, cross, axis))
+
+
+class Board:
+    """A board turned by hand, and the lines that imu-calibration-record writes of it."""
+
+    def __init__(self, tilt=math.radians(2)):
+        self.random = random.Random(1)
+        self.room = [turned(axis, X, tilt) for axis in (X, Y, Z)]  # its axes, seen by the board
+        self.field = FIELD
+        self.time = 1.0
+        self.most_rate = math.inf  # rad/s, that the gyroscope can measure
+        self.lines = []
+
+    def measure(self, value, offset, scale, noise, counts):
+        return " ".join(
+            str(round((v / s + o + self.random.gauss(0, noise)) * counts))
+            for v, o, s in zip(value, offset, scale)
+        )
+
+    def step(self, rate):
+        """Turns the board at a rate, in its own axes, for the time of a line."""
+        speed = math.sqrt(sum(r * r for r in rate))
+        if speed > 0:
+            axis = tuple(r / speed for r in rate)
+            self.room = [turned(direction, axis, speed * PERIOD) for direction in self.room]
+        self.time += PERIOD
+        rate = [max(-self.most_rate, min(r, self.most_rate)) for r in rate]
+        up = [GRAVITY * v for v in self.room[2]]
+        field = [sum(f * self.room[i][k] for i, f in enumerate(self.field)) for k in range(3)]
+        self.lines.append(
+            f"I ({self.time:.3f}) imu-record: CAL {round(self.time * 1e6)} 28 "
+            + self.measure(rate, RATE_OFFSET, RATE_SCALE, 0.003, 1e4)
+            + " "
+            + self.measure(up, ACCELERATION_OFFSET, ACCELERATION_SCALE, 0.05, 1e3)
+            + " "
+            + self.measure(field, COMPASS_OFFSET, COMPASS_SCALE, 0.4, 1e2)
+        )
+
+    def hold(self, seconds):
+        for _ in range(round(seconds / PERIOD)):
+            self.step((0, 0, 0))
+
+    def turn(self, axis, angle, seconds=1.5):
+        """Turns as a hand does: it starts and stops smoothly."""
+        steps = round(seconds / PERIOD)
+        for k in range(steps):
+            share = (1 - math.cos(2 * math.pi * (k + 0.5) / steps)) / steps
+            self.step(tuple(a * angle * share / PERIOD for a in axis))
+
+    def show(self, faces=SIX_FACES):
+        for axis, angle in faces:
+            self.turn(axis, angle)
+            self.hold(3)
+
+    def tumble(self, seconds=60):
+        """Turns slowly in every direction."""
+        for k in range(round(seconds / PERIOD)):
+            t = k * PERIOD
+            self.step((math.sin(0.31 * t), 0.9 * math.cos(0.23 * t), 0.8 * math.sin(0.17 * t + 1)))
+
+
+def whole_record():
+    board = Board()
+    board.hold(5)
+    board.show()
+    board.tumble()
+    return board
+
+
+class ImuCalibrationTest(unittest.TestCase):
+    def run_on(self, text):
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / "record.log"
+            record.write_text(text)
+            return subprocess.run(
+                [sys.executable, "-I", SCRIPT, record], capture_output=True, text=True, check=False
+            )
+
+    def values_of(self, lines):
+        """Runs the tool on lines it accepts, and returns the vectors of the C++ it prints."""
+        result = self.run_on("\n".join(lines) + "\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        number = r"(-?\d+\.\d+)F"
+        vector = rf"\{{\.x = {number}, \.y = {number}, \.z = {number}\}}"
+        values = {}
+        for name in ("gyroscope", "accelerometer", "compass"):
+            match = re.search(
+                rf"\.{name} = \{{\.offset = {vector},\s+\.scale = {vector}\}},", result.stdout
+            )
+            self.assertIsNotNone(match, result.stdout)
+            numbers = [float(n) for n in match.groups()]
+            values[name] = (numbers[:3], numbers[3:])
+        match = re.search(rf"\.up = Vector3{vector},", result.stdout)
+        self.assertIsNotNone(match, result.stdout)
+        values["up"] = [float(n) for n in match.groups()]
+        return values
+
+    def assert_near(self, found, expected, gap):
+        for f, e in zip(found, expected):
+            self.assertAlmostEqual(f, e, delta=gap, msg=f"{found} against {expected}")
+
+    def assert_the_values(self, lines):
+        values = self.values_of(lines)
+        self.assert_near(values["gyroscope"][0], RATE_OFFSET, 0.0005)
+        self.assert_near(values["gyroscope"][1], RATE_SCALE, 0.005)
+        self.assert_near(values["accelerometer"][0], ACCELERATION_OFFSET, 0.03)
+        self.assert_near(values["accelerometer"][1], ACCELERATION_SCALE, 0.005)
+        self.assert_near(values["compass"][0], COMPASS_OFFSET, 0.5)
+        self.assert_near(values["compass"][1], COMPASS_SCALE, 0.01)
+        up = turned(Z, X, math.radians(2))
+        cos = sum(a * b for a, b in zip(values["up"], up))
+        self.assertLess(math.degrees(math.acos(min(cos, 1.0))), 0.2)
+
+    def assert_refused(self, board, *texts):
+        result = self.run_on("\n".join(board.lines) + "\n")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn(".offset", result.stdout)
+        for text in texts:
+            self.assertIn(text, result.stderr)
+        return [line for line in result.stderr.splitlines() if line.startswith("- ")]
+
+    def test_finds_the_values(self):
+        self.assert_the_values(whole_record().lines)
+
+    def test_a_hole_is_left_out(self):
+        lines = whole_record().lines
+        # A line in 40 lost, and one cut in the middle, the next one written after it.
+        lines = [line for k, line in enumerate(lines) if k % 40 != 7]
+        lines[500] = lines[500][:60] + lines.pop(501)
+        self.assert_the_values(lines)
+
+    def test_a_long_hole_in_a_turn_is_not_a_slow_turn(self):
+        board = Board()
+        board.hold(5)
+        for axis, angle in SIX_FACES:
+            board.turn(axis, angle)
+            del board.lines[-30:-15]
+            board.hold(3)
+        board.tumble()
+
+        self.assert_refused(board, "around its X arrow", "around its Y arrow", "around the axis")
+
+    def test_the_output_says_the_day(self):
+        result = self.run_on("\n".join(whole_record().lines) + "\n")
+        self.assertIn(datetime.date.today().isoformat(), result.stdout)
+
+    def test_refuses_an_empty_record(self):
+        result = self.run_on("I (0.1) imu-calibration-record started\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no measure", result.stderr)
+
+    def test_refuses_a_start_that_moves(self):
+        board = Board()
+        board.hold(1)
+        board.show()
+        board.tumble()
+
+        self.assert_refused(board, "at the start")
+
+    def test_names_the_face_missing(self):
+        board = Board()
+        board.hold(5)
+        board.show(((Y, QUARTER), (Y, QUARTER), (Y, QUARTER), (Z, -QUARTER), (X, QUARTER)))
+        board.tumble()
+
+        problems = self.assert_refused(board, "the Y arrow down")
+        self.assertEqual(len(problems), 1, problems)
+
+    def test_refuses_an_axis_hardly_turned(self):
+        board = Board()
+        board.hold(5)
+        board.show(SIX_FACES[:-1])
+        board.tumble()
+
+        problems = self.assert_refused(board, "around its X arrow")
+        self.assertEqual(len(problems), 1, problems)
+
+    def test_refuses_a_field_seen_from_too_few_directions(self):
+        board = Board()
+        board.hold(5)
+        for _ in range(5):
+            board.turn(Z, 4 * QUARTER, 6)
+
+        self.assert_refused(board, "in every direction")
+
+    def test_the_noise_of_a_board_at_rest_is_not_every_direction(self):
+        board = Board()
+        board.hold(40)
+
+        self.assert_refused(board, "in every direction")
+
+    def test_refuses_a_field_disturbed_for_a_part(self):
+        for disturbed in ((0.0, 40.0, -43.0), (20.0, 20.0, -43.0)):
+            with self.subTest(disturbed=disturbed):
+                board = Board()
+                board.hold(5)
+                board.show()
+                board.tumble(30)
+                board.field = disturbed
+                board.tumble(30)
+
+                self.assert_refused(board, "away from metal")
+
+    def test_refuses_turns_that_the_gyroscope_did_not_follow(self):
+        board = Board()
+        board.most_rate = 1.4
+        board.hold(5)
+        board.show()
+        board.tumble()
+
+        self.assert_refused(board, "more slowly")
+
+    def test_refuses_a_tilted_start(self):
+        board = Board(tilt=math.radians(20))
+        board.hold(5)
+        board.turn(X, math.radians(-20))
+        board.show()
+        board.tumble()
+
+        self.assert_refused(board, "level ground")
+
+
+if __name__ == "__main__":
+    unittest.main()

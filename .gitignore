@@ -12,3 +12,4 @@ cpp/config/local.cmake
 cpp/compile_commands.json
 cpp/.cache/
 logs/
+__pycache__/

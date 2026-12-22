@@ -48,10 +48,10 @@ namespace
     TEST(ImuCorrectionTest, EachSensorHasItsOffsetAndScale)
     {
         constexpr ImuConfig config{
+            .mounting = {},
             .gyroscope = {.offset = {.x = 1.0F, .y = 2.0F, .z = 3.0F}, .scale = all(2.0F)},
             .accelerometer = {.offset = {.x = 4.0F, .y = 5.0F, .z = 6.0F}, .scale = all(3.0F)},
             .compass = {.offset = {.x = 7.0F, .y = 8.0F, .z = 9.0F}, .scale = all(4.0F)},
-            .mounting = {},
             .up = {},
         };
         constexpr Vector3 raw{.x = 11.0F, .y = 12.0F, .z = 13.0F};

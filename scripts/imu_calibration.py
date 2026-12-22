@@ -1,0 +1,446 @@
+"""Computes the calibration of the IMU from a record of its raw measures.
+
+Usage: python3 -I scripts/imu_calibration.py <record>
+
+The record holds the CAL lines of imu-calibration-record (cpp/lib/imu/tests/stm32f405/), whatever
+else is around them: the board still on level ground, then on each of its six faces, then turned
+slowly in every direction (docs/process/setup.md). A measure is corrected as
+(raw - offset) * scale, along each axis of its sensor.
+
+Prints the quality of the calibration, then its values, as the C++ of an ImuConfig. Exits 1 when
+the record does not allow a good one, with a line for each thing to do again.
+"""
+
+import datetime
+import math
+import re
+import sys
+from pathlib import Path
+from typing import NamedTuple
+
+GRAVITY = 9.80665  # m/s^2
+SAMPLE = 0.001  # s, between two samples of the IMU
+MOST_HOLE = 0.1  # s, of lines lost, that the lines around it can fill
+
+STILL_RATE = 0.05  # rad/s, around the rate of the board at rest
+STILL_ACCELERATION = 0.3  # m/s^2, around the mean
+STILL_LINES = 6  # on each side of a line that is still
+STILL_TIME = 1.0  # s, the least of a still part
+START_TIME = 3.0  # s, the least of the first one
+START_BEFORE = 5.0  # s, when the first one has begun
+FACE_COS = 0.8  # the least share of the gravity along the axis of a face
+TURN_TIME = 15.0  # s, the longest between two still parts for the scale of the gyroscope
+LEAST_FIELD = 15.0  # uT, under that of the Earth anywhere: less is the noise of a board at rest
+FIELD_LINES = 5  # the least in each of the 8 directions
+FIELD_SHARE = 0.2  # the least of the field along each axis, to be in one of them
+
+MOST_RATE_OFFSET = math.radians(5)  # rad/s
+MOST_TILT = 10  # degrees, of the board at the start
+LEAST_TURN = 60  # degrees around each axis, as the gravity sees them
+MOST_GRAVITY_GAP = 0.01  # of the gravity, on a face
+MOST_TURN_GAP = 3  # degrees, between the gyroscope and the gravity after a turn
+MOST_FIELD_SPREAD = 0.03  # of the field, its standard deviation
+SCALES = (0.8, 1.2)
+
+AXES = ("its X arrow", "its Y arrow", "the axis out of its chips")
+FACES = {
+    (0, 1): "the X arrow up",
+    (0, -1): "the X arrow down",
+    (1, 1): "the Y arrow up",
+    (1, -1): "the Y arrow down",
+    (2, 1): "the chips up",
+    (2, -1): "the chips down",
+}
+
+LINE = re.compile(r"CAL (\d+) (\d+)" + r" (-?\d+)" * 9 + r"\s*$")
+
+
+class Sample(NamedTuple):
+    """A line of the record."""
+
+    time: float  # s
+    step: float  # s, since the line before
+    is_whole: bool  # not too much is missing before this line
+    rate: tuple  # rad/s, the mean since the line before
+    acceleration: tuple  # m/s^2, the mean over the samples of the line
+    field: tuple  # uT
+
+
+class Correction(NamedTuple):
+    """What corrects a sensor."""
+
+    offset: tuple = (0.0, 0.0, 0.0)
+    scale: tuple = (1.0, 1.0, 1.0)
+
+    def of(self, raw):
+        return tuple((r - o) * s for r, o, s in zip(raw, self.offset, self.scale))
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def norm(vector):
+    return math.sqrt(dot(vector, vector))
+
+
+def unit(vector):
+    length = norm(vector)
+    return tuple(v / length for v in vector)
+
+
+def mean(vectors):
+    return tuple(sum(values) / len(vectors) for values in zip(*vectors))
+
+
+def solve(matrix, values):
+    """Returns the solution of a square system, or None when it has none."""
+    size = len(values)
+    rows = [list(row) + [value] for row, value in zip(matrix, values)]
+    for i in range(size):
+        pivot = max(range(i, size), key=lambda k: abs(rows[k][i]))
+        rows[i], rows[pivot] = rows[pivot], rows[i]
+        if abs(rows[i][i]) < 1e-12:
+            return None
+        for k in range(size):
+            if k != i:
+                factor = rows[k][i] / rows[i][i]
+                rows[k] = [a - factor * b for a, b in zip(rows[k], rows[i])]
+    return [rows[i][size] / rows[i][i] for i in range(size)]
+
+
+def slopes_of(gaps, values):
+    """Returns how each gap moves with each value, a list per value."""
+    step = 1e-5
+    here = gaps(values)
+    slopes = []
+    for i in range(len(values)):
+        moved = list(values)
+        moved[i] += step
+        slopes.append([(b - a) / step for a, b in zip(here, gaps(moved))])
+    return slopes
+
+
+def least_squares(gaps, values):
+    """Returns the values that bring the gaps closest to zero (Gauss-Newton), or None."""
+    values = list(values)
+    for _ in range(10):
+        slopes = slopes_of(gaps, values)
+        here = gaps(values)
+        change = solve([[dot(a, b) for b in slopes] for a in slopes], [-dot(s, here) for s in slopes])
+        if change is None:
+            return None
+        values = [v + c for v, c in zip(values, change)]
+        if max(abs(c) for c in change) < 1e-8:
+            break
+    return values
+
+
+def read(text):
+    """Returns the samples of a record. A line cut has no end of line, and is not one of them.
+
+    Where lines were lost, the board turned at the mean of the rates before and after."""
+    samples = []
+    last = None
+    rate_before = None
+    for line in text.splitlines(keepends=True):
+        match = LINE.search(line) if line.endswith("\n") else None
+        if match is None:
+            continue
+        time, count, *counts = (int(value) for value in match.groups())
+        step = 0.0 if last is None else (time - last) / 1e6
+        last = time
+        rate = tuple(c / 1e4 for c in counts[0:3])
+        hole = max(step - count * SAMPLE, 0.0)
+        half = 0.5 * hole / step if step > 0 else 0.0
+        filled = tuple(r + half * (b - r) for r, b in zip(rate, rate_before or rate))
+        rate_before = rate
+        samples.append(
+            Sample(
+                time / 1e6,
+                step,
+                step > 0 and hole < MOST_HOLE,
+                filled,
+                tuple(c / 1e3 for c in counts[3:6]),
+                tuple(c / 1e2 for c in counts[6:9]),
+            )
+        )
+    return samples
+
+
+def still_parts(samples, rest, most_rate):
+    """Returns the parts of the record where the board does not move, as (first, end)."""
+
+    def is_still(k):
+        around = samples[max(k - STILL_LINES, 0) : k + STILL_LINES + 1]
+        rate = mean([s.rate for s in around])
+        acceleration = mean([s.acceleration for s in around])
+        return math.dist(rate, rest) < most_rate and all(
+            math.dist(s.rate, rate) < STILL_RATE
+            and math.dist(s.acceleration, acceleration) < STILL_ACCELERATION
+            for s in around
+        )
+
+    parts = []
+    first = None
+    for k in range(len(samples) + 1):
+        if k < len(samples) and is_still(k):
+            first = k if first is None else first
+        elif first is not None:
+            if samples[k - 1].time - samples[first].time >= STILL_TIME:
+                parts.append((first, k))
+            first = None
+    return parts
+
+
+def face_of(acceleration):
+    """Returns the axis that points up and its sign, or None when the board is on no face."""
+    axis = max(range(3), key=lambda i: abs(acceleration[i]))
+    if abs(acceleration[axis]) < FACE_COS * norm(acceleration):
+        return None
+    return axis, 1 if acceleration[axis] > 0 else -1
+
+
+def carried(up, spans, offset, scale):
+    """Returns up as the board sees it after it turned, by its gyroscope."""
+    for step, rate in spans:
+        turn = [(r - o) * s * step for r, o, s in zip(rate, offset, scale)]
+        angle = norm(turn)
+        if angle < 1e-9:
+            continue
+        x, y, z = (-t / angle for t in turn)
+        cos, sin = math.cos(angle), math.sin(angle)
+        along = (x * up[0] + y * up[1] + z * up[2]) * (1 - cos)
+        up = (
+            up[0] * cos + (y * up[2] - z * up[1]) * sin + x * along,
+            up[1] * cos + (z * up[0] - x * up[2]) * sin + y * along,
+            up[2] * cos + (x * up[1] - y * up[0]) * sin + z * along,
+        )
+    return up
+
+
+def accelerometer(accelerations):
+    """Returns what brings the norm of each still part to that of the gravity, or None."""
+
+    def gaps(values):
+        correction = Correction(values[:3], values[3:])
+        return [norm(correction.of(a)) - GRAVITY for a in accelerations]
+
+    values = least_squares(gaps, [0.0] * 3 + [1.0] * 3)
+    return values and Correction(tuple(values[:3]), tuple(values[3:]))
+
+
+def turns_between(samples, parts, correction):
+    """Returns the turns from a still part to the next: up before, the turn, and up after."""
+    turns = []
+    for (first, end), (next_first, next_end) in zip(parts, parts[1:]):
+        # From the middle of a part to the middle of the next: the mean of a part is there.
+        spans = samples[(first + end) // 2 : (next_first + next_end) // 2]
+        if spans[-1].time - spans[0].time < TURN_TIME and all(s.is_whole for s in spans):
+            before, after = (
+                unit(correction.of(mean([s.acceleration for s in samples[a:b]])))
+                for a, b in ((first, end), (next_first, next_end))
+            )
+            turns.append((before, [(s.step, s.rate) for s in spans], after))
+    return turns
+
+
+def gyroscope_scale(turns, offset):
+    """Returns the scale, or None, and how far the gravity saw the board turn, in degrees, around
+    each axis: a turn around the vertical tells nothing of the scale."""
+
+    def gaps(scale):
+        return [
+            c - a
+            for before, spans, after in turns
+            for c, a in zip(carried(before, spans, offset, scale), after)
+        ]
+
+    if not turns:
+        return None, (0.0, 0.0, 0.0)
+    slopes = slopes_of(gaps, [1.0] * 3)
+    information = [
+        [dot(a, b) + (1e-6 if a is b else 0.0) for b in slopes] for a in slopes
+    ]
+    seen = []
+    for i in range(3):
+        column = solve(information, [1.0 if k == i else 0.0 for k in range(3)])
+        seen.append(math.degrees(1 / math.sqrt(column[i])))
+    if min(seen) < LEAST_TURN:
+        return None, seen
+    return least_squares(gaps, [1.0] * 3), seen
+
+
+def compass(fields):
+    """Returns what brings the fields on a sphere, or None: the ellipsoid along the axes that
+    passes closest to them."""
+    middle = mean(fields)
+    size = max(math.dist(f, middle) for f in fields)
+    if size == 0:
+        return None
+    rows = []
+    for field in fields:
+        near = [(f - m) / size for f, m in zip(field, middle)]
+        rows.append([n * n for n in near] + near)
+    columns = list(zip(*rows))
+    values = solve([[dot(a, b) for b in columns] for a in columns], [sum(c) for c in columns])
+    if values is None or min(values[:3]) <= 0:
+        return None
+    centre = [-b / (2 * a) for a, b in zip(values[:3], values[3:])]
+    level = 1 + sum(a * c * c for a, c in zip(values[:3], centre))
+    radii = [math.sqrt(level / a) for a in values[:3]]
+    radius = math.prod(radii) ** (1 / 3)
+    return Correction(
+        tuple(m + c * size for m, c in zip(middle, centre)), tuple(radius / r for r in radii)
+    )
+
+
+def directions_seen(fields):
+    """Returns how many of the 8 directions, one per set of signs, the fields point to."""
+    counts = {}
+    for field in fields:
+        if min(abs(f) for f in field) > FIELD_SHARE * norm(field):
+            signs = tuple(f > 0 for f in field)
+            counts[signs] = counts.get(signs, 0) + 1
+    return sum(count >= FIELD_LINES for count in counts.values())
+
+
+def calibrate(samples):
+    """Returns the corrections, up, the quality, and what is to do again: a list of lines each."""
+    problems = []
+    quality = []
+
+    # The start, still on level ground: the offset of the gyroscope, and later where up is.
+    parts = still_parts(samples, (0.0, 0.0, 0.0), 3 * STILL_RATE)
+    start = parts[0] if parts else None
+    if (
+        start is None
+        or samples[start[0]].time - samples[0].time > START_BEFORE
+        or samples[start[1] - 1].time - samples[start[0]].time < START_TIME
+    ):
+        problems.append("leave the board still for 5 s at the start, it moved")
+        start = None
+        rate_offset = (0.0, 0.0, 0.0)
+    else:
+        rate_offset = mean([s.rate for s in samples[start[0] : start[1]]])
+        parts = still_parts(samples, rate_offset, STILL_RATE)
+        if norm(rate_offset) > MOST_RATE_OFFSET:
+            problems.append(
+                f"leave the board still at the start: it turned at {math.degrees(norm(rate_offset)):.1f} deg/s"
+            )
+
+    # The six faces: the accelerometer.
+    accelerations = [mean([s.acceleration for s in samples[a:b]]) for a, b in parts]
+    shown = {face_of(a) for a in accelerations}
+    missing = [name for face, name in FACES.items() if face not in shown]
+    problems += [f"hold the board still for 3 s with {name}, it was not seen" for name in missing]
+    acceleration = Correction()
+    if not missing:
+        found = accelerometer(accelerations)
+        if found is None:
+            problems.append("hold the board still on each of its six faces, they do not agree")
+        else:
+            acceleration = found
+            gap = max(abs(norm(found.of(a)) / GRAVITY - 1) for a in accelerations)
+            quality.append(
+                f"accelerometer: the gravity within {100 * gap:.2f} % on {len(accelerations)} still parts"
+            )
+            if gap > MOST_GRAVITY_GAP:
+                problems.append(
+                    f"hold the board more still on its faces, the gravity is {100 * gap:.1f} % off"
+                )
+
+    # The turns between them: the scale of the gyroscope.
+    turns = turns_between(samples, parts, acceleration)
+    rate_scale, seen = gyroscope_scale(turns, rate_offset)
+    for name, angle in zip(AXES, seen):
+        if angle < LEAST_TURN and not missing:
+            problems.append(f"turn the board more around {name} from a face to another")
+    if rate_scale is not None:
+        left = max(
+            math.degrees(math.dist(carried(before, spans, rate_offset, rate_scale), after))
+            for before, spans, after in turns
+        )
+        quality.append(f"gyroscope: the gravity within {left:.1f} deg after each of {len(turns)} turns")
+        if left > MOST_TURN_GAP and not missing:
+            problems.append(
+                f"turn the board more slowly between the faces, the gyroscope is {left:.0f} deg off"
+            )
+
+    # Every direction: the compass.
+    fields = [s.field for s in samples]
+    field = compass(fields)
+    corrected = [] if field is None else [field.of(f) for f in fields]
+    seen = directions_seen([f for f in corrected if norm(f) > LEAST_FIELD])
+    if seen < 8:
+        field = None
+        problems.append(
+            "turn the board longer in every direction, upside down too: the compass saw "
+            f"{seen} of 8"
+        )
+    else:
+        lengths = [norm(f) for f in corrected]
+        length = sum(lengths) / len(lengths)
+        spread = math.sqrt(sum((n - length) ** 2 for n in lengths) / len(lengths)) / length
+        quality.append(f"compass: a field of {length:.1f} uT, within {100 * spread:.1f} %")
+        if spread > MOST_FIELD_SPREAD:
+            problems.append(
+                f"go away from metal, magnets and currents: the field changed by {100 * spread:.1f} %"
+            )
+
+    up = (0.0, 0.0, 1.0)
+    if start is not None:
+        raw = mean([s.acceleration for s in samples[start[0] : start[1]]])
+        up = unit(acceleration.of(raw))
+        tilt = math.degrees(math.acos(min(max(abs(u) for u in up), 1.0)))
+        quality.append(f"level: {tilt:.1f} deg between the board and the ground at the start")
+        if tilt > MOST_TILT:
+            problems.append(f"start on level ground, the board was tilted by {tilt:.0f} deg")
+
+    corrections = {
+        "gyroscope": Correction(rate_offset, tuple(rate_scale or (1.0, 1.0, 1.0))),
+        "accelerometer": acceleration,
+        "compass": field or Correction(),
+    }
+    for name, correction in corrections.items():
+        if not all(SCALES[0] <= s <= SCALES[1] for s in correction.scale):
+            scales = ", ".join(f"{s:.2f}" for s in correction.scale)
+            problems.append(f"do the record again: the scales of the {name} are {scales}")
+    return corrections, up, quality, problems
+
+
+def cpp(vector, digits):
+    return "{" + ", ".join(f".{n} = {v:.{digits}f}F" for n, v in zip("xyz", vector)) + "}"
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("usage: python3 -I scripts/imu_calibration.py <record>", file=sys.stderr)
+        return 1
+    # The end of a line is \n on RTT: \r alone does not cut one.
+    samples = read(Path(sys.argv[1]).read_bytes().decode(errors="replace").replace("\r", ""))
+    if len(samples) <= 2 * STILL_LINES:
+        print("no measure in the record: is the GY-86 plugged in?", file=sys.stderr)
+        return 1
+
+    corrections, up, quality, problems = calibrate(samples)
+    print(f"{len(samples)} lines over {samples[-1].time - samples[0].time:.0f} s")
+    for line in quality:
+        print(line)
+    if problems:
+        print("No calibration from this record:", file=sys.stderr)
+        for problem in problems:
+            print(f"- {problem}", file=sys.stderr)
+        return 1
+
+    print(f"\n    // Found on {datetime.date.today().isoformat()}.")
+    for name, correction in corrections.items():
+        opening = f"    .{name} = {{"
+        print(f"{opening}.offset = {cpp(correction.offset, 4)},")
+        print(f"{' ' * len(opening)}.scale = {cpp(correction.scale, 4)}}},")
+    print(f"    .up = Vector3{cpp(up, 4)},")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

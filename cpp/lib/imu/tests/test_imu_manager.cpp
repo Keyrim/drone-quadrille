@@ -55,13 +55,13 @@ namespace
     /** @brief What corrects the measures in a drone: each sensor its own offset, and the X of the
      *         sensors to the left, their Z up */
     constexpr ImuConfig DRONE_CONFIG{
+        .mounting = {.forward = Axis::MINUS_Y, .left = Axis::PLUS_X, .up = Axis::PLUS_Z},
         .gyroscope = {.offset = {.x = 0.5F, .y = 0.5F, .z = 0.5F},
                       .scale = {.x = 2.0F, .y = 2.0F, .z = 2.0F}},
         .accelerometer = {.offset = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
                           .scale = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
         .compass = {.offset = {.x = 2.0F, .y = 2.0F, .z = 2.0F},
                     .scale = {.x = 3.0F, .y = 3.0F, .z = 3.0F}},
-        .mounting = {.forward = Axis::MINUS_Y, .left = Axis::PLUS_X, .up = Axis::PLUS_Z},
         .up = {},
     };
 
@@ -208,10 +208,10 @@ namespace
         /** @brief The mounting is a mirror, which no board can be */
         ImuManagerMirroredTest()
             : ImuManagerTest(ImuManager::QUEUE_CAPACITY,
-                             {.gyroscope = {},
+                             {.mounting = {.left = Axis::MINUS_Y},
+                              .gyroscope = {},
                               .accelerometer = {},
                               .compass = {},
-                              .mounting = {.left = Axis::MINUS_Y},
                               .up = {}})
         {
         }

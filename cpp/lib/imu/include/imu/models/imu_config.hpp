@@ -15,10 +15,10 @@ namespace quadrille::imu
  */
 struct ImuConfig
 {
+    Mounting mounting;               ///< How the sensors are fixed on the drone
     SensorCalibration gyroscope;     ///< Of the angular rate, its offset in rad/s
     SensorCalibration accelerometer; ///< Of the acceleration, its offset in m/s^2
     SensorCalibration compass;       ///< Of the magnetic field, its offset in microtesla
-    Mounting mounting;               ///< How the sensors are fixed on the drone
     /** @brief The direction of up in the axes of the sensors, the drone level: what is left
      *         between the sensors and the drone, as they are never fixed quite flat. Of any
      *         length; empty when the mounting is exact */
