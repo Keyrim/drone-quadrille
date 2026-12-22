@@ -8,12 +8,14 @@ find_package(gz-msgs REQUIRED)
 add_library(quadrille-sim STATIC src/services/sim_manager.cpp)
 target_include_directories(quadrille-sim PUBLIC include)
 target_link_libraries(quadrille-sim
-    PUBLIC act_foundation act_timer gz-transport::gz-transport gz-msgs::gz-msgs
+    PUBLIC act_ao act_foundation act_timer gz-transport::gz-transport gz-msgs::gz-msgs
     PRIVATE quadrille-warnings
 )
 
 quadrille_unit_test(sim-tests
-    SOURCES tests/test_sim_manager.cpp
+    SOURCES
+        tests/test_sim_manager.cpp
+        tests/test_step_active_object.cpp
     LIBS quadrille-sim
 )
 
