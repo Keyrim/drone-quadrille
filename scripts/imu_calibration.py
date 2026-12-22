@@ -1,6 +1,6 @@
 """Computes the calibration of the IMU from a record of its raw measures.
 
-Usage: python3 -I scripts/imu_calibration.py <record>
+Usage: python3 -I scripts/imu_calibration.py [--guide] <record>
 
 The record holds the CAL lines of imu-calibration-record (cpp/lib/imu/tests/stm32f405/), whatever
 else is around them: the board still on level ground, then on each of its six faces, then turned
@@ -9,6 +9,9 @@ slowly in every direction (docs/process/setup.md). A measure is corrected as
 
 Prints the quality of the calibration, then its values, as the C++ of an ImuConfig. Exits 1 when
 the record does not allow a good one, with a line for each thing to do again.
+
+With --guide, reads the record as it is written instead, and says each gesture once the one before
+is seen. Exits 0 at the last one, and 1 when the record cannot be good any more.
 """
 
 import datetime
@@ -16,6 +19,7 @@ import math
 import re
 import statistics
 import sys
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -24,7 +28,8 @@ SAMPLE = 0.001  # s, between two samples of the IMU
 MOST_HOLE = 0.1  # s, of lines lost, that the lines around it can fill
 MOST_LOST = 0.2  # of the time of the record
 
-STILL_RATE = 0.05  # rad/s, around the rate of the board at rest
+STILL_RATE = 0.05  # rad/s, of the mean, around the rate of the board at rest
+STILL_TREMOR = 0.15  # rad/s, around the mean: a hand that holds the board makes up to 0.1
 STILL_ACCELERATION = 0.3  # m/s^2, around the mean
 STILL_LINES = 6  # on each side of a line that is still
 STILL_TIME = 1.0  # s, the least of a still part: less than the owner is asked
@@ -48,14 +53,23 @@ MOST_TURN_GAP = 3  # degrees, between the gyroscope and the gravity after a turn
 MOST_FIELD_SPREAD = 0.03  # of the field, its standard deviation
 SCALES = (0.8, 1.2)
 
+GUIDE_LINES = 10  # between two looks of the guide at the record
+GUIDE_START = 5.0  # s, still at the start
+GUIDE_HOLD = 54  # lines, 1.5 s, of a face held
+GUIDE_TURNS = (30.0, 180.0)  # s, the least and the most of the turns in every direction
+FIRST_LINE = 15.0  # s, the most before it: the reset of the board, then the J-Link
+SILENCE = 3.0  # s, the most between two lines
+
 AXES = ("its X arrow", "its Y arrow", "the axis out of its chips")
+# On the drone, and on the GY-86 (its mounting: docs/hardware/hardware.md). In this order, the board
+# turns on its edge like a wheel, then over: the gravity sees it turn around its three axes.
 FACES = {
-    (0, 1): "the X arrow up",
-    (0, -1): "the X arrow down",
-    (1, 1): "the Y arrow up",
-    (1, -1): "the Y arrow down",
-    (2, 1): "the chips up",
-    (2, -1): "the chips down",
+    (2, 1): "the top up (the chips up)",
+    (1, -1): "the nose up (the Y arrow down)",
+    (0, 1): "the left side up (the X arrow up)",
+    (1, 1): "the nose down (the Y arrow up)",
+    (0, -1): "the right side up (the X arrow down)",
+    (2, -1): "upside down (the chips down)",
 }
 
 LINE = re.compile(
@@ -177,6 +191,11 @@ def read(text):
     return samples
 
 
+def read_file(path):
+    # The end of a line is \n on RTT: \r alone does not cut one.
+    return read(Path(path).read_bytes().decode(errors="replace").replace("\r", ""))
+
+
 def still_parts(samples, rest, most_rate):
     """Returns the parts of the record where the board does not move, as (first, end)."""
 
@@ -185,7 +204,7 @@ def still_parts(samples, rest, most_rate):
         rate = mean([s.rate for s in around])
         acceleration = mean([s.acceleration for s in around])
         return math.dist(rate, rest) < most_rate and all(
-            math.dist(s.rate, rate) < STILL_RATE
+            math.dist(s.rate, rate) < STILL_TREMOR
             and math.dist(s.acceleration, acceleration) < STILL_ACCELERATION
             for s in around
         )
@@ -200,6 +219,20 @@ def still_parts(samples, rest, most_rate):
                 parts.append((first, k))
             first = None
     return parts
+
+
+def start_of(samples):
+    """Returns the still part at the start, or None: later, the board was moved to it."""
+    parts = still_parts(samples, (0.0, 0.0, 0.0), 3 * STILL_RATE)
+    if not parts:
+        return None
+    first, end = parts[0]
+    if (
+        samples[first].time - samples[0].time > START_BEFORE
+        or samples[end - 1].time - samples[first].time < START_TIME
+    ):
+        return None
+    return first, end
 
 
 def face_of(acceleration):
@@ -329,6 +362,15 @@ def directions_seen(fields):
     return sum(count >= FIELD_LINES for count in counts.values())
 
 
+def fields_of(samples):
+    """Returns the fields, corrected, their correction, or None, and how many of the 8 directions
+    they saw."""
+    fields = [s.field for s in samples if not isinstance(s.field, str)]
+    correction = compass(fields) if fields else None
+    corrected = [] if correction is None else [correction.of(f) for f in fields]
+    return corrected, correction, directions_seen([f for f in corrected if norm(f) > LEAST_FIELD])
+
+
 def calibrate(samples):
     """Returns the corrections, up, the quality, and what is to do again: a list of lines each."""
     problems = []
@@ -343,15 +385,10 @@ def calibrate(samples):
         return {}, None, quality, problems
 
     # The start, still on level ground: the offset of the gyroscope, and later where up is.
-    parts = still_parts(samples, (0.0, 0.0, 0.0), 3 * STILL_RATE)
-    start = parts[0] if parts else None
-    if (
-        start is None
-        or samples[start[0]].time - samples[0].time > START_BEFORE
-        or samples[start[1] - 1].time - samples[start[0]].time < START_TIME
-    ):
+    start = start_of(samples)
+    if start is None:
         problems.append("leave the board still for 5 s at the start, it moved")
-        start = None
+        parts = still_parts(samples, (0.0, 0.0, 0.0), 3 * STILL_RATE)
         rate_offset = (0.0, 0.0, 0.0)
     else:
         rate_offset = mean([s.rate for s in samples[start[0] : start[1]]])
@@ -408,11 +445,8 @@ def calibrate(samples):
             )
 
     # Every direction: the compass.
-    fields = [s.field for s in samples if not isinstance(s.field, str)]
+    corrected, field, seen = fields_of(samples)
     unread = [s.field for s in samples if isinstance(s.field, str)]
-    field = compass(fields) if fields else None
-    corrected = [] if field is None else [field.of(f) for f in fields]
-    seen = directions_seen([f for f in corrected if norm(f) > LEAST_FIELD])
     if unread.count("lost") > MOST_UNREAD:
         field = None
         problems.append("check the wires of the GY-86: its compass does not answer")
@@ -466,16 +500,111 @@ def calibrate(samples):
     return corrections, up, quality, problems
 
 
+class RecordError(Exception):
+    """The record cannot be good any more; its text says what to do."""
+
+
+class Record:
+    """A record that is being written."""
+
+    def __init__(self, path, silence=None):
+        """silence: the most to wait for a line, in seconds, in the place of the usual times."""
+        self.path = path
+        self.first_line = FIRST_LINE if silence is None else silence
+        self.silence = SILENCE if silence is None else silence
+        self.written = []
+        self.samples = []  # the ones looked at so far
+
+    def more(self):
+        """Waits for some more lines, and adds them to the samples."""
+        waited = 0.0
+        while len(self.written) < len(self.samples) + GUIDE_LINES:
+            if waited > (self.silence if self.samples else self.first_line):
+                raise RecordError("The board tells nothing more: check its wires and the J-Link.")
+            if waited > 0:
+                time.sleep(0.1)
+            waited += 0.1
+            self.written = read_file(self.path)
+        self.samples = self.written[: len(self.samples) + GUIDE_LINES]
+        if sum(s.field == "lost" for s in self.samples) > MOST_UNREAD:
+            raise RecordError("The compass of the GY-86 does not answer: check its wires.")
+
+    def duration(self):
+        return self.samples[-1].time - self.samples[0].time if self.samples else 0.0
+
+
+def next_face(record, rest, last):
+    """Waits until the board is held still on another face than the last one, and returns it."""
+    while True:
+        record.more()
+        held = record.samples[-GUIDE_HOLD:]
+        if still_parts(held, rest, STILL_RATE) == [(0, len(held))]:
+            face = face_of(mean([s.acceleration for s in held]))
+            if face not in (None, last):
+                return face
+
+
+def guide(record, say):
+    """Says each gesture once the one before is seen. Returns whether the record went to its end."""
+    try:
+        say("\a1. Do not touch the drone.")
+        while record.duration() < GUIDE_START:
+            record.more()
+        start = start_of(record.samples)
+        if start is None or start[1] < len(record.samples):
+            raise RecordError("Leave the drone still at the start, it moved: run the script again.")
+        still = record.samples[start[0] : start[1]]
+        rest = mean([s.rate for s in still])
+        last = face_of(mean([s.acceleration for s in still]))
+
+        say(
+            "\a2. Show each face up, against something, and hold it still until the beep. Go from one\n"
+            "   to the next without laying the drone flat in between, and not too fast."
+        )
+        left = [face for face in FACES if face != last]
+        while left:
+            asked = left[0]
+            say(f"   {FACES[asked]}")
+            last = next_face(record, rest, last)
+            while last not in left:
+                say(f"      This is {FACES[last]}, already seen.")
+                last = next_face(record, rest, last)
+            left.remove(last)
+            say("\a      Seen." if last == asked else f"\a      Seen, {FACES[last]}.")
+
+        say("3. Turn it slowly in every direction, upside down too, until the beep.")
+        began = record.duration()
+        most = 0
+        while True:
+            for _ in range(3):
+                record.more()
+            _, _, seen = fields_of(record.samples)
+            if seen > most:
+                most = seen
+                say(f"   The compass saw {seen} of 8 directions.")
+            turned = record.duration() - began
+            if (seen == 8 and turned > GUIDE_TURNS[0]) or turned > GUIDE_TURNS[1]:
+                break
+        say("\aDone.")
+    except RecordError as error:
+        say(f"\aERROR: {error}")
+        return False
+    return True
+
+
 def cpp(vector, digits):
     return "{" + ", ".join(f".{n} = {v:.{digits}f}F" for n, v in zip("xyz", vector)) + "}"
 
 
 def main():
-    if len(sys.argv) != 2:
-        print("usage: python3 -I scripts/imu_calibration.py <record>", file=sys.stderr)
+    arguments = sys.argv[1:]
+    is_guide = arguments[:1] == ["--guide"]
+    if len(arguments) != (2 if is_guide else 1):
+        print("usage: python3 -I scripts/imu_calibration.py [--guide] <record>", file=sys.stderr)
         return 1
-    # The end of a line is \n on RTT: \r alone does not cut one.
-    samples = read(Path(sys.argv[1]).read_bytes().decode(errors="replace").replace("\r", ""))
+    if is_guide:
+        return 0 if guide(Record(arguments[1]), lambda text: print(text, flush=True)) else 1
+    samples = read_file(arguments[0])
     if len(samples) <= 2 * STILL_LINES:
         print("no measure in the record: is the GY-86 plugged in?", file=sys.stderr)
         return 1

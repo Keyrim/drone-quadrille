@@ -16,6 +16,9 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "imu_calibration.py"
 
+sys.path.insert(0, str(SCRIPT.parent))
+import imu_calibration  # noqa: E402 (found by the line above)
+
 PERIOD = 0.028  # s, between two lines
 GRAVITY = 9.80665
 FIELD = (0.0, 20.0, -43.0)  # uT, in the room: X east, Y north, Z up
@@ -63,6 +66,7 @@ class Board:
         self.most_rate = math.inf  # rad/s, that the gyroscope can measure
         self.most_field = math.inf  # uT, that the compass can measure along an axis
         self.push = (0, 0, 0)  # m/s^2, of the hand on the board
+        self.tremor = 0.0  # rad/s, of the hand that holds the board
         self.lines = []
 
     def measure(self, value, offset, scale, noise, counts):
@@ -96,8 +100,9 @@ class Board:
         return "none" if overflows else text
 
     def hold(self, seconds):
-        for _ in range(round(seconds / PERIOD)):
-            self.step((0, 0, 0))
+        for k in range(round(seconds / PERIOD)):
+            shake = self.tremor * math.sin(2 * math.pi * 4 * k * PERIOD)
+            self.step((shake, -shake, 0.5 * shake))
 
     def turn(self, axis, angle, seconds=1.5):
         """Turns as a hand does: it starts and stops smoothly."""
@@ -213,6 +218,16 @@ class ImuCalibrationTest(unittest.TestCase):
 
         self.assert_the_values(board.lines)
 
+    def test_a_hand_that_trembles_holds_the_board_still(self):
+        # As much as the hand of the bench of 2026-12-22.
+        board = Board()
+        board.hold(5)
+        board.tremor = 0.07
+        board.show(ORDER_OF_THE_SCRIPT)
+        board.tumble()
+
+        self.assert_the_values(board.lines)
+
     def test_a_last_line_cut_is_not_a_measure(self):
         lines = whole_record().lines
         whole = self.run_on("\n".join(lines) + "\n").stdout.splitlines()[0]
@@ -221,7 +236,7 @@ class ImuCalibrationTest(unittest.TestCase):
 
     def test_the_quality_says_the_face_up_at_the_start(self):
         result = self.run_on("\n".join(whole_record().lines) + "\n")
-        self.assertRegex(result.stdout, r"level: 2\.0 deg .* the chips up")
+        self.assertRegex(result.stdout, r"level: 2\.0 deg .* the top up")
 
     def test_warns_of_a_field_that_is_not_that_of_the_earth(self):
         board = Board()
@@ -395,6 +410,89 @@ class ImuCalibrationTest(unittest.TestCase):
         board.tumble()
 
         self.assert_refused(board, "level ground")
+
+
+class GuideTest(unittest.TestCase):
+    """What the guide says to the owner, on a record already written: it reads it as it came."""
+
+    def guide(self, board):
+        """Returns whether the guide went to its end, and all that it said."""
+        said = []
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "record.log"
+            path.write_text("\n".join(board.lines) + "\n")
+            record = imu_calibration.Record(path, silence=0.01)
+            is_done = imu_calibration.guide(record, said.append)
+        return is_done, "\n".join(said)
+
+    def test_goes_on_as_soon_as_each_face_is_seen(self):
+        board = Board()
+        board.hold(6)
+        board.tremor = 0.07
+        board.show(ORDER_OF_THE_SCRIPT)
+        board.tumble()
+
+        is_done, said = self.guide(board)
+
+        self.assertTrue(is_done, said)
+        faces = ["the nose up", "the left side up", "the nose down", "the right side up", "upside down"]
+        places = [said.index(face) for face in faces]
+        self.assertEqual(places, sorted(places), said)
+        self.assertNotIn("already", said)
+        self.assertIn("8 of 8", said)
+
+    def test_says_that_a_face_is_not_the_one_asked(self):
+        # As at the bench of 2026-12-22: the left side up again, in the place of the right one.
+        board = Board()
+        board.hold(6)
+        board.show((*ORDER_OF_THE_SCRIPT[:3], (Z, QUARTER)))
+
+        is_done, said = self.guide(board)
+
+        self.assertFalse(is_done)
+        self.assertRegex(said, r"the left side up .*already seen")
+        self.assertNotIn("upside down", said)
+
+    def test_takes_the_faces_in_another_order(self):
+        board = Board()
+        board.hold(6)
+        board.show(((X, QUARTER), (Z, -QUARTER), (Z, -QUARTER), (Z, -QUARTER), (Y, -QUARTER)))
+        board.tumble()
+
+        is_done, said = self.guide(board)
+
+        self.assertTrue(is_done, said)
+        self.assertNotIn("already", said)
+
+    def test_says_that_the_start_moved(self):
+        board = Board()
+        board.hold(2)
+        board.show(ORDER_OF_THE_SCRIPT)
+
+        is_done, said = self.guide(board)
+
+        self.assertFalse(is_done)
+        self.assertIn("it moved", said)
+
+    def test_says_that_the_board_tells_nothing_more(self):
+        board = Board()
+        board.hold(6)
+        board.show(ORDER_OF_THE_SCRIPT[:2])
+
+        is_done, said = self.guide(board)
+
+        self.assertFalse(is_done)
+        self.assertIn("tells nothing more", said)
+
+    def test_says_at_once_that_the_compass_does_not_answer(self):
+        board = Board()
+        board.hold(6)
+        board.lines = [" ".join([*line.split()[:-3], "lost"]) for line in board.lines]
+
+        is_done, said = self.guide(board)
+
+        self.assertFalse(is_done)
+        self.assertIn("does not answer", said)
 
 
 if __name__ == "__main__":
