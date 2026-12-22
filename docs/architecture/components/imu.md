@@ -8,6 +8,7 @@ approval.
 ## Table of contents <!-- omit from toc -->
 
 - [Code](#code)
+  - [The axes](#the-axes)
 - [Variants](#variants)
 - [Inside](#inside)
   - [The beat](#the-beat)
@@ -54,8 +55,7 @@ at each turn of [the compass](#the-compass), slower than the samples:
 A field is told once: the compass has a call of its own because a field copied
 in each sample would be taken for a new measure at each one.
 
-The three measures are calibrated, in the
-[axes of the drone](../concepts.md#axes).
+The three measures are calibrated, in the [axes of the drone](#the-axes).
 
 When the listener is called, and why a call is short, is the contract of
 `AbsImuListener`, in
@@ -66,6 +66,19 @@ When the listener is called, and why a call is short, is the contract of
 `true` once it is, whatever the chips answer. An IMU missing at power-up is
 `LOST`, then tried again until it answers. It returns `false` only on what a
 retry cannot mend: no data ready, or an `ImuConfig` that is not valid.
+
+### The axes
+
+| Axes of   | X       | Y     | Z  |
+| --------- | ------- | ----- | -- |
+| The drone | Forward | Left  | Up |
+| The room  | East    | North | Up |
+
+North is magnetic, the one the compass sees. Both are the axes of Gazebo.
+
+The **orientation** of the drone is a unit quaternion that turns a vector from
+the axes of the drone to those of the room. The one that turns nothing is the
+drone level, its nose to the east.
 
 ## Variants
 
@@ -95,8 +108,8 @@ the timer manager of the board, for both clocks, and `DRONE_IMU_CONFIG`.
 The program makes and starts the bus before `imu`, and does not start
 without it.
 
-`imu` is not in the program `flight-controller` yet: it joins it once a
-component uses it, `attitude-estimation`. It runs in its test program,
+`imu` is not in the program `flight-controller` yet: it joins it with
+[attitude-estimation](attitude-estimation.md). It runs in its test program,
 `imu-board-check`, described in [tests](../../process/tests.md#manual-tests).
 
 ## Inside

@@ -20,6 +20,7 @@
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
+#include "imu/utilities/vector3_math.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
@@ -35,7 +36,6 @@
 #include <act_timer/abs_timer_manager.hpp>
 
 #include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -69,12 +69,6 @@ constexpr std::uint32_t VALUES_EVERY = 100;
 
 /** @brief The samples between two lines of the rate of the samples */
 constexpr std::uint32_t RATE_EVERY = 1000;
-
-/** @brief Get the norm of a vector */
-float norm(const Vector3 &vector)
-{
-    return std::sqrt((vector.x * vector.x) + (vector.y * vector.y) + (vector.z * vector.z));
-}
 
 /**
  * @brief Write a vector, or `none` when it is absent
