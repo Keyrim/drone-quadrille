@@ -16,3 +16,14 @@ quadrille_unit_test(sim-tests
     SOURCES tests/test_sim_manager.cpp
     LIBS quadrille-sim
 )
+
+# The drone and the world of Gazebo load. gz sdf returns 0 even when the check fails, so its answer
+# is read; it finds the model by SDF_PATH.
+add_test(NAME sim-gazebo-sdf
+    COMMAND gz sdf --check ${CMAKE_CURRENT_SOURCE_DIR}/gazebo/flight.sdf
+)
+set_tests_properties(sim-gazebo-sdf PROPERTIES
+    ENVIRONMENT SDF_PATH=${CMAKE_CURRENT_SOURCE_DIR}/gazebo
+    PASS_REGULAR_EXPRESSION "Valid\\."
+    FAIL_REGULAR_EXPRESSION "Error;Warning"
+)
