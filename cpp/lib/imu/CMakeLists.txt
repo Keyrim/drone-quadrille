@@ -5,6 +5,7 @@
 
 add_library(quadrille-imu STATIC
     src/services/gy86_backend.cpp
+    src/services/imu_correction.cpp
     src/services/imu_manager.cpp
     src/services/imu_state_machine.cpp
     src/types/compass_state.cpp
@@ -22,6 +23,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(imu-tests
         SOURCES
             tests/test_gy86_backend.cpp
+            tests/test_imu_correction.cpp
             tests/test_imu_manager.cpp
             tests/test_imu_state_machine.cpp
         LIBS quadrille-imu quadrille-diag-linux
