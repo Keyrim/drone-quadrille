@@ -19,14 +19,7 @@ target=${2:-}
 root="$(cd "$(dirname "$0")/.." && pwd)"
 build="$root/cpp/build/$preset"
 
-case $preset in
-    linux) file=$target ;;
-    stm32f405) file=$target.elf ;;
-    *)
-        echo "$usage" >&2
-        exit 1
-        ;;
-esac
+[[ $preset == linux || $preset == stm32f405 ]] || { echo "$usage" >&2; exit 1; }
 
 # With no target: the programs of the preset, to pick one from in a terminal.
 if [[ -z $target ]]; then
@@ -46,8 +39,8 @@ fi
 
 "$root/scripts/build.sh" "$preset" "$target"
 
-program=$(find "$build" -type f -name "$file" -not -path '*/CMakeFiles/*' | head -n 1)
-[[ -n $program ]] || { echo "ERROR: no $file in $build" >&2; exit 1; }
+# The one that CMake names: an older one of the same name may be elsewhere in the build folder.
+program=$(python3 -I "$root/scripts/cmake_programs.py" "$build" "$target")
 
 if [[ $preset == linux ]]; then
     exec gdb "$program"

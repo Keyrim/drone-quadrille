@@ -40,10 +40,18 @@ fi
 
 "$root/scripts/build.sh" "$preset" "$target"
 
+# Sets image to the <target>.bin of the build, next to the program that CMake names: an older one
+# of the same name may be elsewhere in the build folder.
+find_image() {
+    local program
+    program=$(python3 -I "$root/scripts/cmake_programs.py" "$build" "$target")
+    image=${program%.elf}.bin
+    [[ -f $image ]] || { echo "ERROR: the build made no $image" >&2; exit 1; }
+}
+
 case $preset in
     stm32f405)
-        image=$(find "$build" -name "$target.bin" -not -path '*/CMakeFiles/*' | head -n 1)
-        [[ -n $image ]] || { echo "ERROR: no $target.bin in $build" >&2; exit 1; }
+        find_image
         script=$(mktemp)
         trap 'rm -f "$script"' EXIT
         printf '%s\n' r "loadfile $image 0x08000000" r g exit > "$script"
@@ -57,8 +65,7 @@ case $preset in
         "$root/scripts/build.sh" "$preset"
         # ESP-IDF makes the image of one program per build, the one flash_project_args names: the
         # board check has its own build, in board-check/.
-        image=$(find "$build" -name "$target.bin" -not -path '*/CMakeFiles/*' | head -n 1)
-        [[ -n $image ]] || { echo "ERROR: no $target.bin in $build" >&2; exit 1; }
+        find_image
         # shellcheck disable=SC1091 # in the image
         . "$IDF_PATH/export.sh" > /dev/null
         cd "$(dirname "$image")"

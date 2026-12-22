@@ -26,23 +26,13 @@ if [[ $preset == esp32c3 ]]; then
     . "$IDF_PATH/export.sh" > /dev/null 2>> "$log" || { cat "$log" >&2; exit 1; }
 fi
 
-# The file API of CMake answers this query at each configure: --list reads its reply.
+# The file API of CMake answers this query at each configure: cmake_programs.py reads its reply.
 mkdir -p "$build/.cmake/api/v1/query"
 touch "$build/.cmake/api/v1/query/codemodel-v2"
 cmake --preset "$preset" > /dev/null 2>> "$log" || { [[ $log == /dev/stderr ]] || cat "$log" >&2; exit 1; }
 
 if [[ $target == --list ]]; then
-    python3 -I - "$build" << 'PYTHON'
-import json, pathlib, sys
-reply = pathlib.Path(sys.argv[1], ".cmake/api/v1/reply")
-index = json.loads(max(reply.glob("index-*.json")).read_text())
-model = json.loads((reply / index["reply"]["codemodel-v2"]["jsonFile"]).read_text())
-for entry in model["configurations"][0]["targets"]:
-    target = json.loads((reply / entry["jsonFile"]).read_text())
-    # A board check built in a build of its own is a target of another type.
-    if target["type"] == "EXECUTABLE" or target["name"].endswith("-board-check"):
-        print(target["name"])
-PYTHON
+    python3 -I ../scripts/cmake_programs.py "$build"
     exit 0
 fi
 
