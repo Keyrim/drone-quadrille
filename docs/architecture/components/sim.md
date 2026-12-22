@@ -59,7 +59,7 @@ The [model](../../../cpp/lib/sim/gazebo/quad/model.sdf) `quad` has the three sen
 of the drone: the IMU, a sample per step of the physics, the compass and the
 barometer. Their noise and their bias are in the model, so the drone does not know
 them, and the exact attitude is left out of the message of the IMU. Their topics hold
-the name of the drone, so that several can fly.
+the name of the drone; those of the autopilot are fixed, for one drone.
 
 Debt: the masses and the motors are those of the example quadcopter of Gazebo, the X3,
 for which the autopilot of Gazebo that flies the model is set. Both go when the drone

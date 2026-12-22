@@ -17,8 +17,8 @@ quadrille_unit_test(sim-tests
     LIBS quadrille-sim
 )
 
-# The drone and the world of Gazebo load. gz sdf returns 0 even when the check fails, so its answer
-# is read; it finds the model by SDF_PATH.
+# The SDF of the drone and of the world is valid; the plugins it names are not loaded. gz sdf
+# returns 0 even when the check fails, so its answer is read; it finds the model by SDF_PATH.
 add_test(NAME sim-gazebo-sdf
     COMMAND gz sdf --check ${CMAKE_CURRENT_SOURCE_DIR}/gazebo/flight.sdf
 )

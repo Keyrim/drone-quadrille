@@ -149,11 +149,12 @@
       </visual>
 
       <!--
-        The sensors of the GY-86 and the barometer. The noise is that of the GY-86 at rest, the
-        bias what its calibration leaves. The bias is the mean of the noise, not a <bias_mean>:
-        Gazebo draws the sign of that one at each start, and --seed does not fix it, as the three
-        sensors draw from one generator at the same time. The topics are the default ones, which
-        hold the name of the drone: /world/<world>/model/<drone>/link/body/sensor/<sensor>/...
+        The IMU, the compass and the barometer. The noise of the first two is that of the GY-86 at
+        rest, their bias what its calibration leaves; the noise of the barometer is assumed. The
+        bias is the mean of the noise, not a <bias_mean>: Gazebo draws the sign of that one at each
+        start, and --seed does not fix it, as the three sensors draw from one generator at the same
+        time. The topics are the default ones, which hold the name of the drone:
+        /world/<world>/model/<drone>/link/body/sensor/<sensor>/...
       -->
       <sensor name="imu" type="imu">
         <always_on>true</always_on>

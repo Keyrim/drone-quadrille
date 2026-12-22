@@ -27,8 +27,8 @@ A unit test is a GoogleTest program per library
 ([CPP-20](../../rules/coding-rules/cpp.md#cpp-20-unit-tests-with-googletest)).
 The libraries of `sim` are tested against gz-transport in the same
 process, the test playing Gazebo: no Gazebo server runs.
-The model and the world of Gazebo are only loaded, by `gz sdf --check`, a test of
-`ctest` too.
+The SDF of the model and of the world of Gazebo is checked by `gz sdf --check`, a
+test of `ctest` too: it does not see a plugin that would not load, nor how it flies.
 
 The unit tests of the scripts of `scripts/` are written with the
 `unittest` of Python, in [scripts/tests/](../../scripts/tests/), and run

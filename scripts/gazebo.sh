@@ -12,6 +12,11 @@ set -euo pipefail
 usage="usage: scripts/gazebo.sh [--headless]"
 options=(-r)
 
+[ $# -le 1 ] || {
+    echo "$usage" >&2
+    exit 1
+}
+
 case ${1-} in
     "")
         [ -n "${DISPLAY-}" ] || {
