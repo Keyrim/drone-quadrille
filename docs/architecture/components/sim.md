@@ -65,8 +65,8 @@ that of gz-transport, which gives every message of Gazebo, one at a time.
 3. The queues are emptied, in the order that the program gave them, and again until
    none has a message.
 
-So a stop of Gazebo, then hundreds of messages at once, loses no sample: each is
-worked through before the next one is taken.
+So a stop of Gazebo, then hundreds of messages at once, loses no sample as long as the
+buffers of gz-transport hold them: each is worked through before the next one is taken.
 
 A queue is a `StepActiveObject`
 ([step_active_object.hpp](../../../cpp/lib/sim/include/sim/services/step_active_object.hpp)),
@@ -97,7 +97,7 @@ default. Two things that gz-transport does in silence are told:
 - a topic that it never finds: `silentTopics()` names each sensor that gave nothing in
   the first second of simulated time;
 - a message that it drops when the drone is too slow: `missingSamples()` counts the
-  samples of the IMU missing in their times.
+  samples of the IMU missing in their times, but not those dropped after a reset.
 
 TBD: the simulated failures of the sensors; blocked by the scenarios of the
 simulation, not designed yet.

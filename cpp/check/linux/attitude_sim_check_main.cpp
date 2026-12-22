@@ -90,7 +90,9 @@ struct Counts
     std::uint32_t missing{0};     ///< Those that never came from Gazebo
     std::uint32_t backups{0};     ///< The turns of the backup
     std::uint32_t pressures{0};   ///< The pressures that baro told
-    std::uint32_t unmatched{0};   ///< The exact attitudes with no estimated one of their time
+    std::uint32_t poses{0};       ///< The exact attitudes that came
+    std::uint32_t compared{0};    ///< Those compared with the estimated one of their time
+    std::uint32_t unmatched{0};   ///< Those with no estimated one of their time
 };
 
 /**
@@ -180,6 +182,7 @@ class AttitudeCheck final : public quadrille::imu::AbsImuListener,
             {
                 const gz::msgs::Quaternion &exact = pose.orientation();
                 const std::scoped_lock guard{m_mutex};
+                ++m_counts.poses;
                 keep(m_comparison.addExact(quadrille::sim::timeOf(poses.header().stamp()),
                                            {.w = static_cast<float>(exact.w()),
                                             .x = static_cast<float>(exact.x()),
@@ -190,6 +193,17 @@ class AttitudeCheck final : public quadrille::imu::AbsImuListener,
         }
     }
 
+    /**
+     * @brief Get whether no exact attitude came while the IMU gave COUNTS_EVERY samples: the topic
+     *        was never found, or the drone is not in its poses, and nothing is compared
+     * @note From any thread.
+     */
+    [[nodiscard]] bool isWithoutPoses()
+    {
+        const std::scoped_lock guard{m_mutex};
+        return m_counts.poses == 0 && m_counts.samples >= COUNTS_EVERY;
+    }
+
   private:
     /** @brief Keep a gap, if there is one, for the next lines */
     void keep(const std::optional<AttitudeGap> &gap)
@@ -197,18 +211,20 @@ class AttitudeCheck final : public quadrille::imu::AbsImuListener,
         if (gap.has_value())
         {
             m_gap = gap;
+            ++m_counts.compared;
             m_largestTilt = std::max(m_largestTilt, gap->tilt);
             m_largestHeading = std::max(m_largestHeading, std::fabs(gap->heading));
         }
     }
 
-    /** @brief Log the last orientation compared, or the state while there is none. What the heading
-     *         follows is logged by attitude, when it changes. */
+    /** @brief Log the last orientation compared since the last such line, or the state when there
+     *         is none. What the heading follows is logged by attitude, when it changes. */
     void logAttitude()
     {
         if (m_last.state != AttitudeState::READY || !m_gap.has_value())
         {
-            m_logger.info() << quadrille::attitude::attitudeStateName(m_last.state);
+            m_logger.info() << quadrille::attitude::attitudeStateName(m_last.state)
+                            << ", nothing compared";
             return;
         }
         const Angles estimated = quadrille::attitude::anglesOf(m_gap->estimated);
@@ -217,6 +233,7 @@ class AttitudeCheck final : public quadrille::imu::AbsImuListener,
                         << estimated.heading << ", exact " << exact.roll << ' ' << exact.pitch
                         << ' ' << exact.heading << ", gap tilt " << m_gap->tilt << " heading "
                         << m_gap->heading;
+        m_gap.reset();
     }
 
     /** @brief Log the counts since the last such lines and the largest gaps, and start them again
@@ -234,7 +251,8 @@ class AttitudeCheck final : public quadrille::imu::AbsImuListener,
                         << m_counts.missing - m_logged.missing << " missing, "
                         << m_counts.backups - m_logged.backups << " turns of the backup";
         m_logger.info() << "largest gaps: tilt " << m_largestTilt << " heading " << m_largestHeading
-                        << ", " << m_counts.unmatched - m_logged.unmatched << " not compared; "
+                        << ", " << m_counts.compared - m_logged.compared << " compared, "
+                        << m_counts.unmatched - m_logged.unmatched << " not; "
                         << m_counts.pressures - m_logged.pressures << " pressures, the last "
                         << m_pressure << " Pa";
         m_logged = m_counts;
@@ -251,7 +269,7 @@ class AttitudeCheck final : public quadrille::imu::AbsImuListener,
     std::mutex m_mutex;
     AttitudeComparison m_comparison;
     AttitudeData m_last;              ///< The last attitude told
-    std::optional<AttitudeGap> m_gap; ///< The last gap
+    std::optional<AttitudeGap> m_gap; ///< The last gap; none once it is logged
     float m_pressure{0};              ///< The last pressure, in Pa
     float m_largestTilt{0};           ///< Since the last line of the counts, in degrees
     float m_largestHeading{0};        ///< The same, of the heading, without its sign
@@ -274,22 +292,31 @@ sigset_t blockStopSignals()
     return signals;
 }
 
+/** @brief Whether the exact poses are read */
+enum class PosesResult : std::uint8_t
+{
+    OK,             ///< They are
+    NOT_SUBSCRIBED, ///< gz-transport refused to read them
+};
+
 /**
  * @brief Read the exact poses of the world from Gazebo, given to the check from now on
  * @param node The node that reads them; made here, where what gz-transport throws is caught (CPP-5)
  * @param check What takes them; must outlive the node
- * @return true if they are read
+ * @return Whether they are read: that one comes is told by isWithoutPoses()
  */
-bool readPoses(std::optional<gz::transport::Node> &node, AttitudeCheck &check)
+[[nodiscard]] PosesResult readPoses(std::optional<gz::transport::Node> &node, AttitudeCheck &check)
 {
     try
     {
         node.emplace();
-        return node->Subscribe(std::string{POSES_TOPIC}, &AttitudeCheck::onPoses, &check);
+        return node->Subscribe(std::string{POSES_TOPIC}, &AttitudeCheck::onPoses, &check)
+                   ? PosesResult::OK
+                   : PosesResult::NOT_SUBSCRIBED;
     }
     catch (const std::exception &)
     {
-        return false;
+        return PosesResult::NOT_SUBSCRIBED;
     }
 }
 
@@ -364,9 +391,9 @@ int main()
     imuEvents.start(imu);
     baroEvents.start(baro);
     attitudeEvents.start(attitude);
-    // Destroyed first: no pose comes once the check goes.
+    // Destroyed first: no new pose reaches the check once it is gone.
     std::optional<gz::transport::Node> poses;
-    if (!readPoses(poses, check))
+    if (readPoses(poses, check) != PosesResult::OK)
     {
         logger.error() << "the exact poses are not read";
         return EXIT_FAILURE;
@@ -379,7 +406,11 @@ int main()
     int status = EXIT_SUCCESS;
     while (sigtimedwait(&stopSignals, nullptr, &LOOK_PERIOD) < 0)
     {
-        const std::vector<std::string> silent = sim.silentTopics();
+        std::vector<std::string> silent = sim.silentTopics();
+        if (check.isWithoutPoses())
+        {
+            silent.emplace_back(POSES_TOPIC);
+        }
         if (!silent.empty())
         {
             for (const std::string &topic : silent)

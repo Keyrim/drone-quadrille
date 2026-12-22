@@ -89,7 +89,8 @@ class SimManager : public act::foundation::AbsManager
     /**
      * @brief Get how many samples of the IMU never came, or came too late to be given, since the
      *        steps started: gz-transport drops messages in silence when the drone is too slow
-     * @note From any thread.
+     * @note From any thread. The samples dropped after a reset of the world, whose times go back,
+     *       are not counted.
      * @return The samples missing in the times of those given
      */
     [[nodiscard]] std::uint32_t missingSamples() const;

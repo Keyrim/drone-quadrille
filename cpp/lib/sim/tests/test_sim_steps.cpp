@@ -249,6 +249,25 @@ namespace
         EXPECT_EQ(m_order, "");
     }
 
+    TEST_F(SimStepQueuesTest, StopWaitsForTheStepThatRuns)
+    {
+        std::atomic<bool> isRunning{false};
+        std::atomic<bool> isDone{false};
+        m_a.duringCall = [&isRunning, &isDone](int) {
+            isRunning = true;
+            std::this_thread::sleep_for(100ms);
+            isDone = true;
+        };
+        ASSERT_TRUE(m_aEvents.postEvent(0));
+        m_sim.startSteps({m_aEvents});
+        m_gazebo.clock(1ms);
+        ASSERT_TRUE(waitUntil([&isRunning] { return isRunning.load(); }));
+
+        m_sim.stop();
+
+        EXPECT_TRUE(isDone);
+    }
+
     /** @brief The attitude, which only counts here */
     class NoListener final : public attitude::AbsAttitudeListener
     {

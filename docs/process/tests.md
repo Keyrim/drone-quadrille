@@ -73,7 +73,8 @@ compares each attitude with the exact one of the same time, which only this prog
 reads. Every 100 samples, it logs the three angles, estimated then exact, and the gaps of
 the tilt and of the heading, in degrees. Every 1000, it logs the samples missed by
 `imu`, written over in `attitude` and missing in `sim`, the turns of the backup, and the
-largest gaps. It grades nothing, as the others.
+largest gaps, with how many attitudes were compared. It grades nothing, as the others, but
+it fails when a sensor or the exact attitude never comes.
 
 `baro-board-check` is the program of its own beside `imu-board-check`: the check of
 [baro](../architecture/components/baro.md) and of the shared bus of
@@ -325,16 +326,17 @@ calibration of `imu`:
 | Stacks                                          | Free, at least, after the loss and the return: 757 words for `attitude`, 778 for `imu`.                                                                                                                                                                          |
 
 What `attitude-sim-check` measured in Gazebo without its window, on 2026-12-22, the
-drone flown and pushed by commands. Most of the gap of the heading comes from the fixed
-biases of the simulated sensors: alone, computed, they give 3.1° with the nose to the
-east, as at the start, and 4.7° at most, near the headings after the flight:
+drone flown and pushed by commands, the largest of two runs. Most of the gap of the
+heading comes from the fixed biases of the simulated sensors: alone, computed, they give
+3.1° with the nose to the east, as at the start, and 4.7° at most, near the headings
+after the flight:
 
 | Check                                               | Measured                                                                           |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | On the ground, still, 30 s                          | The tilt within 0.6°, the heading within 3.4°, none drifts.                        |
-| At 4 m/s, forward, back, to the sides               | The tilt within 2.2°, the heading within 5.3°. After 10 s of hover: 0.4° and 5.1°. |
+| At 4 m/s, forward, back, to the sides               | The tilt within 2.2°, the heading within 5.3°. After 10 s of hover: 0.5° and 5.1°. |
 | Pushed for 1 s with 5 N and turned, then left alone | The tilt within 1.4°, the heading within 5.3°. After 10 s: 0.5° and 5.2°.          |
 | Paused 10 s, then resumed                           | No jump, no turn of the backup.                                                    |
-| The samples, over 71 s                              | None missed, written over nor missing; 50 pressures a second.                      |
+| The samples, 71 s a run                             | None missed, written over nor missing; 50 pressures a second.                      |
 | A world without the drone                           | The three topics named after 1 s of simulated time, then the failure.              |
 | Not checked                                         | The drone moved with the mouse in the window.                                      |
