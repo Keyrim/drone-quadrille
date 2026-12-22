@@ -23,7 +23,8 @@ class AttitudeFilter
     {
         OK,                ///< It corrected the heading
         NORM_OUT_OF_RANGE, ///< Refused: it is not the field of the Earth
-        TOO_VERTICAL       ///< Refused: too little of it is horizontal to give the north
+        TOO_VERTICAL,      ///< Refused: too little of it is horizontal to give the north
+        NONE               ///< None was given
     };
 
   public:
@@ -32,8 +33,9 @@ class AttitudeFilter
      * @param acceleration The acceleration, in m/s^2, not zero: up
      * @param field The magnetic field, in microtesla, if any: the north. With none, or one that
      *        takeField() would refuse, the heading is 0 until the first field taken
+     * @return What became of the field
      */
-    void start(const imu::Vector3 &acceleration, const std::optional<imu::Vector3> &field);
+    FieldResult start(const imu::Vector3 &acceleration, const std::optional<imu::Vector3> &field);
 
     /**
      * @brief Turn the orientation by a sample of the IMU

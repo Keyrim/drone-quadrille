@@ -44,7 +44,7 @@ inline constexpr float MOST_OFFSET = 3.0F * RADIANS;
 inline constexpr float NORTH_GAIN = 0.5F;
 
 /** @brief The longest span that a field corrects the heading for, in seconds: after a silence of
- *         the compass, the heading turns no faster than before */
+ *         the compass, its first field closes a twentieth of the gap at most, and not all of it */
 inline constexpr float MOST_FIELD_SPAN = 0.1F;
 
 /** @brief The least norm of a field taken, in microtesla: the field of the Earth is 25 to 65 */

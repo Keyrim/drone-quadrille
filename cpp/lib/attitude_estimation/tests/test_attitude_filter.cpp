@@ -1,3 +1,4 @@
+#include "attitude_estimation/models/angles.hpp"
 #include "attitude_estimation/models/quaternion.hpp"
 #include "attitude_estimation/services/attitude_filter.hpp"
 #include "attitude_estimation/utilities/angles_of.hpp"
@@ -9,8 +10,10 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <optional>
+#include <utility>
 
 namespace quadrille::attitude_estimation
 {
@@ -24,6 +27,13 @@ namespace
 
     /** @brief The time after which the first gains are over, in seconds */
     constexpr float SETTLED = 12.0F;
+
+    /** @brief Whether an orientation is made of numbers */
+    bool isFinite(const Quaternion &orientation)
+    {
+        return std::isfinite(orientation.w) && std::isfinite(orientation.x) &&
+               std::isfinite(orientation.y) && std::isfinite(orientation.z);
+    }
 
     /** @brief The same value, in degrees, on the three axes, in radians */
     constexpr Vector3 all(float degrees)
@@ -87,6 +97,59 @@ namespace
             EXPECT_NEAR(up.z, 1.0F, 1e-5F);
             EXPECT_FALSE(filter.hasNorth());
         }
+    }
+
+    TEST(AttitudeFilterStartTest, StartsWithoutAFieldAtAHeadingOfZero)
+    {
+        // The nose up, then down, to 3 degrees from the vertical.
+        for (const float pitch : {0.0F, 45.0F, 80.0F, 87.0F, -45.0F, -80.0F, -87.0F})
+        {
+            AttitudeFilter filter;
+            const float angle = pitch * DEG;
+
+            const FieldResult result = filter.start(
+                {.x = 9.81F * std::sin(angle), .y = 0.0F, .z = 9.81F * std::cos(angle)},
+                std::nullopt);
+
+            EXPECT_EQ(result, FieldResult::NONE);
+            const Angles angles = anglesOf(filter.orientation());
+            EXPECT_NEAR(angles.pitch, pitch, 0.1F);
+            EXPECT_NEAR(std::remainder(angles.heading, 360.0F), 0.0F, 0.1F) << pitch;
+        }
+    }
+
+    TEST(AttitudeFilterStartTest, AStartJudgesItsField)
+    {
+        constexpr float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
+        const std::array<std::pair<Vector3, FieldResult>, 5> fields{
+            {{{.x = 0.0F, .y = 21.0F, .z = -43.0F}, FieldResult::OK},
+             {{.x = 0.0F, .y = 100.0F, .z = 0.0F}, FieldResult::NORM_OUT_OF_RANGE},
+             {{.x = 0.0F, .y = NOT_A_NUMBER, .z = -43.0F}, FieldResult::NORM_OUT_OF_RANGE},
+             {{.x = 0.0F, .y = 0.0F, .z = -45.0F}, FieldResult::TOO_VERTICAL},
+             {{.x = 0.0F, .y = 9.0F, .z = -45.0F}, FieldResult::TOO_VERTICAL}}};
+        for (const auto &[field, expected] : fields)
+        {
+            AttitudeFilter filter;
+
+            EXPECT_EQ(filter.start({.x = 0.0F, .y = 0.0F, .z = 9.81F}, field), expected);
+
+            EXPECT_EQ(filter.hasNorth(), expected == FieldResult::OK);
+            EXPECT_TRUE(isFinite(filter.orientation()));
+        }
+    }
+
+    TEST(AttitudeFilterStartTest, ATiltAlongTheFieldKeepsTheCompass)
+    {
+        // The nose to the north and up: the field is along Z of the drone, still 21 uT horizontal.
+        AttitudeFilter filter;
+        MadeUpFlight flight(filter);
+        flight.place({.x = 0.0F, .y = 0.0F, .z = 90.0F * DEG});
+        flight.place({.x = 0.0F, .y = -26.0F * DEG, .z = 0.0F});
+
+        flight.start();
+
+        EXPECT_TRUE(filter.hasNorth());
+        EXPECT_LT(flight.gap(), 3.0);
     }
 
     TEST(AttitudeFilterStartTest, AStartForgetsWhatWasKnown)
@@ -158,14 +221,39 @@ namespace
         EXPECT_LT(m_flight.worstGap, 4.0);
     }
 
-    TEST_F(AttitudeFilterTest, TheLearntOffsetIsHeld)
+    TEST(AttitudeFilterOffsetTest, TheLearntOffsetIsHeldOnEachAxisAndSide)
     {
-        m_flight.gyroscopeOffset = {.x = 3.5F * DEG, .y = 0.0F, .z = 0.0F};
+        const std::array<float Vector3::*, 3> axes{&Vector3::x, &Vector3::y, &Vector3::z};
+        for (float Vector3::*const axis : axes)
+        {
+            for (const float side : {1.0F, -1.0F})
+            {
+                AttitudeFilter filter;
+                MadeUpFlight flight(filter);
+                // On its side, the gravity sees the turns around Z.
+                flight.place({.x = axis == &Vector3::z ? 90.0F * DEG : 0.0F, .y = 0.0F, .z = 0.0F});
+                Vector3 offset;
+                offset.*axis = side * 3.5F * DEG;
+                flight.gyroscopeOffset = offset;
+                flight.start();
+
+                flight.run(60.0F, turns::still);
+
+                EXPECT_NEAR(filter.learntOffset().*axis, side * 3.0F * DEG, 0.01F * DEG);
+            }
+        }
+    }
+
+    TEST_F(AttitudeFilterTest, AnOffsetIsLearntSlowlyOnceSettled)
+    {
         m_flight.start();
+        m_flight.run(SETTLED, turns::still);
 
-        m_flight.run(60.0F, turns::still);
+        m_flight.gyroscopeOffset = {.x = 1.0F * DEG, .y = 0.0F, .z = 0.0F};
+        m_flight.run(5.0F, turns::still);
 
-        EXPECT_NEAR(m_filter.learntOffset().x, 3.0F * DEG, 0.01F * DEG);
+        EXPECT_GT(m_filter.learntOffset().x, 0.03F * DEG);
+        EXPECT_LT(m_filter.learntOffset().x, 0.15F * DEG);
     }
 
     TEST_F(AttitudeFilterTest, ADisturbedFieldDoesNotTilt)
@@ -202,6 +290,40 @@ namespace
         EXPECT_LT(m_flight.worstTilt, 1.5);
     }
 
+    /** @brief The tilt a level filter takes in a second from an acceleration, in degrees */
+    float tiltAfter(const Vector3 &acceleration)
+    {
+        AttitudeFilter filter;
+        filter.start({.x = 0.0F, .y = 0.0F, .z = 9.81F}, std::nullopt);
+        for (int k = 0; k < 1000; ++k)
+        {
+            filter.step({}, acceleration, 0.001F);
+        }
+        EXPECT_TRUE(isFinite(filter.orientation()));
+        const Vector3 up = rotate(filter.orientation(), {.x = 0.0F, .y = 0.0F, .z = 1.0F});
+        return std::atan2(std::hypot(up.x, up.y), up.z) / DEG;
+    }
+
+    TEST(AttitudeFilterGravityTest, AFallDoesNotTilt)
+    {
+        EXPECT_LT(tiltAfter({}), 0.01F);
+        EXPECT_LT(tiltAfter({.x = 4.0F, .y = 0.0F, .z = 0.0F}), 0.01F);
+    }
+
+    TEST(AttitudeFilterGravityTest, TheGravityIsTakenWithinFivePercent)
+    {
+        const auto tilted = [](float share) {
+            const float strength = share * 9.81F;
+            return Vector3{.x = strength * std::sin(10.0F * DEG),
+                           .y = 0.0F,
+                           .z = strength * std::cos(10.0F * DEG)};
+        };
+        EXPECT_LT(tiltAfter(tilted(0.94F)), 0.01F);
+        EXPECT_GT(tiltAfter(tilted(0.96F)), 5.0F);
+        EXPECT_GT(tiltAfter(tilted(1.04F)), 5.0F);
+        EXPECT_LT(tiltAfter(tilted(1.06F)), 0.01F);
+    }
+
     TEST_F(AttitudeFilterTest, TheThrustTakenForTheGravity)
     {
         m_flight.start();
@@ -226,9 +348,7 @@ namespace
         m_flight.run(2.0F, [](float) { return Vector3{.x = 0.0F, .y = 33.0F, .z = 0.0F}; });
 
         EXPECT_LT(m_flight.worstGap, 2.0);
-        const Quaternion orientation = m_filter.orientation();
-        EXPECT_TRUE(std::isfinite(orientation.w) && std::isfinite(orientation.x) &&
-                    std::isfinite(orientation.y) && std::isfinite(orientation.z));
+        EXPECT_TRUE(isFinite(m_filter.orientation()));
     }
 
     TEST_F(AttitudeFilterTest, TheFirstFieldGivesTheNorthAtOnce)
@@ -267,6 +387,28 @@ namespace
         EXPECT_LT(moved, 5.0F);
     }
 
+    TEST_F(AttitudeFilterTest, AFieldAfterRefusedOnesTurnsNoFaster)
+    {
+        const Vector3 level{.x = 0.0F, .y = 0.0F, .z = 9.81F};
+        m_filter.start(level, Vector3{.x = 0.0F, .y = 21.0F, .z = -43.0F});
+        const float before = heading();
+        for (int k = 1; k <= 140; ++k)
+        {
+            m_filter.step({}, level, 0.001F);
+            if (k % 14 == 0 && k < 140)
+            {
+                ASSERT_NE(m_filter.takeField({.x = 100.0F, .y = 0.0F, .z = 0.0F}), FieldResult::OK);
+            }
+        }
+
+        // The north 90 degrees away: 14 ms of correction, 0.6 degrees, and not 100 ms.
+        ASSERT_EQ(m_filter.takeField({.x = 21.0F, .y = 0.0F, .z = -43.0F}), FieldResult::OK);
+
+        const float moved = std::fabs(std::remainder(heading() - before, 360.0F));
+        EXPECT_GT(moved, 0.3F);
+        EXPECT_LT(moved, 1.0F);
+    }
+
     TEST_F(AttitudeFilterTest, AFieldOutOfRangeIsRefused)
     {
         m_filter.start({.x = 0.0F, .y = 0.0F, .z = 9.81F},
@@ -280,6 +422,9 @@ namespace
                   FieldResult::NORM_OUT_OF_RANGE);
         EXPECT_EQ(m_filter.takeField({.x = 7.0F, .y = 0.0F, .z = -44.45F}),
                   FieldResult::TOO_VERTICAL);
+        EXPECT_EQ(m_filter.takeField(
+                      {.x = 30.0F, .y = std::numeric_limits<float>::quiet_NaN(), .z = 0.0F}),
+                  FieldResult::NORM_OUT_OF_RANGE);
 
         const Quaternion after = m_filter.orientation();
         EXPECT_EQ(after.w, before.w);

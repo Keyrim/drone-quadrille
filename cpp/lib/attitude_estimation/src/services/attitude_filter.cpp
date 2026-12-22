@@ -21,8 +21,11 @@ namespace
     /** @brief The nose of the drone, in its axes */
     constexpr imu::Vector3 NOSE{.x = 1.0F, .y = 0.0F, .z = 0.0F};
 
-    /** @brief What is under the drone, in its axes: horizontal when the nose is up */
+    /** @brief What is under the drone, in its axes: where the nose came from when it is up */
     constexpr imu::Vector3 BELLY{.x = 0.0F, .y = 0.0F, .z = -1.0F};
+
+    /** @brief What is over the drone, in its axes: where the nose came from when it is down */
+    constexpr imu::Vector3 BACK{.x = 0.0F, .y = 0.0F, .z = 1.0F};
 
     /** @brief Up, in the axes of the room */
     constexpr imu::Vector3 VERTICAL{.x = 0.0F, .y = 0.0F, .z = 1.0F};
@@ -47,7 +50,8 @@ namespace
     FieldResult judge(const imu::Vector3 &field, const imu::Vector3 &up)
     {
         const float strength = norm(field);
-        if (strength < LEAST_FIELD || strength > MOST_FIELD)
+        // A field that is not a number compares false with both limits.
+        if (!std::isfinite(strength) || strength < LEAST_FIELD || strength > MOST_FIELD)
         {
             return FieldResult::NORM_OUT_OF_RANGE;
         }
@@ -63,13 +67,14 @@ namespace
 
 } // namespace
 
-void AttitudeFilter::start(const imu::Vector3 &acceleration,
-                           const std::optional<imu::Vector3> &field)
+AttitudeFilter::FieldResult AttitudeFilter::start(const imu::Vector3 &acceleration,
+                                                  const std::optional<imu::Vector3> &field)
 {
     const imu::Vector3 up = unit(acceleration);
-    m_hasNorth = field.has_value() && judge(*field, up) == FieldResult::OK;
+    const FieldResult result = field.has_value() ? judge(*field, up) : FieldResult::NONE;
+    m_hasNorth = result == FieldResult::OK;
     imu::Vector3 north;
-    if (m_hasNorth)
+    if (field.has_value() && m_hasNorth)
     {
         north = squareTo(up, *field);
     }
@@ -79,13 +84,14 @@ void AttitudeFilter::start(const imu::Vector3 &acceleration,
         north = squareTo(up, NOSE);
         if (norm(north) < LEAST_HORIZONTAL_NOSE)
         {
-            north = squareTo(up, BELLY);
+            north = squareTo(up, up.x > 0.0F ? BELLY : BACK);
         }
     }
     m_orientation = fromUpAndNorth(up, unit(north));
     m_offset = {};
     m_steps = 0;
     m_spanSinceField = 0.0F;
+    return result;
 }
 
 void AttitudeFilter::step(const imu::Vector3 &angularRate,

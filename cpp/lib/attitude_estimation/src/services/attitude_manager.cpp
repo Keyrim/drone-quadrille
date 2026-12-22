@@ -14,9 +14,41 @@
 #include <act_os/clock.hpp>
 
 #include <chrono>
+#include <cmath>
+#include <string_view>
 
 namespace quadrille::attitude_estimation
 {
+
+namespace
+{
+
+    using FieldResult = AttitudeFilter::FieldResult;
+
+    /** @brief Whether a vector can be calculated with: its norm, which overflows first, is finite
+     */
+    bool isFinite(const imu::Vector3 &vector)
+    {
+        return std::isfinite(norm(vector));
+    }
+
+    /** @brief Why no field is accepted, as the end of a line of the logs */
+    std::string_view reasonOf(FieldResult refusal)
+    {
+        switch (refusal)
+        {
+            case FieldResult::NORM_OUT_OF_RANGE:
+                return "the norm of the last one is not that of the Earth";
+            case FieldResult::TOO_VERTICAL:
+                return "the last one is too vertical";
+            case FieldResult::NONE:
+            case FieldResult::OK:
+                break;
+        }
+        return "none came";
+    }
+
+} // namespace
 
 AttitudeManager::AttitudeManager(diag::DiagManager &diag, AbsAttitudeListener &listener)
     : m_logger(diag.createLogger("attitude")),
@@ -45,7 +77,8 @@ void AttitudeManager::onImuData(const imu::ImuData &data)
     {
         countWithoutField();
     }
-    if (!data.measures.angularRate.has_value() || !data.measures.acceleration.has_value())
+    if (!data.measures.angularRate.has_value() || !data.measures.acceleration.has_value() ||
+        !areFinite(*data.measures.angularRate, *data.measures.acceleration))
     {
         return;
     }
@@ -72,11 +105,14 @@ void AttitudeManager::onCompassData(const imu::CompassData &data)
         m_field = data.magneticField;
         return;
     }
-    if (m_filter.takeField(*data.magneticField) != AttitudeFilter::FieldResult::OK)
+    const FieldResult result = m_filter.takeField(*data.magneticField);
+    if (result != FieldResult::OK)
     {
+        m_refusal = result;
         return;
     }
     m_samplesWithoutField = 0;
+    m_refusal = FieldResult::NONE;
     if (m_heading == HeadingState::DRIFTING)
     {
         m_heading = HeadingState::CORRECTED;
@@ -98,12 +134,28 @@ void AttitudeManager::takeImuState(imu::ImuState state, act::os::Clock::time_poi
             break;
         case imu::ImuState::MEASURING:
             gatherAgain();
+            m_isNotFiniteLogged = false;
+            m_isNoGravityLogged = false;
             tellState(AttitudeState::STARTING, time);
             break;
         case imu::ImuState::LOST:
             tellState(AttitudeState::LOST, time);
             break;
     }
+}
+
+bool AttitudeManager::areFinite(const imu::Vector3 &angularRate, const imu::Vector3 &acceleration)
+{
+    if (isFinite(angularRate) && isFinite(acceleration))
+    {
+        return true;
+    }
+    if (!m_isNotFiniteLogged)
+    {
+        m_isNotFiniteLogged = true;
+        m_logger.warning() << "a sample is not finite: taken as one without values";
+    }
+    return false;
 }
 
 void AttitudeManager::gatherAgain()
@@ -127,16 +179,28 @@ void AttitudeManager::gather(const imu::Vector3 &angularRate,
         addScaled({}, 1.0F / static_cast<float>(START_SAMPLES), m_accelerations);
     if (norm(mean) < LEAST_START_ACCELERATION)
     {
+        if (!m_isNoGravityLogged)
+        {
+            m_isNoGravityLogged = true;
+            m_logger.warning() << "no gravity in the first samples: gathered again";
+        }
         gatherAgain();
         return;
     }
-    m_filter.start(mean, m_field);
+    const FieldResult field = m_filter.start(mean, m_field);
+    m_refusal = field == FieldResult::OK ? FieldResult::NONE : field;
     m_heading = m_filter.hasNorth() ? HeadingState::CORRECTED : HeadingState::DRIFTING;
     m_samplesWithoutField = 0;
     m_lastTime = time;
     m_state = AttitudeState::READY;
-    m_logger.info() << (m_filter.hasNorth() ? "ready, the heading corrected by the compass"
-                                            : "ready, the heading drifts: no field accepted yet");
+    if (m_filter.hasNorth())
+    {
+        m_logger.info() << "ready, the heading corrected by the compass";
+    }
+    else
+    {
+        m_logger.info() << "ready, the heading drifts: no field accepted, " << reasonOf(m_refusal);
+    }
     tellOrientation(angularRate, time);
 }
 
@@ -151,7 +215,7 @@ void AttitudeManager::countWithoutField()
     {
         m_heading = HeadingState::DRIFTING;
         m_logger.warning() << "the heading drifts: no field accepted for " << DRIFTING_SAMPLES
-                           << " samples";
+                           << " samples, " << reasonOf(m_refusal);
     }
 }
 

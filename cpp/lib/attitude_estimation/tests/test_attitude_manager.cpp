@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <vector>
@@ -68,6 +69,7 @@ namespace
         /** @brief A new state of the IMU */
         void imuIs(ImuState state)
         {
+            m_time += std::chrono::milliseconds{1};
             m_imuState = state;
             m_manager.onImuData({.state = state, .time = m_time, .measures = {}});
         }
@@ -86,6 +88,19 @@ namespace
         {
             m_time += std::chrono::milliseconds{1};
             m_manager.onImuData({.state = m_imuState, .time = m_time, .measures = {}});
+        }
+
+        /** @brief Samples whose rate, then whose acceleration, is not finite, or has a norm that
+         *         is not */
+        void notFiniteSamples()
+        {
+            using Limits = std::numeric_limits<float>;
+            for (const float wrong :
+                 {Limits::quiet_NaN(), Limits::infinity(), -Limits::infinity(), Limits::max()})
+            {
+                sample({.x = 0.0F, .y = wrong, .z = 0.0F}, LEVEL_UP);
+                sample({}, {.x = wrong, .y = 0.0F, .z = 0.0F});
+            }
         }
 
         /** @brief A turn of the compass */
@@ -229,6 +244,21 @@ namespace
         EXPECT_EQ(m_listener.data.size(), 12U);
     }
 
+    TEST_F(AttitudeManagerTest, AStartIsMadeFromTheMeanOfItsSamples)
+    {
+        imuIs(ImuState::STARTING);
+        imuIs(ImuState::MEASURING);
+        // Shaken along X: each sample is 11 degrees off, their mean is level.
+        for (int k = 0; k < 50; ++k)
+        {
+            sample({}, {.x = 2.0F, .y = 0.0F, .z = 9.81F});
+            sample({}, {.x = -2.0F, .y = 0.0F, .z = 9.81F});
+        }
+
+        ASSERT_EQ(last().state, AttitudeState::READY);
+        EXPECT_NEAR(lastAngles().pitch, 0.0F, 0.01F);
+    }
+
     TEST_F(AttitudeManagerTest, AnEmptySampleIsNotOneOfTheHundred)
     {
         imuIs(ImuState::STARTING);
@@ -262,6 +292,37 @@ namespace
 
         EXPECT_EQ(m_listener.data.size(), before + 900U);
         EXPECT_NEAR(lastAngles().heading, 270.0F, 0.1F);
+    }
+
+    TEST_F(AttitudeManagerTest, ASampleThatIsNotFiniteIsNotOneOfTheHundred)
+    {
+        imuIs(ImuState::STARTING);
+        imuIs(ImuState::MEASURING);
+        still(50);
+        notFiniteSamples();
+        still(49);
+        EXPECT_EQ(last().state, AttitudeState::STARTING);
+
+        still(1);
+        EXPECT_EQ(last().state, AttitudeState::READY);
+        EXPECT_NEAR(lastAngles().roll, 0.0F, 0.01F);
+        EXPECT_NEAR(lastAngles().pitch, 0.0F, 0.01F);
+    }
+
+    TEST_F(AttitudeManagerTest, ASampleThatIsNotFiniteGivesNoCallAndIsForgotten)
+    {
+        ready();
+        const std::size_t before = m_listener.data.size();
+
+        notFiniteSamples();
+        EXPECT_EQ(m_listener.data.size(), before);
+        EXPECT_EQ(m_sink.linesWith({"WARN", "attitude: a sample is not finite"}), 1U);
+
+        still(100);
+        EXPECT_EQ(m_listener.data.size(), before + 100U);
+        EXPECT_NEAR(lastAngles().roll, 0.0F, 0.01F);
+        EXPECT_NEAR(lastAngles().pitch, 0.0F, 0.01F);
+        EXPECT_LT(between(lastAngles().heading, 0.0F), 0.01F);
     }
 
     TEST_F(AttitudeManagerTest, TheRateIsLessTheLearntOffset)
@@ -343,6 +404,7 @@ namespace
 
         ASSERT_EQ(m_listener.data.size(), before + 1U);
         EXPECT_EQ(last().state, AttitudeState::LOST);
+        EXPECT_EQ(last().time, m_time);
         EXPECT_FALSE(last().orientation.has_value());
         EXPECT_FALSE(last().angularRate.has_value());
         EXPECT_EQ(last().heading, HeadingState::DRIFTING);
@@ -421,15 +483,53 @@ namespace
         imuIs(ImuState::STARTING);
         imuIs(ImuState::MEASURING);
         // Falling, on its side; then with exactly nothing measured.
-        still(100, {.x = 0.0F, .y = 0.1F, .z = 0.0F});
+        still(100, {.x = 0.0F, .y = 0.9F, .z = 0.0F});
         still(100, {});
         EXPECT_EQ(states(), (std::vector{AttitudeState::STARTING}));
+        EXPECT_EQ(m_sink.linesWith({"WARN", "attitude: no gravity"}), 1U);
 
         still(100);
 
         EXPECT_EQ(last().state, AttitudeState::READY);
         EXPECT_NEAR(lastAngles().roll, 0.0F, 0.01F);
         EXPECT_NEAR(lastAngles().pitch, 0.0F, 0.01F);
+    }
+
+    TEST_F(AttitudeManagerTest, AStartWithLittleGravity)
+    {
+        imuIs(ImuState::STARTING);
+        imuIs(ImuState::MEASURING);
+        still(100, {.x = 0.0F, .y = 1.1F, .z = 0.0F}, std::nullopt);
+
+        ASSERT_EQ(last().state, AttitudeState::READY);
+        EXPECT_NEAR(lastAngles().roll, 90.0F, 0.1F);
+    }
+
+    TEST_F(AttitudeManagerTest, TheLogsSayWhyTheHeadingDrifts)
+    {
+        const Vector3 strong{.x = 100.0F, .y = 0.0F, .z = 0.0F};
+        const Vector3 vertical{.x = 0.0F, .y = 0.0F, .z = -45.0F};
+        ready();
+        still(1000, LEVEL_UP, strong);
+        EXPECT_EQ(m_sink.linesWith({"the heading drifts", "1000 samples", "not that of the Earth"}),
+                  1U);
+        field(LEVEL_FIELD);
+        still(1000, LEVEL_UP, vertical);
+        EXPECT_EQ(m_sink.linesWith({"the heading drifts", "1000 samples", "too vertical"}), 1U);
+        field(LEVEL_FIELD);
+        still(1000, LEVEL_UP, std::nullopt);
+        EXPECT_EQ(m_sink.linesWith({"the heading drifts", "1000 samples", "none came"}), 1U);
+
+        // The same at a start.
+        for (const auto &north : {std::optional{strong}, std::optional{vertical}, {}})
+        {
+            imuIs(ImuState::LOST);
+            imuIs(ImuState::MEASURING);
+            still(100, LEVEL_UP, north);
+        }
+        EXPECT_EQ(m_sink.linesWith({"ready, the heading drifts", "not that of the Earth"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"ready, the heading drifts", "too vertical"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"ready, the heading drifts", "none came"}), 1U);
     }
 
     TEST_F(AttitudeManagerTest, EachChangeIsLoggedOnce)

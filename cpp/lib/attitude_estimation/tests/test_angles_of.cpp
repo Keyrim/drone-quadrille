@@ -90,13 +90,22 @@ namespace
         }
     }
 
-    TEST(AnglesOfTest, TheNoseStraightUp)
+    TEST(AnglesOfTest, TheNoseStraightUpOrDown)
     {
-        const Angles angles = turnedBy({.x = 0.0F, .y = -90.0F, .z = 0.0F});
+        // At many headings: at some, the rounding takes the nose past the vertical.
+        for (const float up : {90.0F, -90.0F})
+        {
+            const Quaternion nose = fromRotation({.x = 0.0F, .y = -up * RADIANS, .z = 0.0F});
+            for (int k = 0; k < 3600; ++k)
+            {
+                const float yaw = 0.1F * static_cast<float>(k) * RADIANS;
+                const Angles angles =
+                    anglesOf(product(fromRotation({.x = 0.0F, .y = 0.0F, .z = yaw}), nose));
 
-        EXPECT_NEAR(angles.pitch, 90.0F, 0.1F);
-        EXPECT_TRUE(std::isfinite(angles.roll));
-        EXPECT_TRUE(std::isfinite(angles.heading));
+                ASSERT_NEAR(angles.pitch, up, 0.1F) << k;
+                ASSERT_TRUE(std::isfinite(angles.roll) && std::isfinite(angles.heading)) << k;
+            }
+        }
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

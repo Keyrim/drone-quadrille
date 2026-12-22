@@ -75,6 +75,8 @@ What expires is counted in samples: the logical time is never compared by hand
 The span between two samples, which the filter turns the drone over, is a
 measure and not a timeout. A sample with no values gives no call: the
 orientation told before stands, and the next sample turns it over the whole span.
+One whose values are not finite is taken the same way: a single one would stay in
+the orientation for good.
 
 `AttitudeManager` holds the states and the counts, and writes the logs.
 `AttitudeFilter`
@@ -135,9 +137,13 @@ starts at any angle, upside down included. When that mean is too short to say
 where up is, the drone falls, and the samples are gathered again.
 
 The drone is expected still during a start, and nothing checks it: a start in
-motion gives an orientation that may be off by any angle. Once the motion ends,
-the filter brings the roll and the pitch back within 2° in 6 s, and the heading
-within 3° in 15 s.
+motion gives an orientation that may be off by any angle, `READY` all the same.
+How long the filter takes to bring it back depends on when the motion ends:
+
+- within about 4 s of the start, the roll and the pitch are back within 2° after 6 s,
+  and the heading within 3° after 15 s;
+- later, the fast speed is over soon or already: after 10 s of motion, the roll and
+  the pitch take 13 s from 30° off, and 26 s from 150°.
 
 ### The state of the heading
 
@@ -156,8 +162,13 @@ field accepted again brings it back slowly.
 Each change is logged once, by `AttitudeManager`
 ([attitude_manager.cpp](../../../cpp/lib/attitude_estimation/src/services/attitude_manager.cpp)):
 starting, ready and with which heading, the heading corrected again, at info;
-lost, and the heading that drifts, at warning. Why the IMU or the compass is lost
-is in the [logs of imu](imu.md#the-logs).
+lost, and the heading that drifts, at warning. A heading that drifts says why the
+last field was refused, or that none came. Why the IMU or the compass is lost is in
+the [logs of imu](imu.md#the-logs).
+
+Two failures are logged at their first occurrence since the IMU is `MEASURING`, and
+not at the next ones, at warning: samples that are not finite, and a start that finds
+no gravity.
 
 ## Debt
 
@@ -183,7 +194,10 @@ None.
   held, the thrust has a norm close to that of the gravity, and is taken for it:
   with no drag, 15° held are off by about 3° after 1 s, and 5° after 2 s. The drag
   of the air makes it less. Every filter of this kind has it; the speed of a GPS
-  corrects it.
+  corrects it. In the first 10 s after a start, at the fast speed, it is worse: 9°
+  after 1 s, and 13° after 2 s. Nothing here keeps the drone on the ground meanwhile.
+- **A drone powered on in the hand**, then put down and armed at once, may be several
+  degrees off, and nothing tells it ([the state](#the-state)).
 - **The vibrations of the motors** are not measured. They may take the acceleration
   out of what is accepted as the gravity: the roll and the pitch would then follow
   the gyroscope alone, and nothing tells it.

@@ -67,6 +67,8 @@ class AttitudeManager : public act::foundation::AbsManager, public imu::AbsImuLi
 
     /**
      * @brief Take a sample of the IMU, or a change of its state, and tell the attitude it makes
+     * @note A sample that is not finite is taken as one without values: a single one would stay in
+     *       the orientation for good.
      * @param data The data of imu
      */
     void onImuData(const imu::ImuData &data) override;
@@ -92,6 +94,15 @@ class AttitudeManager : public act::foundation::AbsManager, public imu::AbsImuLi
      * @param time When it changed
      */
     void takeImuState(imu::ImuState state, act::os::Clock::time_point time);
+
+    /**
+     * @brief Whether the values of a sample are numbers that can be calculated with; logs the first
+     *        sample whose values are not
+     * @param angularRate Its angular rate
+     * @param acceleration Its acceleration
+     * @return true when both are finite
+     */
+    [[nodiscard]] bool areFinite(const imu::Vector3 &angularRate, const imu::Vector3 &acceleration);
 
     /** @brief Forget the samples and the field gathered for a start */
     void gatherAgain();
@@ -135,9 +146,14 @@ class AttitudeManager : public act::foundation::AbsManager, public imu::AbsImuLi
     /** @brief The time of the last sample with values: the next one turns from there */
     act::os::Clock::time_point m_lastTime;
     std::uint32_t m_samplesWithoutField{0}; ///< In a row, up to DRIFTING_SAMPLES
-    std::uint32_t m_gathered{0};            ///< The samples gathered for the start
-    imu::Vector3 m_accelerations;           ///< Their sum, in m/s^2
-    std::optional<imu::Vector3> m_field;    ///< The last field since the start began
+    /** @brief Why the last field was refused; NONE when none came since the last one accepted */
+    AttitudeFilter::FieldResult m_refusal{AttitudeFilter::FieldResult::NONE};
+    /** @brief What was logged since the IMU is MEASURING: the next ones are not (CPP-18) */
+    bool m_isNotFiniteLogged{false};
+    bool m_isNoGravityLogged{false};
+    std::uint32_t m_gathered{0};         ///< The samples gathered for the start
+    imu::Vector3 m_accelerations;        ///< Their sum, in m/s^2
+    std::optional<imu::Vector3> m_field; ///< The last field since the start began
 };
 
 } // namespace quadrille::attitude_estimation
