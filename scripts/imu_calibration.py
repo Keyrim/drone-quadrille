@@ -14,6 +14,7 @@ the record does not allow a good one, with a line for each thing to do again.
 import datetime
 import math
 import re
+import statistics
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -21,17 +22,22 @@ from typing import NamedTuple
 GRAVITY = 9.80665  # m/s^2
 SAMPLE = 0.001  # s, between two samples of the IMU
 MOST_HOLE = 0.1  # s, of lines lost, that the lines around it can fill
+MOST_LOST = 0.2  # of the time of the record
 
 STILL_RATE = 0.05  # rad/s, around the rate of the board at rest
 STILL_ACCELERATION = 0.3  # m/s^2, around the mean
 STILL_LINES = 6  # on each side of a line that is still
-STILL_TIME = 1.0  # s, the least of a still part
+STILL_TIME = 1.0  # s, the least of a still part: less than the owner is asked
 START_TIME = 3.0  # s, the least of the first one
-START_BEFORE = 5.0  # s, when the first one has begun
+START_BEFORE = 0.5  # s, when the first one has begun: later, the board was moved to it
 FACE_COS = 0.8  # the least share of the gravity along the axis of a face
+FACE_LINES = 20  # the least of a face, the board moving, to check the accelerometer on it
+FACE_RATE = 2.0  # rad/s, the most of them
 TURN_TIME = 15.0  # s, the longest between two still parts for the scale of the gyroscope
+EARTH_FIELD = (25, 65)  # uT
 LEAST_FIELD = 15.0  # uT, under that of the Earth anywhere: less is the noise of a board at rest
 FIELD_LINES = 5  # the least in each of the 8 directions
+MOST_UNREAD = 5  # lines without a field
 FIELD_SHARE = 0.2  # the least of the field along each axis, to be in one of them
 
 MOST_RATE_OFFSET = math.radians(5)  # rad/s
@@ -52,7 +58,9 @@ FACES = {
     (2, -1): "the chips down",
 }
 
-LINE = re.compile(r"CAL (\d+) (\d+)" + r" (-?\d+)" * 9 + r"\s*$")
+LINE = re.compile(
+    r"CAL (\d+) (\d+)" + r" (-?\d+)" * 6 + r"(?:" + r" (-?\d+)" * 3 + r"| (none|lost))\s*$"
+)
 
 
 class Sample(NamedTuple):
@@ -60,10 +68,10 @@ class Sample(NamedTuple):
 
     time: float  # s
     step: float  # s, since the line before
-    is_whole: bool  # not too much is missing before this line
+    hole: float  # s, of this step, that no sample tells
     rate: tuple  # rad/s, the mean since the line before
     acceleration: tuple  # m/s^2, the mean over the samples of the line
-    field: tuple  # uT
+    field: tuple  # uT, or why it is missing: "none", the compass overflowed, or "lost"
 
 
 class Correction(NamedTuple):
@@ -147,7 +155,8 @@ def read(text):
         match = LINE.search(line) if line.endswith("\n") else None
         if match is None:
             continue
-        time, count, *counts = (int(value) for value in match.groups())
+        *numbers, no_field = match.groups()
+        time, count, *counts = (int(value) for value in numbers if value is not None)
         step = 0.0 if last is None else (time - last) / 1e6
         last = time
         rate = tuple(c / 1e4 for c in counts[0:3])
@@ -159,10 +168,10 @@ def read(text):
             Sample(
                 time / 1e6,
                 step,
-                step > 0 and hole < MOST_HOLE,
+                hole,
                 filled,
                 tuple(c / 1e3 for c in counts[3:6]),
-                tuple(c / 1e2 for c in counts[6:9]),
+                no_field or tuple(c / 1e2 for c in counts[6:9]),
             )
         )
     return samples
@@ -230,13 +239,28 @@ def accelerometer(accelerations):
     return values and Correction(tuple(values[:3]), tuple(values[3:]))
 
 
+def gravity_gaps(samples, parts, correction):
+    """Returns how far the norm of the gravity is from its own, on each face, the board moving.
+
+    The still parts are left out: the correction was made to be right on them. The median forgets
+    what the hand adds."""
+    still = {k for first, end in parts for k in range(first, end)}
+    gaps = {}
+    for k, sample in enumerate(samples):
+        acceleration = correction.of(sample.acceleration)
+        face = face_of(acceleration)
+        if k not in still and face is not None and norm(sample.rate) < FACE_RATE:
+            gaps.setdefault(face, []).append(norm(acceleration) / GRAVITY - 1)
+    return {f: statistics.median(g) for f, g in gaps.items() if len(g) >= FACE_LINES}
+
+
 def turns_between(samples, parts, correction):
     """Returns the turns from a still part to the next: up before, the turn, and up after."""
     turns = []
     for (first, end), (next_first, next_end) in zip(parts, parts[1:]):
         # From the middle of a part to the middle of the next: the mean of a part is there.
         spans = samples[(first + end) // 2 : (next_first + next_end) // 2]
-        if spans[-1].time - spans[0].time < TURN_TIME and all(s.is_whole for s in spans):
+        if spans[-1].time - spans[0].time < TURN_TIME and all(s.hole < MOST_HOLE for s in spans):
             before, after = (
                 unit(correction.of(mean([s.acceleration for s in samples[a:b]])))
                 for a, b in ((first, end), (next_first, next_end))
@@ -310,6 +334,14 @@ def calibrate(samples):
     problems = []
     quality = []
 
+    lost = sum(s.hole for s in samples)
+    whole = samples[-1].time - samples[0].time
+    if lost > MOST_LOST * whole:
+        problems.append(
+            f"check the wires of the J-Link and of the GY-86: {lost:.0f} s of {whole:.0f} are missing"
+        )
+        return {}, None, quality, problems
+
     # The start, still on level ground: the offset of the gyroscope, and later where up is.
     parts = still_parts(samples, (0.0, 0.0, 0.0), 3 * STILL_RATE)
     start = parts[0] if parts else None
@@ -341,38 +373,56 @@ def calibrate(samples):
             problems.append("hold the board still on each of its six faces, they do not agree")
         else:
             acceleration = found
-            gap = max(abs(norm(found.of(a)) / GRAVITY - 1) for a in accelerations)
+            gaps = gravity_gaps(samples, parts, found)
+            face = max(gaps, key=lambda f: abs(gaps[f]), default=None)
+            gap = 0.0 if face is None else 100 * abs(gaps[face])
             quality.append(
-                f"accelerometer: the gravity within {100 * gap:.2f} % on {len(accelerations)} still parts"
+                f"accelerometer: the gravity within {gap:.1f} % on {len(gaps)} faces, seen in the hand"
             )
-            if gap > MOST_GRAVITY_GAP:
+            if gap > 100 * MOST_GRAVITY_GAP:
                 problems.append(
-                    f"hold the board more still on its faces, the gravity is {100 * gap:.1f} % off"
+                    f"hold the board more still with {FACES[face]}, the gravity is {gap:.1f} % off there"
                 )
 
     # The turns between them: the scale of the gyroscope.
-    turns = turns_between(samples, parts, acceleration)
-    rate_scale, seen = gyroscope_scale(turns, rate_offset)
-    for name, angle in zip(AXES, seen):
-        if angle < LEAST_TURN and not missing:
-            problems.append(f"turn the board more around {name} from a face to another")
+    # They need the start, for the offset, and the faces, for the gravity.
+    rate_scale = None
+    if start is not None and not missing:
+        turns = turns_between(samples, parts, acceleration)
+        rate_scale, seen = gyroscope_scale(turns, rate_offset)
+        problems += [
+            f"go from a face to the next without laying it flat in between: it turned too little "
+            f"around {name}"
+            for name, angle in zip(AXES, seen)
+            if angle < LEAST_TURN
+        ]
     if rate_scale is not None:
         left = max(
             math.degrees(math.dist(carried(before, spans, rate_offset, rate_scale), after))
             for before, spans, after in turns
         )
         quality.append(f"gyroscope: the gravity within {left:.1f} deg after each of {len(turns)} turns")
-        if left > MOST_TURN_GAP and not missing:
+        if left > MOST_TURN_GAP:
             problems.append(
                 f"turn the board more slowly between the faces, the gyroscope is {left:.0f} deg off"
             )
 
     # Every direction: the compass.
-    fields = [s.field for s in samples]
-    field = compass(fields)
+    fields = [s.field for s in samples if not isinstance(s.field, str)]
+    unread = [s.field for s in samples if isinstance(s.field, str)]
+    field = compass(fields) if fields else None
     corrected = [] if field is None else [field.of(f) for f in fields]
     seen = directions_seen([f for f in corrected if norm(f) > LEAST_FIELD])
-    if seen < 8:
+    if unread.count("lost") > MOST_UNREAD:
+        field = None
+        problems.append("check the wires of the GY-86: its compass does not answer")
+    elif unread.count("none") > MOST_UNREAD:
+        field = None
+        problems.append(
+            "take what is magnetic away from the GY-86: something magnetic is too close to its "
+            "compass, which overflows"
+        )
+    elif seen < 8:
         field = None
         problems.append(
             "turn the board longer in every direction, upside down too: the compass saw "
@@ -383,9 +433,12 @@ def calibrate(samples):
         length = sum(lengths) / len(lengths)
         spread = math.sqrt(sum((n - length) ** 2 for n in lengths) / len(lengths)) / length
         quality.append(f"compass: a field of {length:.1f} uT, within {100 * spread:.1f} %")
+        if not EARTH_FIELD[0] <= length <= EARTH_FIELD[1]:
+            quality.append("  WARNING: that of the Earth is 25 to 65 uT, something changes it")
         if spread > MOST_FIELD_SPREAD:
             problems.append(
-                f"go away from metal, magnets and currents: the field changed by {100 * spread:.1f} %"
+                f"go away from metal, magnets and currents: the field changed by {100 * spread:.1f} %. "
+                "The same elsewhere: it is iron on the drone, move the GY-86 away from it"
             )
 
     up = (0.0, 0.0, 1.0)
@@ -393,7 +446,11 @@ def calibrate(samples):
         raw = mean([s.acceleration for s in samples[start[0] : start[1]]])
         up = unit(acceleration.of(raw))
         tilt = math.degrees(math.acos(min(max(abs(u) for u in up), 1.0)))
-        quality.append(f"level: {tilt:.1f} deg between the board and the ground at the start")
+        face = face_of(up)
+        quality.append(
+            f"level: {tilt:.1f} deg between the board and the ground at the start, with "
+            f"{FACES[face] if face else 'no face up'}"
+        )
         if tilt > MOST_TILT:
             problems.append(f"start on level ground, the board was tilted by {tilt:.0f} deg")
 

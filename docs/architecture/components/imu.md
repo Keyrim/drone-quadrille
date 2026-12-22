@@ -384,8 +384,10 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   the same one moved, flies on wrong values until the calibration is done again.
   A board turned around the vertical shows in nothing but the heading, which is
   off by that angle: the level only sees a tilt.
-- The offsets move with the temperature of the chips, and the field of the
-  battery and of the motors adds to that of the Earth: neither is corrected.
+- The offsets move with the temperature of the chips, which is not corrected.
+- The offset of the compass holds the steady field of the drone, that of its
+  motors and of its battery. The field of their currents, which changes with the
+  throttle, is not corrected.
 - A loose INTA wire looks like a lost IMU. The reason logged, no data ready
   rather than no answer, tells them apart ([the logs](#the-logs)).
 - A flapping IMU, through an INTA wire that comes and goes or reads that

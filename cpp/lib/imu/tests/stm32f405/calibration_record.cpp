@@ -5,6 +5,8 @@
 //   CAL <time, us> <samples> <angular rate x y z, 1e-4 rad/s> <acceleration x y z, 1e-3 m/s^2>
 //       <field x y z, 1e-2 uT>
 //
+// The field is `none` when an axis of the compass overflowed, and `lost` when it did not answer.
+//
 // The rate and the acceleration are the means over the samples since the line before, and the
 // field is the last one: the turn of the board between two lines is not lost, and the lines fit
 // the throughput of the RTT. A line lost shows: its time is later than its samples say.
@@ -21,6 +23,7 @@
 #include "imu/services/gy86_backend.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/stm32f405/pa15_data_ready.hpp"
+#include "imu/types/compass_state.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
@@ -45,6 +48,7 @@ namespace
 {
 
 using quadrille::imu::CompassData;
+using quadrille::imu::CompassState;
 using quadrille::imu::ImuData;
 using quadrille::imu::ImuState;
 using quadrille::imu::Vector3;
@@ -125,7 +129,7 @@ class RecordListener final : public quadrille::imu::AbsImuListener
     void onCompassData(const CompassData &data) override
     {
         ++m_turns;
-        if (m_turns < LINE_EVERY || !data.magneticField.has_value() || m_samples == 0)
+        if (m_turns < LINE_EVERY || m_samples == 0)
         {
             return;
         }
@@ -136,7 +140,14 @@ class RecordListener final : public quadrille::imu::AbsImuListener
                  << m_samples;
             write(line, m_rate, RATE_COUNTS / samples);
             write(line, m_acceleration, ACCELERATION_COUNTS / samples);
-            write(line, *data.magneticField, FIELD_COUNTS);
+            if (data.magneticField.has_value())
+            {
+                write(line, *data.magneticField, FIELD_COUNTS);
+            }
+            else
+            {
+                line << (data.state == CompassState::MEASURING ? " none" : " lost");
+            }
         }
         startSpan();
     }

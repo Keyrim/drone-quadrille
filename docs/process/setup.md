@@ -156,19 +156,22 @@ stays; blocked by the owner's choice.
 from anything made of iron: the compass sees them. Do it when the GY-86 board is
 changed or moved on the drone, or when something magnetic is added near it.
 
-1. Put the drone on level ground, on its landing position, and run the script. It
-   flashes `imu-calibration-record`, then beeps and says each gesture when its
-   time comes.
-2. Do not touch the drone: the offsets of the gyroscope, and the level.
-3. Show its five other faces up, each held still 3 s against something: the
-   accelerometer. The turns from one to the next, not too fast, give the scale of
-   the gyroscope.
-4. Turn it slowly in every direction, upside down too: the compass.
+1. Fix the GY-86 on the drone, the battery and the motors in place: the compass
+   sees them, and the level is that of the GY-86 on the drone. Done on the GY-86
+   alone, it is done again once it is fixed.
+2. Put the drone on level ground, as it lands, and run the script. It flashes
+   `imu-calibration-record`, then beeps and says each gesture when its time comes.
+3. Do not touch the drone: the offsets of the gyroscope, and the level.
+4. Show its five other faces up, in the order said, each held still 3 s against
+   something: the accelerometer. Go from one to the next without laying the drone
+   flat in between, and not too fast: these turns give the scale of the gyroscope.
+5. Turn it slowly in every direction, upside down too: the compass.
 
 It prints the quality of each value, then the values: write them in
 [drone_imu_config.hpp](../../cpp/lib/imu/include/imu/stm32f405/drone_imu_config.hpp)
 in the place of the ones before, with the day and the place. When the record is
-not good enough, it prints what to do again instead. The record stays in
+not good enough, it prints what to do again instead; it names the faces by the
+arrows of the GY-86 ([mounting](../hardware/hardware.md#gy-86-board)). The record stays in
 `cpp/build/imu-calibration/`, and `scripts/imu_calibration.py` computes the values
 from it again. The board keeps the recording program: flash the one it had.
 
