@@ -9,6 +9,7 @@ owner's approval.
 - [Errors](#errors)
 - [Logs](#logs)
 - [Time](#time)
+- [Axes](#axes)
 - [Parameters](#parameters)
 - [Identity](#identity)
 
@@ -68,6 +69,13 @@ The offset is set at most once in a run of the program: on a PC, the OS gives it
 start-up; on a board, it is zero until the ground gives it, and the times
 taken before convert with it too. The display time is only shown, never
 compared nor used for a timeout.
+
+## Axes
+
+The axes of the drone are X forward, Y to its left and Z up, seen by the pilot
+behind it. A vector that a component gives to another, an acceleration for
+example, is in these axes, whatever the axes of the sensor that measured it: the
+component that reads a sensor turns its measures.
 
 ## Parameters
 

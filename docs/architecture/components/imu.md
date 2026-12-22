@@ -15,6 +15,7 @@ approval.
   - [The public state](#the-public-state)
   - [The backend](#the-backend)
   - [The compass](#the-compass)
+  - [The correction](#the-correction)
   - [The active object](#the-active-object)
   - [The logs](#the-logs)
 - [Debt](#debt)
@@ -28,7 +29,9 @@ and the magnetic field. A component uses it through `ImuManager`
 ([imu_manager.hpp](../../../cpp/lib/imu/include/imu/services/imu_manager.hpp)):
 it is given a listener, `AbsImuListener`
 ([abs_imu_listener.hpp](../../../cpp/lib/imu/include/imu/services/abs_imu_listener.hpp)),
-which receives two models, each by a call of its own.
+which receives two models, each by a call of its own, and an `ImuConfig`
+([imu_config.hpp](../../../cpp/lib/imu/include/imu/models/imu_config.hpp)), what
+[the correction](#the-correction) applies.
 
 `ImuData`
 ([imu_data.hpp](../../../cpp/lib/imu/include/imu/models/imu_data.hpp)), at
@@ -51,11 +54,8 @@ at each turn of [the compass](#the-compass), slower than the samples:
 A field is told once: the compass has a call of its own because a field copied
 in each sample would be taken for a new measure at each one.
 
-The axes are those of the
-[GY-86 board](../../hardware/hardware.md#gy-86-board). A fixed matrix in
-`Gy86Backend`
-([gy86_backend.cpp](../../../cpp/lib/imu/src/services/gy86_backend.cpp)) turns
-the compass into those of the MPU-6050: the identity, as they are the same.
+The three measures are calibrated, in the
+[axes of the drone](../concepts.md#axes).
 
 When the listener is called, and why a call is short, is the contract of
 `AbsImuListener`, in
@@ -65,7 +65,7 @@ When the listener is called, and why a call is short, is the contract of
 [active object](#the-active-object), then sets the data ready up, and returns
 `true` once it is, whatever the chips answer. An IMU missing at power-up is
 `LOST`, then tried again until it answers. It returns `false` only on what a
-retry cannot mend: no data ready.
+retry cannot mend: no data ready, or an `ImuConfig` that is not valid.
 
 ## Variants
 
@@ -88,10 +88,10 @@ its two clocks, `time::Clocks` ([time](time.md)).
 | TBD           | The virtual backend, which plays the errors of the real one in simulation; blocked by the model of a drone for Gazebo, which does not exist yet.    |
 
 On the flight controller board, the program gives `Gy86Backend` an
-`I2c1Bus` and a `Pa15DataReady`, and the manager an `act::ao::ActiveObject`
-and the timer manager of the board, for both clocks. `Pa15DataReady` is the
-code of the board, in `stm32f405/`; the rest builds on every node and is
-tested on the laptop.
+`I2c1Bus` and a `Pa15DataReady`, and the manager an `act::ao::ActiveObject`,
+the timer manager of the board, for both clocks, and `DRONE_IMU_CONFIG`.
+`Pa15DataReady` and `DRONE_IMU_CONFIG` are the code of the board, in
+`stm32f405/`; the rest builds on every node and is tested on the laptop.
 The program makes and starts the bus before `imu`, and does not start
 without it.
 
@@ -260,6 +260,38 @@ why a field is empty:
 - While the IMU is not `MEASURING`, the compass has no turn: the state of the
   IMU tells it.
 
+### The correction
+
+A backend gives its measures as its chips do, the three in the same axes, those
+of the sensors. `ImuCorrection`
+([imu_correction.hpp](../../../cpp/lib/imu/include/imu/services/imu_correction.hpp))
+turns each into a measure of the drone, just before the manager tells it, so that
+no backend has to:
+
+1. the calibration of its sensor, along each axis of the sensor: the offset is
+   taken off, then the scale multiplies;
+2. the mounting: which axis of the sensors points forward, to the left and up;
+3. the level: the smallest turn that puts up, as the accelerometer saw it with
+   the drone level, on Z. A board is never fixed quite flat, and a tilt of 1° left
+   there would make the drone drift.
+
+The last two are one matrix, made once. An `ImuConfig` with no value corrects and
+turns nothing. One that is not valid, as a mounting that is a mirror, does not
+start, and a `static_assert` keeps that of the drone from building.
+
+`DRONE_IMU_CONFIG`
+([drone_imu_config.hpp](../../../cpp/lib/imu/include/imu/stm32f405/drone_imu_config.hpp))
+is the [mounting](../../hardware/hardware.md#gy-86-board) of the drone, and the
+calibration of its GY-86, which one command finds
+([setup](../../process/setup.md#calibrate-the-imu)). A scale and an offset per
+axis are enough: the axes of the sensors are taken as square, and the compass as
+seeing no iron that turns its field.
+
+The compass of the GY-86 has the axes of its MPU-6050: the fixed matrix that
+turns one into the other, in `Gy86Backend`
+([gy86_backend.cpp](../../../cpp/lib/imu/src/services/gy86_backend.cpp)), is the
+identity.
+
 ### The active object
 
 `imu` runs in the thread of an active object of `act_ao`, which the program
@@ -334,16 +366,10 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
   it is `MEASURING` again, each place marked by a `TBD` comment in
   `ImuManager`. TBD; blocked by the system errors of
   [diag](diag.md), which has none yet.
-- The axes of the drone: the measurements are in the axes of the GY-86 board,
-  which are not those of the drone
-  ([mounting](../../hardware/hardware.md#gy-86-board)). TBD: what turns them;
-  blocked by the design of `attitude-estimation`.
-- The calibration: the measurements are given as the chips measure them. On
-  the bench, the gyroscope gives about 1 °/s on X and Z at rest, the
-  accelerometer 10.2 m/s² with X up and 9.4 m/s² with Z up, and the compass has
-  an offset of about 12 µT, most of it on Y. TBD; blocked by the component that
-  runs a calibration, itself a TBD of
-  [logical components](../logical-components.md#components).
+- The calibration is in the code: a new one needs a build and a flash. TBD: a
+  calibration started from the ground, whose values the drone keeps, as
+  [pre-flight](../../specs/scenarios/pre-flight.md#calibration) asks; blocked by
+  `params`, which does not exist yet.
 
 ## Rules not followed
 
@@ -354,6 +380,12 @@ flapping IMU logs at each of its cycles ([risks](#risks)).
 
 ## Risks
 
+- The calibration belongs to one GY-86 board, where it is fixed: another one, or
+  the same one moved, flies on wrong values until the calibration is done again.
+  A board turned around the vertical shows in nothing but the heading, which is
+  off by that angle: the level only sees a tilt.
+- The offsets move with the temperature of the chips, and the field of the
+  battery and of the motors adds to that of the Earth: neither is corrected.
 - A loose INTA wire looks like a lost IMU. The reason logged, no data ready
   rather than no answer, tells them apart ([the logs](#the-logs)).
 - A flapping IMU, through an INTA wire that comes and goes or reads that
