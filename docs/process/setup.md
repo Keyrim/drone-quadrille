@@ -12,6 +12,7 @@ the owner's approval.
 - [Code model](#code-model)
 - [Build, test, flash, debug](#build-test-flash-debug)
 - [Logs](#logs)
+- [Simulation](#simulation)
 - [Calibrate the IMU](#calibrate-the-imu)
 - [Before a push](#before-a-push)
 - [Hardware](#hardware)
@@ -129,14 +130,35 @@ Save the file, and the `backend` sends the new rates to every drone within a
 second; its log of the ground says if the file is refused
 ([telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file)).
 
+## Simulation
+
 To run the simulation, in the devcontainer, start Gazebo, whose clock the
 simulated drone waits for, then the `backend`, then the drone, each in a
-terminal of its own, from `cpp/build/linux/app/`:
+terminal of its own:
 
 ```sh
-gz sim -s -r shapes.sdf
-backend/backend [<folder of the logs> [<YAML file of telemetry>]]
-flight-controller/sim/flight-controller-sim
+scripts/gazebo.sh [--headless]
+cpp/build/linux/app/backend/backend [<folder of the logs> [<YAML file of telemetry>]]
+cpp/build/linux/app/flight-controller/sim/flight-controller-sim
+```
+
+`scripts/gazebo.sh` opens the window of Gazebo on the
+[simulated drone](../architecture/components/sim.md#the-drone-and-the-world), or
+runs without it, with `--headless`. In the window:
+
+- **Push the drone**: hold Ctrl and drag it, with the right button to move it, with
+  the left one to turn it.
+- **Fly it**: the arrows of the panel "Fly the drone" set a speed, up first, and the
+  drone holds it until "Stop". The keyboard and the sliders of the panel do the same.
+- **Keep it in view**: right click on it, then "Track".
+- **Start again**: the round arrow at the bottom left puts the world back at its start,
+  paused. Not while a `flight-controller-sim` runs: its
+  [time](../architecture/components/sim.md#time) would stand still.
+
+From a terminal, this stops the motors, and `true` allows them again:
+
+```sh
+gz topic -t /quad/enable -m gz.msgs.Boolean -p 'data: false'
 ```
 
 SIGINT or SIGTERM stops a program cleanly. The drone and the `backend`
