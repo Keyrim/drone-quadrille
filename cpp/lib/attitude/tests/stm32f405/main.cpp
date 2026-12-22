@@ -89,9 +89,6 @@ constexpr std::uint32_t ATTITUDE_EVERY = 100;
 /** @brief The turns of the loop between two lines of the counts */
 constexpr std::uint32_t COUNTS_EVERY = 1000;
 
-/** @brief The samples between two reads of the stack left in the thread of imu */
-constexpr std::uint32_t IMU_STACK_EVERY = 1000;
-
 /** @brief The listener of the attitude: keeps the last one, which the loop logs */
 class LastAttitude final : public quadrille::attitude::AbsAttitudeListener
 {
@@ -145,17 +142,18 @@ class CountingListener final : public quadrille::imu::AbsImuListener
         {
             m_missedSamples.store(m_manager->missedSamples(), std::memory_order_relaxed);
         }
-        if (data.state == ImuState::MEASURING && !data.measures.angularRate.has_value())
+        // A change of state has no values either, and is not a sample.
+        const bool isChange = data.state != m_state;
+        m_state = data.state;
+        if (!isChange && data.state == ImuState::MEASURING &&
+            !data.measures.angularRate.has_value())
         {
             m_samplesWithoutValues.fetch_add(1, std::memory_order_relaxed);
         }
-        // At the first sample too: the loop may log before the thousandth.
-        if (m_samples % IMU_STACK_EVERY == 0)
+        if (m_task.load(std::memory_order_relaxed) == nullptr)
         {
-            m_stackFree.store(static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr)),
-                              std::memory_order_relaxed);
+            m_task.store(xTaskGetCurrentTaskHandle(), std::memory_order_relaxed);
         }
-        ++m_samples;
     }
 
     void onCompassData(const CompassData &data) override
@@ -175,19 +173,25 @@ class CountingListener final : public quadrille::imu::AbsImuListener
         return m_samplesWithoutValues.load(std::memory_order_relaxed);
     }
 
-    /** @return The words of stack left free in the thread of imu, as last read */
+    /**
+     * @brief Get the stack left free in the thread of imu
+     * @note Scans that stack, which takes longer than a turn: for the loop, once its turn is timed;
+     *       in the thread of imu, it would delay the turn.
+     * @return The words left free; 0 before the first call of imu
+     */
     [[nodiscard]] std::uint32_t stackFree() const
     {
-        return m_stackFree.load(std::memory_order_relaxed);
+        auto *const task = m_task.load(std::memory_order_relaxed);
+        return task == nullptr ? 0U : static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(task));
     }
 
   private:
     AttitudeManager &m_attitude;
     const quadrille::imu::ImuManager *m_manager{nullptr};
-    std::uint32_t m_samples{0}; ///< Of the thread of imu only
+    ImuState m_state{ImuState::STARTING}; ///< Of the last call; of the thread of imu only
     std::atomic<std::uint32_t> m_missedSamples{0};
     std::atomic<std::uint32_t> m_samplesWithoutValues{0};
-    std::atomic<std::uint32_t> m_stackFree{0};
+    std::atomic<TaskHandle_t> m_task{nullptr}; ///< The thread of imu, from its first call on
 };
 
 /**
