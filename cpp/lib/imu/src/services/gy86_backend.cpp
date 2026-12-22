@@ -276,7 +276,8 @@ void Gy86Backend::onTransferDone(i2c::TransferResult result)
                 break;
             }
             m_mpuRaw = m_mpuRx;
-            if (m_readCount++ % COMPASS_EVERY == 0 && m_compassConfigured)
+            ++m_readCount;
+            if (isTurn() && m_compassConfigured)
             {
                 startCompass();
             }
@@ -357,6 +358,11 @@ void Gy86Backend::startEntry(std::size_t index)
     {
         finish(StepResult::BUS_ERROR);
     }
+}
+
+bool Gy86Backend::isTurn() const
+{
+    return m_readCount >= COMPASS_FIRST_READ && m_readCount % COMPASS_EVERY == 0;
 }
 
 void Gy86Backend::startCompass()

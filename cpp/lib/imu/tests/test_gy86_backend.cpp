@@ -30,6 +30,8 @@ namespace
     constexpr std::uint8_t MPU = 0x68;
     constexpr std::uint8_t COMPASS = 0x1E;
     constexpr double NEAR = 1e-4;
+    constexpr std::uint32_t FIRST_TURN = 42; ///< The first read after a configure with the compass
+    constexpr std::uint32_t TURN_EVERY = 14; ///< The reads from a turn of the compass to the next
 
     /** @brief The registers written by a configure, in order */
     const std::vector<RegisterWrite> CONFIGURE_WRITES{
@@ -114,6 +116,23 @@ namespace
             run(m_backend.read());
             ASSERT_EQ(m_listener.results.size(), before + 1);
             ASSERT_EQ(m_listener.results.back(), StepResult::OK);
+        }
+
+        /** @brief Run reads, expecting each one to end OK */
+        void readTimes(std::uint32_t count)
+        {
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                read();
+            }
+        }
+
+        /** @brief Run reads, expecting each one to end OK, and count the transfers they start */
+        int transfersOf(std::uint32_t count)
+        {
+            const int before = m_bus.starts;
+            readTimes(count);
+            return m_bus.starts - before;
         }
 
         FakeGy86Bus m_bus;
@@ -234,7 +253,7 @@ namespace
         putInt16(m_bus.compass(), 0x05, 0);    // field Z
         putInt16(m_bus.compass(), 0x07, -545); // field Y
 
-        read();
+        readTimes(FIRST_TURN);
 
         const ImuMeasures measures = m_backend.measures();
         ASSERT_TRUE(measures.acceleration.has_value());
@@ -262,7 +281,7 @@ namespace
         putInt16(m_bus.compass(), 0x05, 218);
         putInt16(m_bus.compass(), 0x07, 327);
 
-        read();
+        readTimes(FIRST_TURN);
 
         const ImuMeasures measures = m_backend.measures();
         ASSERT_TRUE(measures.acceleration.has_value());
@@ -277,25 +296,47 @@ namespace
         EXPECT_NEAR(valueOf(measures.magneticField).y, 30.0, NEAR);
     }
 
-    TEST_F(Gy86BackendTest, TheCompassIsReadEvery13Reads)
+    TEST_F(Gy86BackendTest, TheCompassIsReadAt42ThenEvery14)
     {
         configure();
-        m_bus.starts = 0;
 
-        for (int i = 0; i < 27; ++i)
-        {
-            read();
-        }
+        // One transfer for the MPU-6050, one more for the compass at its turns: 42, 56 and 70.
+        EXPECT_EQ(transfersOf(41), 41);
+        EXPECT_EQ(transfersOf(1), 2);
+        EXPECT_EQ(transfersOf(13), 13);
+        EXPECT_EQ(transfersOf(1), 2);
+        EXPECT_EQ(transfersOf(13), 13);
+        EXPECT_EQ(transfersOf(1), 2);
+    }
 
-        // 27 reads of the MPU-6050, and the compass at the 1st, the 14th and the 27th.
-        EXPECT_EQ(m_bus.starts, 27 + 3);
+    TEST_F(Gy86BackendTest, TheTurnsStartAgainAfterAConfigure)
+    {
+        configure();
+        readTimes(50);
+
+        configure();
+
+        EXPECT_EQ(transfersOf(41), 41);
+        EXPECT_EQ(transfersOf(1), 2);
+    }
+
+    TEST_F(Gy86BackendTest, AFailedReadDelaysTheTurn)
+    {
+        configure();
+        readTimes(41);
+        m_bus.mpuPresent = false;
+        run(m_backend.read());
+        ASSERT_EQ(m_listener.results.back(), StepResult::NO_ANSWER);
+        m_bus.mpuPresent = true;
+
+        EXPECT_EQ(transfersOf(1), 2);
     }
 
     TEST_F(Gy86BackendTest, TheFieldIsKeptBetweenCompassReads)
     {
         configure();
         putInt16(m_bus.compass(), 0x03, 1090);
-        read();
+        readTimes(FIRST_TURN);
         putInt16(m_bus.compass(), 0x03, 0);
 
         read();
@@ -307,17 +348,14 @@ namespace
     TEST_F(Gy86BackendTest, AFailedCompassReadEmptiesTheField)
     {
         configure();
-        read();
+        readTimes(FIRST_TURN);
         ASSERT_TRUE(m_backend.measures().magneticField.has_value());
         m_bus.compassPresent = false;
-        for (int i = 0; i < 12; ++i)
-        {
-            read();
-        }
+        readTimes(TURN_EVERY - 1);
         EXPECT_TRUE(m_backend.measures().magneticField.has_value());
         putInt16(m_bus.mpu(), 0x43, 164);
 
-        read(); // the 14th
+        read(); // the next turn
 
         EXPECT_EQ(m_listener.results.back(), StepResult::OK);
         EXPECT_FALSE(m_backend.measures().magneticField.has_value());
@@ -331,7 +369,7 @@ namespace
         configure();
         putInt16(m_bus.compass(), 0x03, -4096);
 
-        read();
+        readTimes(FIRST_TURN);
 
         EXPECT_FALSE(m_backend.measures().magneticField.has_value());
         EXPECT_TRUE(m_backend.measures().acceleration.has_value());
@@ -360,15 +398,13 @@ namespace
     TEST_F(Gy86BackendTest, ABusyBusFailsAChainedCompassReadOnly)
     {
         configure();
-        for (int i = 0; i < 13; ++i)
-        {
-            read(); // the compass at the 1st
-        }
+        readTimes(FIRST_TURN + TURN_EVERY - 1);
         ASSERT_TRUE(m_backend.measures().magneticField.has_value());
         putInt16(m_bus.mpu(), 0x43, 164);  // angular rate X
         m_bus.busyFrom = m_bus.starts + 1; // the read of the MPU-6050 starts, its compass does not
 
-        // The 14th: a failure of the compass, so the step ends OK, with the sample of the MPU-6050.
+        // The next turn: a failure of the compass, so the step ends OK, with the sample of the
+        // MPU-6050.
         read();
 
         EXPECT_EQ(m_backend.compassResult(), StepResult::BUS_ERROR);
@@ -406,12 +442,9 @@ namespace
         m_bus.starts = 0;
         const int compassStartsBefore = static_cast<int>(m_bus.writes.size());
 
-        for (int i = 0; i < 14; ++i)
-        {
-            read();
-        }
+        readTimes(FIRST_TURN);
 
-        EXPECT_EQ(m_bus.starts, 14); // the MPU-6050 only
+        EXPECT_EQ(m_bus.starts, 42); // the MPU-6050 only
         EXPECT_EQ(static_cast<int>(m_bus.writes.size()), compassStartsBefore);
         EXPECT_FALSE(m_backend.measures().magneticField.has_value());
         EXPECT_EQ(m_backend.compassResult(), StepResult::WRONG_DEVICE);
@@ -424,12 +457,9 @@ namespace
         m_bus.compassPresent = true; // plugged later: still left alone until the next configure
         m_bus.starts = 0;
 
-        for (int i = 0; i < 14; ++i)
-        {
-            read();
-        }
+        readTimes(FIRST_TURN);
 
-        EXPECT_EQ(m_bus.starts, 14);
+        EXPECT_EQ(m_bus.starts, 42);
         EXPECT_FALSE(m_backend.measures().magneticField.has_value());
         EXPECT_EQ(m_backend.compassResult(), StepResult::NO_ANSWER);
     }
