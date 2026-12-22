@@ -72,10 +72,22 @@ compared nor used for a timeout.
 
 ## Axes
 
-The axes of the drone are X forward, Y to its left and Z up, seen by the pilot
-behind it. A vector that a component gives to another, an acceleration for
-example, is in these axes, whatever the axes of the sensor that measured it: the
-component that reads a sensor turns its measures.
+A vector that a component gives to another, an acceleration for example, is in
+the [axes of the drone](components/imu.md#the-axes), whatever the axes of the
+sensor that measured it: the component that reads a sensor turns its measures.
+
+The software calculates with the [orientation](components/imu.md#the-axes), a
+quaternion. A person reads three angles, as a pilot says them, in the logs and
+on the ground only, in degrees:
+
+| Angle   | Range       | Positive                              | Zero                  |
+| ------- | ----------- | ------------------------------------- | --------------------- |
+| Roll    | −180 to 180 | The right side down                   | Level                 |
+| Pitch   | −90 to 90   | The nose up                           | Level                 |
+| Heading | 0 to 360    | Clockwise seen from above: 90 is east | The nose to the north |
+
+With the nose near straight up or down, the roll and the heading mean little; the
+quaternion does not suffer from it.
 
 ## Parameters
 
