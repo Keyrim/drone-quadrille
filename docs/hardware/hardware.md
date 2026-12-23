@@ -147,10 +147,29 @@ Driven with DShot. It reports its telemetry, the battery voltage included,
 on one line.
 
 Sources: the
-[product page](https://www.getfpv.com/t-motor-velox-v45a-3-6s-blheli-32-4-in-1-esc-v2.html).
+[product page](https://www.getfpv.com/t-motor-velox-v45a-3-6s-blheli-32-4-in-1-esc-v2.html),
+and the manual of its firmware, in its
+[contract](../specs/context.md#outside-elements).
 
-TBD: whether the ESC stops the motors by itself when its signal stops;
-blocked by a measurement on the bench.
+Its four outputs are the channels of TIM3:
+
+| Output | Channel  | Pin of the chip | Pin of `esc` |
+| ------ | -------- | --------------- | ------------ |
+| 1      | TIM3 CH1 | PA6 (AF2)       | 6            |
+| 2      | TIM3 CH2 | PA7 (AF2)       | 5            |
+| 3      | TIM3 CH3 | PB0 (AF2)       | 4            |
+| 4      | TIM3 CH4 | PB1 (AF2)       | 3            |
+
+DMA 1 stream 7, by its channel 5, takes the request of TIM3 CH3: table 1 of
+[AN4031](https://www.st.com/resource/en/application_note/dm00046011-using-the-stm32f2-stm32f4-and-stm32f7-series-dma-controller-stmicroelectronics.pdf)
+of ST, which gives it for the STM32F427 and the STM32F429.
+
+TBD, both blocked by a measurement on the bench:
+
+- the motor that each output turns, and which way;
+- whether the ESC stops the motors by itself when no frame comes, and how long
+  after. Its manual gives 320 ms, but 30 ms in the first 5 s of running since the
+  revision 32.10 of the firmware: that of the ESC is not known.
 
 ## RC receiver and FPV radio
 
@@ -188,7 +207,7 @@ each connector are in the description of its schematic.
 
 | Hardware           | Connector                                                |
 | ------------------ | -------------------------------------------------------- |
-| ESC, motor signals | `esc`, the four timer outputs                            |
+| ESC, motor signals | `esc`, the four [outputs](#esc) of TIM3                  |
 | ESC, telemetry     | `esc`, the UART input                                    |
 | GY-86 board        | `sensor_board`, its I2C pins                             |
 | GY-86 board, INTA  | `sensor_board`, pin 2, `MPU_CS`, PA15                    |

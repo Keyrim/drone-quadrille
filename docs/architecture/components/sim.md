@@ -11,6 +11,7 @@ approval.
 - [Time](#time)
 - [The step](#the-step)
 - [The simulated sensors](#the-simulated-sensors)
+- [The simulated ESC](#the-simulated-esc)
 - [The drone and the world](#the-drone-and-the-world)
 - [Rules not followed](#rules-not-followed)
 - [Risks](#risks)
@@ -106,17 +107,46 @@ default: `flight-controller-sim` names those of the drone `quad` in the world
 TBD: the simulated failures of the sensors; blocked by the scenarios of the
 simulation, not designed yet.
 
+## The simulated ESC
+
+`escBackend()` is the backend of [esc](esc.md#variants). It sends each command once, as
+the speeds of the rotors of Gazebo: the output n turns the rotor n − 1, at the command
+times the highest speed of a rotor. The program names the topic and that speed in
+`SimConfig`, none by default; `simMotorsOf()`
+([sim_motors_of.hpp](../../../cpp/lib/sim/include/sim/utilities/sim_motors_of.hpp))
+gives those of the drone below.
+
+Gazebo keeps the last speeds for ever. So the backend stops the four rotors:
+
+- at the end of [the hold](esc.md#the-hold), a timer of the logical clock: it stands
+  still while Gazebo is paused;
+- in `stop()` of `SimManager`, if a command was ever sent.
+
+A command is sent from [a step](#the-step) only.
+
 ## The drone and the world
 
-The [model](../../../cpp/lib/sim/gazebo/quad/model.sdf) `quad` has the three sensors
-of the drone: the IMU, a sample per step of the physics, the compass and the
+The autopilot of Gazebo hides the commands of the motors. So the drone, `quad`, exists
+with it and without it, over one frame:
+
+| Model                                                                                  | What it holds                                                                                                                        |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| [The frame](../../../cpp/lib/sim/gazebo/common/quad_frame/model.sdf)                   | The body, the motors and the sensors.                                                                                                |
+| [With the autopilot](../../../cpp/lib/sim/gazebo/autopilot/quad/model.sdf), by default | The frame, and the autopilot, which flies it.                                                                                        |
+| [Without it](../../../cpp/lib/sim/gazebo/own-motors/quad/model.sdf)                    | The frame, which turns its motors at the speeds of [the simulated ESC](#the-simulated-esc), and the speeds of its rotors, published. |
+
+Both have the same name and the same sensors: the world is the same, and
+[setup](../../process/setup.md#simulation) says how to start each.
+
+The sensors are the IMU, a sample per step of the physics, the compass and the
 barometer. Their noise and their bias are in the model, so the drone does not know
 them, and the exact attitude is left out of the message of the IMU. Their topics hold
-the name of the drone; those of the autopilot are fixed, for one drone.
+the name of the drone; those of the motors and of the autopilot are fixed, for one
+drone.
 
 Debt: the masses and the motors are those of the example quadcopter of Gazebo, the X3,
-for which the autopilot of Gazebo that flies the model is set. Both go when the drone
-gives its own motor commands, for the figures of the 5-inch.
+for which the autopilot is set. They give way to the figures of the 5-inch, and the
+drone with the autopilot goes, when the control of the drone flies it.
 
 The [world](../../../cpp/lib/sim/gazebo/flight.sdf) `flight` gives its magnetic field by
 hand, so that the magnetic north is exactly its Y axis. Its window has no panel that
@@ -131,6 +161,8 @@ sets the pose of the drone: the gyroscope does not see such a move.
 
 ## Risks
 
+- A program that crashes leaves the rotors of Gazebo turning. So does a `stop()` whose
+  stops do not leave, and nothing tells it. Start Gazebo again.
 - A push of the mouse that spins the drone above about 50 rad/s, faster than the
   gyroscope measures, can make the physics diverge at a step of 1 ms: Gazebo then stops
   with an error of ODE, and its window stays. Close it, and start Gazebo again.

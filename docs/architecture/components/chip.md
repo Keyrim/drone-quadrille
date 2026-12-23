@@ -31,7 +31,7 @@ code, not with a copy each.
 | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `chip::apb` ([apb_clock.hpp](../../../cpp/lib/chip/include/chip/utilities/apb_clock.hpp))                                       | `quadrille-chip`           | The clock of an APB bus of the STM32F4 and of its timers, computed from the clock of AHB and the prescaler of the bus. Portable, unit tested on the laptop. |
 | `chip::apbClockHz()`, `chip::apbTimerClockHz()` ([apb_clocks.hpp](../../../cpp/lib/chip/include/chip/stm32f405/apb_clocks.hpp)) | `quadrille-chip-stm32f405` | The clocks of APB1, APB2 and their timers on the STM32F405, read at each call from `SystemCoreClock` and `RCC_CFGR`.                                        |
-| `chip::dmaAddressOf()` ([dma_address.hpp](../../../cpp/lib/chip/include/chip/stm32f405/dma_address.hpp))                        | `quadrille-chip-stm32f405` | The address of bytes as the DMA of the STM32F405 takes it, a number of 32 bits.                                                                             |
+| `chip::dmaAddressOf()` ([dma_address.hpp](../../../cpp/lib/chip/include/chip/stm32f405/dma_address.hpp))                        | `quadrille-chip-stm32f405` | The address of bytes or of half words as the DMA of the STM32F405 takes it, a number of 32 bits.                                                            |
 
 ## Rules not followed
 

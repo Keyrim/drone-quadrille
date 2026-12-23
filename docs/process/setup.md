@@ -106,7 +106,7 @@ Each program writes its logs to the link of its node to the PC
 | Node                    | Read with                                                                                                                                                                                                                                                      |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Laptop                  | The console; in simulation, the logs of every program reach `backend-<Unix seconds>.log`, in the folder given as the first argument of the `backend`, relative to its working directory, `logs` by default. Its telemetry files are in that folder too, below. |
-| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line.                                                                                                                                                   |
+| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line. The keys typed go to its program, each at once, with no Enter; a last one, that of Ctrl-C, leaves when the logs end.                              |
 | Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too.                                                                                                                   |
 
 When the `backend` runs on the network of the Wi-Fi module, the lines of
@@ -140,14 +140,16 @@ they give nothing, it
 [ends in failure](../architecture/components/sim.md#the-simulated-sensors).
 
 ```sh
-scripts/gazebo.sh [--headless]
+scripts/gazebo.sh [--headless] [--own-motors]
 cpp/build/linux/app/backend/backend [<folder of the logs> [<YAML file of telemetry>]]
 cpp/build/linux/app/flight-controller/sim/flight-controller-sim
 ```
 
 `scripts/gazebo.sh` opens the window of Gazebo on the
 [simulated drone](../architecture/components/sim.md#the-drone-and-the-world), or
-runs without it, with `--headless`. In the window:
+runs without it, with `--headless`. With `--own-motors`, the drone has no autopilot: its
+motors turn at the commands sent to them, and neither the panel nor the topic below acts
+on it. In the window:
 
 - **Push the drone**: hold Ctrl and drag it, with the right button to move it, with
   the left one to turn it.
@@ -171,7 +173,14 @@ Gazebo, then this, and move the drone:
 cpp/build/linux/check/linux/attitude-sim-check
 ```
 
-[The manual tests](tests.md#manual-tests) say what it logs, and the gaps expected.
+To turn each rotor by the code of the drone, and check its speed, start Gazebo with
+`--own-motors`, then this:
+
+```sh
+cpp/build/linux/check/linux/esc-sim-check
+```
+
+[The manual tests](tests.md#manual-tests) say what each logs, and what is expected.
 
 SIGINT or SIGTERM stops a program cleanly. The drone and the `backend`
 find each other by the beacons each broadcasts to the port of the
