@@ -62,7 +62,7 @@ tested on the laptop.
 
 The test programs of `esc` are `esc-board-check`, which turns the
 [motors on the bench](../../process/tests.md#motors-on-the-bench), and
-`esc-sim-check`, in [simulation](../../process/setup.md#simulation).
+`motor-sim-check`, in [simulation](../../process/setup.md#simulation).
 
 ## Inside
 
@@ -164,8 +164,9 @@ A failure that repeats is logged when it starts and when it ends, never at each
   which must be done within a bit: the stream works in direct mode, without the
   FIFO. The one that [receives the radio](uart.md#variants) has the same priority,
   and wins a tie, as its number is lower. TBD: the frames under that load; blocked by
-  a program that runs `esc` with the sensors and the radio. If they suffer from it, the
-  radio gives its stream up and is read by interrupts: decided by the owner.
+  a measurement on the bench of `flight-controller`, which runs `esc` with the sensors and
+  the radio, and logs the frames lost. If they suffer from it, the radio gives its stream up
+  and is read by interrupts: decided by the owner.
 - **The high part of a bit** is not the same in the two codes of the
   [contract](../../specs/context.md#outside-elements), and neither gives a tolerance.
   `esc` has the default one of ArduPilot, 3/8 of the bit for a 0 and 6/8 for a 1;

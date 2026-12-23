@@ -173,11 +173,11 @@ Gazebo, then this, and move the drone:
 cpp/build/linux/check/linux/attitude-sim-check
 ```
 
-To turn each rotor by the code of the drone, and check its speed, start Gazebo with
-`--own-motors`, then this:
+To cut the motors and turn each one by the code of the drone, and check the speeds of the
+rotors, start Gazebo with `--own-motors`, then this:
 
 ```sh
-cpp/build/linux/check/linux/esc-sim-check
+cpp/build/linux/check/linux/motor-sim-check
 ```
 
 [The manual tests](tests.md#manual-tests) say what each logs, and what is expected.

@@ -50,7 +50,7 @@ block-beta
     rc -- "pilot commands" --> flight
     rc -- "arm switch" --> estop
     power -- "battery" --> flight
-    attitude -- "motor commands" --> motor
+    attitude -- "motor thrusts" --> motor
     estop -- "motor cut" --> motor
     motor --> esc
     esc -- "battery voltage" --> power
@@ -62,7 +62,7 @@ block-beta
 ```
 
 Arrows with no label: `imu` and `gps` pass measurements, as `baro` does,
-`motor` passes the motor commands on to `esc`, and `flight` passes the
+`motor` passes the motor commands to `esc`, and `flight` passes the
 setpoint down to `attitude`, which passes the state of the drone up to it.
 
 The components below serve the others, and their arrows to them are not
@@ -97,10 +97,10 @@ block-beta
 | `baro`                | Pressure, from the barometer.                                                                                                                                 |
 | `gps`                 | Position and velocity, from the GPS.                                                                                                                          |
 | `rc`                  | The pilot commands and the switches of the radio, whatever the path of the radio link.                                                                        |
-| `motor`               | The motors: the motor commands applied, and the motor cut.                                                                                                    |
+| `motor`               | The motors: the thrust wanted of each, by its place on the drone, turned into a motor command, and the motor cut.                                             |
 | `power`               | The power of the drone, the battery voltage first; read from the ESC today, from something else later.                                                        |
 | `esc`                 | The ESC: the motor commands sent to it, and what it reports.                                                                                                  |
-| `attitude`            | The state of the drone, from the measurements, and the motor commands, from a setpoint and that state, under the motor cap.                                   |
+| `attitude`            | The state of the drone, from the measurements, and the thrust of each motor, from a setpoint and that state, under the motor cap.                             |
 | `flight`              | The phases of a flight, arming, the flight modes and the failsafes; the setpoint, from the pilot commands or `plan`.                                          |
 | `plan`                | The flight plan, turned into setpoints.                                                                                                                       |
 | `estop`               | The emergency stop: the motor cut ordered by the pilot, whatever `flight` does.                                                                               |

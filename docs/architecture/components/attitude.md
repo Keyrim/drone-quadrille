@@ -55,8 +55,8 @@ The manager owns the services that the loop calls:
 - `AttitudeEstimator`
   ([attitude_estimator.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_estimator.hpp))
   makes the attitude from the measures;
-- the control, which makes the motor commands from a setpoint and that attitude.
-  TBD; blocked by `motor` and `flight`, which do not exist yet.
+- the control, which makes the thrust wanted of each motor, given to [motor](motor.md),
+  from a setpoint and that attitude. TBD; blocked by `flight`, which does not exist yet.
 
 `AttitudeManager::init()` returns `true`: nothing in it can fail. The program calls
 it before it starts the object of `attitude` and that of `imu`. When it stops, it

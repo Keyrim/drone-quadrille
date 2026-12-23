@@ -316,22 +316,25 @@ move only when the sample passes the gate of its rate, so that at a lower rate
 the delta covers the whole interval. The program of the drone makes it before a
 configuration can come, and publishes it every 100 ms from one thread: on the
 board, the start-up task, which has nothing else to do once it started
-the components; in simulation, the main loop of the program,
+the components but a look at the frames lost by [esc](esc.md#the-rate-of-the-frames)
+each second; in simulation, the main loop of the program,
 between two waits for the signal that stops it. The counters are
 [datalink's own](datalink.md#the-counters).
 
 ### The memory on the board
 
-`flight-controller-board` takes 101 176 bytes of the 128 KB of RAM, 28 944 of
-`.data` and 72 232 of `.bss`, as `arm-none-eabi-size` prints them:
+`flight-controller-board` takes 101 764 bytes of the 128 KB of RAM, 29 400 of
+`.data` and 72 364 of `.bss`, as `arm-none-eabi-size` prints them:
 
-- 53 284 without telemetry and the components that publish to it
+- 53 284 without telemetry, the components that publish to it, `esc` and `motor`
   ([datalink](datalink.md#the-memory));
 - 27 560 for telemetry, of which 14 832 of `.data`, which are in flash too,
   beside about 22 KB of code;
 - 20 332 for `imu`, `baro`, `rc` and `attitude`: 16 384 for their stacks, 4 KB
   each, 1 768 for their managers and 1 080 for their active objects; what is
-  left holds the I2C bus, their backends and the receive ring of `rc`.
+  left holds the I2C bus, their backends and the receive ring of `rc`;
+- 588 for `esc` and `motor`, which publish nothing: 460 for the backend of the
+  ESC, its frames included, the rest for the two managers mostly.
 
 The streams of the configuration are as many as the nodes the table of the
 board holds, so that a drone still takes the configuration of a `backend`
@@ -363,9 +366,9 @@ The figures of the board, measured by `telemetry-board-check`, run as
   lowest, and that of the task of the check that publishes, 2 KB too,
   302 words.
 
-In `flight-controller-board`, with every component started, the thread of
-`telemetry` keeps 335 words of its 768 free, and the start-up task 667 of its
-1 024.
+In `flight-controller-board`, with every component started but `esc` and
+`motor`, the thread of `telemetry` keeps 335 words of its 768 free, and the
+start-up task 667 of its 1 024.
 
 ## The ground
 
@@ -590,7 +593,8 @@ on the network, started fresh: the verdict checks one start of one drone.
   `telemetry`: when the identity is not read, or when `datalink`, the sink of
   the ground or `telemetry` does not start, none of them does
   (`startProgram()` of
-  [main.cpp](../../../cpp/app/flight-controller/board/main.cpp)). It is settled
+  [main.cpp](../../../cpp/app/flight-controller/board/main.cpp)). Neither do `esc`
+  and `motor`, which take none: the ESC then gets no frame. It is settled
   before `flight` drives the motors.
 - The check with the board passes on the first run after a reset of the Wi-Fi
   module, 7 runs of 7, and loses samples in the later ones, 6 runs of 6,
