@@ -6,6 +6,9 @@
 #   while it reads, so the reset cannot come after the reader. The lines written before the
 #   reader connects wait in the RTT buffer of the board (1 KB) and come first. JLinkRTTLogger,
 #   the tool made for it, does not find the control block of RTT through this J-Link.
+#   What is typed goes to the board, over the same connection, at each Enter: the keys of a program
+#   that reads some. With no terminal, the standard input is sent as it comes, and its end, or none
+#   at all, only ends the keys.
 # - esp32c3: its USB serial port, in picocom; reset the module to see the first lines. ESPPORT
 #   picks the port, /dev/ttyACM0 by default.
 #
@@ -18,15 +21,21 @@ preset=${1:?$usage}
 
 case $preset in
     stm32f405)
+        # A closed standard input becomes an empty one, before another file takes its number.
+        { : <&0; } 2> /dev/null || exec < /dev/null
+
         rtt_port=19021
         script=$(mktemp)
         printf '%s\n' r g exit > "$script"
         server=
-        trap 'kill "$server" 2> /dev/null || true; rm -f "$script"' EXIT
+        keys=
+        trap 'kill "$server" 2> /dev/null || true; kill "$keys" 2> /dev/null || true
+            rm -f "$script"' EXIT
 
-        # The reset comes first: the J-Link stops reading RTT after one made while it reads.
+        # The reset comes first: the J-Link stops reading RTT after one made while it reads. It does
+        # not read the keys.
         JLinkExe -device STM32F405RG -if SWD -speed 4000 -autoconnect 1 -NoGui 1 -ExitOnError 1 \
-            -CommanderScript "$script" > /dev/null || {
+            -CommanderScript "$script" < /dev/null > /dev/null || {
             echo "ERROR: the reset of the board failed" >&2
             exit 1
         }
@@ -44,6 +53,11 @@ case $preset in
             sleep 0.1
         done
         exec 3<> "/dev/tcp/127.0.0.1/$rtt_port"
+
+        # The keys, in the background. SIGTTIN is ignored: in a script run in the background of a
+        # terminal, this read would stop the logs with it, and fails instead.
+        (trap '' TTIN && exec cat) <&0 >&3 2> /dev/null &
+        keys=$!
 
         cat <&3
         ;;
