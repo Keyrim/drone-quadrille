@@ -249,6 +249,22 @@ std::uint32_t Tim3DshotBackend::silences() const
     return silences;
 }
 
+std::uint32_t Tim3DshotBackend::lateFrames() const
+{
+    taskENTER_CRITICAL();
+    const std::uint32_t lateFrames = m_pacer.lateFrames();
+    taskEXIT_CRITICAL();
+    return lateFrames;
+}
+
+std::uint32_t Tim3DshotBackend::dmaErrors() const
+{
+    taskENTER_CRITICAL();
+    const std::uint32_t dmaErrors = m_dmaErrors;
+    taskEXIT_CRITICAL();
+    return dmaErrors;
+}
+
 void Tim3DshotBackend::onDmaInterrupt()
 {
     const std::uint32_t flags = dma1()->HISR & (DMA_HISR_TCIF7 | DMA_HISR_TEIF7);

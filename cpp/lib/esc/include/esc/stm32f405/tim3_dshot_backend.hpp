@@ -60,6 +60,20 @@ class Tim3DshotBackend final : public AbsEscBackend
      */
     [[nodiscard]] std::uint32_t silences() const override;
 
+    /**
+     * @brief Tells how many frames were cut because they still ran at the next beat
+     * @note From a thread, never from an interrupt.
+     * @return The count since start()
+     */
+    [[nodiscard]] std::uint32_t lateFrames() const;
+
+    /**
+     * @brief Tells how many frames were cut by an error of the DMA
+     * @note From a thread, never from an interrupt.
+     * @return The count since start()
+     */
+    [[nodiscard]] std::uint32_t dmaErrors() const;
+
     /** @brief Handle the interrupt of the stream: a frame has ended, or an error cut it */
     void onDmaInterrupt();
 
