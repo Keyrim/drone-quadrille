@@ -32,6 +32,7 @@
 // how many times a loop runs in 20 ms before the backend is started, and after. This is the cost of
 // the interrupts that send the stops, without that of the commands of a loop.
 
+#include "bench_keys.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
@@ -63,6 +64,7 @@
 namespace
 {
 
+using quadrille::esc::BenchKeys;
 using quadrille::esc::ESC_OUTPUTS;
 using quadrille::esc::EscCommands;
 
@@ -102,9 +104,6 @@ constexpr float CLIMB_STEP = 0.01F;
 /** @brief The turns from 0 to the last command of the climb, 0.15 */
 constexpr std::uint32_t CLIMB_TURNS = 15 * TURNS_PER_SECOND;
 
-/** @brief The turns at rest with no key before the key of a test is taken: 1 s */
-constexpr std::uint32_t QUIET_TURNS = TURNS_PER_SECOND;
-
 /** @brief The time the loop that measures the share of the processor runs */
 constexpr act::os::Clock::duration LOAD_WINDOW = std::chrono::milliseconds{20};
 
@@ -117,6 +116,9 @@ enum class Mode : std::uint8_t
     STUCK,    ///< The output 1, then a processor that is stuck
     CLIMB     ///< Each output in its turn, its command climbing from 0
 };
+
+/** @brief The keys that start a test, those that Bench::ModeOf() knows */
+constexpr std::string_view TEST_KEYS = "srkc";
 
 /** @brief The bench: a turn each millisecond, which reads the keys, then sends the commands of the
  *         mode they picked */
@@ -152,46 +154,39 @@ class Bench
     }
 
   private:
-    /**
-     * @brief Take the keys received
-     *
-     * While a test runs, any key stops it. At rest, a test starts only by its key, alone but for
-     * the ends of line, after QUIET_TURNS with no key; any other key starts these turns again. Who
-     * hits the keyboard to stop a motor must not turn another.
-     */
+    /** @brief Take the keys received, and do what they ask */
     void readKeys()
     {
         bool hasKey = false;
-        std::uint32_t keys = 0; // The ends of line left out
-        Mode test = Mode::STOPPED;
         for (int key = SEGGER_RTT_GetKey(); key >= 0; key = SEGGER_RTT_GetKey())
         {
             hasKey = true;
-            keys += key == '\r' || key == '\n' ? 0U : 1U;
-            test = ModeOf(key) != Mode::STOPPED ? ModeOf(key) : test;
+            m_keys.take(static_cast<char>(key));
         }
-        if (hasKey && m_mode != Mode::STOPPED)
+        if (hasKey)
         {
-            stop();
+            m_turn = 0; // At rest too, whatever they ask: the lost frames are looked at at each key
         }
-        else if (keys == 1 && test != Mode::STOPPED && m_turn >= QUIET_TURNS)
+        const BenchKeys::Answer answer = m_keys.endTurn(m_mode != Mode::STOPPED);
+        switch (answer.action)
         {
-            enter(test);
-        }
-        else if (hasKey)
-        {
-            m_turn = 0;
-            if (test != Mode::STOPPED && !m_isIgnoredLogged)
-            {
-                m_isIgnoredLogged = true;
+            case BenchKeys::Action::STOP:
+                stop();
+                break;
+            case BenchKeys::Action::START:
+                enter(ModeOf(answer.key));
+                break;
+            case BenchKeys::Action::TELL_IGNORED:
                 m_logger.warning()
                     << "key ignored: a test needs its key alone, after 1 s with no key";
-            }
+                break;
+            case BenchKeys::Action::NONE:
+                break;
         }
     }
 
     /** @return The mode that a key picks: STOPPED for one that is not a command */
-    static Mode ModeOf(int key)
+    static Mode ModeOf(char key)
     {
         switch (key)
         {
@@ -219,7 +214,6 @@ class Bench
     void stop()
     {
         enter(Mode::STOPPED);
-        m_isIgnoredLogged = false;
         m_logger.info() << "stopped";
         logLostFrames();
     }
@@ -359,12 +353,12 @@ class Bench
     const quadrille::esc::Tim3DshotBackend &m_backend;
     const quadrille::esc::MotorSequence m_sequence =
         quadrille::esc::sequenceOf(OUTPUT_NAMES, LEVEL, 0.0F);
+    BenchKeys m_keys{TEST_KEYS};
     Mode m_mode{Mode::STOPPED};
     std::uint32_t m_turn{0};       ///< The turns since the start of the mode; at rest, since a key
     std::size_t m_phase{0};        ///< The phase of the sequence logged last
     std::uint32_t m_lateFrames{0}; ///< The late frames logged last
     std::uint32_t m_dmaErrors{0};  ///< The errors of the DMA logged last
-    bool m_isIgnoredLogged{false}; ///< Whether the key of a test ignored was logged, in this rest
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler

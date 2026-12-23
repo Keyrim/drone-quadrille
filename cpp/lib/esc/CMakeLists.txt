@@ -15,8 +15,12 @@ target_link_libraries(quadrille-esc
 )
 
 if(QUADRILLE_NODE STREQUAL "linux" OR QUADRILLE_NODE STREQUAL "stm32f405")
-    # The test sequence of the motors, the same for the checks of the board and of the simulation.
-    add_library(esc-check STATIC tests/check/motor_sequence.cpp)
+    # What the test programs share: the test sequence of the motors, the same on the board and in
+    # simulation, and the rule of the keys of a bench.
+    add_library(esc-check STATIC
+        tests/check/bench_keys.cpp
+        tests/check/motor_sequence.cpp
+    )
     target_include_directories(esc-check PUBLIC tests/check)
     target_link_libraries(esc-check
         PUBLIC quadrille-esc
@@ -27,6 +31,7 @@ endif()
 if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(esc-tests
         SOURCES
+            tests/test_bench_keys.cpp
             tests/test_dshot_frame.cpp
             tests/test_dshot_pacer.cpp
             tests/test_esc_manager.cpp
