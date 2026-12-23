@@ -166,7 +166,8 @@ of ST, which gives it for the STM32F427 and the STM32F429.
 
 TBD, all blocked by a measurement on the bench:
 
-- the motor that each output turns, and which way;
+- the motor that each output turns, and which way, seen from above: the right one is in
+  [motor](../architecture/components/motor.md#the-place-of-each-motor);
 - the lowest command at which each motor starts, and holds;
 - whether the ESC stops the motors by itself when no frame comes, and how long
   after. Its manual gives 320 ms, but 30 ms in the first 5 s of running since the

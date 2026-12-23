@@ -120,6 +120,20 @@ Neither sees two motors swapped: each output is still used once. Only
 [the bench](../../process/tests.md#manual-tests) tells whether the motor that turns is at the
 place named.
 
+The right way for each motor to turn, seen from above:
+
+| Place       | The motor turns  |
+| ----------- | ---------------- |
+| Front right | Counterclockwise |
+| Rear left   | Counterclockwise |
+| Front left  | Clockwise        |
+| Rear right  | Clockwise        |
+
+The two motors of a diagonal turn the same way, the other two the other way, so that their
+torques cancel out. The rotors of [Gazebo](sim.md#the-drone-and-the-world) turn so. `motor`
+does not see the way that a motor turns, and does not set it ([debt](#debt)): only the bench
+tells it.
+
 ### The motor cut
 
 `motor` holds the [motor cut](../../specs/scenarios/failsafe.md#motor-cut). What it
@@ -154,9 +168,9 @@ The cut of the start is no change: it is not logged.
 - The order of `DRONE_MOTOR_CONFIG` is neutral, not that of the drone. TBD: the output that
   each place is on; blocked by a measurement on the bench, the motor that each output turns
   ([hardware](../../hardware/hardware.md#esc)).
-- The way that a motor turns is no setting of `motor`. TBD: whether a motor that turns the
-  wrong way is set right on the ESC, by its wires, or in the control; blocked by the same
-  measurement.
+- The way that a motor turns is no setting of `motor`. TBD: whether a motor that does not turn
+  [the right way](#the-place-of-each-motor) is set right on the ESC, by its wires, or in the
+  control; blocked by the same measurement.
 - The curve of the drone is not measured: 0.55 is the one that ArduPilot gives to propellers
   of 5 inches, for want of a measurement. TBD: its value; blocked by a measurement of the
   thrust, on a stand or in the first flights. It is lower if the ESC already straightens its

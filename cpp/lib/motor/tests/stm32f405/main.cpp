@@ -1,8 +1,8 @@
 // motor-board-check: the four motors of the drone, turned each by its place, by a key sent through
 // the probe, and watched on RTT. PROPELLERS REMOVED. `scripts/logs.sh stm32f405` shows the logs,
 // and sends the key. The motors are cut from its start: nothing turns before the key. It grades
-// nothing: the person at the bench looks at which motor turns, and which way, as the logs name each
-// place.
+// nothing: the person at the bench looks at which motor turns, as the logs name each place, and
+// which way, seen from above: the right ones are in docs/architecture/components/motor.md.
 //
 //   s  releases the motors, for the sequence: stopped 3 s, the motor of each place alone 2 s, then
 //      stopped 1 s, the four 2 s; then cuts them. The places: front right, rear left, front left,
