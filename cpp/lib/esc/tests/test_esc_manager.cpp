@@ -139,7 +139,7 @@ namespace
         m_backend.sendResult = AbsEscBackend::SendResult::OK;
         EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
         EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
-        EXPECT_EQ(m_sink.linesWith({" esc: ", "sending again, failed sends: 5"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({" esc: ", "no frame lost any more, failed sends: 5"}), 1U);
         EXPECT_EQ(lines(), 2U);
 
         for (int i = 0; i < RUN; ++i)
@@ -170,7 +170,7 @@ namespace
         EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
 
         EXPECT_EQ(m_sink.linesWith({" esc: ", "finite again, faulty ones: 1"}), 1U);
-        EXPECT_EQ(m_sink.linesWith({" esc: ", "sending again, failed sends: 2"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({" esc: ", "no frame lost any more, failed sends: 2"}), 1U);
         EXPECT_EQ(lines(), 4U);
     }
 

@@ -102,7 +102,7 @@ void EscManager::followFailures(bool isSent)
     }
     else if (m_failedSends != 0)
     {
-        m_logger.info() << "sending again, failed sends: " << m_failedSends;
+        m_logger.info() << "no frame lost any more, failed sends: " << m_failedSends;
         m_failedSends = 0;
     }
 }
