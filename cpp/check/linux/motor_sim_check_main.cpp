@@ -18,8 +18,8 @@
 #include "esc/models/esc_commands.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "motor/models/motor_config.hpp"
-#include "motor/models/motor_thrusts.hpp"
 #include "motor/services/motor_manager.hpp"
+#include "motor_places.hpp"
 #include "motor_sequence.hpp"
 #include "sim/constants/gazebo_model.hpp"
 #include "sim/models/sim_motors.hpp"
@@ -68,7 +68,8 @@ using quadrille::esc::EscManager;
 using quadrille::esc::MotorSequence;
 using quadrille::esc::SequencePhase;
 using quadrille::motor::MotorManager;
-using quadrille::motor::MotorThrusts;
+using quadrille::motor::PLACES;
+using quadrille::motor::thrustsOf;
 using quadrille::sim::SimManager;
 using std::chrono::milliseconds;
 
@@ -76,10 +77,6 @@ constexpr std::string_view DRONE = "quad"; ///< The drone in the world of cpp/li
 
 /** @brief The topic of the joints of the drone, its rotors, without its autopilot */
 constexpr std::string_view ROTORS_TOPIC = "/quad/rotors";
-
-/** @brief The places of the motors, in the order of the rotors of the model of the drone, from 0 */
-constexpr std::array<std::string_view, ESC_OUTPUTS> PLACES{
-    "front right", "rear left", "front left", "rear right"};
 
 constexpr float THRUST = 0.04F;       ///< The thrust of a motor that turns
 constexpr float CLIMB_THRUST = 0.75F; ///< That of the four to leave the ground
@@ -325,15 +322,6 @@ CheckPhases phasesOfCheck()
     return phases;
 }
 
-/** @return The thrusts of a phase, from its levels in the order of PLACES */
-MotorThrusts thrustsOf(const std::array<float, ESC_OUTPUTS> &levels)
-{
-    return {.frontRight = levels[0],
-            .rearLeft = levels[1],
-            .frontLeft = levels[2],
-            .rearRight = levels[3]};
-}
-
 /**
  * @brief The phases of the check, their thrusts asked by a timer of the logical clock, each one
  *        checked on the speeds of the rotors
@@ -445,6 +433,7 @@ class MotorCheck
         RotorSpeeds expected{};
         RotorSpeeds furthest{}; // Of each rotor, the speed heard the furthest from the expected one
         bool isRight = heard.count >= FEWEST_SPEEDS;
+        // The rotors of the model of the drone, from 0, are in the order of PLACES.
         for (std::size_t rotor = 0; rotor < ESC_OUTPUTS; ++rotor)
         {
             // The thrust goes as the square of the speed. Written here, not asked of motor: the

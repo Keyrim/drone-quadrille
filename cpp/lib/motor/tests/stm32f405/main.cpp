@@ -19,12 +19,12 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
-#include "esc/models/esc_commands.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "esc/stm32f405/tim3_dshot_backend.hpp"
 #include "motor/models/motor_thrusts.hpp"
 #include "motor/services/motor_manager.hpp"
 #include "motor/stm32f405/drone_motor_config.hpp"
+#include "motor_places.hpp"
 #include "motor_sequence.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
@@ -47,8 +47,9 @@ namespace
 {
 
 using quadrille::esc::BenchKeys;
-using quadrille::esc::ESC_OUTPUTS;
 using quadrille::motor::MotorThrusts;
+using quadrille::motor::PLACES;
+using quadrille::motor::thrustsOf;
 
 /** @brief The priority of the task: that of attitude, whose loop sends the commands in flight */
 constexpr UBaseType_t CHECK_PRIORITY = configMAX_PRIORITIES - 3U;
@@ -62,21 +63,8 @@ constexpr std::uint32_t TURNS_PER_SECOND = 1000;
 /** @brief The key that starts the sequence */
 constexpr std::string_view TEST_KEYS = "s";
 
-/** @brief The places of the motors, in the logs, in the order of the sequence */
-constexpr std::array<std::string_view, ESC_OUTPUTS> PLACES{
-    "front right", "rear left", "front left", "rear right"};
-
 /** @brief The thrust of a motor that turns */
 constexpr float THRUST = 0.04F;
-
-/** @return The thrusts of a phase, from its levels in the order of PLACES */
-MotorThrusts thrustsOf(const std::array<float, ESC_OUTPUTS> &levels)
-{
-    return {.frontRight = levels[0],
-            .rearLeft = levels[1],
-            .frontLeft = levels[2],
-            .rearRight = levels[3]};
-}
 
 /** @brief The bench: a turn each millisecond, which reads the keys, then applies the thrusts of the
  *         sequence, or none at rest, the motors cut */

@@ -38,4 +38,5 @@ target_link_libraries(attitude-sim-check PRIVATE
 # checked on the speeds of the rotors.
 quadrille_linux_executable(motor-sim-check motor_sim_check_main.cpp)
 target_link_libraries(motor-sim-check PRIVATE
-    esc-check quadrille-sim quadrille-esc quadrille-motor quadrille-time-linux quadrille-diag-linux)
+    esc-check motor-check quadrille-sim quadrille-esc quadrille-motor quadrille-time-linux
+    quadrille-diag-linux)
