@@ -93,9 +93,10 @@ constexpr std::size_t TELEMETRY_SLOTS = 64;
 constexpr std::size_t DESCRIPTION_SLOTS = 4;
 /** @brief The time between two publications of the counters of datalink */
 constexpr TickType_t COUNTERS_PERIOD = pdMS_TO_TICKS(100);
-/** @brief The publications of the counters between two looks at the frames of the ESC lost, about a
- *         second: ten warnings a second, in a fault that lasts, would fill the lines kept */
-constexpr std::uint32_t BEATS_PER_LOOK = 10;
+/** @brief The publications of the counters between two looks at the frames of the ESC lost, those
+ * of a second: a warning at each one, in a fault that lasts, would fill the lines kept */
+constexpr std::uint32_t BEATS_PER_LOOK = pdMS_TO_TICKS(1000) / COUNTERS_PERIOD;
+static_assert(BEATS_PER_LOOK > 0);
 
 /** @brief The priority of the thread of the timers: the highest, as their calls only post */
 constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
