@@ -11,18 +11,26 @@
 //      is stuck: no frame leaves any more
 //   c  each output in its turn, from 0 to 0.15 at 0.01 a second, the command logged each 0.01
 //
-// A motor turns at a command of 0.08 but in `c`. A key above starts its test from its start,
-// whatever runs; the ends of line are ignored.
+// A motor turns at a command of 0.08 but in `c`. A key above starts its test, from its start, when
+// no test runs, and only when it comes alone in its millisecond, ends of line apart: a word sent at
+// once starts nothing. With no test running, an end of line does nothing.
 //
-// To stop the motors: any other key, at once. Ctrl-C in `scripts/logs.sh` stops them too, by the
-// last key it sends, unless the connection is lost. After `k`, no key works: cut the power of the
-// ESC, or run `scripts/logs.sh` again, which resets the board. With the connection lost, no key
-// works: cut the power of the ESC first. `scripts/logs.sh` may not reach the board.
+// To stop the motors: any key, at once, Enter and the keys above included. The best one is the
+// space bar, which never starts a test: a key above pressed twice, held down, or hit with others
+// may stop a test, then start its own. Ctrl-C in `scripts/logs.sh` stops them too, by the last key
+// it sends, unless the connection is lost. Once `k` has stuck the processor, no key works: cut the
+// power of the ESC, or run `scripts/logs.sh` again, which resets the board. With the connection
+// lost, no key works: cut the power of the ESC first. `scripts/logs.sh` may not reach the board.
 //
-// `esc` logs the frames that did not leave, a late one or an error of the DMA. At the start, before
-// the first key, the check logs the share of the processor that the frames take: how many times a
-// loop runs in 20 ms before the backend is started, and after. This is the cost of the interrupts
-// that send the stops, without that of the commands of a loop.
+// Through a pipe, a key is sent with no end of line after it, by `printf s` for instance: an end of
+// line that comes a millisecond later stops the test that the key has started.
+//
+// `esc` logs that frames were lost; the check logs how many since the start, the late ones and
+// those cut by an error of the DMA apart: at the end of each test, before `k` sticks the processor,
+// and, when no test runs, if one of the two has changed, looked at each second. At the start,
+// before the first key, the check logs the share of the processor that the frames take: how many
+// times a loop runs in 20 ms before the backend is started, and after. This is the cost of the
+// interrupts that send the stops, without that of the commands of a loop.
 
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
@@ -116,10 +124,14 @@ class Bench
      * @brief Constructor
      * @param diag The logs; must outlive the bench
      * @param esc Where the commands go; must outlive the bench
+     * @param backend What counts the frames lost, the backend of esc; must outlive the bench
      */
-    Bench(quadrille::diag::DiagManager &diag, quadrille::esc::EscManager &esc)
+    Bench(quadrille::diag::DiagManager &diag,
+          quadrille::esc::EscManager &esc,
+          const quadrille::esc::Tim3DshotBackend &backend)
         : m_logger(diag.rootLogger().createSubLogger("esc-check")),
-          m_esc(esc)
+          m_esc(esc),
+          m_backend(backend)
     {
     }
 
@@ -137,18 +149,20 @@ class Bench
     }
 
   private:
-    /** @brief Take the keys received. A stop wins over the others, whatever their order: a word
-     *         typed by mistake must not start a motor by its last letter. With no stop, the last
-     *         one wins */
+    /** @brief Take the keys received. While a test runs, each one stops it, the ends of line and
+     *         the keys of the tests too: who hits the keyboard to stop a motor must not turn
+     *         another. When none runs, an end of line does nothing, and the key of a test starts it
+     *         only when it is alone: not in a word sent at once */
     void readKeys()
     {
+        const bool isAtRest = m_mode == Mode::STOPPED;
         std::optional<Mode> picked;
         for (int key = SEGGER_RTT_GetKey(); key >= 0; key = SEGGER_RTT_GetKey())
         {
             const bool isLineEnd = key == '\r' || key == '\n';
-            if (!isLineEnd && picked != Mode::STOPPED)
+            if (!isAtRest || !isLineEnd)
             {
-                picked = ModeOf(key);
+                picked = isAtRest && !picked.has_value() ? ModeOf(key) : Mode::STOPPED;
             }
         }
         if (picked == Mode::STOPPED)
@@ -186,11 +200,36 @@ class Bench
         m_turn = 0;
     }
 
-    /** @brief Stop the motors, until a key */
+    /** @brief Stop the motors, until a key; at the end of a test, log the frames lost */
     void stop()
     {
+        const bool isTestOver = m_mode != Mode::STOPPED;
         enter(Mode::STOPPED);
         m_logger.info() << "stopped";
+        if (isTestOver)
+        {
+            logLostFrames();
+        }
+    }
+
+    /** @brief Log how many frames were lost since the start, by each of the two causes */
+    void logLostFrames()
+    {
+        m_lateFrames = m_backend.lateFrames();
+        m_dmaErrors = m_backend.dmaErrors();
+        m_logger.info() << "lost frames since the start: " << m_lateFrames << " late, "
+                        << m_dmaErrors << " cut by an error of the DMA";
+    }
+
+    /** @brief While no test runs, log the frames lost if there are new ones; looked at each second,
+     *         not each turn: every frame may be lost */
+    void followLostFrames()
+    {
+        if (m_turn % TURNS_PER_SECOND == 0 &&
+            (m_backend.lateFrames() != m_lateFrames || m_backend.dmaErrors() != m_dmaErrors))
+        {
+            logLostFrames();
+        }
     }
 
     /** @return The commands to send in this turn, if any */
@@ -207,6 +246,7 @@ class Bench
             case Mode::CLIMB:
                 return climb();
             case Mode::STOPPED:
+                followLostFrames();
                 break;
         }
         return STOPS;
@@ -270,6 +310,7 @@ class Bench
         }
         if (m_turn == STUCK_AFTER)
         {
+            logLostFrames();
             m_logger.info() << "stuck: every interrupt masked, for good; reset the board after";
             __disable_irq();
             for (;;)
@@ -303,11 +344,14 @@ class Bench
   private:
     quadrille::diag::Logger m_logger;
     quadrille::esc::EscManager &m_esc;
+    const quadrille::esc::Tim3DshotBackend &m_backend;
     const quadrille::esc::MotorSequence m_sequence =
         quadrille::esc::sequenceOf(OUTPUT_NAMES, LEVEL, 0.0F);
     Mode m_mode{Mode::STOPPED};
-    std::uint32_t m_turn{0}; ///< The turns since the start of the mode
-    std::size_t m_phase{0};  ///< The phase of the sequence logged last
+    std::uint32_t m_turn{0};       ///< The turns since the start of the mode
+    std::size_t m_phase{0};        ///< The phase of the sequence logged last
+    std::uint32_t m_lateFrames{0}; ///< The late frames logged last
+    std::uint32_t m_dmaErrors{0};  ///< The errors of the DMA logged last
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
@@ -322,7 +366,7 @@ quadrille::diag::RttLogSink logSink;
 quadrille::diag::DiagManager diagManager{clocks, logSink};
 quadrille::esc::Tim3DshotBackend backend;
 quadrille::esc::EscManager escManager{diagManager, backend};
-Bench bench{diagManager, escManager};
+Bench bench{diagManager, escManager, backend};
 std::array<StackType_t, CHECK_STACK_DEPTH> checkStack{};
 StaticTask_t checkTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -354,9 +398,10 @@ std::uint32_t loopsInWindow()
 {
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
     logger.warning() << "REMOVE THE PROPELLERS. Keys: s sequence, r rates, k stuck processor, "
-                        "c climb; any other stops, Ctrl-C too";
-    logger.warning() << "After k, no key works: cut the power of the ESC, or run logs.sh again, "
-                        "which resets the board";
+                        "c climb. To stop: any key, best the space bar";
+    logger.warning()
+        << "Once k has stuck the processor, no key works: cut the power of the ESC, or "
+           "run logs.sh again, which resets the board";
     logger.warning() << "With the connection lost, no key works: cut the power of the ESC first. "
                         "logs.sh may not reach the board";
 
