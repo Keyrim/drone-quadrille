@@ -23,7 +23,8 @@ echo "Leave the drone on level ground, and do not touch it."
     exit 1
 }
 
-# timeout, once stopped, stops all that logs.sh started; its own time is only a limit.
+# timeout, once stopped, stops logs.sh, which stops its J-Link server itself, by its trap; the time
+# given to timeout is only a limit.
 timeout 3600 "$root/scripts/logs.sh" stm32f405 > "$record" 2>&1 &
 logs=$!
 trap 'kill "$logs" 2> /dev/null || true' EXIT

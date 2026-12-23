@@ -7,12 +7,14 @@
 #   reader connects wait in the RTT buffer of the board (1 KB) and come first. JLinkRTTLogger,
 #   the tool made for it, does not find the control block of RTT through this J-Link.
 #   The keys typed go to the board, over the same connection, for a program that reads some: in a
-#   terminal, each one as it is typed, with no Enter, Ctrl-Z included. With no terminal, the
-#   standard input is sent as it comes, and its end, or none at all, only ends the keys. In the
-#   background of a terminal, none is sent.
+#   terminal, each one as it is typed, with no Enter, Ctrl-Z, Ctrl-S and Ctrl-Q included. With no
+#   terminal, the standard input is sent as it comes, and its end, or none at all, only ends the
+#   keys. In the background of a terminal, none is sent.
 #   Whatever ends the script, it first sends a last key, that of Ctrl-C (0x03): it tells the program
 #   of the board that nobody reads any more. Nothing can be sent once the connection is lost: run
 #   the script again, which resets the board.
+#   It starts nothing while a J-Link server already runs, one left by a script killed by SIGKILL
+#   for instance: it would connect to that one.
 # - esp32c3: its USB serial port, in picocom; reset the module to see the first lines. ESPPORT
 #   picks the port, /dev/ttyACM0 by default.
 #
@@ -30,6 +32,13 @@ holds_terminal() {
     [[ -t 0 ]] || return
     read -r _ _ _ _ group _ _ foreground _ < "/proc/$$/stat"
     [[ $group == "$foreground" ]]
+}
+
+# True when a program of this machine listens on the TCP port $1. Read in /proc: the RTT port of the
+# J-Link takes one client only, so it is watched rather than tried (no ss in the image).
+listens() {
+    awk -v port=":$(printf '%04X' "$1")" '$4 == "0A" && substr($2, length($2) - 4) == port { found = 1 }
+        END { exit !found }' /proc/net/tcp /proc/net/tcp6
 }
 
 # The way out of the logs of the flight controller board, whatever ends them.
@@ -55,6 +64,10 @@ case $preset in
         { : <&0; } 2> /dev/null || exec < /dev/null
 
         rtt_port=19021
+        ! listens "$rtt_port" || {
+            echo "ERROR: a J-Link server already runs, on port $rtt_port; find it with: pgrep -af JLink" >&2
+            exit 1
+        }
         script=$(mktemp)
         printf '%s\n' r g exit > "$script"
         server=
@@ -76,21 +89,18 @@ case $preset in
             -silent -nohalt -RTTTelnetPort "$rtt_port" > /dev/null &
         server=$!
 
-        # The server opens its RTT port once it is connected to the board. It takes one client
-        # only, so the port is watched in /proc rather than tried (no ss in the image).
-        hex_port=$(printf '%04X' "$rtt_port")
-        until awk -v port=":$hex_port" '$4 == "0A" && substr($2, length($2) - 4) == port { found = 1 }
-                END { exit !found }' /proc/net/tcp /proc/net/tcp6; do
+        # The server opens its RTT port once it is connected to the board.
+        until listens "$rtt_port"; do
             kill -0 "$server" 2> /dev/null || { echo "ERROR: the J-Link GDB server stopped" >&2; exit 1; }
             sleep 0.1
         done
         exec 3<> "/dev/tcp/127.0.0.1/$rtt_port"
 
-        # Each key is read as it is typed, not at each Enter. Ctrl-Z is one of them: suspended, the
-        # script would send none.
+        # Each key is read as it is typed, not at each Enter. Ctrl-Z, Ctrl-S and Ctrl-Q are among
+        # them: the terminal would suspend the script, or freeze the logs, and send none.
         if holds_terminal; then
             settings=$(stty -g)
-            stty -icanon susp undef min 1 time 0
+            stty -icanon -ixon susp undef min 1 time 0
         fi
 
         # The keys, in the background. SIGTTIN is ignored: in a script run in the background of a
