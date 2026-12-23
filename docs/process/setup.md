@@ -89,6 +89,10 @@ to pick from when no target is given. Each script says in
 its header how it does the rest. The Wi-Fi module is not debugged
 step by step: the gateway does not need it today.
 
+**Remove the propellers** before a flash or a debug of the flight controller board, and
+before `scripts/logs.sh stm32f405`, which resets it, when the ESC is plugged on it:
+[the manual tests](tests.md#manual-tests) say why.
+
 In VS Code, the same commands are tasks
 ([tasks.json](../../.vscode/tasks.json)), and the debug of the laptop and
 of the flight controller board is two launch configurations
@@ -103,11 +107,11 @@ environment of ESP-IDF, which its tasks load.
 Each program writes its logs to the link of its node to the PC
 ([diag](../architecture/components/diag.md)), where they are read with:
 
-| Node                    | Read with                                                                                                                                                                                                                                                      |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Laptop                  | The console; in simulation, the logs of every program reach `backend-<Unix seconds>.log`, in the folder given as the first argument of the `backend`, relative to its working directory, `logs` by default. Its telemetry files are in that folder too, below. |
-| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line. The keys typed go to its program, each at once, with no Enter; the header of the script says which it sends itself.                               |
-| Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too.                                                                                                                   |
+| Node                    | Read with                                                                                                                                                                                                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Laptop                  | The console; in simulation, the logs of every program reach `backend-<Unix seconds>.log`, in the folder given as the first argument of the `backend`, relative to its working directory, `logs` by default. Its telemetry files are in that folder too, below.                  |
+| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, [propellers removed](#build-test-flash-debug), its logs show from the first line. The keys typed go to its program, each at once, with no Enter; the header of the script says which it sends itself. |
+| Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too.                                                                                                                                    |
 
 When the `backend` runs on the network of the Wi-Fi module, the lines of
 the flight controller board and of the Wi-Fi module reach the log of the
@@ -199,9 +203,10 @@ stays; blocked by the owner's choice.
 from anything made of iron: the compass sees them. Do it when the GY-86 board is
 changed or moved on the drone, or when something magnetic is added near it.
 
-1. Fix the GY-86 on the drone, the battery and the motors in place: the compass
-   sees them, and the level is that of the GY-86 on the drone. Done on the GY-86
-   alone, it is done again once it is fixed.
+1. **Remove the propellers**: the script flashes the board
+   ([why](tests.md#manual-tests)). Fix the GY-86 on the drone, the battery and the
+   motors in place: the compass sees them, and the level is that of the GY-86 on the
+   drone. Done on the GY-86 alone, it is done again once it is fixed.
 2. Put the drone on level ground, as it lands, and run the script. It flashes
    `imu-calibration-record`, then follows the measures live: it says each gesture
    once it has seen the one before, with a beep, and says when a face is not a new

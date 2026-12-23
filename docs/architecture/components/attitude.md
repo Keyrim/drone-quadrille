@@ -25,8 +25,8 @@ approval.
 
 [`cpp/lib/attitude`](../../../cpp/lib/attitude): the orientation of the drone and
 its angular rates, from the measures of [imu](imu.md), and the control loop, which
-goes from those measures to the motor commands. A component uses it through
-`AttitudeManager`
+goes from those measures to the thrust wanted of each motor. A component uses it
+through `AttitudeManager`
 ([attitude_manager.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_manager.hpp)):
 it is the listener that the program gives to `imu`, runs [the loop](#the-loop), and
 is itself given a listener, `AbsAttitudeListener`

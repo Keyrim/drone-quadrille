@@ -64,8 +64,7 @@ place of each motor, and the thrust curve.
 The program `flight-controller` starts `esc`, then `motor`, before `attitude` and the
 sensors, on the board and in simulation. It calls neither `apply()` nor `release()`: the ESC
 gets the stops that `esc` sends from its start, Gazebo gets no command, and the program turns
-no motor. On the board, `esc` and `motor` do not start when `datalink` or `telemetry` does not
-([telemetry](telemetry.md#debt)).
+no motor.
 
 TBD: what gives the thrusts; blocked by the control of [attitude](attitude.md#code). TBD: what
 cuts the motors and what releases them; blocked by `flight` and `estop`.
