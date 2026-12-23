@@ -148,7 +148,8 @@ guarantees:
   starts once `cut()` has returned sends four stops, until a release. One that runs at the
   same time as `cut()` may still send its thrusts.
 - **When `apply()` is not called any more**, a cut sends nothing:
-  [the hold](esc.md#the-hold) of `esc` stops the motors, cut or not.
+  [the hold](esc.md#the-hold) of `esc` stops the motors, cut or not. The hold is no cut
+  ([risks](#risks)).
 
 ### The logs
 
@@ -180,8 +181,11 @@ The cut of the start is no change: it is not logged.
   the idle of an [armed](../../specs/scenarios/arming.md#what-the-pilot-sees) drone; blocked
   by the arming, in `flight`, and by the lowest command at which each motor holds
   ([hardware](../../hardware/hardware.md#esc)).
-- `motor` has no motor cap: a thrust goes up to 1. TBD; blocked by the control of
-  `attitude`, which [applies it](../logical-components.md#components).
+- `motor` has no motor cap: a thrust goes up to 1. TBD: a cap of the thrust, or of the command,
+  as the [glossary](../../specs/glossary.md#domain-terms) says; on the
+  [curve](#the-thrust-curve) of the drone, half of the one is not half of the other. Blocked by
+  the owner, with the control of `attitude`, which
+  [applies it](../logical-components.md#components).
 - `motor` publishes no telemetry. TBD: its groups; blocked by the control of `attitude`, as
   nothing gives a thrust before.
 
@@ -194,6 +198,12 @@ None.
 - **A cut, then a release, between two calls of `apply()`**, is neither applied nor logged.
   From two threads, a release could so hide the cut of the pilot. TBD: who releases, and how
   a cut is never lost; blocked by `flight` and `estop`, before the first arming.
+- **A silence of the thrusts does not cut the motors.** With no `apply()` for longer than
+  [the hold](esc.md#the-hold), `esc` stops them; the next `apply()` turns them again, with no
+  `release()`, and answers `OK`: only [a log of `esc`](esc.md#the-logs) tells it.
+  [Failsafe](../../specs/scenarios/failsafe.md#motor-cut) says that after a motor cut, nothing
+  restarts the motors but a new arming. TBD: whether such a silence is to cut for good; blocked
+  by `flight`, before the first arming.
 - **Two motors swapped** in the order are not refused
   ([the place of each motor](#the-place-of-each-motor)), and a control that turns the wrong
   motors flips the drone. So the bench is done again when the order or the wires change.
