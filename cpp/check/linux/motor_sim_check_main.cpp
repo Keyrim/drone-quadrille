@@ -80,6 +80,8 @@ constexpr std::string_view ROTORS_TOPIC = "/quad/rotors";
 
 constexpr float THRUST = 0.04F;       ///< The thrust of a motor that turns
 constexpr float CLIMB_THRUST = 0.75F; ///< That of the four to leave the ground
+// With none, sequenceOf() gives the climb a length of 0, which the check would never leave.
+static_assert(CLIMB_THRUST > 0.0F);
 
 constexpr milliseconds TICK{1};          ///< The time between two commands, on the logical clock
 constexpr milliseconds CUT_PHASE{1000};  ///< The length of a phase on the motor cut

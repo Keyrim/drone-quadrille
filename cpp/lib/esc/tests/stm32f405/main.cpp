@@ -76,6 +76,8 @@ constexpr std::size_t CHECK_STACK_DEPTH = 1024;
 
 /** @brief The turns of the task in a second: one each millisecond */
 constexpr std::uint32_t TURNS_PER_SECOND = 1000;
+// The second with no key before a test, as told to the person at the bench, is counted in turns.
+static_assert(BenchKeys::QUIET_TURNS == TURNS_PER_SECOND);
 
 /** @brief The names of the outputs, in the logs */
 constexpr std::array<std::string_view, ESC_OUTPUTS> OUTPUT_NAMES{
