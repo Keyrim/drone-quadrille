@@ -15,12 +15,13 @@
 // no test runs, and only when it comes alone in its millisecond, ends of line apart: a word sent at
 // once starts nothing. With no test running, an end of line does nothing.
 //
-// To stop the motors: any key, at once, Enter and the keys above included. The best one is the
-// space bar, which never starts a test: a key above pressed twice, held down, or hit with others
-// may stop a test, then start its own. Ctrl-C in `scripts/logs.sh` stops them too, by the last key
-// it sends, unless the connection is lost. Once `k` has stuck the processor, no key works: cut the
-// power of the ESC, or run `scripts/logs.sh` again, which resets the board. With the connection
-// lost, no key works: cut the power of the ESC first. `scripts/logs.sh` may not reach the board.
+// To stop the motors: any key, at once, Enter and the keys above included. After a stop by a key, a
+// key above is taken again only once no key at all has come for 1 s: several keys hit in a hurry,
+// or one held down, turn nothing. The first one ignored is logged. A test that ends by itself asks
+// for no such wait. Ctrl-C in `scripts/logs.sh` stops the motors too, by the last key it sends,
+// unless the connection is lost. Once `k` has stuck the processor, no key works: cut the power of
+// the ESC, or run `scripts/logs.sh` again, which resets the board. With the connection lost, no key
+// works: cut the power of the ESC first. `scripts/logs.sh` may not reach the board.
 //
 // Through a pipe, a key is sent with no end of line after it, by `printf s` for instance: an end of
 // line that comes a millisecond later stops the test that the key has started.
@@ -102,6 +103,9 @@ constexpr float CLIMB_STEP = 0.01F;
 /** @brief The turns from 0 to the last command of the climb, 0.15 */
 constexpr std::uint32_t CLIMB_TURNS = 15 * TURNS_PER_SECOND;
 
+/** @brief The turns with no key, after a stop by a key, before the key of a test is taken: 1 s */
+constexpr std::uint32_t QUIET_TURNS = TURNS_PER_SECOND;
+
 /** @brief The time the loop that measures the share of the processor runs */
 constexpr act::os::Clock::duration LOAD_WINDOW = std::chrono::milliseconds{20};
 
@@ -149,29 +153,63 @@ class Bench
     }
 
   private:
-    /** @brief Take the keys received. While a test runs, each one stops it, the ends of line and
-     *         the keys of the tests too: who hits the keyboard to stop a motor must not turn
-     *         another. When none runs, an end of line does nothing, and the key of a test starts it
-     *         only when it is alone: not in a word sent at once */
+    /**
+     * @brief Take the keys received
+     *
+     * While a test runs, each one stops it, the ends of line and the keys of the tests too. The key
+     * of a test starts it when none runs, and when it is alone, but for the ends of line: not in a
+     * word sent at once. After a stop by a key, it is ignored until no key has come for
+     * QUIET_TURNS: who hits the keyboard to stop a motor must not turn another.
+     */
     void readKeys()
     {
-        const bool isAtRest = m_mode == Mode::STOPPED;
-        std::optional<Mode> picked;
+        if (m_quietTurnsLeft != 0)
+        {
+            --m_quietTurnsLeft;
+        }
+        const bool isReady = m_mode == Mode::STOPPED && m_quietTurnsLeft == 0;
+        std::uint32_t keys = 0;
+        Mode test = Mode::STOPPED;
         for (int key = SEGGER_RTT_GetKey(); key >= 0; key = SEGGER_RTT_GetKey())
         {
             const bool isLineEnd = key == '\r' || key == '\n';
-            if (!isAtRest || !isLineEnd)
+            if (!isReady || !isLineEnd)
             {
-                picked = isAtRest && !picked.has_value() ? ModeOf(key) : Mode::STOPPED;
+                ++keys;
+                test = ModeOf(key) != Mode::STOPPED ? ModeOf(key) : test;
             }
         }
-        if (picked == Mode::STOPPED)
+        if (keys == 0)
+        {
+            return;
+        }
+        if (m_quietTurnsLeft != 0)
+        {
+            waitForQuiet(test != Mode::STOPPED);
+        }
+        else if (isReady && keys == 1 && test != Mode::STOPPED)
+        {
+            enter(test);
+        }
+        else
         {
             stop();
+            m_quietTurnsLeft = QUIET_TURNS;
+            m_isWaitLogged = false;
         }
-        else if (picked.has_value())
+    }
+
+    /**
+     * @brief Start again the turns with no key asked after a stop by a key, as one has come
+     * @param isTestAsked Whether the key of a test has come: the first one ignored is logged
+     */
+    void waitForQuiet(bool isTestAsked)
+    {
+        m_quietTurnsLeft = QUIET_TURNS;
+        if (isTestAsked && !m_isWaitLogged)
         {
-            enter(*picked);
+            m_isWaitLogged = true;
+            m_logger.warning() << "key ignored, too soon after a stop: wait 1 s with no key";
         }
     }
 
@@ -352,6 +390,9 @@ class Bench
     std::size_t m_phase{0};        ///< The phase of the sequence logged last
     std::uint32_t m_lateFrames{0}; ///< The late frames logged last
     std::uint32_t m_dmaErrors{0};  ///< The errors of the DMA logged last
+    /** @brief The turns with no key left to wait for; 0 when the key of a test is taken */
+    std::uint32_t m_quietTurnsLeft{0};
+    bool m_isWaitLogged{false}; ///< Whether a key ignored was logged since the last stop by a key
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
@@ -398,7 +439,7 @@ std::uint32_t loopsInWindow()
 {
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
     logger.warning() << "REMOVE THE PROPELLERS. Keys: s sequence, r rates, k stuck processor, "
-                        "c climb. To stop: any key, best the space bar";
+                        "c climb. Any key stops a test: then wait 1 s";
     logger.warning()
         << "Once k has stuck the processor, no key works: cut the power of the ESC, or "
            "run logs.sh again, which resets the board";
