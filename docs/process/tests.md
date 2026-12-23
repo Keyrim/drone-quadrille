@@ -202,9 +202,7 @@ by the keys typed in `scripts/logs.sh stm32f405`: one key, with no Enter
 To stop the motors:
 
 - press any key: while a test runs, each one stops it, Enter, Ctrl-C and those of the
-  table included. Several keys hit in a hurry, or one held down, stop it too, and start
-  nothing. The best one is the space bar, which never starts a test: a key of the table
-  typed just after a test has ended by itself starts its own;
+  table included;
 - once `k` has stuck the processor, no key works: cut the power of the ESC, or run
   `scripts/logs.sh stm32f405` again, which resets the board;
 - with the connection to the board lost, no key works: cut the power of the ESC first.
@@ -216,8 +214,8 @@ To stop the motors:
 the motor that turned turns again, with no key
 ([the hold](../architecture/components/esc.md#the-hold)).
 
-A key of the table starts its test when no test runs, and when it comes alone. After a
-stop by a key, it is ignored until no key has come for one second, and the logs say so:
+A test starts only by its key, alone, after one second at rest with no key: several keys
+hit to stop a motor, or one held down, turn no other. The logs say that a key is ignored.
 
 | Key | What it does                                                                           |
 | --- | -------------------------------------------------------------------------------------- |

@@ -11,21 +11,19 @@
 //      is stuck: no frame leaves any more
 //   c  each output in its turn, from 0 to 0.15 at 0.01 a second, the command logged each 0.01
 //
-// A motor turns at a command of 0.08 but in `c`. A key above starts its test, from its start, when
-// no test runs, and only when it comes alone in its millisecond, ends of line apart: a word sent at
-// once starts nothing. With no test running, an end of line does nothing; in the second after a
-// stop, below, it counts as any key.
+// A motor turns at a command of 0.08 but in `c`. A test starts only by its key, from its start:
+// alone in its millisecond, ends of line apart, and after one second at rest with no key at all.
+// Any other key at rest starts this second again; the first key of a test ignored is logged.
 //
-// To stop the motors: any key, at once, Enter and the keys above included. After a stop by a key, a
-// key above is taken again only once no key at all has come for 1 s: several keys hit in a hurry,
-// or one held down, turn nothing. The first one ignored is logged. A test that ends by itself asks
-// for no such wait. Ctrl-C in `scripts/logs.sh` stops the motors too, by the last key it sends,
-// unless the connection is lost. Once `k` has stuck the processor, no key works: cut the power of
-// the ESC, or run `scripts/logs.sh` again, which resets the board. With the connection lost, no key
-// works: cut the power of the ESC first. `scripts/logs.sh` may not reach the board.
+// To stop the motors: any key, at once, Enter and the keys above included. Ctrl-C in
+// `scripts/logs.sh` stops them too, by the last key it sends, unless the connection is lost. Once
+// `k` has stuck the processor, no key works: cut the power of the ESC, or run `scripts/logs.sh`
+// again, which resets the board. With the connection lost, no key works: cut the power of the ESC
+// first. `scripts/logs.sh` may not reach the board.
 //
-// Through a pipe, a key is sent with no end of line after it, by `printf s` for instance: an end of
-// line that comes a millisecond later stops the test that the key has started.
+// Through a pipe, a key is sent after this second, which the reset starts, and with no end of line,
+// which would stop the test if it came a millisecond later:
+//   (sleep 5; printf s) | scripts/logs.sh stm32f405
 //
 // `esc` logs that frames were lost; the check logs how many since the start, the late ones and
 // those cut by an error of the DMA apart: at the end of each test, before `k` sticks the processor,
@@ -104,7 +102,7 @@ constexpr float CLIMB_STEP = 0.01F;
 /** @brief The turns from 0 to the last command of the climb, 0.15 */
 constexpr std::uint32_t CLIMB_TURNS = 15 * TURNS_PER_SECOND;
 
-/** @brief The turns with no key, after a stop by a key, before the key of a test is taken: 1 s */
+/** @brief The turns at rest with no key before the key of a test is taken: 1 s */
 constexpr std::uint32_t QUIET_TURNS = TURNS_PER_SECOND;
 
 /** @brief The time the loop that measures the share of the processor runs */
@@ -157,60 +155,38 @@ class Bench
     /**
      * @brief Take the keys received
      *
-     * While a test runs, each one stops it, the ends of line and the keys of the tests too. The key
-     * of a test starts it when none runs, and when it is alone, but for the ends of line: not in a
-     * word sent at once. After a stop by a key, it is ignored until no key has come for
-     * QUIET_TURNS: who hits the keyboard to stop a motor must not turn another.
+     * While a test runs, any key stops it. At rest, a test starts only by its key, alone but for
+     * the ends of line, after QUIET_TURNS with no key; any other key starts these turns again. Who
+     * hits the keyboard to stop a motor must not turn another.
      */
     void readKeys()
     {
-        if (m_quietTurnsLeft != 0)
-        {
-            --m_quietTurnsLeft;
-        }
-        const bool isReady = m_mode == Mode::STOPPED && m_quietTurnsLeft == 0;
-        std::uint32_t keys = 0;
+        bool hasKey = false;
+        std::uint32_t keys = 0; // The ends of line left out
         Mode test = Mode::STOPPED;
         for (int key = SEGGER_RTT_GetKey(); key >= 0; key = SEGGER_RTT_GetKey())
         {
-            const bool isLineEnd = key == '\r' || key == '\n';
-            if (!isReady || !isLineEnd)
-            {
-                ++keys;
-                test = ModeOf(key) != Mode::STOPPED ? ModeOf(key) : test;
-            }
+            hasKey = true;
+            keys += key == '\r' || key == '\n' ? 0U : 1U;
+            test = ModeOf(key) != Mode::STOPPED ? ModeOf(key) : test;
         }
-        if (keys == 0)
+        if (hasKey && m_mode != Mode::STOPPED)
         {
-            return;
+            stop();
         }
-        if (m_quietTurnsLeft != 0)
-        {
-            waitForQuiet(test != Mode::STOPPED);
-        }
-        else if (isReady && keys == 1 && test != Mode::STOPPED)
+        else if (keys == 1 && test != Mode::STOPPED && m_turn >= QUIET_TURNS)
         {
             enter(test);
         }
-        else
+        else if (hasKey)
         {
-            stop();
-            m_quietTurnsLeft = QUIET_TURNS;
-            m_isWaitLogged = false;
-        }
-    }
-
-    /**
-     * @brief Start again the turns with no key asked after a stop by a key, as one has come
-     * @param isTestAsked Whether the key of a test has come: the first one ignored is logged
-     */
-    void waitForQuiet(bool isTestAsked)
-    {
-        m_quietTurnsLeft = QUIET_TURNS;
-        if (isTestAsked && !m_isWaitLogged)
-        {
-            m_isWaitLogged = true;
-            m_logger.warning() << "key ignored, too soon after a stop: wait 1 s with no key";
+            m_turn = 0;
+            if (test != Mode::STOPPED && !m_isIgnoredLogged)
+            {
+                m_isIgnoredLogged = true;
+                m_logger.warning()
+                    << "key ignored: a test needs its key alone, after 1 s with no key";
+            }
         }
     }
 
@@ -239,16 +215,13 @@ class Bench
         m_turn = 0;
     }
 
-    /** @brief Stop the motors, until a key; at the end of a test, log the frames lost */
+    /** @brief End a test: stop the motors, and log the frames lost */
     void stop()
     {
-        const bool isTestOver = m_mode != Mode::STOPPED;
         enter(Mode::STOPPED);
+        m_isIgnoredLogged = false;
         m_logger.info() << "stopped";
-        if (isTestOver)
-        {
-            logLostFrames();
-        }
+        logLostFrames();
     }
 
     /** @brief Log how many frames were lost since the start, by each of the two causes */
@@ -260,8 +233,8 @@ class Bench
                         << m_dmaErrors << " cut by an error of the DMA";
     }
 
-    /** @brief While no test runs, log the frames lost if there are new ones; looked at each second,
-     *         not each turn: every frame may be lost */
+    /** @brief At rest, log the frames lost if there are new ones; looked at each second and at each
+     *         key, not each turn: every frame may be lost */
     void followLostFrames()
     {
         if (m_turn % TURNS_PER_SECOND == 0 &&
@@ -387,13 +360,11 @@ class Bench
     const quadrille::esc::MotorSequence m_sequence =
         quadrille::esc::sequenceOf(OUTPUT_NAMES, LEVEL, 0.0F);
     Mode m_mode{Mode::STOPPED};
-    std::uint32_t m_turn{0};       ///< The turns since the start of the mode
+    std::uint32_t m_turn{0};       ///< The turns since the start of the mode; at rest, since a key
     std::size_t m_phase{0};        ///< The phase of the sequence logged last
     std::uint32_t m_lateFrames{0}; ///< The late frames logged last
     std::uint32_t m_dmaErrors{0};  ///< The errors of the DMA logged last
-    /** @brief The turns with no key left to wait for; 0 when the key of a test is taken */
-    std::uint32_t m_quietTurnsLeft{0};
-    bool m_isWaitLogged{false}; ///< Whether a key ignored was logged since the last stop by a key
+    bool m_isIgnoredLogged{false}; ///< Whether the key of a test ignored was logged, in this rest
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
@@ -439,8 +410,8 @@ std::uint32_t loopsInWindow()
 [[noreturn]] void checkTask(void * /*unused*/)
 {
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
-    logger.warning() << "REMOVE THE PROPELLERS. Keys: s sequence, r rates, k stuck processor, "
-                        "c climb. Any key stops a test: then wait 1 s";
+    logger.warning() << "REMOVE THE PROPELLERS. Keys, after 1 s with none: s sequence, r rates, "
+                        "k stuck processor, c climb. Any key stops";
     logger.warning()
         << "Once k has stuck the processor, no key works: cut the power of the ESC, or "
            "run logs.sh again, which resets the board";
