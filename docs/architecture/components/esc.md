@@ -95,8 +95,12 @@ says which one leaves:
 - without a new command, the same frame leaves again `FRAME_PERIOD` after its
   last start, by an interrupt of TIM6.
 
-A frame still on the lines when the next one is due is cut, and the next `send()`
-fails.
+A frame still on the lines when the next one is due is cut, and an error of the DMA
+cuts the one it falls on: the next `send()` fails, and does not say which of the two
+happened. `Tim3DshotBackend`
+([tim3_dshot_backend.hpp](../../../cpp/lib/esc/include/esc/stm32f405/tim3_dshot_backend.hpp))
+gives a count of each, `lateFrames()` and `dmaErrors()`, which a program that sends no
+command can read. `AbsEscBackend` has neither: another ESC may have no DMA.
 
 The two times of `esc` are constants of
 [esc_timings.hpp](../../../cpp/lib/esc/include/esc/constants/esc_timings.hpp):
@@ -109,12 +113,15 @@ The two times of `esc` are constants of
 ### The hold
 
 A command holds until the next one, for `COMMAND_HOLD` at most. Then the four
-motors are stopped, and a new command is taken as before. On the board:
+motors are stopped, and a new command is taken as before. On the board, the hold is
+counted in frames sent, not in time: it stands still while none leaves.
 
-| What is stuck                          | What the ESC gets         | The motors stop                                     |
-| -------------------------------------- | ------------------------- | --------------------------------------------------- |
-| The thread that sends the commands     | Stops, from the interrupt | After `COMMAND_HOLD`.                               |
-| The interrupts, or the whole processor | Nothing                   | TBD, in [hardware](../../hardware/hardware.md#esc). |
+| What happens                                       | What the ESC gets                                                                                     | The motors stop                                                                                      |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The thread that sends the commands is stuck        | Stops, from the interrupt                                                                             | After `COMMAND_HOLD`.                                                                                |
+| The interrupts, or the whole processor, are stuck  | Nothing                                                                                               | TBD, in [hardware](../../hardware/hardware.md#esc).                                                  |
+| A debugger halts the processor, then lets it go on | Nothing, then the same command again                                                                  | As above during the halt. Then they turn again: the hold and the program go on from where they were. |
+| The board is reset, or flashed                     | Nothing, until `init()`: the four pins are floating inputs, and the board does not hold the lines low | TBD: what the ESC makes of lines that float; blocked by a measurement on the bench.                  |
 
 ### The logs
 

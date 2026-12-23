@@ -27,7 +27,7 @@ class AbsEscBackend
     enum class SendResult : std::uint8_t
     {
         OK,
-        FAILED ///< The frames before did not leave
+        FAILED ///< Frames were lost: some before these commands, or those of these commands
     };
 
     /**
@@ -39,7 +39,9 @@ class AbsEscBackend
     /**
      * @brief Take the next command; never waits
      * @param commands One command per motor, each from 0 to 1
-     * @return OK, or FAILED if the frames before did not leave
+     * @return OK; or FAILED, for one of two reasons that it does not tell apart: the commands are
+     *         taken, but frames before them were lost; or the commands did not leave, and the hold
+     *         of those before goes on
      */
     [[nodiscard]] virtual SendResult send(const EscCommands &commands) = 0;
 

@@ -32,7 +32,7 @@ class EscManager : public act::foundation::AbsManager
     {
         OK,
         NOT_FINITE, ///< A command was a NaN or an infinity: the four motors are stopped
-        FAILED      ///< The frames before did not leave
+        FAILED      ///< That of the backend: frames before these commands, or theirs, were lost
     };
 
   public:
@@ -81,7 +81,7 @@ class EscManager : public act::foundation::AbsManager
 
     /**
      * @brief Count the run of failures of the backend, and log its start and its end
-     * @param isSent Whether the backend took the commands of this call
+     * @param isSent Whether the backend lost no frame, before the commands of this call nor theirs
      */
     void followFailures(bool isSent);
 

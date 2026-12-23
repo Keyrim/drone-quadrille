@@ -129,7 +129,7 @@ references:
   and the `dshot` files next to it: the frame, its values, and the order and the
   rate of its bits;
 - the code of ArduPilot,
-  [RCOutput.h](https://github.com/ArduPilot/ardupilot/blob/Copter-4.5/libraries/AP_HAL/RCOutput.h):
+  [RCOutput.h](https://github.com/ArduPilot/ardupilot/blob/Copter-4.5.7/libraries/AP_HAL/RCOutput.h):
   how long the line is high for a 0 and for a 1;
 - the
   [manual](https://github.com/bitdump/BLHeli/blob/master/BLHeli_32%20ARM/BLHeli_32%20manual%20ARM%20Rev32.x.pdf)
