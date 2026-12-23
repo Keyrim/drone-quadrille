@@ -91,9 +91,11 @@ constexpr std::size_t KEPT_LINES = 64;
 constexpr std::size_t TELEMETRY_SLOTS = 64;
 /** @brief The places of the records of descriptions kept the same way */
 constexpr std::size_t DESCRIPTION_SLOTS = 4;
-/** @brief The time between two publications of the counters of datalink, and two looks at the
- *         frames of the ESC lost */
+/** @brief The time between two publications of the counters of datalink */
 constexpr TickType_t COUNTERS_PERIOD = pdMS_TO_TICKS(100);
+/** @brief The publications of the counters between two looks at the frames of the ESC lost, about a
+ *         second: ten warnings a second, in a fault that lasts, would fill the lines kept */
+constexpr std::uint32_t BEATS_PER_LOOK = 10;
 
 /** @brief The priority of the thread of the timers: the highest, as their calls only post */
 constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
@@ -255,7 +257,7 @@ enum class StartComponentsResult : std::uint8_t
     OK,          ///< The bus is set up, and the six managers and the four objects are started
     NO_ESC,      ///< esc did not start: neither did motor, attitude, imu, baro and rc
     NO_MOTOR,    ///< motor did not start: neither did attitude, imu, baro and rc
-    NO_I2C_BUS,  ///< The bus of imu and baro is not set up: neither did attitude, imu, baro and rc
+    NO_I2C_BUS,  ///< The I2C1 bus is not set up: attitude, imu, baro and rc did not start
     NO_ATTITUDE, ///< attitude did not start: neither did imu, baro and rc
     NO_IMU,      ///< imu did not start: neither did baro and rc
     NO_BARO,     ///< baro did not start: neither did rc
@@ -280,7 +282,7 @@ enum class StartComponentsResult : std::uint8_t
     quadrille::esc::EscManager &esc = escManager.emplace(diagManager, escBackend);
     if (!esc.init())
     {
-        logger.error() << "esc did not start: no esc, no motor, no sensor, no rc";
+        logger.error() << "esc did not start: no esc, no motor, no attitude, no sensor, no rc";
         return StartComponentsResult::NO_ESC;
     }
     isEscStarted = true;
@@ -288,13 +290,14 @@ enum class StartComponentsResult : std::uint8_t
         motorManager.emplace(diagManager, esc, quadrille::motor::DRONE_MOTOR_CONFIG);
     if (!motor.init())
     {
-        logger.error() << "motor did not start: no motor, no sensor, no rc";
+        logger.error() << "motor did not start: no motor, no attitude, no sensor, no rc";
         return StartComponentsResult::NO_MOTOR;
     }
 
     if (i2cBus.init() != quadrille::i2c::I2c1Bus::InitResult::OK)
     {
-        logger.error() << "the clock of APB1 does not allow the I2C fast mode: no sensor, no rc";
+        logger.error() << "the clock of APB1 does not allow the I2C fast mode: no attitude, no "
+                          "sensor, no rc";
         return StartComponentsResult::NO_I2C_BUS;
     }
 
@@ -445,8 +448,8 @@ void publishCounters()
 }
 
 /** @brief Log how many frames of the ESC were lost since the start, late ones and errors of the
- *         DMA apart, when one of the two has changed, once esc is started: nothing sends a command,
- *         whose answer would tell it */
+ *         DMA apart, when one of the two has changed since the last look, once esc is started:
+ *         nothing sends a command, whose answer would tell it */
 void followLostFrames()
 {
     if (!isEscStarted)
@@ -465,17 +468,22 @@ void followLostFrames()
                                        << dmaErrors << " cut by an error of the DMA";
 }
 
-/** @brief The start-up task: starts the program (startProgram()), then publishes the counters of
- *         datalink and follows the frames of the ESC lost for ever, while the threads of the
- *         objects and of the timers run */
+/** @brief The start-up task: starts the program (startProgram()), then, for ever, publishes the
+ *         counters of datalink and, once a second, follows the frames of the ESC lost, while the
+ *         threads of the objects and of the timers run */
 void startTask(void * /*unused*/)
 {
     startProgram();
+    std::uint32_t beats = 0;
     for (;;)
     {
         vTaskDelay(COUNTERS_PERIOD);
         publishCounters();
-        followLostFrames();
+        ++beats;
+        if (beats % BEATS_PER_LOOK == 0)
+        {
+            followLostFrames();
+        }
     }
 }
 

@@ -3,8 +3,8 @@
 // its telemetry. imu, baro and attitude run in the steps of the simulation: imu reads the simulated
 // IMU and compass, baro the simulated barometer, attitude takes the samples of imu; each publishes
 // to telemetry. esc sends the commands of the four motors to Gazebo, and motor, over it, keeps them
-// cut: nothing applies a thrust yet, so no command is sent, and no motor turns. It runs until
-// SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing in the first second of
+// cut: nothing applies a thrust yet, so the program sends no command, and turns no motor. It runs
+// until SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing in the first second of
 // simulated time.
 
 #include "attitude/services/attitude_manager.hpp"
@@ -165,7 +165,7 @@ class FlightComponents
         quadrille::esc::EscManager &esc = m_esc.emplace(m_diag, m_sim.escBackend());
         if (!esc.init())
         {
-            logger.error() << "esc did not start: no esc, no motor, no sensor";
+            logger.error() << "esc did not start: no esc, no motor, no attitude, no sensor";
             return StartResult::NO_ESC;
         }
         // The settings by default are those of the drone of Gazebo: its rotors are in the order of
@@ -174,7 +174,7 @@ class FlightComponents
             m_motor.emplace(m_diag, esc, quadrille::motor::MotorConfig{});
         if (!motor.init())
         {
-            logger.error() << "motor did not start: no motor, no sensor";
+            logger.error() << "motor did not start: no motor, no attitude, no sensor";
             return StartResult::NO_MOTOR;
         }
 
@@ -281,7 +281,8 @@ int main()
     if (!sim.init())
     {
         // sim logs nothing: it is made before the logs, which read its time.
-        std::cerr << "flight-controller-sim: the clock of Gazebo was not read\n";
+        std::cerr << "flight-controller-sim: no time came from Gazebo, or gz-transport refused a "
+                     "topic; start Gazebo first, with scripts/gazebo.sh\n";
         return EXIT_FAILURE;
     }
 
