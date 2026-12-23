@@ -29,7 +29,8 @@
 // those cut by an error of the DMA apart: at the end of each test, before `k` sticks the processor,
 // and, when no test runs, if one of the two has changed, looked at each second and at each key. At
 // the start, before the first key, the check logs the share of the processor that the frames take:
-// how many times a loop runs in 20 ms before the backend is started, and after. This is the cost of
+// how many times a loop runs in 20 ms before the backend is started, and after, the best of five
+// windows each time, as the probe halts the processor while it connects. This is the cost of
 // the interrupts that send the stops, without that of the commands of a loop.
 
 #include "bench_keys.hpp"
@@ -54,6 +55,7 @@
 
 #include <act_os/clock.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -108,6 +110,10 @@ constexpr std::uint32_t CLIMB_TURNS = 15 * TURNS_PER_SECOND;
 
 /** @brief The time the loop that measures the share of the processor runs */
 constexpr act::os::Clock::duration LOAD_WINDOW = std::chrono::milliseconds{20};
+
+/** @brief The windows of each measure of this share, whose best one counts: the probe that has just
+ *         reset the board halts the processor in one or two of them */
+constexpr int LOAD_WINDOWS = 5;
 
 /** @brief What the task sends, picked by a key */
 enum class Mode : std::uint8_t
@@ -402,6 +408,17 @@ std::uint32_t loopsInWindow()
     return loops;
 }
 
+/** @return The most loops of LOAD_WINDOWS windows: what disturbs one only takes loops away */
+std::uint32_t mostLoopsInWindow()
+{
+    std::uint32_t most = 0;
+    for (int window = 0; window < LOAD_WINDOWS; ++window)
+    {
+        most = std::max(most, loopsInWindow());
+    }
+    return most;
+}
+
 /** @brief The task: starts the ESC, whose share of the processor it logs, then runs the bench;
  *         never returns */
 [[noreturn]] void checkTask(void * /*unused*/)
@@ -414,13 +431,13 @@ std::uint32_t loopsInWindow()
     logger.warning() << "With the connection lost, no key works: cut the power of the ESC first. "
                         "logs.sh may not reach the board";
 
-    const std::uint32_t loopsBefore = loopsInWindow();
+    const std::uint32_t loopsBefore = mostLoopsInWindow();
     if (!escManager.init())
     {
         logger.error() << "esc-board-check: esc did not start";
         halt();
     }
-    const std::uint32_t loopsAfter = loopsInWindow();
+    const std::uint32_t loopsAfter = mostLoopsInWindow();
     constexpr float PERCENT = 100.0F;
     logger.info() << "the frames take "
                   << PERCENT *
