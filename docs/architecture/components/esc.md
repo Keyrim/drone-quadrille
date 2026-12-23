@@ -60,9 +60,9 @@ What needs no register, the [frame](#the-frame) and
 [which one leaves](#the-rate-of-the-frames), builds on every node and is
 tested on the laptop.
 
-The test programs of `esc` are `esc-board-check` on the board, and
-`esc-sim-check` in simulation, both described in
-[tests](../../process/tests.md#manual-tests).
+The test programs of `esc` are `esc-board-check`, which turns the
+[motors on the bench](../../process/tests.md#motors-on-the-bench), and
+`esc-sim-check`, in [simulation](../../process/setup.md#simulation).
 
 ## Inside
 
@@ -101,10 +101,10 @@ fails.
 The two times of `esc` are constants of
 [esc_timings.hpp](../../../cpp/lib/esc/include/esc/constants/esc_timings.hpp):
 
-| Constant       | Value  | Why                                                                                                                                                                                                              |
-| -------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FRAME_PERIOD` | 220 µs | Well above the 1 kHz that the manual of BLHeli_32 asks for at least, on a chip at 48 MHz. With a command each millisecond, no frame is on the lines when the next one comes: at 200 µs, one would start with it. |
-| `COMMAND_HOLD` | 30 ms  | Three turns of the [control loop](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#decision) at its slowest, 100 Hz, and well under the 100 ms of [QG-1](../../specs/context.md#quality-goals).   |
+| Constant       | Value  | Why                                                                                                                                                                                                                                                                     |
+| -------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FRAME_PERIOD` | 220 µs | About 4.5 kHz, over the 1 kHz that the manual of BLHeli_32 asks for at 48 MHz. This minimum rises with the clock of the ESC, not known for ours. With a command each millisecond, no frame is on the lines when the next one comes: at 200 µs, one would start with it. |
+| `COMMAND_HOLD` | 30 ms  | Three turns of the [control loop](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#decision) at its slowest, 100 Hz, and well under the 100 ms of [QG-1](../../specs/context.md#quality-goals).                                                          |
 
 ### The hold
 
@@ -149,18 +149,20 @@ A failure that repeats is logged when it starts and when it ends, never at each
 
 ## Risks
 
-- **A stuck processor** sends no frame: only the ESC can stop the motors then, and
-  after how long is not known ([the hold](#the-hold)).
+- **A stuck processor** sends no frame. The reset that the
+  [failsafe](../../specs/scenarios/failsafe.md#other-triggers) asks for then does not
+  exist yet: no watchdog of the chip is started. Until it does, only the ESC can stop
+  the motors, and after how long is not known ([the hold](#the-hold)).
 - **The other streams of the DMA** may delay the write of the four registers,
   which must be done within a bit: the stream works in direct mode, without the
   FIFO. The one that [receives the radio](uart.md#variants) has the same priority,
-  and wins a tie, as its number is lower. The frames were not looked at under that
-  load. If they suffer from it, the radio gives its stream up and is read by
-  interrupts: decided by the owner.
-- **The high part of a bit** is in no document of the contract with a tolerance.
-  `esc` takes 3/8 of the bit for a 0 and 6/8 for a 1, as
-  [ArduPilot](https://github.com/ArduPilot/ardupilot/blob/Copter-4.5/libraries/AP_HAL/RCOutput.h);
-  Betaflight takes 7/20 and 14/20.
+  and wins a tie, as its number is lower. TBD: the frames under that load; blocked by
+  a program that runs `esc` with the sensors and the radio. If they suffer from it, the
+  radio gives its stream up and is read by interrupts: decided by the owner.
+- **The high part of a bit** is not the same in the two codes of the
+  [contract](../../specs/context.md#outside-elements), and neither gives a tolerance.
+  `esc` has the default one of ArduPilot, 3/8 of the bit for a 0 and 6/8 for a 1;
+  Betaflight has 7/20 and 14/20.
 - **The cut of a late frame**, or an error of the DMA, sets TIM3 up again from its
   reset. No check makes either happen.
 - `quadrille-esc-stm32f405` defines the handlers of DMA 1 stream 7 and of TIM6 in

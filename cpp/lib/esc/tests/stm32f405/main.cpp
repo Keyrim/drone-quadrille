@@ -15,8 +15,9 @@
 // whatever runs; the ends of line are ignored.
 //
 // To stop the motors: any other key, at once. Ctrl-C in `scripts/logs.sh` stops them too, by the
-// last key it sends, unless the connection is lost. After `k`, or with the connection lost, no key
-// stops anything: cut the power of the ESC, or run `scripts/logs.sh` again, which resets the board.
+// last key it sends, unless the connection is lost. After `k`, no key works: cut the power of the
+// ESC, or run `scripts/logs.sh` again, which resets the board. With the connection lost, no key
+// works: cut the power of the ESC first. `scripts/logs.sh` may not reach the board.
 //
 // `esc` logs the frames that did not leave, a late one or an error of the DMA. At the start, before
 // the first key, the check logs the share of the processor that the frames take: how many times a
@@ -354,8 +355,10 @@ std::uint32_t loopsInWindow()
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
     logger.warning() << "REMOVE THE PROPELLERS. Keys: s sequence, r rates, k stuck processor, "
                         "c climb; any other stops, Ctrl-C too";
-    logger.warning() << "After k, or with the connection lost, no key works: cut the power of the "
-                        "ESC, or run logs.sh again, which resets the board";
+    logger.warning() << "After k, no key works: cut the power of the ESC, or run logs.sh again, "
+                        "which resets the board";
+    logger.warning() << "With the connection lost, no key works: cut the power of the ESC first. "
+                        "logs.sh may not reach the board";
 
     const std::uint32_t loopsBefore = loopsInWindow();
     if (!escManager.init())

@@ -164,9 +164,10 @@ DMA 1 stream 7, by its channel 5, takes the request of TIM3 CH3: table 1 of
 [AN4031](https://www.st.com/resource/en/application_note/dm00046011-using-the-stm32f2-stm32f4-and-stm32f7-series-dma-controller-stmicroelectronics.pdf)
 of ST, which gives it for the STM32F427 and the STM32F429.
 
-TBD, both blocked by a measurement on the bench:
+TBD, all blocked by a measurement on the bench:
 
 - the motor that each output turns, and which way;
+- the lowest command at which each motor starts, and holds;
 - whether the ESC stops the motors by itself when no frame comes, and how long
   after. Its manual gives 320 ms, but 30 ms in the first 5 s of running since the
   revision 32.10 of the firmware: that of the ESC is not known.
@@ -227,4 +228,8 @@ joined.
 | RX         | PB7 (AF7)               | GPIO3        |
 
 The 5 V of the board comes from a buck converter fed by the battery. It is
-on no PCB: it is wired loose between the ESC and the board.
+on no PCB: it is wired loose between the ESC and the board. The battery that
+feeds the board powers the ESC too.
+
+TBD: how the board is powered on the bench while the ESC is not; blocked by
+the owner's choice.

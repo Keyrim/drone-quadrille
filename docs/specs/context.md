@@ -116,17 +116,21 @@ flowchart LR
 | Compass       | I2C                                      | Datasheet of the part                                                                                                                                                                                                                                                                            |
 | Barometer     | I2C                                      | Datasheet of the part                                                                                                                                                                                                                                                                            |
 | GPS           | UART                                     | Interface description of the part                                                                                                                                                                                                                                                                |
-| ESC           | DShot, and the telemetry line of the ESC | Two references, below, for DShot; TBD for the telemetry line                                                                                                                                                                                                                                     |
+| ESC           | DShot, and the telemetry line of the ESC | The references below for DShot; TBD for the telemetry line                                                                                                                                                                                                                                       |
 | Wi-Fi network | Wi-Fi                                    | None: it carries what the drone and the ground exchange, both in the system                                                                                                                                                                                                                      |
 | Browser       | The web page                             | Web standards                                                                                                                                                                                                                                                                                    |
 | Gazebo        | gz-transport, simulation platform only   | Message definitions of Gazebo                                                                                                                                                                                                                                                                    |
 
-DShot has no official specification. The contract of the ESC is that of two
+DShot has no official specification. The contract of the ESC is that of these
 references:
 
 - the code of Betaflight 4.3.0,
   [dshot.c](https://github.com/betaflight/betaflight/blob/4.3.0/src/main/drivers/dshot.c)
-  and the `dshot` files next to it: the frame, its values and its bits;
+  and the `dshot` files next to it: the frame, its values, and the order and the
+  rate of its bits;
+- the code of ArduPilot,
+  [RCOutput.h](https://github.com/ArduPilot/ardupilot/blob/Copter-4.5/libraries/AP_HAL/RCOutput.h):
+  how long the line is high for a 0 and for a 1;
 - the
   [manual](https://github.com/bitdump/BLHeli/blob/master/BLHeli_32%20ARM/BLHeli_32%20manual%20ARM%20Rev32.x.pdf)
   of BLHeli_32, the firmware of the ESC: how it arms, the lowest rate of the

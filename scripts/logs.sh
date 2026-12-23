@@ -11,8 +11,8 @@
 #   terminal, the standard input is sent as it comes, and its end, or none at all, only ends the
 #   keys. In the background of a terminal, none is sent.
 #   Whatever ends the script, it first sends a last key, that of Ctrl-C (0x03): it tells the program
-#   of the board that nobody reads any more. Nothing can be sent once the connection is lost: run
-#   the script again, which resets the board.
+#   of the board that nobody reads any more. With the connection lost, no key works, and the
+#   script, run again to reset the board, may not reach it: cut first the power of what it drives.
 #   It starts nothing while the RTT port is taken, by a J-Link server left by a script killed by
 #   SIGKILL for instance: it would connect to that one. A J-Link server that does not serve that
 #   port is not seen.
