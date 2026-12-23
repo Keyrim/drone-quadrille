@@ -5,6 +5,8 @@
 
 find_package(gz-transport REQUIRED)
 find_package(gz-msgs REQUIRED)
+# Reads the model of the drone as Gazebo does, for the tests.
+find_package(sdformat REQUIRED)
 
 add_library(quadrille-sim STATIC
     src/services/sim_baro_backend.cpp
@@ -25,6 +27,7 @@ target_link_libraries(quadrille-sim
 
 quadrille_unit_test(sim-tests
     SOURCES
+        tests/test_gazebo_model.cpp
         tests/test_sim_baro_backend.cpp
         tests/test_sim_esc_backend.cpp
         tests/test_sim_imu_backend.cpp
@@ -32,16 +35,23 @@ quadrille_unit_test(sim-tests
         tests/test_sim_steps.cpp
         tests/test_step_active_object.cpp
     LIBS quadrille-sim quadrille-attitude quadrille-diag-linux telemetry-test-support
+        sdformat::sdformat
 )
 target_include_directories(sim-tests PRIVATE ../baro/tests ../diag/tests ../imu/tests)
+target_compile_definitions(sim-tests PRIVATE
+    QUADRILLE_QUAD_FRAME_SDF="${CMAKE_CURRENT_SOURCE_DIR}/gazebo/common/quad_frame/model.sdf"
+)
 
-# The SDF of the drone and of the world is valid; the plugins it names are not loaded. gz sdf
-# returns 0 even when the check fails, so its answer is read; it finds the model by SDF_PATH.
-add_test(NAME sim-gazebo-sdf
-    COMMAND gz sdf --check ${CMAKE_CURRENT_SOURCE_DIR}/gazebo/flight.sdf
-)
-set_tests_properties(sim-gazebo-sdf PROPERTIES
-    ENVIRONMENT SDF_PATH=${CMAKE_CURRENT_SOURCE_DIR}/gazebo
-    PASS_REGULAR_EXPRESSION "Valid\\."
-    FAIL_REGULAR_EXPRESSION "Error;Warning"
-)
+# The SDF of the world and of each drone is valid; the plugins they name are not loaded. gz sdf
+# returns 0 even when the check fails, so its answer is read; it finds the models by SDF_PATH.
+foreach(drone autopilot own-motors)
+    add_test(NAME sim-gazebo-sdf-${drone}
+        COMMAND gz sdf --check ${CMAKE_CURRENT_SOURCE_DIR}/gazebo/flight.sdf
+    )
+    set_tests_properties(sim-gazebo-sdf-${drone} PROPERTIES
+        ENVIRONMENT
+            SDF_PATH=${CMAKE_CURRENT_SOURCE_DIR}/gazebo/${drone}:${CMAKE_CURRENT_SOURCE_DIR}/gazebo/common
+        PASS_REGULAR_EXPRESSION "Valid\\."
+        FAIL_REGULAR_EXPRESSION "Error;Warning"
+    )
+endforeach()

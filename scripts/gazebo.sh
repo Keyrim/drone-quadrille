@@ -2,36 +2,44 @@
 # Starts Gazebo on the world of the simulated drone, running, until Ctrl-C or its window is closed
 # (docs/process/setup.md).
 #
+# The drone flies with an autopilot, which hides the commands of its motors; with --own-motors, it
+# has none, and its motors turn at the speeds that the program of the drone asks.
+#
 # One Gazebo at a time: two would send two clocks to the same drone.
 #
-# Usage, in the devcontainer, from anywhere in the repository:
-#   scripts/gazebo.sh               with its window, on the display of the host
-#   scripts/gazebo.sh --headless    without
+# Usage, in the devcontainer, from anywhere in the repository, the options in any order:
+#   scripts/gazebo.sh                 with its window, on the display of the host
+#   scripts/gazebo.sh --headless      without
+#   scripts/gazebo.sh --own-motors    with the drone without an autopilot
 set -euo pipefail
 
-usage="usage: scripts/gazebo.sh [--headless]"
+usage="usage: scripts/gazebo.sh [--headless] [--own-motors]"
 options=(-r)
+headless=
+drone=autopilot
 
-[ $# -le 1 ] || {
-    echo "$usage" >&2
+for option; do
+    case $option in
+        --headless)
+            [ -z "$headless" ] || { echo "$usage" >&2; exit 1; }
+            headless=1
+            options+=(-s)
+            ;;
+        --own-motors)
+            [ "$drone" = autopilot ] || { echo "$usage" >&2; exit 1; }
+            drone=own-motors
+            ;;
+        *)
+            echo "$usage" >&2
+            exit 1
+            ;;
+    esac
+done
+
+[ -n "$headless" ] || [ -n "${DISPLAY-}" ] || {
+    echo "ERROR: no display for the window of Gazebo; start it with --headless" >&2
     exit 1
 }
-
-case ${1-} in
-    "")
-        [ -n "${DISPLAY-}" ] || {
-            echo "ERROR: no display for the window of Gazebo; start it with --headless" >&2
-            exit 1
-        }
-        ;;
-    --headless)
-        options+=(-s)
-        ;;
-    *)
-        echo "$usage" >&2
-        exit 1
-        ;;
-esac
 
 if running=$(pgrep '^gz-sim-'); then
     echo "ERROR: Gazebo already runs, process" $running >&2
@@ -39,5 +47,5 @@ if running=$(pgrep '^gz-sim-'); then
 fi
 
 world_dir=$(cd "$(dirname "$0")/../cpp/lib/sim/gazebo" && pwd)
-export GZ_SIM_RESOURCE_PATH=$world_dir
+export GZ_SIM_RESOURCE_PATH=$world_dir/$drone:$world_dir/common
 exec gz sim "${options[@]}" "$world_dir/flight.sdf"

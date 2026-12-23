@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!--
+  The simulated drone without an autopilot (docs/architecture/components/sim.md): its motors turn
+  at the speeds that the program of the drone asks, and the speeds of its rotors are published,
+  for the checks.
+-->
+<sdf version="1.12">
+  <model name="quad">
+    <include merge="true">
+      <uri>model://quad_frame</uri>
+    </include>
+
+    <!-- The speeds of the rotors, each a tenth of the real one: rotorVelocitySlowdownSim. -->
+    <plugin filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
+      <topic>/quad/rotors</topic>
+    </plugin>
+  </model>
+</sdf>

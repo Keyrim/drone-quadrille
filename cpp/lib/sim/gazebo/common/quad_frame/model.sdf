@@ -1,13 +1,14 @@
 <?xml version="1.0"?>
 <!--
-  The simulated drone (docs/architecture/components/sim.md). X forward, Y left, Z up: the orange
-  side is the front.
+  The frame of the simulated drone (docs/architecture/components/sim.md): its body, its rotors,
+  its motors and its sensors. A model quad includes it, and adds what is its own. X forward, Y
+  left, Z up: the orange side is the front.
 
-  The masses, the inertias, the arms, the motors and the gains of the autopilot are those of the
-  X3, the example quadcopter of Gazebo, for which this autopilot is set.
+  The masses, the inertias, the arms and the motors are those of the X3, the example quadcopter of
+  Gazebo.
 -->
 <sdf version="1.12">
-  <model name="quad">
+  <model name="quad_frame">
     <link name="body">
       <inertial>
         <mass>1.5</mass>
@@ -385,7 +386,7 @@
       </axis>
     </joint>
 
-    <!-- The motors: they turn the rotors at the speeds the autopilot asks. -->
+    <!-- The motors: they turn the rotors at the speeds asked on /quad/command/motor_speed. -->
     <plugin filename="gz-sim-multicopter-motor-model-system"
             name="gz::sim::systems::MulticopterMotorModel">
       <robotNamespace>quad</robotNamespace>
@@ -461,48 +462,6 @@
       <motorSpeedPubTopic>motor_speed/3</motorSpeedPubTopic>
       <rotorVelocitySlowdownSim>10</rotorVelocitySlowdownSim>
       <motorType>velocity</motorType>
-    </plugin>
-
-    <!--
-      The autopilot: it holds the speed last received on /quad/cmd_vel, in the axes of the drone.
-      The motors do not turn before the first one; false on /quad/enable stops them.
-    -->
-    <plugin filename="gz-sim-multicopter-control-system"
-            name="gz::sim::systems::MulticopterVelocityControl">
-      <robotNamespace>quad</robotNamespace>
-      <commandSubTopic>cmd_vel</commandSubTopic>
-      <enableSubTopic>enable</enableSubTopic>
-      <comLinkName>body</comLinkName>
-      <velocityGain>2.7 2.7 2.7</velocityGain>
-      <attitudeGain>2 3 0.15</attitudeGain>
-      <angularRateGain>0.4 0.52 0.18</angularRateGain>
-      <maximumLinearAcceleration>2 2 2</maximumLinearAcceleration>
-      <rotorConfiguration>
-        <rotor>
-          <jointName>rotor_0_joint</jointName>
-          <forceConstant>8.54858e-06</forceConstant>
-          <momentConstant>0.016</momentConstant>
-          <direction>1</direction>
-        </rotor>
-        <rotor>
-          <jointName>rotor_1_joint</jointName>
-          <forceConstant>8.54858e-06</forceConstant>
-          <momentConstant>0.016</momentConstant>
-          <direction>1</direction>
-        </rotor>
-        <rotor>
-          <jointName>rotor_2_joint</jointName>
-          <forceConstant>8.54858e-06</forceConstant>
-          <momentConstant>0.016</momentConstant>
-          <direction>-1</direction>
-        </rotor>
-        <rotor>
-          <jointName>rotor_3_joint</jointName>
-          <forceConstant>8.54858e-06</forceConstant>
-          <momentConstant>0.016</momentConstant>
-          <direction>-1</direction>
-        </rotor>
-      </rotorConfiguration>
     </plugin>
   </model>
 </sdf>
