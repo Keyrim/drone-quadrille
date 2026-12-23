@@ -469,7 +469,8 @@ int main()
     }
     const quadrille::sim::SimMotors motors = quadrille::sim::simMotorsOf(DRONE);
     SimManager sim{{.motors = motors}};
-    // From here on, each way out stops sim first: nothing of Gazebo reaches what is destroyed.
+    // From here on, each way out stops sim first: once stop() has returned, no step runs, so none
+    // calls what is being destroyed.
     if (!sim.init())
     {
         sim.stop();

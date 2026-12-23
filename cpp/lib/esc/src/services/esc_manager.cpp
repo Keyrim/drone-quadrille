@@ -96,7 +96,7 @@ void EscManager::followFailures(bool isSent)
     {
         if (m_failedSends == 0)
         {
-            m_logger.error() << "send failed: the frames did not leave";
+            m_logger.error() << "send failed: frames were lost, before these commands or theirs";
         }
         ++m_failedSends;
     }

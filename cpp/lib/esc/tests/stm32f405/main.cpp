@@ -13,7 +13,8 @@
 //
 // A motor turns at a command of 0.08 but in `c`. A key above starts its test, from its start, when
 // no test runs, and only when it comes alone in its millisecond, ends of line apart: a word sent at
-// once starts nothing. With no test running, an end of line does nothing.
+// once starts nothing. With no test running, an end of line does nothing; in the second after a
+// stop, below, it counts as any key.
 //
 // To stop the motors: any key, at once, Enter and the keys above included. After a stop by a key, a
 // key above is taken again only once no key at all has come for 1 s: several keys hit in a hurry,

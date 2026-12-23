@@ -203,7 +203,8 @@ To stop the motors:
 
 - press any key: while a test runs, each one stops it, Enter, Ctrl-C and those of the
   table included. Several keys hit in a hurry, or one held down, stop it too, and start
-  nothing;
+  nothing. The best one is the space bar, which never starts a test: a key of the table
+  typed just after a test has ended by itself starts its own;
 - once `k` has stuck the processor, no key works: cut the power of the ESC, or run
   `scripts/logs.sh stm32f405` again, which resets the board;
 - with the connection to the board lost, no key works: cut the power of the ESC first.

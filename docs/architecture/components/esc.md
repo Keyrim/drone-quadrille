@@ -129,12 +129,12 @@ A failure that repeats is logged when it starts and when it ends, never at each
 `send()`. As built, in
 [esc_manager.cpp](../../../cpp/lib/esc/src/services/esc_manager.cpp):
 
-| What                     | Logged                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------- |
-| `init()` fails           | One error: the backend is busy, or has no output.                               |
-| A hold ended             | One warning, at the next `send()`.                                              |
-| A command is not finite  | One error for the first one of a run, then one info at its end, with its count. |
-| The frames did not leave | The same.                                                                       |
+| What                                                          | Logged                                                                          |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `init()` fails                                                | One error: the backend is busy, or has no output.                               |
+| A hold ended                                                  | One warning, at the next `send()`.                                              |
+| A command is not finite                                       | One error for the first one of a run, then one info at its end, with its count. |
+| Frames were lost, before the commands of a `send()` or theirs | The same.                                                                       |
 
 ## Debt
 
