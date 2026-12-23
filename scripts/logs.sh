@@ -7,10 +7,10 @@
 #   reader connects wait in the RTT buffer of the board (1 KB) and come first. JLinkRTTLogger,
 #   the tool made for it, does not find the control block of RTT through this J-Link.
 #   The keys typed go to the board, over the same connection, for a program that reads some: in a
-#   terminal, each one as it is typed, with no Enter, Ctrl-Z, Ctrl-S and Ctrl-Q included. With no
-#   terminal, the standard input is sent as it comes, its ends of line too, which the program may
-#   take for keys; its end, or none at all, only ends the keys. In the background of a terminal,
-#   none is sent.
+#   terminal, each one as it is typed, with no Enter, Ctrl-Z, Ctrl-S and Ctrl-Q included; those
+#   typed before the connection are thrown away. With no terminal, the standard input is sent as it
+#   comes, its ends of line too, which the program may take for keys; its end, or none at all, only
+#   ends the keys. In the background of a terminal, none is sent.
 #   Whatever ends the script, it first sends a last key, that of Ctrl-C (0x03): it tells the program
 #   of the board that nobody reads any more. With the connection lost, no key works, and the
 #   script, run again to reset the board, may not reach it: cut first the power of what it drives.
@@ -103,6 +103,9 @@ case $preset in
         if holds_terminal; then
             settings=$(stty -g)
             stty -icanon -ixon susp undef min 1 time 0
+            # What the terminal kept until now was not typed for the program that has just started.
+            # Each read ends after 0.1 s, or at a NUL.
+            while read -r -d '' -t 0.1; do :; done
         fi
 
         # The keys, in the background. SIGTTIN is ignored: in a script run in the background of a
