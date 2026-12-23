@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -55,6 +56,24 @@ TEST(DshotFrameTest, BurstOfFourOutputs)
     for (std::size_t i = 16 * ESC_OUTPUTS; i < burst.size(); ++i)
     {
         EXPECT_EQ(burst[i], 0);
+    }
+}
+
+TEST(DshotFrameTest, EachOutputItsOwnFrame)
+{
+    // The commands of the values 48, 0, 2047 and 1046, and the frames of these values
+    constexpr EscCommands COMMANDS{1e-6F, 0.0F, 1.0F, 0.4992F};
+    constexpr std::array<std::uint16_t, ESC_OUTPUTS> FRAMES{0x0606, 0x0000, 0xFFEE, 0x82C6};
+    DshotBurst burst{};
+    writeBurst(COMMANDS, burst);
+    for (std::size_t output = 0; output < ESC_OUTPUTS; ++output)
+    {
+        for (std::size_t slot = 0; slot < 16; ++slot)
+        {
+            const bool one = ((FRAMES.at(output) >> (15 - slot)) & 1) != 0;
+            EXPECT_EQ(burst.at((slot * ESC_OUTPUTS) + output), one ? 210 : 105)
+                << "output " << output + 1 << ", slot " << slot;
+        }
     }
 }
 

@@ -58,7 +58,9 @@ class DshotPacer
 
     /**
      * @brief FRAME_PERIOD has passed since the last start
-     * @details A frame still running is counted late, and a frame is started all the same.
+     * @details A frame still running is counted late, and a frame is started all the same: the
+     *          owner first stops the transfer that runs, and lets no end of the frame it cut reach
+     *          onFrameEnd(), which would take it for the end of the new one.
      * @return The frame to start now, never NONE: the command that waits, else the current one, or
      *         the stops once its hold has ended
      */
@@ -66,30 +68,35 @@ class DshotPacer
 
     /**
      * @brief The number of commands whose hold ended with no new one
-     * @details Written by onBeat(), and read by the thread too.
+     * @details Written by onBeat(). The thread reads it with the interrupts masked, as it calls
+     *          commit(): it is a plain variable, whose old value the compiler may keep otherwise.
      */
     [[nodiscard]] std::uint32_t silences() const;
 
     /**
      * @brief The number of beats that found a frame still running
-     * @details Written by onBeat(), and read by the thread too.
+     * @details Written by onBeat(), and read by the thread as silences().
      */
     [[nodiscard]] std::uint32_t lateFrames() const;
 
   private:
-    /** Hold a frame as running, and as the one to send again */
+    /**
+     * @brief Hold a frame as running, and as the one to send again; no command waits any more
+     * @param frame The frame, never NONE
+     * @return The same frame, for the owner to start
+     */
     Frame start(Frame frame);
 
     Frame m_current{Frame::STOPS}; ///< The one that onBeat() sends again
     Frame m_written{Frame::FIRST}; ///< The buffer of the last beginWrite()
     bool m_isRunning{false};
-    bool m_isWaiting{false}; ///< m_written is committed and not started
+    bool m_isWaiting{false};  ///< m_written is committed and not started
     std::uint32_t m_beats{0}; ///< The beats of the hold of the current command
     std::uint32_t m_silences{0};
     std::uint32_t m_lateFrames{0};
 };
 
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers): the value checked
+// NOLINTNEXTLINE(*-magic-numbers): the value checked
 static_assert(DshotPacer::HOLD_BEATS == 137);
 
 } // namespace quadrille::esc

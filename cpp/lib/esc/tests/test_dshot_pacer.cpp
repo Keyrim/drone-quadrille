@@ -21,6 +21,9 @@ namespace
     /** The beats watched once the stops have taken the place of a command */
     constexpr std::uint32_t STOPPED_BEATS{100};
 
+    /** The beats of a command before a new one, within its hold */
+    constexpr std::uint32_t BEATS_BEFORE_THE_NEXT{100};
+
     /** A pacer whose command has been sent and has ended, and that command */
     Frame sendOne(DshotPacer &pacer)
     {
@@ -136,6 +139,26 @@ TEST(DshotPacer, StopsAfterTheHold)
     EXPECT_EQ(pacer.silences(), 1U);
 }
 
+TEST(DshotPacer, ANewCommandRestartsTheHold)
+{
+    DshotPacer pacer;
+    const Frame first = sendOne(pacer);
+    for (std::uint32_t beat = 1; beat <= BEATS_BEFORE_THE_NEXT; ++beat)
+    {
+        expectBeat(pacer, first);
+    }
+
+    const Frame second = sendOne(pacer);
+    EXPECT_NE(second, first);
+    for (std::uint32_t beat = 1; beat <= HELD_BEATS; ++beat)
+    {
+        expectBeat(pacer, second);
+    }
+    EXPECT_EQ(pacer.silences(), 0U);
+    expectBeat(pacer, Frame::STOPS);
+    EXPECT_EQ(pacer.silences(), 1U);
+}
+
 TEST(DshotPacer, BackAfterASilence)
 {
     DshotPacer pacer;
@@ -163,6 +186,20 @@ TEST(DshotPacer, ALateFrameIsCounted)
     EXPECT_EQ(pacer.lateFrames(), 0U);
     EXPECT_NE(pacer.onBeat(), Frame::NONE);
     EXPECT_EQ(pacer.lateFrames(), 1U);
+}
+
+TEST(DshotPacer, ALateBeatTakesTheCommandThatWaits)
+{
+    DshotPacer pacer;
+    const Frame running = pacer.beginWrite();
+    EXPECT_EQ(pacer.commit(), running);
+    const Frame waiting = pacer.beginWrite();
+    EXPECT_NE(waiting, running);
+    EXPECT_EQ(pacer.commit(), Frame::NONE);
+
+    EXPECT_EQ(pacer.onBeat(), waiting);
+    EXPECT_EQ(pacer.lateFrames(), 1U);
+    EXPECT_EQ(pacer.onFrameEnd(), Frame::NONE); // it waits no more
 }
 
 } // namespace quadrille::esc

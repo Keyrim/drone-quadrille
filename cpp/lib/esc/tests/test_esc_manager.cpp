@@ -63,16 +63,22 @@ namespace
         EXPECT_TRUE(m_manager.init());
         EXPECT_EQ(m_backend.starts, 1U);
         EXPECT_EQ(lines(), 0U);
+    }
 
+    TEST_F(EscManagerTest, FailsWithABusyBackend)
+    {
         m_backend.startResult = AbsEscBackend::StartResult::BUSY;
         EXPECT_FALSE(m_manager.init());
         EXPECT_EQ(m_sink.linesWith({"ERROR", " esc: ", "not started: the backend is busy"}), 1U);
         EXPECT_EQ(lines(), 1U);
+    }
 
+    TEST_F(EscManagerTest, FailsWithoutAnOutput)
+    {
         m_backend.startResult = AbsEscBackend::StartResult::NO_OUTPUT;
         EXPECT_FALSE(m_manager.init());
         EXPECT_EQ(m_sink.linesWith({"ERROR", " esc: ", "not started: no output"}), 1U);
-        EXPECT_EQ(lines(), 2U);
+        EXPECT_EQ(lines(), 1U);
     }
 
     TEST_F(EscManagerTest, SendsWhatItIsGiven)
