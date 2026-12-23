@@ -23,3 +23,18 @@ if(QUADRILLE_NODE STREQUAL "linux")
     )
     target_include_directories(motor-tests PRIVATE ../diag/tests ../esc/tests)
 endif()
+
+if(QUADRILLE_NODE STREQUAL "stm32f405")
+    # The test program of the board: each motor of the drone turned by its place, by a key, on RTT,
+    # which gives the key too.
+    quadrille_stm32f405_executable(motor-board-check tests/stm32f405/main.cpp)
+    target_link_libraries(motor-board-check
+        PRIVATE
+            quadrille-motor
+            quadrille-esc-stm32f405
+            esc-check
+            quadrille-time-stm32f405
+            quadrille-diag-stm32f405
+            segger-rtt
+    )
+endif()
