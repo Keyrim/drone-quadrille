@@ -74,7 +74,7 @@ class MotorManager : public act::foundation::AbsManager
     /**
      * @brief End the cut
      * @note From any thread; never waits. Between cut() and release(), the last one wins. A
-     *       release() made before init() has no effect: init() cuts.
+     *       release() made before init() is dropped by init(), which cuts.
      */
     void release();
 

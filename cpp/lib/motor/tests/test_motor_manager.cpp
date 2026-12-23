@@ -311,14 +311,17 @@ namespace
 
     TEST_F(MotorManagerTest, SendsBeforeItLogsAChangeOfTheCut)
     {
+        // Logs of its own, which the sink outlives
         SentAtEachLineSink sink{m_backend};
-        ASSERT_EQ(m_diag.addSink(sink), diag::DiagManager::AddSinkResult::OK);
-        ASSERT_TRUE(m_manager.init());
+        diag::DiagManager diag{m_clocks, sink};
+        ASSERT_TRUE(diag.init());
+        MotorManager manager{diag, m_esc, MotorConfig{}};
+        ASSERT_TRUE(manager.init());
 
-        m_manager.release();
-        static_cast<void>(m_manager.apply(FULL));
-        m_manager.cut();
-        static_cast<void>(m_manager.apply(FULL));
+        manager.release();
+        static_cast<void>(manager.apply(FULL));
+        manager.cut();
+        static_cast<void>(manager.apply(FULL));
 
         // The commands of the call that logs are sent already
         EXPECT_EQ(sink.sentAtLine, (std::vector<std::size_t>{1U, 2U}));
