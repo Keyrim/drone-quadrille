@@ -27,10 +27,10 @@
 //
 // `esc` logs that frames were lost; the check logs how many since the start, the late ones and
 // those cut by an error of the DMA apart: at the end of each test, before `k` sticks the processor,
-// and, when no test runs, if one of the two has changed, looked at each second. At the start,
-// before the first key, the check logs the share of the processor that the frames take: how many
-// times a loop runs in 20 ms before the backend is started, and after. This is the cost of the
-// interrupts that send the stops, without that of the commands of a loop.
+// and, when no test runs, if one of the two has changed, looked at each second and at each key. At
+// the start, before the first key, the check logs the share of the processor that the frames take:
+// how many times a loop runs in 20 ms before the backend is started, and after. This is the cost of
+// the interrupts that send the stops, without that of the commands of a loop.
 
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"

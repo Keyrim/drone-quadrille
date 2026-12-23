@@ -7,14 +7,15 @@
 #   reader connects wait in the RTT buffer of the board (1 KB) and come first. JLinkRTTLogger,
 #   the tool made for it, does not find the control block of RTT through this J-Link.
 #   The keys typed go to the board, over the same connection, for a program that reads some: in a
-#   terminal, each one as it is typed, with no Enter, Ctrl-Z, Ctrl-S and Ctrl-Q included; those
-#   typed before the connection are thrown away, and that of Ctrl-C (0x03) is sent in their place:
-#   the program knows that keys may have been hit until then. With no terminal, the standard input
-#   is sent as it comes, its ends of line too, which the program may take for keys; its end, or none
-#   at all, only ends the keys. In the background of a terminal, none is sent.
-#   Whatever ends the script, it first sends a last key, that of Ctrl-C (0x03): it tells the program
-#   of the board that nobody reads any more. With the connection lost, no key works, and the
-#   script, run again to reset the board, may not reach it: cut first the power of what it drives.
+#   terminal, each one as it is typed, with no Enter, Ctrl-Z, Ctrl-S and Ctrl-Q included. With no
+#   terminal, the standard input is sent as it comes, its ends of line too, which the program may
+#   take for keys; its end, or none at all, only ends the keys. In the background of a terminal, none
+#   is sent.
+#   The script sends a key of its own, that of Ctrl-C (0x03), a key like the others for the program:
+#   in a terminal, as it connects, in place of those typed before, which are thrown away; and always
+#   as it ends, whatever ends it, since no other key can follow. With the connection lost, no key
+#   works, and the script, run again to reset the board, may not reach it: cut first the power of
+#   what it drives.
 #   It starts nothing while the RTT port is taken, by a J-Link server left by a script killed by
 #   SIGKILL for instance: it would connect to that one. The board is then not reset, and its program
 #   goes on, with what it drives. A J-Link server that does not serve that port is not seen.

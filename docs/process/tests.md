@@ -215,7 +215,8 @@ the motor that turned turns again, with no key
 ([the hold](../architecture/components/esc.md#the-hold)).
 
 A test starts only by its key, alone, after one second at rest with no key: several keys
-hit to stop a motor, or one held down, turn no other. The logs say that a key is ignored.
+hit to stop a motor, or one held down, turn no other. The logs tell the first key
+of a test that is ignored.
 
 | Key | What it does                                                                           |
 | --- | -------------------------------------------------------------------------------------- |
