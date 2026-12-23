@@ -8,14 +8,15 @@
 #   the tool made for it, does not find the control block of RTT through this J-Link.
 #   The keys typed go to the board, over the same connection, for a program that reads some: in a
 #   terminal, each one as it is typed, with no Enter, Ctrl-Z, Ctrl-S and Ctrl-Q included. With no
-#   terminal, the standard input is sent as it comes, and its end, or none at all, only ends the
-#   keys. In the background of a terminal, none is sent.
+#   terminal, the standard input is sent as it comes, its ends of line too, which the program may
+#   take for keys; its end, or none at all, only ends the keys. In the background of a terminal,
+#   none is sent.
 #   Whatever ends the script, it first sends a last key, that of Ctrl-C (0x03): it tells the program
 #   of the board that nobody reads any more. With the connection lost, no key works, and the
 #   script, run again to reset the board, may not reach it: cut first the power of what it drives.
 #   It starts nothing while the RTT port is taken, by a J-Link server left by a script killed by
-#   SIGKILL for instance: it would connect to that one. A J-Link server that does not serve that
-#   port is not seen.
+#   SIGKILL for instance: it would connect to that one. The board is then not reset, and its program
+#   goes on, with what it drives. A J-Link server that does not serve that port is not seen.
 # - esp32c3: its USB serial port, in picocom; reset the module to see the first lines. ESPPORT
 #   picks the port, /dev/ttyACM0 by default.
 #
@@ -66,7 +67,7 @@ case $preset in
 
         rtt_port=19021
         ! listens "$rtt_port" || {
-            echo "ERROR: the RTT port $rtt_port is taken, by a J-Link server perhaps; find it with: pgrep -af JLink" >&2
+            echo "ERROR: the board was not reset, its program goes on: the RTT port $rtt_port is taken, by a J-Link server perhaps; find it with: pgrep -af JLink" >&2
             exit 1
         }
         script=$(mktemp)
