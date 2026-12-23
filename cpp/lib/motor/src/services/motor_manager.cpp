@@ -21,6 +21,9 @@ MotorManager::MotorManager(diag::DiagManager &diag, esc::EscManager &esc, const 
 
 bool MotorManager::init()
 {
+    // A release made before is dropped, whether the settings are valid or not. Before m_isReady,
+    // so that no apply() sees the settings checked and that release
+    cut();
     if (!isValid(m_config))
     {
         m_logger.error() << "not started: the order needs four outputs of the ESC, each once, "
@@ -36,12 +39,6 @@ esc::EscManager::SendResult MotorManager::apply(const MotorThrusts &thrusts)
     // Read once: the four commands are all cut, or none is. With settings that are not checked,
     // nothing turns, and no output of the order is used
     const bool isCutNow = !m_isReady || m_isCut.load();
-    if (isCutNow != m_wasCut)
-    {
-        m_logger.info() << (isCutNow ? "cut: the motors are stopped" : "released");
-        m_wasCut = isCutNow;
-    }
-
     // Stops, unless the motors are released
     esc::EscCommands commands{};
     if (!isCutNow)
@@ -56,7 +53,15 @@ esc::EscManager::SendResult MotorManager::apply(const MotorThrusts &thrusts)
         commands.at(m_config.order.frontLeft) = commandOf(thrusts.frontLeft);
         commands.at(m_config.order.rearRight) = commandOf(thrusts.rearRight);
     }
-    return m_esc.send(commands);
+    const esc::EscManager::SendResult result = m_esc.send(commands);
+
+    // Once sent, so that the log does not delay the stops of a cut
+    if (isCutNow != m_wasCut)
+    {
+        m_logger.info() << (isCutNow ? "cut: the motors are stopped" : "released");
+        m_wasCut = isCutNow;
+    }
+    return result;
 }
 
 void MotorManager::cut()

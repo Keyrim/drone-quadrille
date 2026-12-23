@@ -46,15 +46,16 @@ class MotorManager : public act::foundation::AbsManager
 
   public:
     /**
-     * @brief Check the settings; the motors stay cut
-     * @note Called once, before the first apply().
+     * @brief Cut the motors, and check the settings
+     * @note Called once, before the first apply(). The motors are cut when it returns, whether it
+     *       succeeds or not.
      * @return false when the settings are not valid (isValid()), logged; else true
      */
     bool init() override;
 
     /**
      * @brief Send the thrusts wanted of the four motors to the ESC; never waits
-     * @note From one thread, the control loop. Until init() has succeeded, it sends four stops,
+     * @note From one thread. Until init() has succeeded, it sends four stops,
      *       whatever release() said. A change of the cut that it sees is logged.
      * @param thrusts The share of the most that each motor gives, limited to 0 to 1; not looked
      *        at while the motors are cut. If one is not finite, the four motors are stopped
@@ -71,13 +72,14 @@ class MotorManager : public act::foundation::AbsManager
     void cut();
 
     /**
-     * @brief End the cut: what the arming calls
-     * @note From any thread; never waits. Between cut() and release(), the last one wins.
+     * @brief End the cut
+     * @note From any thread; never waits. Between cut() and release(), the last one wins. A
+     *       release() made before init() has no effect: init() cuts.
      */
     void release();
 
     /**
-     * @brief Whether cut() holds, or nothing has released the cut of the start
+     * @brief Whether cut() holds, or nothing has released the cut of the start or of init()
      * @note From any thread. Before init() has succeeded, apply() sends stops even when false.
      * @return true while the motors are cut
      */
@@ -90,9 +92,9 @@ class MotorManager : public act::foundation::AbsManager
 
     /**
      * @brief The cut, written by any thread
-     * @note Read and written in sequentially consistent order, so that all the threads see the
-     *       calls of cut() and release() in one order, the one apply() follows; what it costs is
-     *       nothing at the rate of the loop.
+     * @note An apply() starts once cut() has returned when its thread has learnt it by a release
+     *       and an acquire, as of a mutex: the cut then happens before its read, which gives the
+     *       cut under any memory order. So the default one, sequentially consistent, is kept.
      */
     std::atomic<bool> m_isCut{true};
     bool m_isReady{false}; ///< init() succeeded

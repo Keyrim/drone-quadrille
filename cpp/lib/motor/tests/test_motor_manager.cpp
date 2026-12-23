@@ -1,8 +1,10 @@
 #include "capture_log_sink.hpp"
 #include "fake_esc_backend.hpp"
 
+#include "diag/services/abs_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "esc/models/esc_commands.hpp"
+#include "esc/services/abs_esc_backend.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "motor/models/motor_config.hpp"
 #include "motor/models/motor_thrusts.hpp"
@@ -17,7 +19,9 @@
 #include <cstddef>
 #include <limits>
 #include <stop_token>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 namespace quadrille::motor
 {
@@ -40,6 +44,31 @@ namespace
     /** @brief The most that the four motors can be asked */
     constexpr MotorThrusts FULL{
         .frontRight = 1.0F, .rearLeft = 1.0F, .frontLeft = 1.0F, .rearRight = 1.0F};
+
+    /** @brief A sink that notes, at each line, how many commands the backend has been given */
+    class SentAtEachLineSink : public diag::AbsLogSink
+    {
+      public:
+        explicit SentAtEachLineSink(const esc::FakeEscBackend &backend)
+            : m_backend(backend)
+        {
+        }
+
+        [[nodiscard]] StartResult start() override
+        {
+            return StartResult::OK;
+        }
+
+        void write(std::string_view /*line*/) override
+        {
+            sentAtLine.push_back(m_backend.sent.size());
+        }
+
+        std::vector<std::size_t> sentAtLine; ///< One count per line written, in order
+
+      private:
+        const esc::FakeEscBackend &m_backend;
+    };
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class MotorManagerTest : public ::testing::Test
@@ -83,11 +112,13 @@ namespace
         {
             m_sink.lines.clear();
             MotorManager manager{m_diag, m_esc, {.order = order}};
+            manager.release(); // Too early, as before an init() that succeeds
 
             EXPECT_FALSE(manager.init());
             EXPECT_EQ(m_sink.linesWith({"ERROR", " motor: ", "not started"}), 1U);
             EXPECT_EQ(lines(), 1U);
 
+            EXPECT_TRUE(manager.isCut());
             manager.release();
             EXPECT_EQ(sentFor(manager, FULL), STOPS);
             EXPECT_EQ(lines(), 1U);
@@ -116,7 +147,9 @@ namespace
                     static_cast<void>(m_manager.apply(FULL));
                     if (startsAfterTheCut)
                     {
-                        turning += m_backend.sent.back() == STOPS ? 0 : 1;
+                        const bool isStopped =
+                            !m_backend.sent.empty() && m_backend.sent.back() == STOPS;
+                        turning += isStopped ? 0 : 1;
                         ++checked;
                     }
                     ++applies;
@@ -156,6 +189,19 @@ namespace
         // While it is cut, the thrusts are not looked at
         EXPECT_EQ(sentFor(m_manager, {.frontRight = NOT_A_NUMBER, .rearLeft = INFINITE}), STOPS);
         EXPECT_EQ(lines(), 0U);
+    }
+
+    TEST_F(MotorManagerTest, StartingKeepsTheMotorsCut)
+    {
+        // A release made too early is not kept for later
+        m_manager.release();
+        ASSERT_TRUE(m_manager.init());
+
+        EXPECT_TRUE(m_manager.isCut());
+        EXPECT_EQ(sentFor(m_manager, FULL), STOPS);
+
+        m_manager.release();
+        EXPECT_EQ(sentFor(m_manager, FULL), FULL_COMMANDS);
     }
 
     TEST_F(MotorManagerTest, SendsStopsBeforeItsInit)
@@ -248,6 +294,34 @@ namespace
         // An output used twice, then one that does not exist
         expectRefused({.frontRight = 1, .rearLeft = 1, .frontLeft = 2, .rearRight = 3});
         expectRefused({.frontRight = 4, .rearLeft = 1, .frontLeft = 2, .rearRight = 3});
+    }
+
+    TEST_F(MotorManagerTest, ReturnsAFailureOfTheEscWithoutLoggingIt)
+    {
+        ASSERT_TRUE(m_manager.init());
+        m_manager.release();
+        ASSERT_EQ(sentFor(m_manager, FULL), FULL_COMMANDS); // The release is logged
+        ASSERT_EQ(lines(), 1U);
+
+        m_backend.sendResult = esc::AbsEscBackend::SendResult::FAILED;
+        EXPECT_EQ(m_manager.apply(FULL), esc::EscManager::SendResult::FAILED);
+
+        EXPECT_EQ(lines(), 1U);
+    }
+
+    TEST_F(MotorManagerTest, SendsBeforeItLogsAChangeOfTheCut)
+    {
+        SentAtEachLineSink sink{m_backend};
+        ASSERT_EQ(m_diag.addSink(sink), diag::DiagManager::AddSinkResult::OK);
+        ASSERT_TRUE(m_manager.init());
+
+        m_manager.release();
+        static_cast<void>(m_manager.apply(FULL));
+        m_manager.cut();
+        static_cast<void>(m_manager.apply(FULL));
+
+        // The commands of the call that logs are sent already
+        EXPECT_EQ(sink.sentAtLine, (std::vector<std::size_t>{1U, 2U}));
     }
 
     TEST_F(MotorManagerTest, LogsTheCutOnce)
