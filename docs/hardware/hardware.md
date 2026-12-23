@@ -232,5 +232,9 @@ The 5 V of the board comes from a buck converter fed by the battery. It is
 on no PCB: it is wired loose between the ESC and the board. The battery that
 feeds the board powers the ESC too.
 
-TBD: how the board is powered on the bench while the ESC is not; blocked by
-the owner's choice.
+On the bench, with no battery, a USB port feeds the board alone: its 5 V comes in
+by the `+5` pin of a UART connector. The board then runs while the ESC is not powered.
+
+TBD: whether the USB may go on feeding the board once the battery powers the ESC,
+and the buck converter with it; blocked by the pin of the board that the buck
+converter is wired to.

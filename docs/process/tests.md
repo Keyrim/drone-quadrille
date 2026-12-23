@@ -220,9 +220,10 @@ or reset, and `scripts/logs.sh stm32f405` resets it: the four lines
 [float](../architecture/components/esc.md#the-hold) until the program drives them, and what
 an ESC that is armed makes of it is not known.
 
-**Do not plug the battery in to feed the board: it powers the ESC too.** How to feed the
-board alone is a TBD of [hardware](../hardware/hardware.md#wiring): the tests of the motors
-wait for it.
+**Do not plug the battery in to feed the board: it powers the ESC too.** Feed the
+board alone by USB, as [hardware](../hardware/hardware.md#wiring) says. Its TBD on the USB
+and the battery together is lifted before the ESC is powered: the tests of the motors wait
+for it there.
 
 `esc-board-check` and `motor-board-check` turn the motors by the keys typed in
 `scripts/logs.sh stm32f405`: one key, with no Enter ([logs](setup.md#logs)). Without a key,
