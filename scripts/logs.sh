@@ -6,9 +6,13 @@
 #   while it reads, so the reset cannot come after the reader. The lines written before the
 #   reader connects wait in the RTT buffer of the board (1 KB) and come first. JLinkRTTLogger,
 #   the tool made for it, does not find the control block of RTT through this J-Link.
-#   What is typed goes to the board, over the same connection, at each Enter: the keys of a program
-#   that reads some. With no terminal, the standard input is sent as it comes, and its end, or none
-#   at all, only ends the keys.
+#   The keys typed go to the board, over the same connection, for a program that reads some: in a
+#   terminal, each one as it is typed, with no Enter, Ctrl-Z included. With no terminal, the
+#   standard input is sent as it comes, and its end, or none at all, only ends the keys. In the
+#   background of a terminal, none is sent.
+#   Whatever ends the script, it first sends a last key, that of Ctrl-C (0x03): it tells the program
+#   of the board that nobody reads any more. Nothing can be sent once the connection is lost: run
+#   the script again, which resets the board.
 # - esp32c3: its USB serial port, in picocom; reset the module to see the first lines. ESPPORT
 #   picks the port, /dev/ttyACM0 by default.
 #
@@ -18,6 +22,32 @@ set -euo pipefail
 
 usage="usage: scripts/logs.sh stm32f405|esp32c3"
 preset=${1:?$usage}
+
+# True in the foreground of a terminal. In its background, a change of its settings would stop the
+# script.
+holds_terminal() {
+    local group foreground
+    [[ -t 0 ]] || return
+    read -r _ _ _ _ group _ _ foreground _ < "/proc/$$/stat"
+    [[ $group == "$foreground" ]]
+}
+
+# The way out of the logs of the flight controller board, whatever ends them.
+leave() {
+    set +e
+    # Nothing cuts it short: neither a second Ctrl-C, nor a connection that is lost.
+    trap '' HUP INT PIPE TERM
+    if [[ -n $keys ]]; then
+        # No key may follow the last one.
+        kill "$keys"
+        wait "$keys"
+        # The server passes the last key on to the board: it is given the time to.
+        printf '\003' >&3 && sleep 0.3
+    fi
+    [[ -z $server ]] || kill "$server"
+    rm -f "$script"
+    if [[ -n $settings ]] && holds_terminal; then stty "$settings"; fi
+} 2> /dev/null
 
 case $preset in
     stm32f405)
@@ -29,8 +59,8 @@ case $preset in
         printf '%s\n' r g exit > "$script"
         server=
         keys=
-        trap 'kill "$server" 2> /dev/null || true; kill "$keys" 2> /dev/null || true
-            rm -f "$script"' EXIT
+        settings=
+        trap leave EXIT
 
         # The reset comes first: the J-Link stops reading RTT after one made while it reads. It does
         # not read the keys.
@@ -40,8 +70,10 @@ case $preset in
             exit 1
         }
 
-        JLinkGDBServerCLExe -device STM32F405RG -if SWD -speed 4000 -port 2331 -nogui -silent \
-            -nohalt -RTTTelnetPort "$rtt_port" > /dev/null &
+        # In a session of its own, out of reach of the Ctrl-C of the terminal: it carries the last
+        # key.
+        setsid JLinkGDBServerCLExe -device STM32F405RG -if SWD -speed 4000 -port 2331 -nogui \
+            -silent -nohalt -RTTTelnetPort "$rtt_port" > /dev/null &
         server=$!
 
         # The server opens its RTT port once it is connected to the board. It takes one client
@@ -53,6 +85,13 @@ case $preset in
             sleep 0.1
         done
         exec 3<> "/dev/tcp/127.0.0.1/$rtt_port"
+
+        # Each key is read as it is typed, not at each Enter. Ctrl-Z is one of them: suspended, the
+        # script would send none.
+        if holds_terminal; then
+            settings=$(stty -g)
+            stty -icanon susp undef min 1 time 0
+        fi
 
         # The keys, in the background. SIGTTIN is ignored: in a script run in the background of a
         # terminal, this read would stop the logs with it, and fails instead.

@@ -4,16 +4,19 @@
 // the bench looks at the lines, or at the motors.
 //
 //   s  the sequence: stopped 3 s, each output alone 2 s, then stopped 1 s, the four 2 s
-//   r  the output 1 with a new command at 1 kHz for 10 s, at 100 Hz for 10 s, then none for 1 s:
-//   the
-//      motor stops 30 ms after the last one, and `esc` logs the silence at the next command
-//   k  the output 1 for 2 s, then every interrupt masked, for good, as a processor that is stuck:
-//   no
-//      frame leaves any more. The board is to be reset after
+//   r  the output 1 with a new command at 1 kHz for 10 s, at 100 Hz for 10 s, then none
+//      for 1 s: the motor stops 30 ms after the last one, and `esc` logs the silence at
+//      the next command
+//   k  the output 1 for 2 s, then every interrupt masked, for good, as a processor that
+//      is stuck: no frame leaves any more
 //   c  each output in its turn, from 0 to 0.15 at 0.01 a second, the command logged each 0.01
 //
 // A motor turns at a command of 0.08 but in `c`. A key above starts its test from its start,
-// whatever runs; the ends of line are ignored; any other key stops the motors at once.
+// whatever runs; the ends of line are ignored.
+//
+// To stop the motors: any other key, at once. Ctrl-C in `scripts/logs.sh` stops them too, by the
+// last key it sends, unless the connection is lost. After `k`, or with the connection lost, no key
+// stops anything: cut the power of the ESC, or run `scripts/logs.sh` again, which resets the board.
 //
 // `esc` logs the frames that did not leave, a late one or an error of the DMA. At the start, before
 // the first key, the check logs the share of the processor that the frames take: how many times a
@@ -133,32 +136,45 @@ class Bench
     }
 
   private:
-    /** @brief Take the keys received, in their order */
+    /** @brief Take the keys received. A stop wins over the others, whatever their order: a word
+     *         typed by mistake must not start a motor by its last letter. With no stop, the last
+     *         one wins */
     void readKeys()
     {
+        std::optional<Mode> picked;
         for (int key = SEGGER_RTT_GetKey(); key >= 0; key = SEGGER_RTT_GetKey())
         {
-            switch (key)
+            const bool isLineEnd = key == '\r' || key == '\n';
+            if (!isLineEnd && picked != Mode::STOPPED)
             {
-                case '\r':
-                case '\n':
-                    break;
-                case 's':
-                    enter(Mode::SEQUENCE);
-                    break;
-                case 'r':
-                    enter(Mode::RATES);
-                    break;
-                case 'k':
-                    enter(Mode::STUCK);
-                    break;
-                case 'c':
-                    enter(Mode::CLIMB);
-                    break;
-                default:
-                    stop();
-                    break;
+                picked = ModeOf(key);
             }
+        }
+        if (picked == Mode::STOPPED)
+        {
+            stop();
+        }
+        else if (picked.has_value())
+        {
+            enter(*picked);
+        }
+    }
+
+    /** @return The mode that a key picks: STOPPED for one that is not a command */
+    static Mode ModeOf(int key)
+    {
+        switch (key)
+        {
+            case 's':
+                return Mode::SEQUENCE;
+            case 'r':
+                return Mode::RATES;
+            case 'k':
+                return Mode::STUCK;
+            case 'c':
+                return Mode::CLIMB;
+            default:
+                return Mode::STOPPED;
         }
     }
 
@@ -233,7 +249,8 @@ class Bench
         }
         if (m_turn == SLOW_END)
         {
-            m_logger.info() << "output 1: no command any more, it stops in 30 ms";
+            m_logger.info()
+                << "output 1: no command any more, it stops 30 ms after the last command";
         }
         if (m_turn < SILENCE_END)
         {
@@ -336,7 +353,9 @@ std::uint32_t loopsInWindow()
 {
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
     logger.warning() << "REMOVE THE PROPELLERS. Keys: s sequence, r rates, k stuck processor, "
-                        "c climb, any other stops";
+                        "c climb; any other stops, Ctrl-C too";
+    logger.warning() << "After k, or with the connection lost, no key works: cut the power of the "
+                        "ESC, or run logs.sh again, which resets the board";
 
     const std::uint32_t loopsBefore = loopsInWindow();
     if (!escManager.init())
