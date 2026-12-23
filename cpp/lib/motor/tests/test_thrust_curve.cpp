@@ -45,6 +45,13 @@ TEST(ThrustCurveTest, Ends)
     }
 }
 
+TEST(ThrustCurveTest, NeverAboveOne)
+{
+    // The largest thrust below 1, on a curve whose rounding went one step above 1
+    const float belowOne = std::nextafter(1.0F, 0.0F);
+    EXPECT_LE(commandFor(belowOne, 0.506699979F), 1.0F);
+}
+
 TEST(ThrustCurveTest, AlwaysClimbs)
 {
     constexpr int STEPS{1000};

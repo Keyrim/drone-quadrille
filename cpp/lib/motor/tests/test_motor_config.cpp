@@ -12,6 +12,8 @@ namespace quadrille::motor
 static_assert(isValid(MotorConfig{}));
 static_assert(isValid({.order = {.frontRight = 3, .rearLeft = 1, .frontLeft = 0, .rearRight = 2},
                        .curve = 0.55F}));
+// The ends of the range of the curve
+static_assert(isValid({.curve = 0.0F}));
 // An output used twice
 static_assert(!isValid({.order = {
                             .frontRight = 1, .rearLeft = 1, .frontLeft = 2, .rearRight = 3}}));

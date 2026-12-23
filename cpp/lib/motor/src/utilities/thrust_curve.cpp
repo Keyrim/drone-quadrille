@@ -1,5 +1,6 @@
 #include "motor/utilities/thrust_curve.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace quadrille::motor
@@ -21,7 +22,10 @@ float commandFor(float thrust, float curve)
     const float linear = 1.0F - curve;
     // The 2 and the 4 are those of the formula
     // NOLINTNEXTLINE(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
-    return (2.0F * thrust) / (linear + std::sqrt((linear * linear) + (4.0F * curve * thrust)));
+    const float command =
+        (2.0F * thrust) / (linear + std::sqrt((linear * linear) + (4.0F * curve * thrust)));
+    // The rounding can give one step above 1. In this order, a NaN comes out as it is
+    return std::min(command, 1.0F);
 }
 
 } // namespace quadrille::motor
