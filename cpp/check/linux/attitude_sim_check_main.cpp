@@ -344,8 +344,8 @@ int main()
     if (!sim.init())
     {
         // No logs yet: they read the time of sim.
-        std::cerr << "attitude-sim-check: the clock of Gazebo was not read; start it first, with "
-                     "scripts/gazebo.sh\n";
+        std::cerr << "attitude-sim-check: no time came from Gazebo, or gz-transport refused a "
+                     "topic; start Gazebo first, with scripts/gazebo.sh\n";
         return EXIT_FAILURE;
     }
     const quadrille::time::Clocks clocks{.system = timers, .logical = sim.logicalTimers()};

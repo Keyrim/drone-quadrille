@@ -86,7 +86,12 @@ Gazebo, with those that the thrusts ask. First the
 [motor cut](../architecture/components/motor.md#the-motor-cut), the four asked to turn all
 along: cut from the start, released, then cut again. Then, released, the motor of each place
 in its turn, then the four, then the four faster, to take off. Last, it stops `sim`, which is
-to stop the rotors. It logs a line for each phase, and passes or fails.
+to stop the rotors. It logs a line for each phase, and passes or fails. `passed` says nothing
+of the settings of the drone: it runs with those of Gazebo. It says nothing either of the way
+that a rotor turns, as it compares speeds without their direction, nor of the place of a rotor:
+it takes the rotor n of the model for the motor of the place n. The
+[unit tests](../../cpp/lib/sim/tests/test_gazebo_model.cpp) of `sim` check these two in the
+model; on the drone, only the [bench](#motors-on-the-bench) does.
 
 `baro-board-check` is the program of its own beside `imu-board-check`: the check of
 [baro](../architecture/components/baro.md) and of the shared bus of
