@@ -1,7 +1,9 @@
 // flight-controller, board variant: the flight software on the flight controller board. Its logs
 // go to RTT, and to the backend through the Wi-Fi module, by the reliable delivery, and so does its
 // telemetry. imu reads the GY-86 and baro the BMP581 on the I2C1 bus they share, rc listens to the
-// iBUS receiver on UART4, attitude takes the samples of imu; each publishes to telemetry.
+// iBUS receiver on UART4, attitude takes the samples of imu; each publishes to telemetry. esc sends
+// the commands of the four motors by DShot, and motor, over it, keeps them cut: nothing applies a
+// thrust yet, so only stops leave, and no motor turns.
 
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
@@ -27,6 +29,8 @@
 #include "diag/services/ground_log_sink.hpp"
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
+#include "esc/services/esc_manager.hpp"
+#include "esc/stm32f405/tim3_dshot_backend.hpp"
 #include "i2c/services/i2c_bus_port.hpp"
 #include "i2c/services/shared_i2c_bus.hpp"
 #include "i2c/stm32f405/i2c1_bus.hpp"
@@ -35,6 +39,8 @@
 #include "imu/stm32f405/drone_imu_config.hpp"
 #include "imu/stm32f405/pa15_data_ready.hpp"
 #include "imu/types/imu_event.hpp"
+#include "motor/services/motor_manager.hpp"
+#include "motor/stm32f405/drone_motor_config.hpp"
 #include "rc/services/ibus_backend.hpp"
 #include "rc/services/rc_manager.hpp"
 #include "rc/types/rc_event.hpp"
@@ -85,7 +91,8 @@ constexpr std::size_t KEPT_LINES = 64;
 constexpr std::size_t TELEMETRY_SLOTS = 64;
 /** @brief The places of the records of descriptions kept the same way */
 constexpr std::size_t DESCRIPTION_SLOTS = 4;
-/** @brief The time between two publications of the counters of datalink */
+/** @brief The time between two publications of the counters of datalink, and two looks at the
+ *         frames of the ESC lost */
 constexpr TickType_t COUNTERS_PERIOD = pdMS_TO_TICKS(100);
 
 /** @brief The priority of the thread of the timers: the highest, as their calls only post */
@@ -137,8 +144,8 @@ constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 5U;
 constexpr std::size_t TELEMETRY_STACK_BYTES = 3072;
 
 /** @brief The depth of the stack of the start-up task, in words: 4 KB. It starts datalink,
- *         telemetry, imu, baro, rc and attitude: about 1.4 KB used, measured on the board with
- *         all of them */
+ *         telemetry, esc, motor, imu, baro, rc and attitude: about 1.4 KB used, measured on the
+ *         board with all of them but esc and motor */
 constexpr std::size_t START_STACK_DEPTH = 1024;
 
 /** @brief The priority of the start-up task: below the object of datalink, which may run its first
@@ -147,8 +154,8 @@ constexpr UBaseType_t START_PRIORITY = configMAX_PRIORITIES - 5U;
 
 // The program lives as long as the board runs: its objects are static, made before the
 // scheduler starts, but datalink, which needs the identity of the board, the sink of the ground,
-// which needs datalink started, telemetry, and the managers given a node of its tree: the start-up
-// task makes them in their place. The object of a manager is made before the manager, which posts
+// which needs datalink started, telemetry, and the managers of the components: the start-up task
+// makes them in their place. The object of a manager is made before the manager, which posts
 // to it.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
@@ -186,6 +193,14 @@ std::optional<quadrille::telemetry::DatalinkTelemetryUplink> uplink;
 std::optional<quadrille::telemetry::TelemetryManager> telemetryManager;
 std::optional<quadrille::telemetry::DatalinkTelemetry> datalinkTelemetry;
 std::optional<quadrille::telemetry::TelemetryConfigReceiver> configReceiver;
+quadrille::esc::Tim3DshotBackend escBackend;
+/** @brief Made by the start-up task, first of the components, as motor */
+std::optional<quadrille::esc::EscManager> escManager;
+std::optional<quadrille::motor::MotorManager> motorManager;
+/** @brief Whether escBackend is started, and its frames lost can be looked at */
+bool isEscStarted{false};
+std::uint32_t loggedLateFrames{0}; ///< The late frames of the ESC logged last
+std::uint32_t loggedDmaErrors{0};  ///< The errors of the DMA of the ESC logged last
 quadrille::i2c::I2c1Bus i2cBus;
 // The section of the arbiter: its own, never the one of the bus.
 act::os::CriticalSection i2cGuard;
@@ -198,7 +213,7 @@ act::ao::ActiveObject<quadrille::attitude::AttitudeEvent,
                       quadrille::attitude::AttitudeManager::QUEUE_CAPACITY>
     attitudeThread;
 act::os::ThreadStack<ATTITUDE_STACK_BYTES> attitudeStack;
-/** @brief Made by the start-up task, once telemetry is started, as the three managers below */
+/** @brief Made by the start-up task, once the bus is set up, as the three managers below */
 std::optional<quadrille::attitude::AttitudeManager> attitudeManager;
 quadrille::imu::Pa15DataReady imuDataReady;
 quadrille::imu::Gy86Backend imuBackend{imuPort, imuDataReady};
@@ -237,8 +252,10 @@ const std::array<quadrille::datalink::LinkConfig, 1> links{
 /** @brief What startComponents() answers */
 enum class StartComponentsResult : std::uint8_t
 {
-    OK,          ///< The bus is set up, and the four managers and their objects are started
-    NO_I2C_BUS,  ///< The bus of imu and baro is not set up: nothing is started
+    OK,          ///< The bus is set up, and the six managers and the four objects are started
+    NO_ESC,      ///< esc did not start: neither did motor, attitude, imu, baro and rc
+    NO_MOTOR,    ///< motor did not start: neither did attitude, imu, baro and rc
+    NO_I2C_BUS,  ///< The bus of imu and baro is not set up: neither did attitude, imu, baro and rc
     NO_ATTITUDE, ///< attitude did not start: neither did imu, baro and rc
     NO_IMU,      ///< imu did not start: neither did baro and rc
     NO_BARO,     ///< baro did not start: neither did rc
@@ -246,17 +263,35 @@ enum class StartComponentsResult : std::uint8_t
 };
 
 /**
- * @brief Set the I2C1 bus up, then start attitude, then its object, then imu, baro and rc the same
- *        way, each once the one before succeeded (CPP-21)
+ * @brief Start esc, then motor, which have no object, set the I2C1 bus up, then start attitude,
+ *        then its object, then imu, baro and rc the same way, each once the one before succeeded
+ *        (CPP-21)
  * @note A sensor or a radio that does not answer is no failure: its component watches it from its
  *       thread.
- * @param parent The node of telemetry each manager makes its node under, before the first
- *        configuration of telemetry is applied
+ * @param parent The node of telemetry that attitude, imu, baro and rc make their nodes under,
+ *        before the first configuration of telemetry is applied
  * @return OK, or the first step that failed, its reason logged; what started before runs on
  */
 [[nodiscard]] StartComponentsResult startComponents(quadrille::telemetry::TelemetryNode &parent)
 {
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
+
+    // The motors first: their lines are held at stop before a sensor or the radio can fail.
+    quadrille::esc::EscManager &esc = escManager.emplace(diagManager, escBackend);
+    if (!esc.init())
+    {
+        logger.error() << "esc did not start: no esc, no motor, no sensor, no rc";
+        return StartComponentsResult::NO_ESC;
+    }
+    isEscStarted = true;
+    quadrille::motor::MotorManager &motor =
+        motorManager.emplace(diagManager, esc, quadrille::motor::DRONE_MOTOR_CONFIG);
+    if (!motor.init())
+    {
+        logger.error() << "motor did not start: no motor, no sensor, no rc";
+        return StartComponentsResult::NO_MOTOR;
+    }
+
     if (i2cBus.init() != quadrille::i2c::I2c1Bus::InitResult::OK)
     {
         logger.error() << "the clock of APB1 does not allow the I2C fast mode: no sensor, no rc";
@@ -318,8 +353,8 @@ enum class StartComponentsResult : std::uint8_t
 /**
  * @brief Read the identity of the board, start datalink over its UART, then its object, add the
  *        sink of the ground to diag, then start telemetry, then its object, then the components
- *        that publish to it (startComponents()), then receive the configuration of telemetry,
- *        each once the one before succeeded (CPP-21)
+ *        (startComponents()), then receive the configuration of telemetry, each once the one
+ *        before succeeded (CPP-21)
  * @note On a failure, logs on RTT what stays on the board. datalink, then its object, are stopped
  *       when the sink or telemetry is not started. When a component is not started, what started
  *       runs on, and the configuration of telemetry is not received.
@@ -409,8 +444,30 @@ void publishCounters()
                                uplink->samplesCounters());
 }
 
+/** @brief Log how many frames of the ESC were lost since the start, late ones and errors of the
+ *         DMA apart, when one of the two has changed, once esc is started: nothing sends a command,
+ *         whose answer would tell it */
+void followLostFrames()
+{
+    if (!isEscStarted)
+    {
+        return;
+    }
+    const std::uint32_t lateFrames = escBackend.lateFrames();
+    const std::uint32_t dmaErrors = escBackend.dmaErrors();
+    if (lateFrames == loggedLateFrames && dmaErrors == loggedDmaErrors)
+    {
+        return;
+    }
+    loggedLateFrames = lateFrames;
+    loggedDmaErrors = dmaErrors;
+    diagManager.rootLogger().warning() << "lost frames since the start: " << lateFrames << " late, "
+                                       << dmaErrors << " cut by an error of the DMA";
+}
+
 /** @brief The start-up task: starts the program (startProgram()), then publishes the counters of
- *         datalink for ever, while the threads of the objects and of the timers run */
+ *         datalink and follows the frames of the ESC lost for ever, while the threads of the
+ *         objects and of the timers run */
 void startTask(void * /*unused*/)
 {
     startProgram();
@@ -418,6 +475,7 @@ void startTask(void * /*unused*/)
     {
         vTaskDelay(COUNTERS_PERIOD);
         publishCounters();
+        followLostFrames();
     }
 }
 

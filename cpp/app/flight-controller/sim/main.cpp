@@ -2,8 +2,10 @@
 // Gazebo. Its logs go to its console, and to the backend through the reliable delivery, and so does
 // its telemetry. imu, baro and attitude run in the steps of the simulation: imu reads the simulated
 // IMU and compass, baro the simulated barometer, attitude takes the samples of imu; each publishes
-// to telemetry. It runs until SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing
-// in the first second of simulated time.
+// to telemetry. esc sends the commands of the four motors to Gazebo, and motor, over it, keeps them
+// cut: nothing applies a thrust yet, so no command is sent, and no motor turns. It runs until
+// SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing in the first second of
+// simulated time.
 
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
@@ -26,12 +28,16 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/ground_log_sink.hpp"
 #include "diag/services/logger.hpp"
+#include "esc/services/esc_manager.hpp"
 #include "imu/models/imu_config.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/types/imu_event.hpp"
+#include "motor/models/motor_config.hpp"
+#include "motor/services/motor_manager.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/services/step_active_object.hpp"
 #include "sim/utilities/sensor_topics_of.hpp"
+#include "sim/utilities/sim_motors_of.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
@@ -107,8 +113,9 @@ sigset_t blockStopSignals()
 }
 
 /**
- * @brief The components that take the sensors of the simulated drone, imu, baro and attitude, with
- *        their objects, which the steps of the simulation run
+ * @brief The components of the simulated drone: esc and motor, which turn its motors, then imu,
+ *        baro and attitude, which take its sensors, with their objects, which the steps of the
+ *        simulation run
  * @note It must be destroyed before the tree of telemetry, where its managers hold groups, and only
  *       once SimManager::stop() returned.
  */
@@ -118,7 +125,9 @@ class FlightComponents
     /** @brief What start() answers */
     enum class StartResult : std::uint8_t
     {
-        OK,          ///< The three managers and their objects are started
+        OK,          ///< The five managers and the three objects are started
+        NO_ESC,      ///< esc did not start: neither did motor, attitude, imu and baro
+        NO_MOTOR,    ///< motor did not start: neither did attitude, imu and baro
         NO_ATTITUDE, ///< attitude did not start: neither did imu and baro
         NO_IMU,      ///< imu did not start: neither did baro
         NO_BARO,     ///< baro did not start
@@ -128,7 +137,7 @@ class FlightComponents
      * @brief Constructor
      * @param clocks The timer managers; must outlive the components
      * @param diag The logs; must outlive the components
-     * @param sim The simulated sensors and the steps; must outlive the components
+     * @param sim The simulated sensors, motors and steps; must outlive the components
      */
     FlightComponents(quadrille::time::Clocks clocks,
                      quadrille::diag::DiagManager &diag,
@@ -140,25 +149,41 @@ class FlightComponents
     }
 
     /**
-     * @brief Start attitude, then its object, then imu and baro the same way, each once the one
-     *        before succeeded (CPP-21): the order of the board, so that the columns of the CSV
-     *        files come in the same one
+     * @brief Start esc, then motor, which have no object, then attitude, then its object, then
+     *        imu and baro the same way, each once the one before succeeded (CPP-21): the order of
+     *        the board, so that the columns of the CSV files come in the same one
      * @note Called once. A sensor that gives nothing is no failure: SimManager::silentTopics()
      *       tells it.
-     * @param parent The node of telemetry each manager makes its node under, before the first
-     *        configuration of telemetry is applied
+     * @param parent The node of telemetry that attitude, imu and baro make their nodes under,
+     *        before the first configuration of telemetry is applied
      * @return OK, or the first step that failed, its reason logged
      */
     [[nodiscard]] StartResult start(quadrille::telemetry::TelemetryNode &parent)
     {
         const quadrille::diag::Logger &logger = m_diag.rootLogger();
 
+        quadrille::esc::EscManager &esc = m_esc.emplace(m_diag, m_sim.escBackend());
+        if (!esc.init())
+        {
+            logger.error() << "esc did not start: no esc, no motor, no sensor";
+            return StartResult::NO_ESC;
+        }
+        // The settings by default are those of the drone of Gazebo: its rotors are in the order of
+        // the places, and a command is a speed.
+        quadrille::motor::MotorManager &motor =
+            m_motor.emplace(m_diag, esc, quadrille::motor::MotorConfig{});
+        if (!motor.init())
+        {
+            logger.error() << "motor did not start: no motor, no sensor";
+            return StartResult::NO_MOTOR;
+        }
+
         // attitude before imu, whose listener it is.
         quadrille::attitude::AttitudeManager &attitude =
             m_attitude.emplace(m_clocks, m_diag, parent, m_attitudeEvents, m_attitudeListener);
         if (!attitude.init())
         {
-            logger.error() << "attitude did not start";
+            logger.error() << "attitude did not start: no attitude, no sensor";
             return StartResult::NO_ATTITUDE;
         }
         m_attitudeEvents.start(attitude);
@@ -174,7 +199,7 @@ class FlightComponents
                                                         quadrille::imu::ImuConfig{});
         if (!imu.init())
         {
-            logger.error() << "imu did not start";
+            logger.error() << "imu did not start: no imu, no baro";
             return StartResult::NO_IMU;
         }
         m_imuEvents.start(imu);
@@ -222,6 +247,8 @@ class FlightComponents
     quadrille::baro::NullBaroListener m_baroListener;
 
     // Made by start(), each once what it is given started.
+    std::optional<quadrille::esc::EscManager> m_esc;
+    std::optional<quadrille::motor::MotorManager> m_motor;
     std::optional<quadrille::attitude::AttitudeManager> m_attitude;
     std::optional<quadrille::imu::ImuManager> m_imu;
     std::optional<quadrille::baro::BaroManager> m_baro;
@@ -249,7 +276,8 @@ int main()
         std::cerr << "flight-controller-sim: the thread of the timers did not start\n";
         return EXIT_FAILURE;
     }
-    quadrille::sim::SimManager sim{{.sensors = quadrille::sim::sensorTopicsOf(WORLD, DRONE)}};
+    quadrille::sim::SimManager sim{{.sensors = quadrille::sim::sensorTopicsOf(WORLD, DRONE),
+                                    .motors = quadrille::sim::simMotorsOf(DRONE)}};
     if (!sim.init())
     {
         // sim logs nothing: it is made before the logs, which read its time.
