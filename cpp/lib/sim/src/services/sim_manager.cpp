@@ -1,6 +1,7 @@
 #include "sim/services/sim_manager.hpp"
 
 #include "baro/services/abs_baro_backend.hpp"
+#include "esc/services/abs_esc_backend.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_backend.hpp"
 #include "sim/constants/sim_timings.hpp"
@@ -11,11 +12,13 @@
 #include <act_os/clock.hpp>
 #include <act_timer/abs_timer_manager.hpp>
 #include <act_timer/timer.hpp>
+#include <gz/msgs/actuators.pb.h>
 #include <gz/msgs/clock.pb.h>
 #include <gz/msgs/fluid_pressure.pb.h>
 #include <gz/msgs/imu.pb.h>
 #include <gz/msgs/magnetometer.pb.h>
 #include <gz/msgs/vector3d.pb.h>
+#include <gz/transport/Node.hh>
 
 #include <atomic>
 #include <cstdint>
@@ -62,6 +65,17 @@ bool SimManager::init()
     try
     {
         m_node.emplace();
+        // Before the subscriptions: no step runs yet.
+        if (!m_config.motors.topic.empty())
+        {
+            const gz::transport::Node::Publisher motors =
+                m_node->Advertise<gz::msgs::Actuators>(m_config.motors.topic);
+            if (!motors)
+            {
+                return false;
+            }
+            m_escBackend.setOutput(motors, m_config.motors.maxSpeed);
+        }
         const bool isSubscribed =
             m_node->Subscribe(m_config.clockTopic, &SimManager::onClock, this) &&
             (m_imu.topic.empty() || m_node->Subscribe(m_imu.topic, &SimManager::onImu, this)) &&
@@ -98,6 +112,11 @@ baro::AbsBaroBackend &SimManager::baroBackend()
     return m_baroBackend;
 }
 
+esc::AbsEscBackend &SimManager::escBackend()
+{
+    return m_escBackend;
+}
+
 void SimManager::startSteps(std::initializer_list<std::reference_wrapper<AbsStepQueue>> queues)
 {
     const std::scoped_lock guard{m_mutex};
@@ -120,6 +139,7 @@ void SimManager::stop()
 {
     const std::scoped_lock guard{m_mutex};
     m_stopped = true;
+    m_escBackend.stop();
 }
 
 void SimManager::onClock(const gz::msgs::Clock &clock)

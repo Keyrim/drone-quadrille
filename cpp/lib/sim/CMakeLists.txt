@@ -1,22 +1,24 @@
 # sim: what exists on the simulation platform only (docs/architecture/logical-components.md).
 # What a simulated drone gets from Gazebo: the time of its logical clock, its simulated sensors and
-# the step that runs its components; and the drone and the world that Gazebo loads, in gazebo/. Built
-# on the laptop only.
+# the step that runs its components; its simulated ESC, which turns the rotors of Gazebo; and the
+# drone and the world that Gazebo loads, in gazebo/. Built on the laptop only.
 
 find_package(gz-transport REQUIRED)
 find_package(gz-msgs REQUIRED)
 
 add_library(quadrille-sim STATIC
     src/services/sim_baro_backend.cpp
+    src/services/sim_esc_backend.cpp
     src/services/sim_imu_backend.cpp
     src/services/sim_manager.cpp
     src/utilities/sensor_topics_of.cpp
+    src/utilities/sim_motors_of.cpp
     src/utilities/time_of.cpp
 )
 target_include_directories(quadrille-sim PUBLIC include)
 target_link_libraries(quadrille-sim
     PUBLIC
-        quadrille-imu quadrille-baro act_ao act_foundation act_timer
+        quadrille-imu quadrille-baro quadrille-esc act_ao act_foundation act_timer
         gz-transport::gz-transport gz-msgs::gz-msgs
     PRIVATE quadrille-warnings
 )
@@ -24,6 +26,7 @@ target_link_libraries(quadrille-sim
 quadrille_unit_test(sim-tests
     SOURCES
         tests/test_sim_baro_backend.cpp
+        tests/test_sim_esc_backend.cpp
         tests/test_sim_imu_backend.cpp
         tests/test_sim_manager.cpp
         tests/test_sim_steps.cpp
