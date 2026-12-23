@@ -23,8 +23,8 @@ namespace quadrille::sim
  * @note Each command is sent once, and Gazebo holds the last speeds for ever. So the hold is a
  *       timer of the logical clock, started again at each command, whose end sends four stops.
  *       While Gazebo is paused, the hold stands still too.
- * @note It has no lock of its own: send(), the end of the hold and stop() never overlap, as the
- *       mutex of the step is held during each (SimManager). They must not take that mutex.
+ * @note It has no lock of its own: send(), the end of the hold and stop() must not overlap, so each
+ *       is called with the mutex of the step held, and none of them takes it.
  */
 class SimEscBackend final : public esc::AbsEscBackend
 {
@@ -37,9 +37,10 @@ class SimEscBackend final : public esc::AbsEscBackend
 
     /**
      * @brief Give what the speeds are sent on
-     * @note Before start().
+     * @note Never while a step runs: it has no lock against send() and the end of the hold.
      * @param publisher Of the topic of the motors, a gz::msgs::Actuators
-     * @param maxSpeed The speed of a rotor at the command 1, in rad/s
+     * @param maxSpeed The speed of a rotor at the command 1, in rad/s; above 0 and finite, else
+     *        start() fails
      */
     void setOutput(const gz::transport::Node::Publisher &publisher, double maxSpeed);
 
@@ -55,7 +56,8 @@ class SimEscBackend final : public esc::AbsEscBackend
      * @brief Accept the commands from now on; nothing is sent before the first one, as Gazebo
      *        starts with its rotors at rest
      * @note Before the first step that sends.
-     * @return OK; NO_OUTPUT without setOutput(); BUSY when it was started, or stopped, already
+     * @return OK; NO_OUTPUT without setOutput(), or with a highest speed not above 0 or not finite;
+     *         BUSY when it was started, or stopped, already
      */
     [[nodiscard]] StartResult start() override;
 

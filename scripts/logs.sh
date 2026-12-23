@@ -13,8 +13,9 @@
 #   Whatever ends the script, it first sends a last key, that of Ctrl-C (0x03): it tells the program
 #   of the board that nobody reads any more. Nothing can be sent once the connection is lost: run
 #   the script again, which resets the board.
-#   It starts nothing while a J-Link server already runs, one left by a script killed by SIGKILL
-#   for instance: it would connect to that one.
+#   It starts nothing while the RTT port is taken, by a J-Link server left by a script killed by
+#   SIGKILL for instance: it would connect to that one. A J-Link server that does not serve that
+#   port is not seen.
 # - esp32c3: its USB serial port, in picocom; reset the module to see the first lines. ESPPORT
 #   picks the port, /dev/ttyACM0 by default.
 #
@@ -65,7 +66,7 @@ case $preset in
 
         rtt_port=19021
         ! listens "$rtt_port" || {
-            echo "ERROR: a J-Link server already runs, on port $rtt_port; find it with: pgrep -af JLink" >&2
+            echo "ERROR: the RTT port $rtt_port is taken, by a J-Link server perhaps; find it with: pgrep -af JLink" >&2
             exit 1
         }
         script=$(mktemp)

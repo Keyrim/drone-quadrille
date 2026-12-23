@@ -1,8 +1,7 @@
 <?xml version="1.0"?>
 <!--
   The frame of the simulated drone (docs/architecture/components/sim.md): its body, its rotors,
-  its motors and its sensors. A model quad includes it, and adds what is its own. X forward, Y
-  left, Z up: the orange side is the front.
+  its motors and its sensors. X forward, Y left, Z up: the orange side is the front.
 
   The masses, the inertias, the arms and the motors are those of the X3, the example quadcopter of
   Gazebo.

@@ -25,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -187,6 +188,20 @@ namespace
         EXPECT_EQ(backend().start(), StartResult::BUSY);
     }
 
+    TEST_F(SimEscBackendTest, InitFailsOnATopicOfTheMotorsThatIsRefused)
+    {
+        // A space: no name of a topic. Gazebo runs, so only the topic can make it fail.
+        SimManager refused{
+            {.clockTopic = GazeboPlayer::CLOCK_TOPIC,
+             .motors = {.topic = "/quadrille/test/motor speed", .maxSpeed = MAX_SPEED}}};
+
+        EXPECT_FALSE(initAtStart(refused));
+
+        refused.stop();
+        // No clock is on its way to it any more when it is destroyed.
+        ASSERT_TRUE(m_motors.settle());
+    }
+
     TEST_F(SimEscBackendTest, SendsTheSpeeds)
     {
         ASSERT_EQ(backend().start(), StartResult::OK);
@@ -329,6 +344,21 @@ namespace
             m_node.Advertise<gz::msgs::Actuators>(MOTOR_TOPIC)};
         gz::transport::Node::Publisher m_broken; ///< Of no topic: it publishes nothing
     };
+
+    TEST_F(SimEscFailureTest, StartNeedsAHighestSpeed)
+    {
+        for (const double maxSpeed : {0.0,
+                                      -MAX_SPEED,
+                                      std::numeric_limits<double>::infinity(),
+                                      std::numeric_limits<double>::quiet_NaN()})
+        {
+            m_backend.setOutput(m_working, maxSpeed);
+            EXPECT_EQ(m_backend.start(), StartResult::NO_OUTPUT) << maxSpeed;
+        }
+
+        m_backend.setOutput(m_working, MAX_SPEED);
+        EXPECT_EQ(m_backend.start(), StartResult::OK);
+    }
 
     TEST_F(SimEscFailureTest, ACommandThatDoesNotLeaveKeepsTheHoldOfTheOneBefore)
     {

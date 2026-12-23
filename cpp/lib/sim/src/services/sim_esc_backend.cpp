@@ -9,6 +9,7 @@
 #include <gz/transport/Node.hh>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <utility>
@@ -47,7 +48,8 @@ void SimEscBackend::stop()
 
 SimEscBackend::StartResult SimEscBackend::start()
 {
-    if (!m_publisher.has_value())
+    // With no highest speed, only stops would leave.
+    if (!m_publisher.has_value() || !std::isfinite(m_maxSpeed) || m_maxSpeed <= 0.0)
     {
         return StartResult::NO_OUTPUT;
     }
