@@ -4,8 +4,9 @@
 // the last 500 ms of each phase, each rotor is to turn at its level times its highest speed, within
 // 2 %, or under 1 rad/s when it is stopped. Once the sequence is over, the program stops the
 // simulation, which is to stop the rotors within 1 s. It logs a line per phase, then passed or
-// FAILED, and returns 0 or 1; SIGINT or SIGTERM stops the rotors, and fails it. Gazebo is started
-// before it with scripts/gazebo.sh --own-motors (docs/process/tests.md).
+// FAILED, and returns 0 or 1. It waits for a paused Gazebo to go on, and fails when nothing comes
+// from it any more; SIGINT or SIGTERM stops the rotors, and fails it. Gazebo is started before it
+// with scripts/gazebo.sh --own-motors (docs/process/tests.md).
 //
 // Usage: esc-sim-check
 
@@ -78,7 +79,13 @@ constexpr double TOLERANCE = 0.02;       ///< Of the speed of a rotor that turns
 constexpr double STOPPED_BELOW = 1.0;    ///< The speed under which a rotor is stopped, in rad/s
 constexpr std::chrono::seconds STOP_TIME{1}; ///< For the rotors to stop, in the time of Gazebo
 
-/** @brief How long no speed may come, on the clock of the laptop, before none is taken to */
+/** @brief The fewest speeds of a phase that are checked: half of those of its end, one a
+ *         millisecond, as gz-transport drops messages in silence when the laptop is too slow */
+constexpr std::uint32_t FEWEST_SPEEDS = CHECKED_END / TICK / 2;
+
+/** @brief How long, on the clock of the laptop, no speed may come before Gazebo is taken to be
+ *         gone, or, once the simulation is stopped, their time may stand still before it is taken
+ *         to be paused */
 constexpr std::chrono::seconds SPEEDS_SILENCE{2};
 
 /** @brief The time between two looks at the signals and at the end of the sequence */
@@ -90,7 +97,7 @@ using RotorSpeeds = std::array<double, ESC_OUTPUTS>;
 /** @brief The speeds heard while a window was open */
 struct HeardSpeeds
 {
-    std::uint32_t count{0}; ///< The messages heard
+    std::uint32_t count{0}; ///< The messages heard, those of a time that stands still left out
     RotorSpeeds lowest{};   ///< Of each rotor; meaningless when count is 0
     RotorSpeeds highest{};  ///< The same
 };
@@ -100,6 +107,7 @@ enum class StopResult : std::uint8_t
 {
     OK,            ///< Each one is stopped, in time
     STILL_TURNING, ///< One still turned STOP_TIME later
+    PAUSED,        ///< The time of the speeds stands still: it cannot be told
     SILENT,        ///< No speed came any more
 };
 
@@ -142,10 +150,21 @@ class RotorWatch
         }
 
         const std::scoped_lock guard{m_mutex};
+        const act::os::Clock::time_point time = quadrille::sim::timeOf(model.header().stamp());
+        // A paused Gazebo goes on publishing, with the same time and the same speeds.
+        const bool isNewTime = time > m_lastTime;
         m_last = speeds;
-        m_lastTime = quadrille::sim::timeOf(model.header().stamp());
-        ++m_count;
-        if (m_window.has_value())
+        m_lastTime = time;
+        m_arrival = std::chrono::steady_clock::now();
+        if (!areStopped(speeds))
+        {
+            m_stoppedSince.reset();
+        }
+        else if (!m_stoppedSince.has_value())
+        {
+            m_stoppedSince = time;
+        }
+        if (isNewTime && m_window.has_value())
         {
             for (std::size_t rotor = 0; rotor < ESC_OUTPUTS; ++rotor)
             {
@@ -180,7 +199,14 @@ class RotorWatch
     [[nodiscard]] bool waitForSpeeds()
     {
         std::unique_lock guard{m_mutex};
-        return m_heard.wait_for(guard, SPEEDS_SILENCE, [this] { return m_count > 0; });
+        return m_heard.wait_for(guard, SPEEDS_SILENCE, [this] { return m_arrival.has_value(); });
+    }
+
+    /** @return Whether no speed came for SPEEDS_SILENCE; after waitForSpeeds() */
+    [[nodiscard]] bool isSilent() const
+    {
+        const std::scoped_lock guard{m_mutex};
+        return isSilentNow();
     }
 
     /** @return The time of the last speeds, in the time of Gazebo */
@@ -193,27 +219,36 @@ class RotorWatch
     /**
      * @brief Wait for each rotor to be stopped, STOP_TIME at most after a time, both in the time of
      *        the messages: the logical clock stands still once the simulation is stopped
+     * @note It gives up when that time stands still for SPEEDS_SILENCE.
      * @param from The time of the speeds when the stop was asked
-     * @param speeds The last speeds heard
+     * @param speeds Set to the last speeds heard
+     * @param taken Set to the time, from from, of the first speeds with each rotor stopped, or of
+     *        the last ones when one still turns
      * @return Whether they stopped
      */
-    [[nodiscard]] StopResult waitForStop(act::os::Clock::time_point from, RotorSpeeds &speeds)
+    [[nodiscard]] StopResult waitForStop(act::os::Clock::time_point from,
+                                         RotorSpeeds &speeds,
+                                         milliseconds &taken)
     {
         std::unique_lock guard{m_mutex};
+        act::os::Clock::time_point seen = from;
         while (true)
         {
-            const std::uint64_t seen = m_count;
-            if (!m_heard.wait_for(guard, SPEEDS_SILENCE, [this, seen] { return m_count != seen; }))
+            const auto isLater = [this, &seen] { return m_lastTime > seen; };
+            if (!m_heard.wait_for(guard, SPEEDS_SILENCE, isLater))
             {
-                return StopResult::SILENT;
+                return isSilentNow() ? StopResult::SILENT : StopResult::PAUSED;
             }
+            seen = m_lastTime;
             speeds = m_last;
-            const bool isLate = m_lastTime - from > STOP_TIME;
-            if (isLate)
+            const act::os::Clock::duration after = m_stoppedSince.value_or(m_lastTime) - from;
+            // The rotors may have been stopped before the stop was asked.
+            taken = std::max(std::chrono::duration_cast<milliseconds>(after), milliseconds{0});
+            if (after > STOP_TIME)
             {
                 return StopResult::STILL_TURNING;
             }
-            if (areStopped(m_last))
+            if (m_stoppedSince.has_value())
             {
                 return StopResult::OK;
             }
@@ -221,11 +256,23 @@ class RotorWatch
     }
 
   private:
+    /** @brief isSilent(), the mutex held */
+    [[nodiscard]] bool isSilentNow() const
+    {
+        return m_arrival.has_value() &&
+               std::chrono::steady_clock::now() - *m_arrival >= SPEEDS_SILENCE;
+    }
+
+  private:
     mutable std::mutex m_mutex;      ///< Held by each access to what follows
     std::condition_variable m_heard; ///< Told at each speeds
     RotorSpeeds m_last{};
     act::os::Clock::time_point m_lastTime;
-    std::uint64_t m_count{0}; ///< The messages heard
+    /** @brief When the last speeds came, on the clock of the laptop; none before the first */
+    std::optional<std::chrono::steady_clock::time_point> m_arrival;
+    /** @brief The time of the first speeds since which each rotor is stopped; none while one
+     *         turns */
+    std::optional<act::os::Clock::time_point> m_stoppedSince;
     std::optional<HeardSpeeds> m_window;
 };
 
@@ -264,8 +311,9 @@ class SequenceCheck
         m_timer.startPeriodic(TICK);
     }
 
-    /** @return Whether the sequence reached its last phase, from where nothing more is sent; from
-     *          any thread */
+    /** @return Whether the sequence reached its last phase, stopped for good: from there, the
+     *          commands of the phase before are sent until the steps are stopped, so that only
+     *          their stop can stop the rotors; from any thread */
     [[nodiscard]] bool isOver() const
     {
         return m_isOver.load();
@@ -281,31 +329,36 @@ class SequenceCheck
     /** @brief A turn of the sequence, in a step */
     void onTick()
     {
-        if (m_isOver.load())
+        if (!m_isOver.load())
         {
-            return;
+            followSequence();
         }
+        // Once over, those of the last phase checked. What fails is logged by esc, and seen in the
+        // speeds.
+        static_cast<void>(m_esc.send(m_sequence.at(m_phase).levels));
+    }
+
+    /** @brief Move on in the sequence by a TICK, and check the phase that ends */
+    void followSequence()
+    {
         const std::size_t phase = quadrille::esc::phaseAt(m_sequence, m_elapsed);
         if (phase != m_phase)
         {
             // Before the next command leaves: the speeds heard are all of this phase.
             judge(m_sequence.at(m_phase), m_rotors.closeWindow());
+            // The last phase, stopped for good, is left to the stop of the simulation.
+            if (phase == m_sequence.size() - 1)
+            {
+                m_isOver.store(true);
+                return;
+            }
             m_phase = phase;
             m_inPhase = milliseconds{0};
         }
-        // The last phase, stopped for good, is left to the stop of the simulation.
-        if (m_phase == m_sequence.size() - 1)
-        {
-            m_isOver.store(true);
-            return;
-        }
-        const SequencePhase &current = m_sequence.at(m_phase);
-        if (m_inPhase == current.duration - CHECKED_END)
+        if (m_inPhase == m_sequence.at(m_phase).duration - CHECKED_END)
         {
             m_rotors.openWindow();
         }
-        // What fails is logged by esc, and seen in the speeds.
-        static_cast<void>(m_esc.send(current.levels));
         m_elapsed += TICK;
         m_inPhase += TICK;
     }
@@ -315,7 +368,7 @@ class SequenceCheck
     {
         RotorSpeeds expected{};
         RotorSpeeds furthest{}; // Of each rotor, the speed heard the furthest from the expected one
-        bool isRight = heard.count > 0;
+        bool isRight = heard.count >= FEWEST_SPEEDS;
         for (std::size_t rotor = 0; rotor < ESC_OUTPUTS; ++rotor)
         {
             const double speed = static_cast<double>(phase.levels.at(rotor)) * m_maxSpeed;
@@ -460,27 +513,42 @@ int main()
     logger.info() << "esc-sim-check started";
 
     // The steps do the work, in the thread of gz-transport; this one waits for the end of the
-    // sequence, or for a signal.
+    // sequence, for a signal, or for Gazebo to be gone.
     bool isInterrupted = false;
-    while (!isInterrupted && !check.isOver())
+    bool isGone = false;
+    while (!isInterrupted && !isGone && !check.isOver())
     {
         isInterrupted = sigtimedwait(&stopSignals, nullptr, &LOOK_PERIOD) >= 0;
+        isGone = rotors->isSilent();
     }
 
-    // The stop of the simulation is what stops the rotors.
+    // The commands are sent until here: the stop of the simulation is what stops the rotors.
     const act::os::Clock::time_point stopAsked = rotors->lastTime();
     sim.stop();
-    RotorSpeeds speeds{};
-    const StopResult stopped = rotors->waitForStop(stopAsked, speeds);
-    if (stopped == StopResult::SILENT)
+    if (isGone)
     {
-        logger.error() << "after the stop: no speed of a rotor any more";
+        logger.error() << "no speed of a rotor any more: is Gazebo gone?";
+        logger.error() << "FAILED";
+        return EXIT_FAILURE;
     }
-    else
+    RotorSpeeds speeds{};
+    milliseconds taken{0};
+    const StopResult stopped = rotors->waitForStop(stopAsked, speeds, taken);
+    switch (stopped)
     {
-        logger.info() << "after the stop: " << speeds[0] << ' ' << speeds[1] << ' ' << speeds[2]
-                      << ' ' << speeds[3]
-                      << " rad/s: " << (stopped == StopResult::OK ? "right" : "WRONG");
+        case StopResult::OK:
+        case StopResult::STILL_TURNING:
+            logger.info() << "after the stop: " << speeds[0] << ' ' << speeds[1] << ' ' << speeds[2]
+                          << ' ' << speeds[3] << " rad/s, " << taken.count()
+                          << " ms of Gazebo later: "
+                          << (stopped == StopResult::OK ? "right" : "WRONG");
+            break;
+        case StopResult::PAUSED:
+            logger.error() << "after the stop: Gazebo is paused, the rotors cannot be checked";
+            break;
+        case StopResult::SILENT:
+            logger.error() << "after the stop: no speed of a rotor any more";
+            break;
     }
     if (isInterrupted)
     {

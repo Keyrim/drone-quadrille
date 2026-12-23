@@ -3,7 +3,7 @@
 # (docs/process/setup.md).
 #
 # The drone flies with an autopilot, which hides the commands of its motors; with --own-motors, it
-# has none, and its motors turn at the speeds that the program of the drone asks.
+# has none, and its motors turn at the speeds of its topic of commands.
 #
 # One Gazebo at a time: two would send two clocks to the same drone.
 #

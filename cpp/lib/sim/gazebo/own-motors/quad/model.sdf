@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
   The simulated drone without an autopilot (docs/architecture/components/sim.md): its motors turn
-  at the speeds that the program of the drone asks, and the speeds of its rotors are published.
+  at the speeds of its topic of commands, and the speeds of its rotors are published.
 -->
 <sdf version="1.12">
   <model name="quad">
