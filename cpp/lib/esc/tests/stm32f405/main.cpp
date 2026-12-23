@@ -17,9 +17,9 @@
 //
 // To stop the motors: any key, at once, Enter and the keys above included. Ctrl-C in
 // `scripts/logs.sh` stops them too, by the last key it sends, unless the connection is lost. Once
-// `k` has stuck the processor, no key works: cut the power of the ESC, or run `scripts/logs.sh`
-// again, which resets the board. With the connection lost, no key works: cut the power of the ESC
-// first. `scripts/logs.sh` may not reach the board.
+// `k` has stuck the processor, no key works: cut the power of the ESC. Only if it cannot be cut,
+// end `scripts/logs.sh` by Ctrl-C, then run it again, which resets the board. With the connection
+// lost, no key works: cut the power of the ESC first. `scripts/logs.sh` may not reach the board.
 //
 // Through a pipe, a key is sent after this second, which the reset starts, and with no end of line,
 // which would stop the test if it came a millisecond later:
@@ -319,7 +319,8 @@ class Bench
         if (m_turn == STUCK_AFTER)
         {
             logLostFrames();
-            m_logger.info() << "stuck: every interrupt masked, for good; reset the board after";
+            m_logger.info() << "stuck: every interrupt masked, for good; cut the power of the ESC "
+                               "before the board is reset";
             __disable_irq();
             for (;;)
             {
@@ -408,9 +409,8 @@ std::uint32_t loopsInWindow()
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
     logger.warning() << "REMOVE THE PROPELLERS. Keys, after 1 s with none: s sequence, r rates, "
                         "k stuck processor, c climb. Any key stops";
-    logger.warning()
-        << "Once k has stuck the processor, no key works: cut the power of the ESC, or "
-           "run logs.sh again, which resets the board";
+    logger.warning() << "After k, the processor is stuck, no key works: cut the power of the ESC. "
+                        "Only if it cannot be cut, end logs.sh, then run it again";
     logger.warning() << "With the connection lost, no key works: cut the power of the ESC first. "
                         "logs.sh may not reach the board";
 

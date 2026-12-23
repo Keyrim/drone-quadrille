@@ -228,8 +228,8 @@ To stop the motors:
 - press any key: while a test runs, each one stops it, Enter, Ctrl-C and those of the
   table included;
 - once the `k` of `esc-board-check` has stuck the processor, no key works: cut the power of
-  the ESC, or, if it cannot be cut, run `scripts/logs.sh stm32f405` again, which resets the
-  board;
+  the ESC. Only if it cannot be cut, end `scripts/logs.sh stm32f405` by Ctrl-C, then run it
+  again, which resets the board;
 - with the connection to the board lost, no key works: cut the power of the ESC first.
   `scripts/logs.sh` may not reach the board;
 - when `scripts/logs.sh` says that the board was not reset, what turned goes on: cut the

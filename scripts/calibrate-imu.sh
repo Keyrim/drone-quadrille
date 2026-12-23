@@ -6,6 +6,10 @@
 # to compute them again with scripts/imu_calibration.py. The board keeps the recording program:
 # flash another one after.
 #
+# PROPELLERS REMOVED, before it is run: the whole drone is turned by hand, with its battery, which
+# powers the ESC too. The program flashed before may have armed the ESC, and the recording one does
+# not drive its lines, which float: what the ESC makes of them is not known.
+#
 # Usage, in the devcontainer, from anywhere in the repository:
 #   scripts/calibrate-imu.sh
 set -euo pipefail
@@ -15,6 +19,8 @@ records="$root/cpp/build/imu-calibration"
 record="$records/$(date +%Y-%m-%d-%H%M%S).log"
 
 mkdir -p "$records"
+echo "REMOVE THE PROPELLERS. If they are on, stop here, by Ctrl-C: the board is about to be flashed,"
+echo "then you turn the drone by hand."
 echo "The GY-86 is fixed on the drone, its battery and its motors in place, away from metal."
 echo "Leave the drone on level ground, and do not touch it."
 "$root/scripts/flash.sh" stm32f405 imu-calibration-record > "$record.flash" 2>&1 || {
