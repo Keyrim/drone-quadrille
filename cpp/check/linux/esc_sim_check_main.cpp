@@ -469,8 +469,10 @@ int main()
     }
     const quadrille::sim::SimMotors motors = quadrille::sim::simMotorsOf(DRONE);
     SimManager sim{{.motors = motors}};
+    // From here on, each way out stops sim first: nothing of Gazebo reaches what is destroyed.
     if (!sim.init())
     {
+        sim.stop();
         // No logs yet: they read the time of sim.
         std::cerr << "esc-sim-check: the clock of Gazebo was not read; start it first, with "
                      "scripts/gazebo.sh --own-motors\n";
@@ -481,6 +483,7 @@ int main()
     quadrille::diag::DiagManager diag{clocks, logSink};
     if (!diag.init())
     {
+        sim.stop();
         std::cerr << "esc-sim-check: the logs did not start\n";
         return EXIT_FAILURE;
     }
@@ -489,6 +492,7 @@ int main()
     EscManager esc{diag, sim.escBackend()};
     if (!esc.init())
     {
+        sim.stop();
         logger.error() << "esc did not start";
         return EXIT_FAILURE;
     }
@@ -497,18 +501,19 @@ int main()
     std::optional<gz::transport::Node> node;
     if (readRotors(node, rotors) != RotorsResult::OK)
     {
+        sim.stop();
         logger.error() << "the speeds of the rotors are not read";
         return EXIT_FAILURE;
     }
     if (!rotors->waitForSpeeds())
     {
+        sim.stop();
         logger.error() << "no speed of a rotor on " << ROTORS_TOPIC
                        << ": start Gazebo with scripts/gazebo.sh --own-motors";
         return EXIT_FAILURE;
     }
 
     SequenceCheck check{sim.logicalTimers(), logger, esc, *rotors, motors.maxSpeed};
-    // From here on, each way out stops the steps first.
     check.start();
     logger.info() << "esc-sim-check started";
 
