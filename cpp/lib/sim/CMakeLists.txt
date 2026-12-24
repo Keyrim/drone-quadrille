@@ -8,6 +8,19 @@ find_package(gz-msgs REQUIRED)
 # Reads the model of the drone as Gazebo does, for the tests.
 find_package(sdformat REQUIRED)
 
+# The link of a step, between Gazebo and the program of a drone: the standard library and the
+# sockets only, so that neither end brings the other its dependencies. Position-independent, to go
+# into a plugin.
+add_library(quadrille-sim-link STATIC
+    src/services/step_channel.cpp
+    src/services/udp_step_transport.cpp
+    src/services/unix_step_transport.cpp
+    src/utilities/step_socket_name.cpp
+)
+set_target_properties(quadrille-sim-link PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(quadrille-sim-link PUBLIC include)
+target_link_libraries(quadrille-sim-link PRIVATE quadrille-warnings)
+
 add_library(quadrille-sim STATIC
     src/services/sim_baro_backend.cpp
     src/services/sim_esc_backend.cpp
@@ -34,7 +47,9 @@ quadrille_unit_test(sim-tests
         tests/test_sim_manager.cpp
         tests/test_sim_steps.cpp
         tests/test_step_active_object.cpp
-    LIBS quadrille-sim quadrille-attitude quadrille-diag-linux telemetry-test-support
+        tests/test_step_transport.cpp
+    LIBS quadrille-sim quadrille-sim-link quadrille-attitude quadrille-diag-linux
+        telemetry-test-support
         sdformat::sdformat
 )
 target_include_directories(sim-tests PRIVATE ../baro/tests ../diag/tests ../imu/tests)
