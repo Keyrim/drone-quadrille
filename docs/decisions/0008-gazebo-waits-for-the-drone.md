@@ -3,7 +3,7 @@
 Read by: anyone who changes what Gazebo and a simulated drone exchange.
 Changed: never once accepted; a new ADR supersedes it.
 
-Status: proposed
+Status: accepted
 Date: 2026-12-24
 
 ## Table of contents <!-- omit from toc -->
