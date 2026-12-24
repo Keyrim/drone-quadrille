@@ -462,5 +462,8 @@
       <rotorVelocitySlowdownSim>10</rotorVelocitySlowdownSim>
       <motorType>velocity</motorType>
     </plugin>
+
+    <!-- The sensors, and the link of a step with the program of the drone. -->
+    <plugin filename="quadrille-sim-plugin" name="quadrille::sim::LockstepPlugin"/>
   </model>
 </sdf>

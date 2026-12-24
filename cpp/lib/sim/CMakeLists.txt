@@ -7,6 +7,11 @@ find_package(gz-transport REQUIRED)
 find_package(gz-msgs REQUIRED)
 # Reads the model of the drone as Gazebo does, for the tests.
 find_package(sdformat REQUIRED)
+# What the plugin of the drone uses, and the server of Gazebo of the tests.
+find_package(gz-common REQUIRED)
+find_package(gz-plugin REQUIRED COMPONENTS register)
+find_package(gz-sensors REQUIRED COMPONENTS imu magnetometer)
+find_package(gz-sim REQUIRED)
 
 # The link of a step, between Gazebo and the program of a drone: the standard library and the
 # sockets only, so that neither end brings the other its dependencies. Position-independent, to go
@@ -40,9 +45,27 @@ target_link_libraries(quadrille-sim
     PRIVATE quadrille-warnings
 )
 
+# The end of Gazebo of the link: the plugin that the model of the drone names (gazebo/), found by
+# GZ_SIM_SYSTEM_PLUGIN_PATH.
+add_library(quadrille-sim-plugin SHARED
+    src/gazebo/barometer.cpp
+    src/gazebo/drone_sensors.cpp
+    src/gazebo/lockstep_plugin.cpp
+    src/gazebo/pressure_at.cpp
+)
+target_include_directories(quadrille-sim-plugin PRIVATE src)
+target_link_libraries(quadrille-sim-plugin PRIVATE
+    quadrille-sim-link quadrille-warnings
+    gz-common::gz-common gz-msgs::gz-msgs gz-plugin::register gz-sensors::imu
+    gz-sensors::magnetometer gz-sim::gz-sim gz-transport::gz-transport sdformat::sdformat
+)
+
 quadrille_unit_test(sim-tests
     SOURCES
+        src/gazebo/pressure_at.cpp
         tests/test_gazebo_model.cpp
+        tests/test_lockstep_plugin.cpp
+        tests/test_pressure_at.cpp
         tests/test_sim_baro_backend.cpp
         tests/test_sim_esc_backend.cpp
         tests/test_sim_imu_backend.cpp
@@ -53,12 +76,16 @@ quadrille_unit_test(sim-tests
         tests/test_step_transport.cpp
     LIBS quadrille-sim quadrille-sim-link quadrille-attitude quadrille-diag-linux
         telemetry-test-support
-        sdformat::sdformat
+        gz-sim::gz-sim sdformat::sdformat
 )
-target_include_directories(sim-tests PRIVATE ../baro/tests ../diag/tests ../imu/tests)
+target_include_directories(sim-tests PRIVATE src ../baro/tests ../diag/tests ../imu/tests)
 target_compile_definitions(sim-tests PRIVATE
     QUADRILLE_QUAD_FRAME_SDF="${CMAKE_CURRENT_SOURCE_DIR}/gazebo/common/quad_frame/model.sdf"
+    QUADRILLE_GAZEBO_MODELS="${CMAKE_CURRENT_SOURCE_DIR}/gazebo/own-motors:${CMAKE_CURRENT_SOURCE_DIR}/gazebo/common"
+    QUADRILLE_SIM_PLUGIN_DIR="$<TARGET_FILE_DIR:quadrille-sim-plugin>"
 )
+# Loaded by the Gazebo of the tests, not linked.
+add_dependencies(sim-tests quadrille-sim-plugin)
 
 # The SDF of the world and of each drone is valid; the plugins they name are not loaded. gz sdf
 # returns 0 even when the check fails, so its answer is read; it finds the models by SDF_PATH.
