@@ -14,7 +14,7 @@ add_library(quadrille-attitude STATIC
 )
 target_include_directories(quadrille-attitude PUBLIC include)
 target_link_libraries(quadrille-attitude
-    PUBLIC quadrille-imu quadrille-diag quadrille-time act_ao
+    PUBLIC quadrille-imu quadrille-diag quadrille-time quadrille-telemetry act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -36,7 +36,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_attitude_manager.cpp
             tests/test_attitude_threads.cpp
             tests/test_rotations.cpp
-        LIBS attitude-check quadrille-attitude quadrille-diag-linux
+        LIBS attitude-check quadrille-attitude quadrille-diag-linux telemetry-test-support
     )
     target_include_directories(attitude-tests PRIVATE tests ../diag/tests)
 endif()
@@ -52,5 +52,6 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
             quadrille-time-stm32f405
             quadrille-diag-stm32f405
             stm32f405-device
+            telemetry-test-support
     )
 endif()

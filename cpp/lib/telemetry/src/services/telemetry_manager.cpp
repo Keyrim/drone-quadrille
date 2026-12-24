@@ -446,6 +446,7 @@ bool TelemetryManager::describe(std::size_t index, std::size_t first, telemetry_
         copyTextToField(channel.name, part[i].name);
         copyTextToField(channel.unit, part[i].unit);
         channel.scale = part[i].scale;
+        channel.offset = part[i].offset;
     }
     return true;
 }

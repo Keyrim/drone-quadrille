@@ -1,8 +1,11 @@
 #include "capture_log_sink.hpp"
 #include "fake_rc_backend.hpp"
 #include "recording_rc_listener.hpp"
+#include "recording_telemetry.hpp"
+#include "silent_telemetry.hpp"
 
 #include "diag/services/diag_manager.hpp"
+#include "rc/constants/rc_constants.hpp"
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
 #include "rc/models/rc_data.hpp"
@@ -12,6 +15,8 @@
 #include "rc/types/rc_event.hpp"
 #include "rc/types/rc_state.hpp"
 #include "rc/utilities/rc_scaling.hpp"
+#include "telemetry/models/channel_spec.hpp"
+#include "telemetry/services/telemetry_group.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_ao/manual_active_object.hpp>
@@ -23,7 +28,9 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -70,6 +77,46 @@ namespace
         std::vector<std::pair<const AbsRcListener *, RcData>> &m_journal;
     };
 
+    /** @brief The group of the commands */
+    constexpr std::string_view COMMANDS = "rc.commands";
+
+    /** @brief The natural rate of the group, in Hz */
+    constexpr std::uint16_t NATURAL_HZ = 143;
+
+    /** @brief The scale of the sticks */
+    constexpr float STICK_SCALE = 0.0001F;
+
+    /** @brief The names of the channels of the group, in order */
+    constexpr std::array<std::string_view, 5> NAMES{"roll", "pitch", "yaw", "throttle", "armed"};
+
+    /** @brief Check a channel of the group, the one of an index */
+    void expectChannel(const telemetry::ChannelSpec &channel, std::size_t index)
+    {
+        SCOPED_TRACE(NAMES.at(index));
+        EXPECT_EQ(std::string_view{channel.name}, NAMES.at(index));
+        EXPECT_EQ(std::string_view{channel.unit}, "");
+        EXPECT_FLOAT_EQ(channel.scale, NAMES.at(index) == "armed" ? 1.0F : STICK_SCALE);
+        EXPECT_FLOAT_EQ(channel.offset, 0.0F);
+    }
+
+    /** @brief Check one sample published: the time and the commands of a frame */
+    void expectSample(const telemetry::PublishedSample &sample, const RcData &data)
+    {
+        EXPECT_EQ(sample.time, data.time);
+        ASSERT_TRUE(data.commands.has_value());
+        const RcCommands commands = data.commands.value_or(RcCommands{});
+        const std::array<float, NAMES.size()> expected{commands.roll,
+                                                       commands.pitch,
+                                                       commands.yaw,
+                                                       commands.throttle,
+                                                       commands.armed ? 1.0F : 0.0F};
+        ASSERT_EQ(sample.values.size(), expected.size());
+        for (std::size_t i = 0; i < expected.size(); ++i)
+        {
+            EXPECT_NEAR(sample.values[i], expected.at(i), STICK_SCALE) << NAMES.at(i);
+        }
+    }
+
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class RcManagerTest : public ::testing::Test
     {
@@ -86,6 +133,7 @@ namespace
             // The program starts the object, once init() succeeded; here, nothing runs before
             // pump().
             m_events.start(m_manager);
+            m_telemetry.turnOn();
         }
 
         /** @brief Handle the events posted so far, and those they post, in this thread */
@@ -140,7 +188,8 @@ namespace
         RecordingRcListener m_first;
         RecordingRcListener m_second;
         std::array<AbsRcListener *, 2> m_listeners{&m_first, &m_second};
-        RcManager m_manager{m_clocks, m_diag, m_events, m_backend, m_listeners};
+        telemetry::RecordingTelemetry m_telemetry{m_diag};
+        RcManager m_manager{m_clocks, m_diag, m_telemetry.root(), m_events, m_backend, m_listeners};
     };
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
@@ -221,7 +270,9 @@ namespace
         JournalListener second{journal};
         std::array<AbsRcListener *, 2> listeners{&first, &second};
         act::ao::ManualActiveObject<RcEvent> events{RcManager::QUEUE_CAPACITY};
-        RcManager manager{m_clocks, m_diag, events, m_backend, listeners};
+        // Its own tree: that of the fixture has its group already, and takes no more.
+        telemetry::SilentTelemetry silent{m_diag};
+        RcManager manager{m_clocks, m_diag, silent.root(), events, m_backend, listeners};
         ASSERT_TRUE(manager.init());
         events.start(manager);
 
@@ -412,6 +463,71 @@ namespace
         pump();
         EXPECT_EQ(m_first.data.size(), 4U);
         EXPECT_EQ(m_events.refusedCount(), 1U);
+    }
+
+    TEST_F(RcManagerTest, MakesItsGroups)
+    {
+        const telemetry::TelemetryGroup *group = m_telemetry.group(COMMANDS);
+        ASSERT_NE(group, nullptr);
+        EXPECT_EQ(group->naturalHz(), NATURAL_HZ);
+        ASSERT_EQ(group->channels().size(), NAMES.size());
+        for (std::size_t i = 0; i < NAMES.size(); ++i)
+        {
+            expectChannel(group->channels()[i], i);
+        }
+    }
+
+    TEST_F(RcManagerTest, PublishesTheFirstFrameOnce)
+    {
+        receiving();
+
+        // The frame changes the state too: one sample, not two.
+        ASSERT_EQ(m_first.data.size(), 2U);
+        const std::vector<telemetry::PublishedSample> samples = m_telemetry.samplesOf(COMMANDS);
+        ASSERT_EQ(samples.size(), 1U);
+        expectSample(samples.back(), m_first.data.back());
+    }
+
+    TEST_F(RcManagerTest, PublishesEachFrameArmedOrNot)
+    {
+        receiving();
+        RcChannels disarmed = CHANNELS;
+        disarmed.at(ARM_CHANNEL - 1) = CHANNEL_MIN_US;
+
+        m_logical.advance(FRAME_PERIOD);
+        m_backend.receive(disarmed);
+        pump();
+
+        const std::vector<telemetry::PublishedSample> samples = m_telemetry.samplesOf(COMMANDS);
+        ASSERT_EQ(samples.size(), 2U);
+        expectSample(samples.back(), m_first.data.back());
+        EXPECT_FLOAT_EQ(samples.front().values.at(4), 1.0F);
+        EXPECT_FLOAT_EQ(samples.back().values.at(4), 0.0F);
+    }
+
+    TEST_F(RcManagerTest, PublishesNothingAtTheLoss)
+    {
+        receiving();
+        m_logical.advance(LOSS);
+
+        lost();
+
+        EXPECT_EQ(m_telemetry.samplesOf(COMMANDS).size(), 1U);
+    }
+
+    TEST_F(RcManagerTest, TellsTheListenersFirst)
+    {
+        receiving();
+        // What is published at each call of the last listener.
+        std::vector<std::size_t> published;
+        m_second.whenTold = [&] { published.push_back(m_telemetry.samplesOf(COMMANDS).size()); };
+
+        m_logical.advance(FRAME_PERIOD);
+        frame();
+
+        // One call, before the commands it tells go out.
+        EXPECT_EQ(published, (std::vector<std::size_t>{1U}));
+        EXPECT_EQ(m_telemetry.samplesOf(COMMANDS).size(), 2U);
     }
 
 } // namespace

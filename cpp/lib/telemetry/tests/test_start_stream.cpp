@@ -15,6 +15,8 @@
 
 #include <act_os/clock.hpp>
 #include <act_timer/manual_timer_manager.hpp>
+#include <pb.h>
+#include <pb_decode.h>
 
 #include <gtest/gtest.h>
 
@@ -228,6 +230,54 @@ namespace
         EXPECT_EQ(m_writer.rows.at(0).samples.at(0).at(1), -4);
         EXPECT_EQ(m_writer.rows.at(1).timeUs, 2000);
         EXPECT_EQ(m_writer.closes, 1);
+    }
+
+    TEST_F(StartStreamTest, TheOffsetOfAChannelReachesTheStart)
+    {
+        telemetry_Description part = description(1, 0, 1, "baro", 50, 2);
+        // The second channel sets none
+        part.channels[0].offset = 101325.0F;
+
+        m_stream.takeDescription(part);
+        m_stream.takeSamples(record(1, 0, {gyro(1000, 1)}));
+        m_stream.flush();
+
+        ASSERT_EQ(m_writer.opened.size(), 1U);
+        const GroupInfo &group = m_writer.opened.front().groups.at(0);
+        EXPECT_FLOAT_EQ(group.channels.at(0).offset, 101325.0F);
+        EXPECT_FLOAT_EQ(group.channels.at(1).offset, 0.0F);
+    }
+
+    TEST_F(StartStreamTest, ADescriptionWithoutTheOffsetReadsItAsZero)
+    {
+        // As a drone built before the offset sends it: a tag, then its value, a line per field.
+        constexpr std::array<std::uint8_t, 32> BYTES{
+            0x08, START,                        // start
+            0x10, 1,                            // config
+            0x18, 1,                            // groups
+            0x2A, 4,     'b',  'a',  'r',  'o', // path
+            0x30, 50,                           // natural_hz
+            0x38, 50,                           // applied_hz
+            0x42, 12,                           // a channel, of 12 bytes: the next three lines
+            0x0A, 1,     'p',                   // name
+            0x12, 2,     'P',  'a',             // unit
+            0x1D, 0x00,  0x00, 0x00, 0x3F,      // scale, 0.5; no field 4 follows
+            0x48, 1,                            // channel_count
+        };
+        telemetry_Description part = telemetry_Description_init_zero;
+        pb_istream_t stream = pb_istream_from_buffer(BYTES.data(), BYTES.size());
+        ASSERT_TRUE(pb_decode(&stream, telemetry_Description_fields, &part));
+
+        m_stream.takeDescription(part);
+
+        ASSERT_EQ(m_writer.opened.size(), 1U);
+        const GroupInfo &group = m_writer.opened.front().groups.at(0);
+        EXPECT_EQ(group.path, "baro");
+        ASSERT_EQ(group.channels.size(), 1U);
+        const ChannelInfo &channel = group.channels.front();
+        EXPECT_EQ(channel.name, "p");
+        EXPECT_FLOAT_EQ(channel.scale, 0.5F);
+        EXPECT_FLOAT_EQ(channel.offset, 0.0F);
     }
 
     TEST_F(StartStreamTest, RowsAreWrittenOnceAWindowOlderThanTheNewest)

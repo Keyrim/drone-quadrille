@@ -26,9 +26,10 @@ namespace quadrille::telemetry
  *       <start number, 8 hex digits>.csv`, in the folder. Its first line names the columns:
  *       `time`, `config`, `lost`, then `<path>.<channel> [<unit>]` for each channel of each
  *       group. A line is a row: the time in seconds with 6 decimals, its sign kept; `lost`
- *       empty when 0; the values of a channel, `count * scale`; the cells of the groups not in
- *       the row empty. Each cell is escaped by csvField(), and the file is flushed after
- *       each line. The rates of the configurations are not in the file.
+ *       empty when 0; the values of a channel, `offset + count * scale`, with the fewest
+ *       decimals, up to 6, that make its scale whole; the cells of the groups not in the row
+ *       empty. Each cell is escaped by csvField(), and the file is flushed after each line. The
+ *       rates of the configurations are not in the file.
  */
 class CsvTelemetryWriter final : public AbsTelemetryWriter
 {

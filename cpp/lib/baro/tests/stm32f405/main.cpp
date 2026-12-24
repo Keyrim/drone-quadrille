@@ -31,6 +31,7 @@
 #include "imu/stm32f405/pa15_data_ready.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
+#include "silent_telemetry.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
@@ -407,7 +408,8 @@ class BaroCheckListener final : public quadrille::baro::AbsBaroListener
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
 // starts, and started by main(). The listeners and the managers are made before the init() of
-// diagManager: their constructors only create a logger and timers, which do not need it started.
+// diagManager: their constructors only create loggers, timers and groups of telemetry, which do not
+// need it started.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
 quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
@@ -430,14 +432,22 @@ act::ao::ActiveObject<quadrille::imu::ImuEvent, quadrille::imu::ImuManager::QUEU
     imuEvents;
 act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
 ImuCheckListener imuListener{timers, diagManager, dataReady};
-quadrille::imu::ImuManager imuManager{
-    clocks, diagManager, imuEvents, gy86, imuListener, quadrille::imu::DRONE_IMU_CONFIG};
+/** @brief imu and baro are given their node; nothing is sent */
+quadrille::telemetry::SilentTelemetry silentTelemetry{diagManager};
+quadrille::imu::ImuManager imuManager{clocks,
+                                      diagManager,
+                                      silentTelemetry.root(),
+                                      imuEvents,
+                                      gy86,
+                                      imuListener,
+                                      quadrille::imu::DRONE_IMU_CONFIG};
 quadrille::baro::Bmp581Backend bmp581{baroPort};
 act::ao::ActiveObject<quadrille::baro::BaroEvent, quadrille::baro::BaroManager::QUEUE_CAPACITY>
     baroEvents;
 act::os::ThreadStack<BARO_STACK_BYTES> baroStack;
 BaroCheckListener baroListener{diagManager, bmp581};
-quadrille::baro::BaroManager baroManager{clocks, diagManager, baroEvents, bmp581, baroListener};
+quadrille::baro::BaroManager baroManager{
+    clocks, diagManager, silentTelemetry.root(), baroEvents, bmp581, baroListener};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /** @brief Stop here, for good: the start-up failed */

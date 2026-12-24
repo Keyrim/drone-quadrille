@@ -12,6 +12,7 @@
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "recording_imu_listener.hpp"
+#include "silent_telemetry.hpp"
 #include "sim/services/step_active_object.hpp"
 
 #include <gtest/gtest.h>
@@ -87,8 +88,10 @@ namespace
         imu::RecordingImuListener m_listener;
         SimImuBackend m_backend;
         StepActiveObject<imu::ImuEvent, imu::ImuManager::QUEUE_CAPACITY> m_events;
+        telemetry::SilentTelemetry m_telemetry{m_diag};
         imu::ImuManager m_manager{{.system = m_system, .logical = m_logical},
                                   m_diag,
+                                  m_telemetry.root(),
                                   m_events,
                                   m_backend,
                                   m_listener,

@@ -21,6 +21,7 @@
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/utilities/vector3_math.hpp"
+#include "silent_telemetry.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
@@ -265,7 +266,8 @@ class CheckListener final : public quadrille::imu::AbsImuListener
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
 // starts, and started by main(). The listener and imuManager are made before the init() of
-// diagManager: their constructors only create a logger and timers, which do not need it started.
+// diagManager: their constructors only create loggers, timers and groups of telemetry, which do not
+// need it started.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
 quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
@@ -281,8 +283,15 @@ act::ao::ActiveObject<quadrille::imu::ImuEvent, quadrille::imu::ImuManager::QUEU
     imuEvents;
 act::os::ThreadStack<IMU_STACK_BYTES> imuStack;
 CheckListener listener{timers, diagManager};
-quadrille::imu::ImuManager imuManager{
-    clocks, diagManager, imuEvents, backend, listener, quadrille::imu::DRONE_IMU_CONFIG};
+/** @brief imu is given its node; nothing is sent */
+quadrille::telemetry::SilentTelemetry silentTelemetry{diagManager};
+quadrille::imu::ImuManager imuManager{clocks,
+                                      diagManager,
+                                      silentTelemetry.root(),
+                                      imuEvents,
+                                      backend,
+                                      listener,
+                                      quadrille::imu::DRONE_IMU_CONFIG};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /** @brief Stop here, for good: the start-up failed */

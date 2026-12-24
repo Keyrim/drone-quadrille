@@ -121,12 +121,18 @@ namespace
 
         ASSERT_EQ(parse(text, config), YamlResult::OK);
 
-        ASSERT_FALSE(config.entries.empty());
-        for (const GroundConfigEntry &entry : config.entries)
+        const std::vector<std::pair<std::string, std::uint16_t>> expected{{"root", 0},
+                                                                          {"imu", 250},
+                                                                          {"baro", 50},
+                                                                          {"rc", 50},
+                                                                          {"attitude", 50},
+                                                                          {"datalink", 0}};
+        ASSERT_EQ(config.entries.size(), expected.size());
+        for (std::size_t i = 0; i < expected.size(); ++i)
         {
-            EXPECT_EQ(entry.hz, 0) << entry.path << ": the example sets nothing on";
+            EXPECT_EQ(config.entries.at(i).path, expected.at(i).first);
+            EXPECT_EQ(config.entries.at(i).hz, expected.at(i).second) << expected.at(i).first;
         }
-        EXPECT_EQ(config.entries.back().path, "datalink");
     }
 
     TEST(GroundConfigYaml, AnEmptyFileIsNoEntry)

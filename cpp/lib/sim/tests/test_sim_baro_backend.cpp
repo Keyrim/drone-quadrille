@@ -8,6 +8,7 @@
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "recording_baro_listener.hpp"
+#include "silent_telemetry.hpp"
 #include "sim/services/step_active_object.hpp"
 
 #include <gtest/gtest.h>
@@ -66,8 +67,13 @@ namespace
         baro::RecordingBaroListener m_listener;
         SimBaroBackend m_backend;
         StepActiveObject<baro::BaroEvent, baro::BaroManager::QUEUE_CAPACITY> m_events;
-        baro::BaroManager m_manager{
-            {.system = m_system, .logical = m_logical}, m_diag, m_events, m_backend, m_listener};
+        telemetry::SilentTelemetry m_telemetry{m_diag};
+        baro::BaroManager m_manager{{.system = m_system, .logical = m_logical},
+                                    m_diag,
+                                    m_telemetry.root(),
+                                    m_events,
+                                    m_backend,
+                                    m_listener};
     };
 
     TEST_F(SimBaroBackendTest, AReadGivesTheLastPressure)

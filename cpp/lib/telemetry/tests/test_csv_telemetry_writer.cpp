@@ -24,6 +24,7 @@
 #include <memory>
 #include <regex>
 #include <string>
+#include <vector>
 
 namespace quadrille::telemetry
 {
@@ -81,6 +82,32 @@ namespace
             return {std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
         }
 
+        /** @brief The cells of the channels of a row, in a start of one group of them */
+        std::string cellsOf(const std::vector<ChannelInfo> &channels,
+                            const std::vector<std::int16_t> &counts)
+        {
+            StartInfo start = startInfo();
+            start.groups = {
+                GroupInfo{.path = "g", .naturalHz = 50, .appliedHz = 50, .channels = channels}};
+            CsvTelemetryWriter writer{m_diag, m_folder};
+            EXPECT_EQ(writer.open(start), WriteResult::OK);
+            GroundRow row;
+            row.timeUs = 1;
+            row.config = 1;
+            row.samples[0] = counts;
+            EXPECT_EQ(writer.write(row), WriteResult::OK);
+
+            std::string text = Read(writer.path());
+            const std::string before = "\n0.000001,1,,";
+            const std::size_t first = text.find(before);
+            if (first == std::string::npos)
+            {
+                return text;
+            }
+            const std::size_t cells = first + before.size();
+            return text.substr(cells, text.size() - cells - 1);
+        }
+
         std::filesystem::path m_folder;
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
@@ -112,8 +139,42 @@ namespace
         // The group of baro is not in the row: its cell is empty. The file is flushed already.
         EXPECT_EQ(Read(writer.path()),
                   "time,config,lost,imu.gyro.x [deg/s],imu.gyro.y [deg/s],baro.p [Pa]\n"
-                  "12.004000,3,,1.25,-0.5,\n");
+                  "12.004000,3,,1.25,-0.50,\n");
         writer.close();
+    }
+
+    TEST_F(CsvTelemetryWriterTest, ACellIsTheOffsetPlusTheCountTimesTheScale)
+    {
+        const std::string cells =
+            cellsOf({{.name = "p", .unit = "", .scale = 0.5F, .offset = 101325.0F},
+                     {.name = "q", .unit = "", .scale = 0.5F, .offset = 101325.0F}},
+                    {1, -2});
+
+        EXPECT_EQ(cells, "101325.5,101324.0");
+    }
+
+    TEST_F(CsvTelemetryWriterTest, ACellHasTheDecimalsOfItsScale)
+    {
+        const std::string cells = cellsOf({{.name = "a", .unit = "", .scale = 1.0F},
+                                           {.name = "b", .unit = "", .scale = 0.25F},
+                                           {.name = "c", .unit = "", .scale = 0.01F},
+                                           {.name = "d", .unit = "", .scale = 0.0011F},
+                                           // No count of decimals up to 5 makes it whole: the most
+                                           {.name = "e", .unit = "", .scale = 1e-7F}},
+                                          {12, 1, -3, 2, 10});
+
+        EXPECT_EQ(cells, "12,0.25,-0.03,0.0022,0.000001");
+    }
+
+    TEST_F(CsvTelemetryWriterTest, AValueThatRoundsToZeroHasNoSign)
+    {
+        const std::string cells =
+            cellsOf({{.name = "a", .unit = "", .scale = 0.01F, .offset = -0.001F},
+                     {.name = "b", .unit = "", .scale = 1.0F, .offset = -0.25F},
+                     {.name = "c", .unit = "", .scale = 0.01F, .offset = -0.006F}},
+                    {0, 0, 0});
+
+        EXPECT_EQ(cells, "0.00,0,-0.01");
     }
 
     TEST_F(CsvTelemetryWriterTest, ASampleShortOfCountsLeavesItsLastCellsEmpty)
@@ -174,7 +235,7 @@ namespace
         // time, config, lost, then a cell per channel
         EXPECT_EQ(std::ranges::count(header, ',') + 1, 78);
         EXPECT_EQ(std::ranges::count(line, ',') + 1, 78);
-        EXPECT_EQ(line.substr(line.rfind(',') + 1), "37");
+        EXPECT_EQ(line.substr(line.rfind(',') + 1), "37.0");
         writer.close();
     }
 

@@ -85,7 +85,7 @@ constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
 constexpr std::size_t TIMERS_STACK_BYTES = 1024;
 
 /** @brief The priority of the object of datalink, which also reads its UART: below the thread of
- *         the timers, as the flight controller */
+ *         the timers and the task that publishes */
 constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 3U;
 /** @brief The size of the stack of the object of datalink, in bytes: 4 KB, as the flight
  *         controller */
@@ -93,8 +93,8 @@ constexpr std::size_t DATALINK_STACK_BYTES = 4096;
 
 /** @brief The priority of the object of telemetry: below datalink, as the flight controller */
 constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 4U;
-/** @brief The size of the stack of the object of telemetry, in bytes: 2 KB, as the flight
- *         controller; the check logs what is left */
+/** @brief The size of the stack of the object of telemetry, in bytes: 2 KB; the check logs what is
+ *         left */
 constexpr std::size_t TELEMETRY_STACK_BYTES = 2048;
 /** @brief The stack free in the object of telemetry before its first send: none measured */
 constexpr std::uint32_t NO_STACK_MEASURED = std::numeric_limits<std::uint32_t>::max();

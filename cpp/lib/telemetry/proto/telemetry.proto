@@ -21,11 +21,13 @@ message Config {
   repeated ConfigEntry entries = 4;
 }
 
-// One signal of a group: its counts are the value divided by scale.
+// One signal of a group: the value of a count is offset + count * scale.
 message Channel {
   string name = 1;
   string unit = 2;
   float scale = 3;
+  // The value of the count 0.
+  float offset = 4;
 }
 
 // Drone to backend: a part of the description of one group.

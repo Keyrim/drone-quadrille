@@ -6,6 +6,8 @@
 #include "rc/services/abs_rc_backend_listener.hpp"
 #include "rc/types/rc_event.hpp"
 #include "rc/types/rc_state.hpp"
+#include "telemetry/services/telemetry_group.hpp"
+#include "telemetry/services/telemetry_node.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_ao/abs_active_object.hpp>
@@ -33,11 +35,15 @@ class AbsRcListener;
 
 /**
  * @brief The radio: a backend started, its frames taken in the thread of an active object, the
- *        state of the link kept (STARTING, RECEIVING, LOST), its data told to the listeners
+ *        state of the link kept (STARTING, RECEIVING, LOST), its data told to the listeners, its
+ *        commands published
  * @note The handler of an active object it is given: the interrupt of the backend and the call of
  *       the timer of the loss only post an event to it; its thread takes the frames, and the end of
  *       the timer, in the order they came, but for an end of the timer, which takes the frames
  *       that came first. The listeners are called from that thread only.
+ * @note Under the node `rc` of telemetry, the group `commands` (143 Hz), channels `roll`, `pitch`,
+ *       `yaw`, `throttle` and `armed` (1 or 0), carries the commands of each valid frame, at its
+ *       time, published just after the listeners are told. A change of state publishes nothing.
  */
 class RcManager : public act::foundation::AbsManager,
                   public act::ao::AbsActiveObjectHandler<RcEvent>,
@@ -57,6 +63,9 @@ class RcManager : public act::foundation::AbsManager,
      * @param clocks The timer managers: the logical clock times the data, the system clock the
      *        loss; each must outlive the manager
      * @param diag The logs; must outlive the manager
+     * @param parent The node of telemetry the node `rc` is made under, before the first
+     *        configuration of telemetry is applied, else its group is refused; its tree must
+     *        outlive the manager
      * @param events The active object whose handler is the manager, started by the program once
      *        init() succeeded; must outlive the manager
      * @param backend The source of the frames; must outlive the manager
@@ -64,6 +73,7 @@ class RcManager : public act::foundation::AbsManager,
      */
     RcManager(time::Clocks clocks,
               diag::DiagManager &diag,
+              telemetry::TelemetryNode &parent,
               act::ao::AbsActiveObject<RcEvent> &events,
               AbsRcBackend &backend,
               std::span<AbsRcListener *const> listeners);
@@ -142,6 +152,9 @@ class RcManager : public act::foundation::AbsManager,
     act::ao::AbsActiveObject<RcEvent> &m_events;
     AbsRcBackend &m_backend;
     std::span<AbsRcListener *const> m_listeners;
+
+    telemetry::TelemetryNode m_node;      ///< `rc`, above the group
+    telemetry::TelemetryGroup m_commands; ///< The commands of the pilot
 
     /** @brief Whether bytes that came wait in the queue: set by the interrupt, cleared when they
      *         are taken or the post is refused */

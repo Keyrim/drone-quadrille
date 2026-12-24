@@ -15,7 +15,7 @@ add_library(quadrille-imu STATIC
 )
 target_include_directories(quadrille-imu PUBLIC include)
 target_link_libraries(quadrille-imu
-    PUBLIC quadrille-time quadrille-diag quadrille-i2c act_ao
+    PUBLIC quadrille-time quadrille-diag quadrille-i2c quadrille-telemetry act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -26,7 +26,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_imu_correction.cpp
             tests/test_imu_manager.cpp
             tests/test_imu_state_machine.cpp
-        LIBS quadrille-imu quadrille-diag-linux
+        LIBS quadrille-imu quadrille-diag-linux telemetry-test-support
     )
     target_include_directories(imu-tests PRIVATE tests ../diag/tests)
 endif()
@@ -50,6 +50,7 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
             quadrille-time-stm32f405
             quadrille-diag-stm32f405
             stm32f405-device
+            telemetry-test-support
     )
 
     # The program of the calibration: the raw measures on RTT, for scripts/calibrate-imu.sh.
@@ -61,5 +62,6 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
             quadrille-time-stm32f405
             quadrille-diag-stm32f405
             stm32f405-device
+            telemetry-test-support
     )
 endif()

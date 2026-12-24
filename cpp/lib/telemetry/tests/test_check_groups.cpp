@@ -55,7 +55,7 @@ namespace
                 for (std::int64_t i = 0; i < TIMES; ++i)
                 {
                     const std::int16_t expected = expectedCount(group.path, channel, timeOf(i));
-                    ASSERT_EQ(toCount(static_cast<float>(expected) * scale, scale), expected)
+                    ASSERT_EQ(toCount(static_cast<float>(expected) * scale, scale, 0.0F), expected)
                         << group.path << " channel " << channel << " at " << timeOf(i) << " us";
                 }
             }

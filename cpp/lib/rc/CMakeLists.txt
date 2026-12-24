@@ -12,7 +12,7 @@ add_library(quadrille-rc STATIC
 )
 target_include_directories(quadrille-rc PUBLIC include)
 target_link_libraries(quadrille-rc
-    PUBLIC quadrille-time quadrille-diag quadrille-uart act_ao
+    PUBLIC quadrille-time quadrille-diag quadrille-uart quadrille-telemetry act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -23,7 +23,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_ibus_decoder.cpp
             tests/test_rc_manager.cpp
             tests/test_rc_scaling.cpp
-        LIBS quadrille-rc quadrille-diag-linux
+        LIBS quadrille-rc quadrille-diag-linux telemetry-test-support
     )
     target_include_directories(rc-tests PRIVATE tests ../diag/tests ../uart/tests)
 endif()
@@ -38,5 +38,6 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
             quadrille-time-stm32f405
             quadrille-diag-stm32f405
             stm32f405-device
+            telemetry-test-support
     )
 endif()

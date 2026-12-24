@@ -1,10 +1,14 @@
 #include "attitude/constants/loop_timings.hpp"
+#include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
+#include "attitude/models/quaternion.hpp"
 #include "attitude/services/attitude_estimator.hpp"
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/null_attitude_listener.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/types/heading_state.hpp"
+#include "attitude/utilities/angles_of.hpp"
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "imu/models/vector3.hpp"
@@ -12,6 +16,9 @@
 #include "imu/types/imu_state.hpp"
 #include "made_up_imu.hpp"
 #include "recording_attitude_listener.hpp"
+#include "recording_telemetry.hpp"
+#include "telemetry/models/channel_spec.hpp"
+#include "telemetry/services/telemetry_group.hpp"
 
 #include <gtest/gtest.h>
 
@@ -20,9 +27,15 @@
 #include <act_timer/manual_timer_manager.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
+#include <string_view>
+#include <type_traits>
+#include <vector>
 
 namespace quadrille::attitude
 {
@@ -34,6 +47,82 @@ namespace
     using imu::Vector3;
     using std::chrono::milliseconds;
 
+    static_assert(std::is_base_of_v<AbsAttitudeListener, NullAttitudeListener> &&
+                  !std::is_abstract_v<NullAttitudeListener>);
+
+    /** @brief A group of attitude, as it is made: three channels of one unit and one scale */
+    struct ExpectedGroup
+    {
+        std::string_view path;                 ///< Its path
+        std::string_view unit;                 ///< The unit of each channel
+        float scale;                           ///< The scale of each channel
+        std::array<std::string_view, 3> names; ///< The names of its channels
+        std::array<float, 3> offsets;          ///< The offsets of its channels
+    };
+
+    constexpr ExpectedGroup ANGLES{.path = "attitude.angles",
+                                   .unit = "deg",
+                                   .scale = 0.01F,
+                                   .names = {"roll", "pitch", "heading"},
+                                   .offsets = {0.0F, 0.0F, 180.0F}};
+    constexpr ExpectedGroup RATE{.path = "attitude.rate",
+                                 .unit = "rad/s",
+                                 .scale = 0.0011F,
+                                 .names = {"x", "y", "z"},
+                                 .offsets = {0.0F, 0.0F, 0.0F}};
+
+    /** @brief The natural rate of the groups of attitude, in Hz */
+    constexpr std::uint16_t NATURAL_HZ = 1000;
+
+    /** @brief Check a channel of a group, the one of an index */
+    void expectChannel(const telemetry::ChannelSpec &channel,
+                       std::size_t index,
+                       const ExpectedGroup &expected)
+    {
+        SCOPED_TRACE(expected.names.at(index));
+        EXPECT_EQ(std::string_view{channel.name}, expected.names.at(index));
+        EXPECT_EQ(std::string_view{channel.unit}, expected.unit);
+        EXPECT_FLOAT_EQ(channel.scale, expected.scale);
+        EXPECT_FLOAT_EQ(channel.offset, expected.offsets.at(index));
+    }
+
+    /** @brief Check a group, its three channels */
+    void expectGroup(const telemetry::TelemetryGroup *group, const ExpectedGroup &expected)
+    {
+        SCOPED_TRACE(expected.path);
+        ASSERT_NE(group, nullptr);
+        EXPECT_EQ(group->naturalHz(), NATURAL_HZ);
+        ASSERT_EQ(group->channels().size(), expected.names.size());
+        for (std::size_t i = 0; i < expected.names.size(); ++i)
+        {
+            expectChannel(group->channels()[i], i, expected);
+        }
+    }
+
+    /** @brief Check the angles published against those of the attitude told */
+    void expectAngles(const telemetry::PublishedSample &sample, const AttitudeData &data)
+    {
+        EXPECT_EQ(sample.time, data.time);
+        ASSERT_TRUE(data.orientation.has_value());
+        const Angles angles = anglesOf(data.orientation.value_or(Quaternion{}));
+        ASSERT_EQ(sample.values.size(), 3U);
+        EXPECT_NEAR(sample.values[0], angles.roll, ANGLES.scale);
+        EXPECT_NEAR(sample.values[1], angles.pitch, ANGLES.scale);
+        EXPECT_NEAR(sample.values[2], angles.heading, ANGLES.scale);
+    }
+
+    /** @brief Check the rate published against that of the attitude told */
+    void expectRate(const telemetry::PublishedSample &sample, const AttitudeData &data)
+    {
+        EXPECT_EQ(sample.time, data.time);
+        ASSERT_TRUE(data.angularRate.has_value());
+        const Vector3 rate = data.angularRate.value_or(Vector3{});
+        ASSERT_EQ(sample.values.size(), 3U);
+        EXPECT_NEAR(sample.values[0], rate.x, RATE.scale);
+        EXPECT_NEAR(sample.values[1], rate.y, RATE.scale);
+        EXPECT_NEAR(sample.values[2], rate.z, RATE.scale);
+    }
+
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class AttitudeManagerTest : public testing::Test
     {
@@ -42,7 +131,11 @@ namespace
          */
         explicit AttitudeManagerTest(std::size_t capacity = AttitudeManager::QUEUE_CAPACITY)
             : m_events(capacity),
-              m_manager({.system = m_system, .logical = m_logical}, m_diag, m_events, m_listener)
+              m_manager({.system = m_system, .logical = m_logical},
+                        m_diag,
+                        m_telemetry.root(),
+                        m_events,
+                        m_listener)
         {
         }
 
@@ -52,6 +145,7 @@ namespace
             ASSERT_TRUE(m_manager.init());
             // Nothing runs before turn(), the start of the object included.
             m_events.start(m_manager);
+            m_telemetry.turnOn();
         }
 
         /** @brief imu tells a new state */
@@ -90,7 +184,7 @@ namespace
 
         /** @brief The IMU measures: the samples of a start, a turn each, a field every
          *         COMPASS_EVERY */
-        void measuring()
+        void measuring(const Vector3 &north = LEVEL_FIELD)
         {
             imuIs(ImuState::MEASURING);
             turn();
@@ -99,19 +193,20 @@ namespace
                 sample({}, LEVEL_UP);
                 if (k % COMPASS_EVERY == 0)
                 {
-                    field(LEVEL_FIELD);
+                    field(north);
                 }
                 turn();
             }
         }
 
-        /** @brief From nothing, the first orientation */
-        void ready()
+        /** @brief From nothing, the first orientation, the drone level and its compass reading a
+         *         field */
+        void ready(const Vector3 &north = LEVEL_FIELD)
         {
             imuIs(ImuState::STARTING);
             turn();
             ASSERT_EQ(last().state, AttitudeState::STARTING);
-            measuring();
+            measuring(north);
             ASSERT_EQ(last().state, AttitudeState::READY);
             ASSERT_EQ(last().heading, HeadingState::CORRECTED);
         }
@@ -126,6 +221,7 @@ namespace
         diag::CaptureLogSink m_sink;
         diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_sink};
         RecordingAttitudeListener m_listener;
+        telemetry::RecordingTelemetry m_telemetry{m_diag};
         act::ao::ManualActiveObject<AttitudeEvent> m_events;
         AttitudeManager m_manager;
         MadeUpImu m_imu;
@@ -398,6 +494,126 @@ namespace
         // The flag of the wake-up refused was cleared: the next one is posted.
         imuIs(ImuState::MEASURING);
         EXPECT_EQ(m_events.pending(), 1U);
+    }
+
+    TEST_F(AttitudeManagerTest, MakesItsGroups)
+    {
+        for (const ExpectedGroup &expected : {ANGLES, RATE})
+        {
+            expectGroup(m_telemetry.group(expected.path), expected);
+        }
+    }
+
+    TEST_F(AttitudeManagerTest, PublishesEachAttitudeReady)
+    {
+        ready();
+        // Turned, so that no angle and no rate is zero.
+        for (int k = 0; k < 100; ++k)
+        {
+            sample({.x = 1.0F, .y = 0.5F, .z = -0.5F}, LEVEL_UP);
+            turn();
+        }
+        const std::size_t angles = m_telemetry.samplesOf(ANGLES.path).size();
+        const std::size_t rate = m_telemetry.samplesOf(RATE.path).size();
+
+        sample({.x = 1.0F, .y = 0.5F, .z = -0.5F}, LEVEL_UP);
+        turn();
+
+        const std::vector<telemetry::PublishedSample> anglesAfter =
+            m_telemetry.samplesOf(ANGLES.path);
+        const std::vector<telemetry::PublishedSample> rateAfter = m_telemetry.samplesOf(RATE.path);
+        ASSERT_EQ(anglesAfter.size(), angles + 1);
+        ASSERT_EQ(rateAfter.size(), rate + 1);
+        EXPECT_EQ(last().time, m_imu.time);
+        expectAngles(anglesAfter.back(), last());
+        expectRate(rateAfter.back(), last());
+    }
+
+    TEST_F(AttitudeManagerTest, PublishesNothingUnlessReady)
+    {
+        imuIs(ImuState::STARTING);
+        turn();
+        ASSERT_EQ(last().state, AttitudeState::STARTING);
+        EXPECT_TRUE(m_telemetry.samplesOf(ANGLES.path).empty());
+        EXPECT_TRUE(m_telemetry.samplesOf(RATE.path).empty());
+
+        measuring();
+        ASSERT_EQ(last().state, AttitudeState::READY);
+        const std::size_t ready = m_telemetry.samplesOf(ANGLES.path).size();
+        EXPECT_GT(ready, 0U);
+
+        imuIs(ImuState::LOST);
+        turn();
+        ASSERT_EQ(last().state, AttitudeState::LOST);
+        EXPECT_EQ(m_telemetry.samplesOf(ANGLES.path).size(), ready);
+        EXPECT_EQ(m_telemetry.samplesOf(RATE.path).size(), ready);
+
+        measuring();
+        ASSERT_EQ(last().state, AttitudeState::READY);
+        EXPECT_GT(m_telemetry.samplesOf(ANGLES.path).size(), ready);
+        EXPECT_GT(m_telemetry.samplesOf(RATE.path).size(), ready);
+    }
+
+    TEST_F(AttitudeManagerTest, ATurnOfTheBackupPublishesNothing)
+    {
+        ready();
+        const std::size_t angles = m_telemetry.samplesOf(ANGLES.path).size();
+        const std::size_t rate = m_telemetry.samplesOf(RATE.path).size();
+
+        m_logical.advance(BACKUP_PERIOD);
+        turn();
+
+        ASSERT_EQ(m_manager.turnsWithoutSample(), 1U);
+        EXPECT_EQ(m_telemetry.samplesOf(ANGLES.path).size(), angles);
+        EXPECT_EQ(m_telemetry.samplesOf(RATE.path).size(), rate);
+    }
+
+    TEST_F(AttitudeManagerTest, AHeadingOfZeroIsReadBack)
+    {
+        ready();
+
+        const std::vector<telemetry::PublishedSample> angles = m_telemetry.samplesOf(ANGLES.path);
+        ASSERT_FALSE(angles.empty());
+        EXPECT_NEAR(m_listener.lastAngles().heading, 0.0F, 0.001F);
+        EXPECT_NEAR(angles.back().values.at(2), 0.0F, ANGLES.scale);
+    }
+
+    TEST_F(AttitudeManagerTest, AHeadingJustUnderAWholeTurnIsReadBack)
+    {
+        // The nose 0.01 degree to the west of the north: the field is as much to its right.
+        constexpr float HEADING = 359.99F;
+        constexpr float RADIANS_PER_DEGREE = std::numbers::pi_v<float> / 180.0F;
+        ready({.x = LEVEL_FIELD.x * std::cos(HEADING * RADIANS_PER_DEGREE),
+               .y = LEVEL_FIELD.x * std::sin(HEADING * RADIANS_PER_DEGREE),
+               .z = LEVEL_FIELD.z});
+
+        const std::vector<telemetry::PublishedSample> angles = m_telemetry.samplesOf(ANGLES.path);
+        ASSERT_FALSE(angles.empty());
+        EXPECT_NEAR(m_listener.lastAngles().heading, HEADING, 0.001F);
+        EXPECT_NEAR(angles.back().values.at(2), HEADING, ANGLES.scale);
+    }
+
+    TEST_F(AttitudeManagerTest, TellsTheListenerFirst)
+    {
+        ready();
+        const std::size_t before = m_telemetry.samplesOf(ANGLES.path).size();
+        ASSERT_EQ(m_telemetry.samplesOf(RATE.path).size(), before);
+        // What is published at each call of the listener.
+        std::vector<std::size_t> angles;
+        std::vector<std::size_t> rate;
+        m_listener.duringCall = [&] {
+            angles.push_back(m_telemetry.samplesOf(ANGLES.path).size());
+            rate.push_back(m_telemetry.samplesOf(RATE.path).size());
+        };
+
+        sample({}, LEVEL_UP);
+        turn();
+
+        // One call, before the attitude it tells goes out.
+        EXPECT_EQ(angles, (std::vector<std::size_t>{before}));
+        EXPECT_EQ(rate, (std::vector<std::size_t>{before}));
+        EXPECT_EQ(m_telemetry.samplesOf(ANGLES.path).size(), before + 1);
+        EXPECT_EQ(m_telemetry.samplesOf(RATE.path).size(), before + 1);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

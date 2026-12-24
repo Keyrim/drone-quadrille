@@ -1,6 +1,7 @@
 #include "capture_log_sink.hpp"
 #include "fake_imu_backend.hpp"
 #include "recording_imu_listener.hpp"
+#include "recording_telemetry.hpp"
 
 #include "diag/services/diag_manager.hpp"
 #include "imu/constants/imu_timings.hpp"
@@ -8,6 +9,7 @@
 #include "imu/models/imu_config.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/models/imu_measures.hpp"
+#include "imu/models/sensor_calibration.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_backend.hpp"
 #include "imu/services/imu_manager.hpp"
@@ -16,6 +18,8 @@
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/types/step_result.hpp"
+#include "telemetry/models/channel_spec.hpp"
+#include "telemetry/services/telemetry_group.hpp"
 
 #include <act_ao/manual_active_object.hpp>
 #include <act_foundation/pointer_callback.hpp>
@@ -24,10 +28,13 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
+#include <vector>
 
 namespace quadrille::imu
 {
@@ -70,6 +77,73 @@ namespace
     constexpr Vector3 DRONE_ACCELERATION{.x = -4.0F, .y = 3.0F, .z = 5.0F};
     constexpr Vector3 DRONE_FIELD{.x = -18.0F, .y = 15.0F, .z = 21.0F};
 
+    /** @brief A group of imu, as it is made */
+    struct ExpectedGroup
+    {
+        std::string_view path;   ///< Its path
+        std::string_view unit;   ///< The unit of each channel
+        std::uint16_t naturalHz; ///< Its natural rate
+        float scale;             ///< The scale of each channel
+    };
+
+    constexpr ExpectedGroup GYRO{
+        .path = "imu.gyro", .unit = "rad/s", .naturalHz = 1000, .scale = 0.0011F};
+    constexpr ExpectedGroup ACCEL{
+        .path = "imu.accel", .unit = "m/s^2", .naturalHz = 1000, .scale = 0.005F};
+    constexpr ExpectedGroup MAG{.path = "imu.mag", .unit = "uT", .naturalHz = 71, .scale = 0.01F};
+
+    /** @brief The full scale of the chips of the drone: 2000 degrees/s, 16 g and 1.3 Ga, in the
+     *         units of imu, both signs */
+    constexpr ImuMeasures FULL_SCALE_MEASURES{
+        .angularRate = Vector3{.x = 34.9F, .y = -34.9F, .z = 34.9F},
+        .acceleration = Vector3{.x = 156.9F, .y = -156.9F, .z = 156.9F},
+    };
+    constexpr Vector3 FULL_SCALE_FIELD{.x = 130.0F, .y = -130.0F, .z = 130.0F};
+
+    /** @brief A correction of 2 % more on each sensor */
+    constexpr SensorCalibration TWO_PERCENT_MORE{.offset = {},
+                                                 .scale = {.x = 1.02F, .y = 1.02F, .z = 1.02F}};
+
+    /** @brief Check a channel of a group */
+    void expectChannel(const telemetry::ChannelSpec &channel,
+                       std::string_view name,
+                       const ExpectedGroup &expected)
+    {
+        EXPECT_EQ(std::string_view{channel.name}, name);
+        EXPECT_EQ(std::string_view{channel.unit}, expected.unit);
+        EXPECT_FLOAT_EQ(channel.scale, expected.scale);
+        EXPECT_FLOAT_EQ(channel.offset, 0.0F);
+    }
+
+    /** @brief Check a group, its channels `x`, `y` and `z` */
+    void expectGroup(const telemetry::TelemetryGroup *group, const ExpectedGroup &expected)
+    {
+        SCOPED_TRACE(expected.path);
+        ASSERT_NE(group, nullptr);
+        EXPECT_EQ(group->naturalHz(), expected.naturalHz);
+        ASSERT_EQ(group->channels().size(), 3U);
+        constexpr std::array<std::string_view, 3> names{"x", "y", "z"};
+        for (std::size_t i = 0; i < names.size(); ++i)
+        {
+            expectChannel(group->channels()[i], names.at(i), expected);
+        }
+    }
+
+    /** @brief Check one sample published: its time, and its values within one scale of the group */
+    void expectSample(const telemetry::PublishedSample &sample,
+                      act::os::Clock::time_point time,
+                      const std::optional<Vector3> &expected,
+                      const ExpectedGroup &group)
+    {
+        EXPECT_EQ(sample.time, time);
+        ASSERT_TRUE(expected.has_value());
+        const Vector3 value = expected.value_or(Vector3{});
+        ASSERT_EQ(sample.values.size(), 3U);
+        EXPECT_NEAR(sample.values[0], value.x, group.scale);
+        EXPECT_NEAR(sample.values[1], value.y, group.scale);
+        EXPECT_NEAR(sample.values[2], value.z, group.scale);
+    }
+
     /** @brief Check a measure against the one expected */
     void expectVector(const std::optional<Vector3> &actual, const std::optional<Vector3> &expected)
     {
@@ -95,6 +169,7 @@ namespace
             : m_events(capacity),
               m_manager({.system = m_system, .logical = m_logical},
                         m_diag,
+                        m_telemetry.root(),
                         m_events,
                         m_backend,
                         m_listener,
@@ -108,6 +183,7 @@ namespace
             // The program starts the object, once init() succeeded; here, nothing runs before
             // pump().
             m_events.start(m_manager);
+            m_telemetry.turnOn();
         }
 
         /** @brief Handle the events posted so far, and those they post, in this thread */
@@ -187,6 +263,7 @@ namespace
         act::ao::ManualActiveObject<ImuEvent> m_events;
         FakeImuBackend m_backend;
         RecordingImuListener m_listener;
+        telemetry::RecordingTelemetry m_telemetry{m_diag};
         ImuManager m_manager;
     };
 
@@ -197,6 +274,22 @@ namespace
         /** @brief The measures are corrected as in a drone */
         ImuManagerOfTheDroneTest()
             : ImuManagerTest(ImuManager::QUEUE_CAPACITY, DRONE_CONFIG)
+        {
+        }
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class ImuManagerCorrectedUpTest : public ImuManagerTest
+    {
+      protected:
+        /** @brief Each sensor is corrected by 2 % more */
+        ImuManagerCorrectedUpTest()
+            : ImuManagerTest(ImuManager::QUEUE_CAPACITY,
+                             {.mounting = {},
+                              .gyroscope = TWO_PERCENT_MORE,
+                              .accelerometer = TWO_PERCENT_MORE,
+                              .compass = TWO_PERCENT_MORE,
+                              .up = {}})
         {
         }
     };
@@ -725,6 +818,129 @@ namespace
         pump();
         EXPECT_EQ(m_backend.reads, 1U);
         EXPECT_EQ(m_events.refusedCount(), 1U);
+    }
+
+    TEST_F(ImuManagerTest, MakesItsGroups)
+    {
+        for (const ExpectedGroup &expected : {GYRO, ACCEL, MAG})
+        {
+            expectGroup(m_telemetry.group(expected.path), expected);
+        }
+    }
+
+    TEST_F(ImuManagerOfTheDroneTest, PublishesEachSample)
+    {
+        m_backend.measuresValue = MEASURES;
+        measuring();
+        m_logical.advance(milliseconds{1});
+        sample(StepResult::OK);
+
+        const std::vector<telemetry::PublishedSample> gyro = m_telemetry.samplesOf(GYRO.path);
+        const std::vector<telemetry::PublishedSample> accel = m_telemetry.samplesOf(ACCEL.path);
+        ASSERT_EQ(gyro.size(), 2U);
+        ASSERT_EQ(accel.size(), 2U);
+        const ImuData &data = m_listener.data.back();
+        expectSample(gyro.back(), data.time, data.measures.angularRate, GYRO);
+        expectSample(accel.back(), data.time, data.measures.acceleration, ACCEL);
+    }
+
+    TEST_F(ImuManagerOfTheDroneTest, PublishesTheCompassAtItsTurn)
+    {
+        m_backend.fieldValue = FIELD;
+        measuring();
+        EXPECT_TRUE(m_telemetry.samplesOf(MAG.path).empty());
+
+        m_backend.compassTurnValue = true;
+        m_logical.advance(milliseconds{1});
+        sample(StepResult::OK);
+
+        std::vector<telemetry::PublishedSample> mag = m_telemetry.samplesOf(MAG.path);
+        ASSERT_EQ(mag.size(), 1U);
+        ASSERT_EQ(m_listener.compass.size(), 1U);
+        expectSample(mag.back(),
+                     m_listener.compass.back().time,
+                     m_listener.compass.back().magneticField,
+                     MAG);
+
+        // A turn where the compass is lost.
+        m_backend.compassValue = StepResult::NO_ANSWER;
+        m_logical.advance(milliseconds{1});
+        sample(StepResult::OK);
+
+        ASSERT_EQ(m_listener.compass.back().state, CompassState::LOST);
+        EXPECT_EQ(m_telemetry.samplesOf(MAG.path).size(), 1U);
+    }
+
+    TEST_F(ImuManagerTest, PublishesNothingWithoutValues)
+    {
+        // STARTING then LOST: changes of state only.
+        lost();
+        m_system.advance(RETRY_DELAY);
+        pump();
+        configured();
+        m_backend.compassTurnValue = true;
+        // MEASURING, the chips giving no measure and no field.
+        sample(StepResult::OK);
+        // A failed read, the chips holding values.
+        m_backend.measuresValue = MEASURES;
+        m_backend.fieldValue = FIELD;
+        sample(StepResult::NO_ANSWER);
+
+        ASSERT_EQ(m_listener.data.back().state, ImuState::MEASURING);
+        EXPECT_TRUE(m_telemetry.samplesOf(GYRO.path).empty());
+        EXPECT_TRUE(m_telemetry.samplesOf(ACCEL.path).empty());
+        EXPECT_TRUE(m_telemetry.samplesOf(MAG.path).empty());
+
+        // A read with one measure only publishes that one.
+        m_backend.measuresValue = {.angularRate = MEASURES.angularRate, .acceleration = {}};
+        m_logical.advance(milliseconds{1});
+        sample(StepResult::OK);
+
+        EXPECT_EQ(m_telemetry.samplesOf(GYRO.path).size(), 1U);
+        EXPECT_TRUE(m_telemetry.samplesOf(ACCEL.path).empty());
+    }
+
+    TEST_F(ImuManagerCorrectedUpTest, HoldsTheFullScale)
+    {
+        m_backend.measuresValue = FULL_SCALE_MEASURES;
+        m_backend.fieldValue = FULL_SCALE_FIELD;
+        m_backend.compassTurnValue = true;
+
+        measuring();
+
+        const std::vector<telemetry::PublishedSample> gyro = m_telemetry.samplesOf(GYRO.path);
+        const std::vector<telemetry::PublishedSample> accel = m_telemetry.samplesOf(ACCEL.path);
+        const std::vector<telemetry::PublishedSample> mag = m_telemetry.samplesOf(MAG.path);
+        ASSERT_EQ(gyro.size(), 1U);
+        ASSERT_EQ(accel.size(), 1U);
+        ASSERT_EQ(mag.size(), 1U);
+        const ImuData &data = m_listener.data.back();
+        expectSample(gyro.back(), data.time, data.measures.angularRate, GYRO);
+        expectSample(accel.back(), data.time, data.measures.acceleration, ACCEL);
+        expectSample(mag.back(), data.time, m_listener.compass.back().magneticField, MAG);
+    }
+
+    TEST_F(ImuManagerTest, TellsTheListenerFirst)
+    {
+        m_backend.measuresValue = MEASURES;
+        m_backend.fieldValue = FIELD;
+        measuring();
+        m_backend.compassTurnValue = true;
+        // What is published at each call of the listener.
+        std::vector<std::size_t> gyro;
+        std::vector<std::size_t> mag;
+        m_listener.whenTold = [&] {
+            gyro.push_back(m_telemetry.samplesOf(GYRO.path).size());
+            mag.push_back(m_telemetry.samplesOf(MAG.path).size());
+        };
+
+        m_logical.advance(milliseconds{1});
+        sample(StepResult::OK);
+
+        // The call of the sample, then that of the compass, each before what it tells goes out.
+        EXPECT_EQ(gyro, (std::vector<std::size_t>{1U, 2U}));
+        EXPECT_EQ(mag, (std::vector<std::size_t>{0U, 0U}));
+        EXPECT_EQ(m_telemetry.samplesOf(MAG.path).size(), 1U);
     }
 
 } // namespace

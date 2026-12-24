@@ -8,6 +8,8 @@
 #include "imu/models/imu_data.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_listener.hpp"
+#include "telemetry/services/telemetry_group.hpp"
+#include "telemetry/services/telemetry_node.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_ao/abs_active_object.hpp>
@@ -31,11 +33,16 @@ namespace quadrille::attitude
 
 /**
  * @brief The attitude of the drone, and the loop that calculates it: a turn at each sample of the
- *        IMU, or at each BACKUP_PERIOD without one, made by AttitudeEstimator and told to one
- *        listener
+ *        IMU, or at each BACKUP_PERIOD without one, made by AttitudeEstimator, told to one
+ *        listener and published
  * @note The listener of imu, and the handler of an active object it is given. The calls of imu only
  *       deposit their data, the last of each kind, and wake the object; its thread runs the turns,
- *       one at a time, and is the only one that calls the estimator and the listener.
+ *       one at a time, and is the only one that calls the estimator and the listener, and that
+ *       publishes.
+ * @note Under the node `attitude` of telemetry, the groups `angles` (`roll`, `pitch` and
+ *       `heading`, deg, those of anglesOf()) and `rate` (`x`, `y` and `z`, rad/s), 1000 Hz, carry
+ *       the attitude told to the listener, at its time, published just after it is told. A state
+ *       other than READY publishes nothing.
  */
 class AttitudeManager : public act::foundation::AbsManager,
                         public act::ao::AbsActiveObjectHandler<AttitudeEvent>,
@@ -57,12 +64,16 @@ class AttitudeManager : public act::foundation::AbsManager,
      * @param clocks The timer managers: the logical clock times the backup; it must outlive the
      *        manager
      * @param diag The logs; must outlive the manager
+     * @param parent The node of telemetry the node `attitude` is made under, before the first
+     *        configuration of telemetry is applied, else its groups are refused; its tree must
+     *        outlive the manager
      * @param events The active object whose handler is the manager, started by the program once
      *        init() succeeded; must outlive the manager
      * @param listener Told the attitude, at the end of a turn; must outlive the manager
      */
     AttitudeManager(time::Clocks clocks,
                     diag::DiagManager &diag,
+                    telemetry::TelemetryNode &parent,
                     act::ao::AbsActiveObject<AttitudeEvent> &events,
                     AbsAttitudeListener &listener);
 
@@ -155,10 +166,16 @@ class AttitudeManager : public act::foundation::AbsManager,
     void take(const AttitudeBackup &backup);
 
     /**
-     * @brief Make a turn: give the estimator what is new, then tell the listener
+     * @brief Make a turn: give the estimator what is new, then tell the listener, then publish
      * @param isBackup Whether the backup asks for it: then counted when the IMU told nothing
      */
     void turn(bool isBackup);
+
+    /**
+     * @brief Publish the angles and the rate of an attitude, those it has
+     * @param data The attitude
+     */
+    void publish(const AttitudeData &data);
 
     /** @return The deposits since the last call, which are not given again */
     [[nodiscard]] Deposits takeDeposits();
@@ -169,6 +186,10 @@ class AttitudeManager : public act::foundation::AbsManager,
     AttitudeEstimator m_estimator;
     /** @brief What the estimator told in the turn that runs, if anything */
     std::optional<AttitudeData> m_told;
+
+    telemetry::TelemetryNode m_node;    ///< `attitude`, above the groups
+    telemetry::TelemetryGroup m_angles; ///< The orientation, as angles
+    telemetry::TelemetryGroup m_rate;   ///< The angular rate
 
     /** @brief Held to write or take the deposits, for a copy only */
     act::os::CriticalSection m_section;

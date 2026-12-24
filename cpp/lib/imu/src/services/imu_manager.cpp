@@ -15,6 +15,9 @@
 #include "imu/types/imu_state.hpp"
 #include "imu/types/imu_step.hpp"
 #include "imu/types/step_result.hpp"
+#include "telemetry/models/channel_spec.hpp"
+#include "telemetry/services/telemetry_group.hpp"
+#include "telemetry/services/telemetry_node.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_ao/abs_active_object.hpp>
@@ -22,6 +25,7 @@
 #include <act_os/clock.hpp>
 #include <act_timer/timer.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -41,6 +45,41 @@ namespace
     /** @brief How a step that passed its deadline failed, in the logs */
     constexpr std::string_view DEADLINE_PASSED = "deadline passed";
 
+    /** @brief The rate of the samples, in Hz */
+    constexpr std::uint16_t SAMPLE_HZ = 1000;
+
+    /** @brief The rate of the turns of the compass, in Hz */
+    constexpr std::uint16_t COMPASS_HZ = 71;
+
+    /**
+     * @brief The channels of a vector
+     * @param unit Their unit
+     * @param scale Their scale, which holds the full scale of the sensor in a count, its correction
+     *              included
+     */
+    constexpr std::array<telemetry::ChannelSpec, 3> axesOf(const char *unit, float scale)
+    {
+        return {{{.name = "x", .unit = unit, .scale = scale},
+                 {.name = "y", .unit = unit, .scale = scale},
+                 {.name = "z", .unit = unit, .scale = scale}}};
+    }
+
+    // Kept by the groups, not copied: static.
+    constexpr auto GYRO_CHANNELS = axesOf("rad/s", 0.0011F);
+    constexpr auto ACCEL_CHANNELS = axesOf("m/s^2", 0.005F);
+    constexpr auto MAG_CHANNELS = axesOf("uT", 0.01F);
+
+    /** @brief Publish a measure, if there is one */
+    void publish(telemetry::TelemetryGroup &group,
+                 act::os::Clock::time_point time,
+                 const std::optional<Vector3> &measure)
+    {
+        if (measure.has_value())
+        {
+            group.publish(time, {measure->x, measure->y, measure->z});
+        }
+    }
+
     /** @brief Get a duration in whole milliseconds, for the logs */
     std::int64_t toMilliseconds(act::os::Clock::duration duration)
     {
@@ -51,6 +90,7 @@ namespace
 
 ImuManager::ImuManager(time::Clocks clocks,
                        diag::DiagManager &diag,
+                       telemetry::TelemetryNode &parent,
                        act::ao::AbsActiveObject<ImuEvent> &events,
                        AbsImuBackend &backend,
                        AbsImuListener &listener,
@@ -60,6 +100,10 @@ ImuManager::ImuManager(time::Clocks clocks,
       m_events(events),
       m_backend(backend),
       m_listener(listener),
+      m_node(parent.createNode("imu")),
+      m_gyro(m_node.createGroup("gyro", SAMPLE_HZ, GYRO_CHANNELS)),
+      m_accel(m_node.createGroup("accel", SAMPLE_HZ, ACCEL_CHANNELS)),
+      m_mag(m_node.createGroup("mag", COMPASS_HZ, MAG_CHANNELS)),
       m_isConfigValid(isValid(config)),
       m_correction(config),
       m_stepDeadline(clocks.system,
@@ -303,6 +347,8 @@ void ImuManager::tell(const Actions &actions)
             }
         }
         m_listener.onImuData(data);
+        publish(m_gyro, data.time, data.measures.angularRate);
+        publish(m_accel, data.time, data.measures.acceleration);
         if (actions.sample == ImuStateMachine::Sample::WITH_VALUES && m_backend.isCompassTurn())
         {
             tellCompass();
@@ -345,6 +391,7 @@ void ImuManager::tellCompass()
         }
     }
     m_listener.onCompassData(data);
+    publish(m_mag, data.time, data.magneticField);
 }
 
 void ImuManager::logFailure(ImuStep step, std::string_view why, const Actions &actions)

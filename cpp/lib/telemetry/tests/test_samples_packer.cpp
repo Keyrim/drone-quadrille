@@ -3,7 +3,6 @@
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/services/samples_packer.hpp"
 #include "telemetry/services/samples_reader.hpp"
-#include "telemetry/utilities/counts.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "pb_encode.h"
@@ -15,7 +14,6 @@
 
 #include <array>
 #include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -104,26 +102,6 @@ namespace
             rows.push_back(row);
         }
         return rows;
-    }
-
-    TEST(TelemetryCountsTest, ToCountRoundsToTheNearest)
-    {
-        EXPECT_EQ(toCount(1.004F, 0.01F), 100);
-        EXPECT_EQ(toCount(1.006F, 0.01F), 101);
-        EXPECT_EQ(toCount(-1.006F, 0.01F), -101);
-    }
-
-    TEST(TelemetryCountsTest, ToCountSaturates)
-    {
-        EXPECT_EQ(toCount(1e9F, 1.0F), 32767);
-        EXPECT_EQ(toCount(-1e9F, 1.0F), -32768);
-        EXPECT_EQ(toCount(NAN, 1.0F), 0);
-    }
-
-    TEST(TelemetryCountsTest, FromCountScales)
-    {
-        EXPECT_FLOAT_EQ(fromCount(101, 0.01F), 1.01F);
-        EXPECT_FLOAT_EQ(fromCount(-5, 2.0F), -10.0F);
     }
 
     /** @brief The counts of a group of a row, to compare them */

@@ -10,6 +10,9 @@
 #include "baro/types/baro_step.hpp"
 #include "baro/types/step_result.hpp"
 #include "diag/services/diag_manager.hpp"
+#include "telemetry/models/channel_spec.hpp"
+#include "telemetry/services/telemetry_group.hpp"
+#include "telemetry/services/telemetry_node.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_ao/abs_active_object.hpp>
@@ -17,6 +20,7 @@
 #include <act_os/clock.hpp>
 #include <act_timer/timer.hpp>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <optional>
@@ -32,10 +36,32 @@ namespace
     /** @brief How a step that passed its deadline failed, in the logs */
     constexpr std::string_view DEADLINE_PASSED = "deadline passed";
 
+    /** @brief The rate of the samples, in Hz */
+    constexpr std::uint16_t SAMPLE_HZ = 50;
+
+    // Kept by the groups, not copied: static. Around the pressure at sea level, a count of 0.5 Pa
+    // holds 84941 to 117708 Pa.
+    constexpr std::array<telemetry::ChannelSpec, 1> PRESSURE_CHANNELS{
+        {{.name = "p", .unit = "Pa", .scale = 0.5F, .offset = 101325.0F}}};
+    constexpr std::array<telemetry::ChannelSpec, 1> TEMPERATURE_CHANNELS{
+        {{.name = "t", .unit = "degC", .scale = 0.01F}}};
+
+    /** @brief Publish a measure, if there is one */
+    void publish(telemetry::TelemetryGroup &group,
+                 act::os::Clock::time_point time,
+                 const std::optional<float> &measure)
+    {
+        if (measure.has_value())
+        {
+            group.publish(time, {*measure});
+        }
+    }
+
 } // namespace
 
 BaroManager::BaroManager(time::Clocks clocks,
                          diag::DiagManager &diag,
+                         telemetry::TelemetryNode &parent,
                          act::ao::AbsActiveObject<BaroEvent> &events,
                          AbsBaroBackend &backend,
                          AbsBaroListener &listener)
@@ -44,6 +70,9 @@ BaroManager::BaroManager(time::Clocks clocks,
       m_events(events),
       m_backend(backend),
       m_listener(listener),
+      m_node(parent.createNode("baro")),
+      m_pressure(m_node.createGroup("pressure", SAMPLE_HZ, PRESSURE_CHANNELS)),
+      m_temperature(m_node.createGroup("temperature", SAMPLE_HZ, TEMPERATURE_CHANNELS)),
       m_stepDeadline(clocks.system,
                      [this](act::timer::Timer::StartId start) { post(BaroStepDeadline{start}); }),
       m_readTimer(clocks.logical, [this](act::timer::Timer::StartId start) { postReadDue(start); }),
@@ -255,6 +284,8 @@ void BaroManager::tell(const Actions &actions)
             data.measures = m_backend.measures();
         }
         m_listener.onBaroData(data);
+        publish(m_pressure, data.time, data.measures.pressure);
+        publish(m_temperature, data.time, data.measures.temperature);
     }
 }
 

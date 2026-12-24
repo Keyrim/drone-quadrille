@@ -243,10 +243,28 @@ namespace
         EXPECT_STREQ(first.channels[1].name, "y");
         EXPECT_STREQ(first.channels[1].unit, "m");
         EXPECT_FLOAT_EQ(first.channels[1].scale, 0.01F);
+        EXPECT_FLOAT_EQ(first.channels[1].offset, 0.0F);
         EXPECT_EQ(m_uplink.descriptions[1].index, 1U);
         EXPECT_STREQ(m_uplink.descriptions[1].path, "imu.accel");
         EXPECT_GE(linesWith("config 1"), 1U);
         EXPECT_EQ(linesWith("holds about"), 1U);
+    }
+
+    TEST_F(TelemetryManagerTest, TheDescriptionHoldsTheOffsetOfEachChannel)
+    {
+        static constexpr std::array<ChannelSpec, 2> OFFSET_PAIR{
+            {{.name = "p", .unit = "Pa", .scale = 0.5F, .offset = 101325.0F},
+             {.name = "t", .unit = "degC", .scale = 0.01F, .offset = -40.0F}}};
+        const TelemetryGroup baro =
+            m_manager.createNode("baro").createGroup("air", NATURAL_HZ, OFFSET_PAIR);
+
+        apply(1, {entry("baro", 50)});
+
+        ASSERT_EQ(m_uplink.descriptions.size(), 3U);
+        const telemetry_Description &described = m_uplink.descriptions[2];
+        ASSERT_EQ(described.channels_count, 2U);
+        EXPECT_FLOAT_EQ(described.channels[0].offset, 101325.0F);
+        EXPECT_FLOAT_EQ(described.channels[1].offset, -40.0F);
     }
 
     TEST_F(TelemetryManagerTest, AnEntryThatNamesNoNodeIsWarned)

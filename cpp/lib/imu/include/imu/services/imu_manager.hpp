@@ -9,6 +9,8 @@
 #include "imu/types/imu_state.hpp"
 #include "imu/types/imu_step.hpp"
 #include "imu/types/step_result.hpp"
+#include "telemetry/services/telemetry_group.hpp"
+#include "telemetry/services/telemetry_node.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_ao/abs_active_object.hpp>
@@ -37,11 +39,15 @@ class AbsImuListener;
 
 /**
  * @brief The IMU: started, read at each data ready, watched, and recovered once lost, through
- *        ImuStateMachine over a backend; its data told to one listener
+ *        ImuStateMachine over a backend; its data told to one listener, its measures published
  * @note The handler of an active object it is given: the interrupts of the backend, the calls of
  *       its timers and init() only post an event to it; the thread of the object feeds the events
  *       to the machine, in the order they came, and applies its actions. The listener is called
  *       from that thread only.
+ * @note Under the node `imu` of telemetry, the groups `gyro` (rad/s, 1000 Hz), `accel` (m/s^2,
+ *       1000 Hz) and `mag` (uT, 71 Hz), channels `x`, `y` and `z`, carry the measures told to the
+ *       listener, at their time, published just after it is told. An empty measure, a failed read
+ *       and a change of state publish nothing.
  */
 class ImuManager : public act::foundation::AbsManager,
                    public act::ao::AbsActiveObjectHandler<ImuEvent>,
@@ -62,6 +68,9 @@ class ImuManager : public act::foundation::AbsManager,
      * @param clocks The timer managers: the logical clock times the watchdog and the samples, the
      *        system clock the steps and the retries; each must outlive the manager
      * @param diag The logs; must outlive the manager
+     * @param parent The node of telemetry the node `imu` is made under, before the first
+     *        configuration of telemetry is applied, else its groups are refused; its tree must
+     *        outlive the manager
      * @param events The active object whose handler is the manager, started by the program once
      *        init() succeeded; must outlive the manager
      * @param backend The chips of the IMU; must outlive the manager
@@ -71,6 +80,7 @@ class ImuManager : public act::foundation::AbsManager,
      */
     ImuManager(time::Clocks clocks,
                diag::DiagManager &diag,
+               telemetry::TelemetryNode &parent,
                act::ao::AbsActiveObject<ImuEvent> &events,
                AbsImuBackend &backend,
                AbsImuListener &listener,
@@ -190,12 +200,13 @@ class ImuManager : public act::foundation::AbsManager,
 
     /**
      * @brief Tell the listener the sample, the compass when the sample was its turn, and the new
-     *        state of the actions, if any
+     *        state of the actions, if any; publish the measures of the sample
      * @param actions The actions
      */
     void tell(const Actions &actions);
 
-    /** @brief Tell the listener the compass, at its turn, with the time of the sample */
+    /** @brief Tell the listener the compass, at its turn, with the time of the sample, then publish
+     *         its field */
     void tellCompass();
 
     /**
@@ -229,6 +240,11 @@ class ImuManager : public act::foundation::AbsManager,
     AbsImuBackend &m_backend;
     AbsImuListener &m_listener;
     ImuStateMachine m_machine;
+
+    telemetry::TelemetryNode m_node;   ///< `imu`, above the groups
+    telemetry::TelemetryGroup m_gyro;  ///< The angular rate
+    telemetry::TelemetryGroup m_accel; ///< The acceleration
+    telemetry::TelemetryGroup m_mag;   ///< The magnetic field
 
     /** @brief Whether a data ready waits in the queue: set by its interrupt, cleared when it is
      *         handled or refused */

@@ -59,7 +59,7 @@ constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
 /** @brief The size of the stack of the thread of the timers, in bytes */
 constexpr std::size_t TIMERS_STACK_BYTES = 1024;
 
-/** @brief The priority of the object of each node, as in the program of the board */
+/** @brief The priority of the object of each node: below the thread of the timers */
 constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 3U;
 
 /** @brief The size of the stack of the object of each node, in bytes, as in the program of the

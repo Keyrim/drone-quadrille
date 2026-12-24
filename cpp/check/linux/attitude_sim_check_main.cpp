@@ -29,6 +29,7 @@
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/types/imu_event.hpp"
+#include "silent_telemetry.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/services/step_active_object.hpp"
 #include "sim/utilities/sensor_topics_of.hpp"
@@ -367,13 +368,20 @@ int main()
                                      AttitudeManager::QUEUE_CAPACITY>
         attitudeEvents;
     AttitudeCheck check{diag, sim};
-    AttitudeManager attitude{clocks, diag, attitudeEvents, check};
+    // The managers are given their node; nothing is sent.
+    quadrille::telemetry::SilentTelemetry telemetry{diag};
+    AttitudeManager attitude{clocks, diag, telemetry.root(), attitudeEvents, check};
     if (!attitude.init())
     {
         logger.error() << "attitude did not start";
         return EXIT_FAILURE;
     }
-    quadrille::baro::BaroManager baro{clocks, diag, baroEvents, sim.baroBackend(), check};
+    quadrille::baro::BaroManager baro{clocks,
+                                      diag,
+                                      telemetry.root(),
+                                      baroEvents,
+                                      sim.baroBackend(),
+                                      check};
     if (!baro.init())
     {
         logger.error() << "baro did not start";
@@ -381,7 +389,13 @@ int main()
     }
     // Neutral: Gazebo gives the measures in the axes of the drone, and their bias is what a
     // calibration leaves.
-    ImuManager imu{clocks, diag, imuEvents, sim.imuBackend(), check, quadrille::imu::ImuConfig{}};
+    ImuManager imu{clocks,
+                   diag,
+                   telemetry.root(),
+                   imuEvents,
+                   sim.imuBackend(),
+                   check,
+                   quadrille::imu::ImuConfig{}};
     if (!imu.init())
     {
         logger.error() << "imu did not start";

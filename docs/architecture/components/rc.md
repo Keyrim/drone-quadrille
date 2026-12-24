@@ -17,6 +17,7 @@ approval.
   - [The frames](#the-frames)
   - [The link and its loss](#the-link-and-its-loss)
   - [The active object](#the-active-object)
+  - [The telemetry](#the-telemetry)
   - [The logs](#the-logs)
 - [Debt](#debt)
 - [Rules not followed](#rules-not-followed)
@@ -115,8 +116,8 @@ can change with nothing above it changing:
 | `IbusBackend` | The [FS-A8S](../../hardware/hardware.md#rc-receiver-and-fpv-radio) in iBUS, over a port of [uart](uart.md). Portable code. |
 | TBD           | The simulated radio, which plays the radio of a simulated drone; blocked by its design, not done yet.                      |
 
-On the flight controller board, the program makes a `UsartPort` of UART4,
-at `IbusBackend::BAUD`, with a receive ring of
+On the flight controller board, the program `flight-controller` makes a
+`UsartPort` of UART4, at `IbusBackend::BAUD`, with a receive ring of
 `IbusBackend::RECEIVE_RING_SIZE` and no send ring: `rc` only listens to the
 receiver. It gives that port to `IbusBackend`, and the manager an active
 object, whose priority and stack the program sets
@@ -125,8 +126,11 @@ the board: it builds on every node and is tested on the laptop, over
 `FakeUartPort` of [uart](uart.md#variants), `ManualActiveObject` of
 `act_ao` and `ManualTimerManager` of `act_timer`.
 
-`rc` is not in the program `flight-controller` yet: it joins it with
-`flight`. It runs in its test program, `rc-board-check`, described in
+The program gives `rc` no listener: the commands are only published. TBD: what
+takes them; blocked by `flight`. In simulation, `flight-controller` runs without
+`rc`, as nothing plays the radio ([debt](#debt)).
+
+The test program of `rc` is `rc-board-check`, described in
 [tests](../../process/tests.md#manual-tests).
 
 ## Inside
@@ -253,6 +257,18 @@ used on the bench. Its priority is in
 [ADR-0007](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#decision).
 `rc-board-check`, which runs without `attitude`, gives it the priority that
 `baro-board-check` gives to `baro`.
+
+### The telemetry
+
+`RcManager` is given a node of [telemetry](telemetry.md#the-tree-and-its-paths),
+under which it makes its own, `rc`. It publishes the commands of each valid
+frame in its thread, just after the listeners are told, with the time of the
+frame. A change of state publishes nothing.
+
+| Group         | Channels                           | Unit | Natural rate | Scale  | Offset |
+| ------------- | ---------------------------------- | ---- | ------------ | ------ | ------ |
+| `rc.commands` | `roll`, `pitch`, `yaw`, `throttle` | None | 143 Hz       | 0.0001 | 0      |
+| `rc.commands` | `armed`, 1 when armed, else 0      | None | 143 Hz       | 1      | 0      |
 
 ### The logs
 

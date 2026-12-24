@@ -1,15 +1,19 @@
 #include "capture_log_sink.hpp"
 #include "fake_baro_backend.hpp"
 #include "recording_baro_listener.hpp"
+#include "recording_telemetry.hpp"
 
 #include "baro/constants/baro_timings.hpp"
 #include "baro/models/baro_data.hpp"
 #include "baro/models/baro_measures.hpp"
 #include "baro/services/baro_manager.hpp"
+#include "baro/services/null_baro_listener.hpp"
 #include "baro/types/baro_event.hpp"
 #include "baro/types/baro_state.hpp"
 #include "baro/types/step_result.hpp"
 #include "diag/services/diag_manager.hpp"
+#include "telemetry/models/channel_spec.hpp"
+#include "telemetry/services/telemetry_group.hpp"
 
 #include <act_ao/manual_active_object.hpp>
 #include <act_foundation/pointer_callback.hpp>
@@ -22,6 +26,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
+#include <type_traits>
+#include <vector>
 
 namespace quadrille::baro
 {
@@ -49,6 +56,58 @@ namespace
         }
     }
 
+    static_assert(std::is_base_of_v<AbsBaroListener, NullBaroListener> &&
+                  !std::is_abstract_v<NullBaroListener>);
+
+    /** @brief A group of baro, as it is made */
+    struct ExpectedGroup
+    {
+        std::string_view path;    ///< Its path
+        std::string_view channel; ///< The name of its channel
+        std::string_view unit;    ///< The unit of its channel
+        float scale;              ///< The scale of its channel
+        float offset;             ///< The offset of its channel
+    };
+
+    constexpr ExpectedGroup PRESSURE_GROUP{
+        .path = "baro.pressure", .channel = "p", .unit = "Pa", .scale = 0.5F, .offset = 101325.0F};
+    constexpr ExpectedGroup TEMPERATURE_GROUP{
+        .path = "baro.temperature", .channel = "t", .unit = "degC", .scale = 0.01F, .offset = 0.0F};
+
+    /** @brief The natural rate of the groups of baro, in Hz */
+    constexpr std::uint16_t NATURAL_HZ = 50;
+
+    /** @brief Check the channel of a group */
+    void expectChannel(const telemetry::ChannelSpec &channel, const ExpectedGroup &expected)
+    {
+        EXPECT_EQ(std::string_view{channel.name}, expected.channel);
+        EXPECT_EQ(std::string_view{channel.unit}, expected.unit);
+        EXPECT_FLOAT_EQ(channel.scale, expected.scale);
+        EXPECT_FLOAT_EQ(channel.offset, expected.offset);
+    }
+
+    /** @brief Check a group, its one channel */
+    void expectGroup(const telemetry::TelemetryGroup *group, const ExpectedGroup &expected)
+    {
+        SCOPED_TRACE(expected.path);
+        ASSERT_NE(group, nullptr);
+        EXPECT_EQ(group->naturalHz(), NATURAL_HZ);
+        ASSERT_EQ(group->channels().size(), 1U);
+        expectChannel(group->channels()[0], expected);
+    }
+
+    /** @brief Check one sample published: its time, and its value within one scale of the group */
+    void expectSample(const telemetry::PublishedSample &sample,
+                      act::os::Clock::time_point time,
+                      const std::optional<float> &expected,
+                      const ExpectedGroup &group)
+    {
+        EXPECT_EQ(sample.time, time);
+        ASSERT_TRUE(expected.has_value());
+        ASSERT_EQ(sample.values.size(), 1U);
+        EXPECT_NEAR(sample.values[0], expected.value_or(0.0F), group.scale);
+    }
+
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class BaroManagerTest : public ::testing::Test
     {
@@ -65,6 +124,7 @@ namespace
             // The program starts the object, once init() succeeded; here, nothing runs before
             // pump().
             m_events.start(m_manager);
+            m_telemetry.turnOn();
         }
 
         /** @brief Handle the events posted so far, and those they post, in this thread */
@@ -137,8 +197,13 @@ namespace
         act::ao::ManualActiveObject<BaroEvent> m_events;
         FakeBaroBackend m_backend;
         RecordingBaroListener m_listener;
-        BaroManager m_manager{
-            {.system = m_system, .logical = m_logical}, m_diag, m_events, m_backend, m_listener};
+        telemetry::RecordingTelemetry m_telemetry{m_diag};
+        BaroManager m_manager{{.system = m_system, .logical = m_logical},
+                              m_diag,
+                              m_telemetry.root(),
+                              m_events,
+                              m_backend,
+                              m_listener};
     };
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
@@ -502,6 +567,78 @@ namespace
         pump();
         EXPECT_EQ(m_backend.reads, 1U);
         EXPECT_EQ(m_events.refusedCount(), 1U);
+    }
+
+    TEST_F(BaroManagerTest, MakesItsGroups)
+    {
+        for (const ExpectedGroup &expected : {PRESSURE_GROUP, TEMPERATURE_GROUP})
+        {
+            expectGroup(m_telemetry.group(expected.path), expected);
+        }
+    }
+
+    TEST_F(BaroManagerTest, PublishesEachSample)
+    {
+        m_backend.measuresValue = MEASURES;
+        measuring();
+
+        const std::vector<telemetry::PublishedSample> pressure =
+            m_telemetry.samplesOf(PRESSURE_GROUP.path);
+        const std::vector<telemetry::PublishedSample> temperature =
+            m_telemetry.samplesOf(TEMPERATURE_GROUP.path);
+        ASSERT_EQ(pressure.size(), 1U);
+        ASSERT_EQ(temperature.size(), 1U);
+        const act::os::Clock::time_point time = m_listener.data.back().time;
+        expectSample(pressure.back(), time, MEASURES.pressure, PRESSURE_GROUP);
+        expectSample(temperature.back(), time, MEASURES.temperature, TEMPERATURE_GROUP);
+    }
+
+    TEST_F(BaroManagerTest, PublishesAPressureWithoutTemperature)
+    {
+        m_backend.measuresValue = {.pressure = MEASURES.pressure, .temperature = {}};
+        measuring();
+
+        EXPECT_EQ(m_telemetry.samplesOf(PRESSURE_GROUP.path).size(), 1U);
+        EXPECT_TRUE(m_telemetry.samplesOf(TEMPERATURE_GROUP.path).empty());
+    }
+
+    TEST_F(BaroManagerTest, PublishesNothingWithoutValues)
+    {
+        // STARTING then LOST: changes of state only.
+        lost();
+        m_system.advance(RETRY_DELAY);
+        pump();
+        configured();
+        // MEASURING, the chip giving no measure.
+        sample(StepResult::OK);
+        // A failed read, the chip holding values.
+        m_backend.measuresValue = MEASURES;
+        sample(StepResult::NO_ANSWER);
+
+        ASSERT_EQ(m_listener.data.back().state, BaroState::MEASURING);
+        EXPECT_TRUE(m_telemetry.samplesOf(PRESSURE_GROUP.path).empty());
+        EXPECT_TRUE(m_telemetry.samplesOf(TEMPERATURE_GROUP.path).empty());
+    }
+
+    TEST_F(BaroManagerTest, TellsTheListenerFirst)
+    {
+        m_backend.measuresValue = MEASURES;
+        measuring();
+        // What is published at each call of the listener.
+        std::vector<std::size_t> pressure;
+        std::vector<std::size_t> temperature;
+        m_listener.whenTold = [&] {
+            pressure.push_back(m_telemetry.samplesOf(PRESSURE_GROUP.path).size());
+            temperature.push_back(m_telemetry.samplesOf(TEMPERATURE_GROUP.path).size());
+        };
+
+        sample(StepResult::OK);
+
+        // One call, before what it tells goes out.
+        EXPECT_EQ(pressure, (std::vector<std::size_t>{1U}));
+        EXPECT_EQ(temperature, (std::vector<std::size_t>{1U}));
+        EXPECT_EQ(m_telemetry.samplesOf(PRESSURE_GROUP.path).size(), 2U);
+        EXPECT_EQ(m_telemetry.samplesOf(TEMPERATURE_GROUP.path).size(), 2U);
     }
 
 } // namespace

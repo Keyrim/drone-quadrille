@@ -99,7 +99,8 @@ void StartStream::keep(const telemetry_Description &part)
             part.channels[i]; // NOLINT(*-pro-bounds-constant-array-index)
         held->info.channels.at(at) = ChannelInfo{.name = textOf(channel.name),
                                                  .unit = textOf(channel.unit),
-                                                 .scale = channel.scale};
+                                                 .scale = channel.scale,
+                                                 .offset = channel.offset};
         held->came.at(at) = true;
         --held->missing;
     }

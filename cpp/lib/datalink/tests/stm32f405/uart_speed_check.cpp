@@ -49,7 +49,7 @@ namespace
     /** @brief The pause after each line logged, in milliseconds: RTT drops a line it cannot hold */
     constexpr std::uint32_t LINE_PAUSE_MS = 10;
 
-    /** @brief The priority of the object of datalink, as in the program of the board */
+    /** @brief The priority of the object of datalink: below the thread of the timers */
     constexpr UBaseType_t DATALINK_PRIORITY = configMAX_PRIORITIES - 3U;
 
     /** @brief The size of the stack of the object of datalink, in bytes, as in the program of the

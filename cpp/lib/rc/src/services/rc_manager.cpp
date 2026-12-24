@@ -3,28 +3,55 @@
 #include "diag/services/diag_manager.hpp"
 #include "rc/constants/rc_constants.hpp"
 #include "rc/models/rc_channels.hpp"
+#include "rc/models/rc_commands.hpp"
 #include "rc/models/rc_data.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_listener.hpp"
 #include "rc/types/rc_event.hpp"
 #include "rc/types/rc_state.hpp"
 #include "rc/utilities/rc_scaling.hpp"
+#include "telemetry/models/channel_spec.hpp"
+#include "telemetry/services/telemetry_group.hpp"
+#include "telemetry/services/telemetry_node.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_ao/abs_active_object.hpp>
 #include <act_os/assert.hpp>
+#include <act_os/clock.hpp>
 #include <act_timer/timer.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <span>
 #include <variant>
 
 namespace quadrille::rc
 {
 
+namespace
+{
+
+    /** @brief The rate of the frames of the receiver, one every 7 ms, in Hz */
+    constexpr std::uint16_t FRAME_HZ = 143;
+
+    /** @brief The value of a count of a stick, which goes from -1 to 1 at most */
+    constexpr float STICK_SCALE = 0.0001F;
+
+    // Kept by the group, not copied: static.
+    constexpr std::array<telemetry::ChannelSpec, 5> COMMAND_CHANNELS{
+        {{.name = "roll", .unit = "", .scale = STICK_SCALE},
+         {.name = "pitch", .unit = "", .scale = STICK_SCALE},
+         {.name = "yaw", .unit = "", .scale = STICK_SCALE},
+         {.name = "throttle", .unit = "", .scale = STICK_SCALE},
+         {.name = "armed", .unit = "", .scale = 1.0F}}};
+
+} // namespace
+
 RcManager::RcManager(time::Clocks clocks,
                      diag::DiagManager &diag,
+                     telemetry::TelemetryNode &parent,
                      act::ao::AbsActiveObject<RcEvent> &events,
                      AbsRcBackend &backend,
                      std::span<AbsRcListener *const> listeners)
@@ -33,6 +60,8 @@ RcManager::RcManager(time::Clocks clocks,
       m_events(events),
       m_backend(backend),
       m_listeners(listeners),
+      m_node(parent.createNode("rc")),
+      m_commands(m_node.createGroup("commands", FRAME_HZ, COMMAND_CHANNELS)),
       m_lossTimer(clocks.system,
                   [this](act::timer::Timer::StartId start) { post(RcLossTimeout{start}); })
 {
@@ -116,10 +145,15 @@ void RcManager::onFrame(const RcChannels &channels)
         m_dropLogged = false;
         change(RcState::RECEIVING);
     }
-    tell({.state = RcState::RECEIVING,
-          .time = m_clocks.logical.now(),
-          .commands = scaling::commandsOf(channels),
-          .channels = channels});
+    const RcCommands commands = scaling::commandsOf(channels);
+    const act::os::Clock::time_point time = m_clocks.logical.now();
+    tell({.state = RcState::RECEIVING, .time = time, .commands = commands, .channels = channels});
+    m_commands.publish(time,
+                       {commands.roll,
+                        commands.pitch,
+                        commands.yaw,
+                        commands.throttle,
+                        commands.armed ? 1.0F : 0.0F});
 }
 
 void RcManager::onFrameDropped()
