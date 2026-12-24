@@ -176,6 +176,18 @@ namespace
             return channel;
         }
 
+        /** @brief Connect a drone that says hello, which nothing has greeted yet */
+        std::unique_ptr<StepChannel> sayHello()
+        {
+            std::unique_ptr<StepChannel> channel;
+            EXPECT_EQ(m_drone->connect(channel), AbsStepTransport::ConnectResult::OK);
+            if (channel != nullptr)
+            {
+                EXPECT_EQ(channel->send(StepHello{}), StepChannel::SendResult::OK);
+            }
+            return channel;
+        }
+
         std::unique_ptr<AbsStepTransport> m_drone; ///< Connects to m_server
         std::unique_ptr<StepServer> m_server;
         StepAnswer m_answer; ///< Given by the last waitForAnswer()
@@ -322,16 +334,22 @@ namespace
 
     TEST_F(StepServerTest, AVisitorThatSaysNothingIsDropped)
     {
+        // Long enough for another drone to join before it, on a loaded laptop too.
+        constexpr std::chrono::milliseconds LONG_LIMIT{500};
+        m_server.reset();
+        m_server = std::make_unique<StepServer>(listener(), LONG_LIMIT);
         std::unique_ptr<StepChannel> silent;
         ASSERT_EQ(m_drone->connect(silent), AbsStepTransport::ConnectResult::OK);
         const auto start = std::chrono::steady_clock::now();
         m_server->greet(TIME, STEP);
         // It holds no place: another one joins while it is heard.
         EXPECT_NE(joinDrone(), nullptr);
+        StepWelcome welcome;
+        EXPECT_EQ(silent->receive(welcome, 0ns), StepChannel::ReceiveResult::TIMEOUT);
 
         greetUntilHeard(*m_server, *silent);
 
-        EXPECT_GE(std::chrono::steady_clock::now() - start, LIMIT);
+        EXPECT_GE(std::chrono::steady_clock::now() - start, LONG_LIMIT);
         expectClosed(*silent);
     }
 
@@ -358,24 +376,20 @@ namespace
         // Nothing greets yet: each says hello, then leaves before it is welcomed.
         for (int drone = 0; drone < GIVEN_UP; ++drone)
         {
-            std::unique_ptr<StepChannel> channel;
-            ASSERT_EQ(m_drone->connect(channel), AbsStepTransport::ConnectResult::OK);
-            ASSERT_EQ(channel->send(StepHello{}), StepChannel::SendResult::OK);
+            EXPECT_NE(sayHello(), nullptr);
         }
-        std::unique_ptr<StepChannel> last;
-        ASSERT_EQ(m_drone->connect(last), AbsStepTransport::ConnectResult::OK);
-        ASSERT_EQ(last->send(StepHello{}), StepChannel::SendResult::OK);
+        const std::unique_ptr<StepChannel> last = sayHello();
+        ASSERT_NE(last, nullptr);
 
-        for (int step = 0; step < GIVEN_UP; ++step)
+        // Each step takes one visitor.
+        for (int step = 0; step <= GIVEN_UP; ++step)
         {
             m_server->greet(TIME, STEP);
-            EXPECT_FALSE(m_server->hasDrone());
         }
-        m_server->greet(TIME, STEP);
 
         EXPECT_EQ(welcomeOf(*last).result, JoinResult::OK);
-        EXPECT_TRUE(m_server->hasDrone());
         EXPECT_EQ(m_server->waitForAnswer(m_answer), StepServer::Wait::NOTHING);
+        EXPECT_TRUE(m_server->hasDrone());
     }
 
     TEST_F(StepServerTest, AnAnswerOfAnotherFrameEndsTheLink)

@@ -326,6 +326,24 @@ namespace
         EXPECT_EQ(endOf(m_sim), LinkState::TOO_LATE);
     }
 
+    TEST_F(SimManagerTest, AStepTooLongIsToldTooLate)
+    {
+        ASSERT_TRUE(m_gazebo.join(m_sim, 0ms));
+        std::promise<void> isRunning;
+        act::timer::Timer timer{m_sim.logicalTimers(), [&isRunning](act::timer::Timer::StartId) {
+                                    isRunning.set_value();
+                                    std::this_thread::sleep_for(50ms);
+                                }};
+        timer.startOnce(1ms);
+        m_gazebo.send(1ms);
+        ASSERT_EQ(isRunning.get_future().wait_for(PATIENCE), std::future_status::ready);
+
+        m_gazebo.end(StepFrameKind::TOO_LATE);
+
+        // The answer finds the link closed: why it ended is read all the same.
+        EXPECT_EQ(endOf(m_sim), LinkState::TOO_LATE);
+    }
+
     TEST_F(SimManagerTest, TheEndOfGazeboIsSeen)
     {
         auto gazebo = std::make_unique<DroneLinkPlayer>();

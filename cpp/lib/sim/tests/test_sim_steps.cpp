@@ -230,12 +230,19 @@ namespace
             std::this_thread::sleep_for(100ms);
             isDone = true;
         };
-        ASSERT_TRUE(m_aEvents.postEvent(0));
         m_sim.startSteps({m_aEvents});
-        m_gazebo.send(1ms);
-        EXPECT_TRUE(waitUntil([&isRunning] { return isRunning.load(); }));
+        {
+            // Posted in the step: before the frame, the queue is emptied without a step.
+            act::timer::Timer timer{m_sim.logicalTimers(), [this](act::timer::Timer::StartId) {
+                                        m_areAccepted = m_aEvents.postEvent(0);
+                                    }};
+            timer.startOnce(1ms);
+            m_gazebo.send(1ms);
+            EXPECT_TRUE(waitUntil([&isRunning] { return isRunning.load(); }));
 
-        m_sim.stop();
+            m_sim.stop();
+        }
+        EXPECT_TRUE(m_areAccepted);
 
         EXPECT_TRUE(isDone);
         // It is answered all the same.
