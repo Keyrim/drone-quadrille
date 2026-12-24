@@ -7,6 +7,8 @@
 #
 # Gazebo keeps the speed of a drone that it moves, so the drone is put back once it rests.
 #
+# It refuses to start while another program commands the motors of the drone.
+#
 # Usage, in the devcontainer, from anywhere in the repository, with the GZ_PARTITION of that
 # Gazebo if it has one:
 #   scripts/fly.sh
@@ -28,6 +30,24 @@ if ! mapfile -t gazebo < <(pgrep '^gz-sim-') || [ ${#gazebo[@]} -eq 0 ] ||
     echo "ERROR: no Gazebo runs the world of the drone: start it first, with scripts/gazebo.sh" >&2
     exit 1
 fi
+
+# One program at a time commands the motors: with two, the stops of one come between the commands of
+# the other. Gazebo tells it, whatever the program is; pgrep, which sees 15 characters of a name,
+# only helps to find it.
+motors=/quad/command/motor_speed
+commanders=$(gz topic -i -t "$motors") || true
+case $commanders in
+    "No publishers on topic"*) ;;
+    "Publishers "*)
+        echo "ERROR: another program commands the motors of the drone: stop it first" >&2
+        pgrep -a '^(flight-controll|(attitude|flight|motor)-sim-ch)' >&2 || true
+        exit 1
+        ;;
+    *)
+        echo "ERROR: Gazebo did not tell what commands the motors: ${commanders:-no answer}" >&2
+        exit 1
+        ;;
+esac
 
 pid=
 

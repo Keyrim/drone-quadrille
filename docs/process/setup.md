@@ -202,8 +202,9 @@ scripts/fly.sh
 ```
 
 `scripts/fly.sh` runs `flight-controller-sim`, once it is built
-(`scripts/build.sh linux flight-controller-sim`). The `backend` is needed only to
-record the telemetry.
+(`scripts/build.sh linux flight-controller-sim`). It refuses to start while another
+program commands the motors of the drone, and names it if it can. The `backend` is needed
+only to record the telemetry.
 
 - **Arm**: move a stick, as the radio says nothing until something moves. With the
   throttle down, put the arm switch, the switch A, off, then on
