@@ -20,10 +20,10 @@
 namespace quadrille::sim
 {
 
-StepServer::StepServer(std::vector<std::unique_ptr<AbsStepTransport>> transports,
+StepServer::StepServer(std::unique_ptr<AbsStepTransport> transport,
                        std::chrono::nanoseconds answerTimeout,
                        std::function<bool(std::int32_t)> isHeld)
-    : m_transports(std::move(transports)),
+    : m_transport(std::move(transport)),
       m_answerTimeout(answerTimeout),
       m_isHeld(std::move(isHeld))
 {
@@ -82,22 +82,19 @@ StepServer::Wait StepServer::checkDrone()
 
 void StepServer::greet(std::chrono::nanoseconds time, std::chrono::nanoseconds step)
 {
-    takeVisitors();
+    takeVisitor();
     for (auto visitor = m_visitors.begin(); visitor != m_visitors.end();)
     {
         visitor = hear(*visitor, time, step) ? m_visitors.erase(visitor) : visitor + 1;
     }
 }
 
-void StepServer::takeVisitors()
+void StepServer::takeVisitor()
 {
-    for (const auto &transport : m_transports)
+    if (auto channel = m_transport->accept())
     {
-        if (auto channel = transport->accept())
-        {
-            m_visitors.push_back(
-                {.channel = std::move(channel), .since = std::chrono::steady_clock::now()});
-        }
+        m_visitors.push_back(
+            {.channel = std::move(channel), .since = std::chrono::steady_clock::now()});
     }
 }
 

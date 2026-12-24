@@ -14,18 +14,6 @@
 namespace quadrille::sim
 {
 
-namespace
-{
-
-    /** @brief Tell whether an error number of a socket says that the other end is gone */
-    bool saysGone(int reason)
-    {
-        // ECONNREFUSED: UDP, no socket at the other port any more.
-        return reason == ECONNRESET || reason == ECONNREFUSED || reason == EPIPE;
-    }
-
-} // namespace
-
 StepChannel::StepChannel(int socket)
     : m_socket(socket)
 {
@@ -33,8 +21,6 @@ StepChannel::StepChannel(int socket)
 
 StepChannel::~StepChannel()
 {
-    // Nothing to do when it does not leave: the other end is gone, or sees it at its limit.
-    static_cast<void>(sendBytes({}));
     ::close(m_socket);
 }
 
@@ -43,9 +29,8 @@ StepChannel::SendResult StepChannel::sendBytes(std::span<const std::byte> messag
     while (::send(m_socket, message.data(), message.size(), MSG_NOSIGNAL | MSG_DONTWAIT) < 0)
     {
         const int reason = errno;
-        if (saysGone(reason))
+        if (reason == EPIPE || reason == ECONNRESET)
         {
-            m_gone = true;
             return SendResult::CLOSED;
         }
         if (reason != EINTR)
@@ -67,8 +52,6 @@ StepChannel::ReceiveResult StepChannel::receiveBytes(std::span<std::byte> messag
             ::recv(m_socket, message.data(), message.size(), MSG_TRUNC | MSG_DONTWAIT);
         if (received == 0)
         {
-            // UDP has this one empty message only: what follows it is kept here.
-            m_gone = true;
             return ReceiveResult::CLOSED;
         }
         if (received > 0)
@@ -77,23 +60,15 @@ StepChannel::ReceiveResult StepChannel::receiveBytes(std::span<std::byte> messag
                                                                         : ReceiveResult::FAILED;
         }
         const int reason = errno;
-        if (saysGone(reason))
-        {
-            // The socket tells it before the messages that still wait: they are read first.
-            m_gone = true;
-            continue;
-        }
-        if (reason == EINTR)
+        // ECONNRESET: the other end is gone with a message unread. The socket tells it once, before
+        // the messages that still wait, which are read first.
+        if (reason == ECONNRESET || reason == EINTR)
         {
             continue;
         }
         if (reason != EAGAIN)
         {
             return ReceiveResult::FAILED;
-        }
-        if (m_gone)
-        {
-            return ReceiveResult::CLOSED;
         }
         const std::chrono::nanoseconds left = timeout - (std::chrono::steady_clock::now() - start);
         if (left <= std::chrono::nanoseconds::zero())

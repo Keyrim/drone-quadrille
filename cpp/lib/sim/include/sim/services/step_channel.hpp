@@ -11,9 +11,7 @@ namespace quadrille::sim
 
 /**
  * @brief One connected socket of the link of a step, that carries one message at a time
- *
- * The socket keeps the bounds of the messages: a SOCK_SEQPACKET socket, or a connected socket of
- * UDP. An empty message says that the link ends.
+ * @note The socket keeps the bounds of the messages, as SOCK_SEQPACKET does.
  */
 class StepChannel final
 {
@@ -41,7 +39,7 @@ class StepChannel final
      */
     explicit StepChannel(int socket);
 
-    /** @brief Send an empty message, which says that the link ends, and close the socket */
+    /** @brief Close the socket, which the other end sees */
     ~StepChannel();
 
     StepChannel(const StepChannel &) = delete;
@@ -83,7 +81,6 @@ class StepChannel final
                                              std::chrono::nanoseconds timeout);
 
     const int m_socket;
-    bool m_gone{false}; ///< The socket or an empty message told that the other end is gone
 };
 
 } // namespace quadrille::sim

@@ -19,7 +19,6 @@ find_package(gz-transport REQUIRED)
 add_library(quadrille-sim-link STATIC
     src/services/step_channel.cpp
     src/services/step_server.cpp
-    src/services/udp_step_transport.cpp
     src/services/unix_step_transport.cpp
     src/utilities/is_traced.cpp
     src/utilities/step_socket_name.cpp

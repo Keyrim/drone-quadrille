@@ -11,8 +11,6 @@ namespace quadrille::sim
 /**
  * @brief How the two ends of the link of a step find each other: listen() and accept() for the end
  *        of Gazebo, connect() for the drone
- * @note The drone sends the first message of a channel: before it, over UDP, what the end of
- *       Gazebo sends may be lost.
  */
 class AbsStepTransport
 {
@@ -29,7 +27,7 @@ class AbsStepTransport
     enum class ConnectResult : std::uint8_t
     {
         OK,        ///< The channel is made
-        NO_GAZEBO, ///< No one listens, or no one answered
+        NO_GAZEBO, ///< No one listens, or the listener takes no more drones
         FAILED     ///< The system refused the socket
     };
 

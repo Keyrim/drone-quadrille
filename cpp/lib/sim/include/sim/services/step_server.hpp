@@ -37,13 +37,13 @@ class StepServer final
 
     /**
      * @brief Make the end of Gazebo
-     * @param transports Where the drones connect: each listens already
+     * @param transport Where the drones connect, which listens already; none joins when it does not
      * @param answerTimeout The longest to wait for an answer, or for the hello of a drone that
      *        connects, in real time
      * @param isHeld Whether a debugger holds the process of a process id: its answer is then waited
      *        for past the limit
      */
-    explicit StepServer(std::vector<std::unique_ptr<AbsStepTransport>> transports,
+    explicit StepServer(std::unique_ptr<AbsStepTransport> transport,
                         std::chrono::nanoseconds answerTimeout = ANSWER_TIMEOUT,
                         std::function<bool(std::int32_t)> isHeld = isTraced);
 
@@ -57,8 +57,8 @@ class StepServer final
 
     /**
      * @brief Answer a drone that asks to join, without waiting; to be called at each step, paused
-     *        or not. It takes one new visitor from each transport, and hears every visitor that has
-     *        not said its hello, in the order they came: a silent one holds back no other
+     *        or not. It takes one new visitor, and hears every visitor that has not said its hello,
+     *        in the order they came: a silent one holds back no other
      * @param time The simulated time
      * @param step The length of a step of the physics
      */
@@ -90,8 +90,8 @@ class StepServer final
         std::chrono::steady_clock::time_point since; ///< When it was taken
     };
 
-    /** @brief Take one new visitor from each transport, when one connects */
-    void takeVisitors();
+    /** @brief Take one new visitor, when one connects */
+    void takeVisitor();
 
     /**
      * @brief Read the hello of a visitor, without waiting, and answer it
@@ -110,7 +110,7 @@ class StepServer final
     /** @brief See, without waiting, whether the drone left while no frame waits */
     [[nodiscard]] Wait checkDrone();
 
-    const std::vector<std::unique_ptr<AbsStepTransport>> m_transports;
+    const std::unique_ptr<AbsStepTransport> m_transport;
     const std::chrono::nanoseconds m_answerTimeout;
     const std::function<bool(std::int32_t)> m_isHeld;
 

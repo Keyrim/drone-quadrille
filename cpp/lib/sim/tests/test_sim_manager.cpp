@@ -16,7 +16,6 @@
 #include "sim/types/join_result.hpp"
 #include "sim/types/link_state.hpp"
 #include "sim/types/step_frame_kind.hpp"
-#include "sim/types/step_transport_kind.hpp"
 #include "sim/utilities/step_socket_name.hpp"
 
 #include <gtest/gtest.h>
@@ -160,7 +159,7 @@ namespace
         std::future<bool> init = std::async(std::launch::async, [&early] { return early.init(); });
         std::this_thread::sleep_for(200ms);
 
-        DroneLinkPlayer late{StepTransportKind::UNIX, drone};
+        DroneLinkPlayer late{drone};
 
         EXPECT_TRUE(late.greetUntil(std::move(init), 0ms));
         EXPECT_EQ(early.linkState(), LinkState::JOINED);
@@ -200,19 +199,6 @@ namespace
 
         EXPECT_FALSE(init.get());
         EXPECT_EQ(sim.linkState(), LinkState::OTHER_VERSION);
-    }
-
-    TEST_F(SimManagerTest, JoinsOverUdp)
-    {
-        DroneLinkPlayer gazebo{StepTransportKind::UDP};
-        SimManager sim{gazebo.config()};
-
-        ASSERT_TRUE(gazebo.join(sim, 5s));
-
-        EXPECT_TRUE(gazebo.step(5s + 1ms).has_value());
-        EXPECT_EQ(sim.logicalTimers().now().time_since_epoch(), 5s + 1ms);
-        sim.stop();
-        EXPECT_FALSE(gazebo.step(5s + 2ms).has_value());
     }
 
     TEST_F(SimManagerTest, TheLogicalTimersStartAtTheFirstTimeOfGazebo)

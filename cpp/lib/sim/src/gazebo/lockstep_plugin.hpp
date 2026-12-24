@@ -31,7 +31,8 @@ class LockstepPlugin final : public gz::sim::System,
 {
   public:
     /**
-     * @brief Listen for the program of the drone, over a Unix socket and over UDP
+     * @brief Listen for the program of the drone; when the socket is refused, the world runs with
+     *        no program, and the reason is logged
      * @param entity The model of the drone
      * @param sdf The element of the plugin, which has no parameter
      * @param ecm The entities of the world

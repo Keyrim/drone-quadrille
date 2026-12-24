@@ -4,7 +4,6 @@
 #include "sim/models/step_welcome.hpp"
 #include "sim/services/abs_step_transport.hpp"
 #include "sim/services/step_channel.hpp"
-#include "sim/services/udp_step_transport.hpp"
 #include "sim/services/unix_step_transport.hpp"
 #include "sim/types/join_result.hpp"
 #include "sim/utilities/step_socket_name.hpp"
@@ -19,10 +18,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <ostream>
 #include <string>
 #include <thread>
-#include <utility>
 
 namespace quadrille::sim
 {
@@ -39,18 +36,6 @@ namespace
 
     /** @brief A length that no name of a Unix socket holds */
     constexpr std::size_t TOO_LONG = 200;
-
-    enum class Transport : std::uint8_t
-    {
-        UNIX,
-        UDP
-    };
-
-    /** @brief The name of a transport in the names of the tests */
-    void PrintTo(Transport transport, std::ostream *out)
-    {
-        *out << (transport == Transport::UNIX ? "UNIX" : "UDP");
-    }
 
     /** @brief The two ends of one link */
     struct Ends
@@ -108,57 +93,30 @@ namespace
         EXPECT_EQ(channel.receive(hello, PATIENCE), StepChannel::ReceiveResult::CLOSED);
     }
 
-    class StepTransportTest : public testing::TestWithParam<Transport>
+    class UnixStepTransportTest : public testing::Test
     {
       protected:
         void SetUp() override
         {
-            if (GetParam() == Transport::UNIX)
-            {
-                const std::string name = nameOfTheTest();
-                m_gazebo = std::make_unique<UnixStepTransport>(name);
-                ASSERT_EQ(m_gazebo->listen(), AbsStepTransport::ListenResult::OK);
-                m_drone = std::make_unique<UnixStepTransport>(name);
-                m_other = std::make_unique<UnixStepTransport>(name);
-                m_nobody = std::make_unique<UnixStepTransport>(name + "/nobody");
-            }
-            else
-            {
-                auto gazebo = std::make_unique<UdpStepTransport>(0);
-                ASSERT_EQ(gazebo->listen(), AbsStepTransport::ListenResult::OK);
-                const std::uint16_t port = gazebo->port();
-                m_gazebo = std::move(gazebo);
-                m_drone = std::make_unique<UdpStepTransport>(port);
-                m_other = std::make_unique<UdpStepTransport>(port);
-                // The port of a listener that has closed: nobody answers there.
-                UdpStepTransport closed{0};
-                ASSERT_EQ(closed.listen(), AbsStepTransport::ListenResult::OK);
-                m_nobody = std::make_unique<UdpStepTransport>(closed.port());
-            }
+            ASSERT_EQ(m_gazebo.listen(), AbsStepTransport::ListenResult::OK);
         }
 
         /** @brief Connect a drone to the Gazebo of the test */
         Ends join()
         {
             Ends ends;
-            AbsStepTransport::ConnectResult result{AbsStepTransport::ConnectResult::FAILED};
-            // Over UDP, connect() waits for accept(): each has its thread.
-            std::thread drone{[this, &ends, &result] { result = m_drone->connect(ends.drone); }};
-            ends.gazebo = acceptSoon(*m_gazebo);
-            drone.join();
-            EXPECT_EQ(result, AbsStepTransport::ConnectResult::OK);
+            EXPECT_EQ(m_drone.connect(ends.drone), AbsStepTransport::ConnectResult::OK);
+            ends.gazebo = m_gazebo.accept();
             EXPECT_NE(ends.gazebo, nullptr);
             EXPECT_NE(ends.drone, nullptr);
             return ends;
         }
 
-        std::unique_ptr<AbsStepTransport> m_gazebo; ///< Listens
-        std::unique_ptr<AbsStepTransport> m_drone;  ///< Connects to m_gazebo
-        std::unique_ptr<AbsStepTransport> m_other;  ///< On the same name or port
-        std::unique_ptr<AbsStepTransport> m_nobody; ///< Where no one listens
+        UnixStepTransport m_gazebo{nameOfTheTest()}; ///< Listens
+        UnixStepTransport m_drone{nameOfTheTest()};  ///< Connects to m_gazebo
     };
 
-    TEST_P(StepTransportTest, TheTwoEndsFindEachOther)
+    TEST_F(UnixStepTransportTest, TheTwoEndsFindEachOther)
     {
         Ends ends = join();
         ASSERT_TRUE(ends.gazebo && ends.drone);
@@ -183,23 +141,24 @@ namespace
         EXPECT_EQ(answered.stepNs, 1000000);
     }
 
-    TEST_P(StepTransportTest, WithNoGazeboNoConnection)
+    TEST_F(UnixStepTransportTest, WithNoGazeboNoConnection)
     {
         std::unique_ptr<StepChannel> channel;
         const auto start = std::chrono::steady_clock::now();
-        EXPECT_EQ(m_nobody->connect(channel), AbsStepTransport::ConnectResult::NO_GAZEBO);
+        UnixStepTransport alone{nameOfTheTest() + "/nobody"};
+        EXPECT_EQ(alone.connect(channel), AbsStepTransport::ConnectResult::NO_GAZEBO);
         EXPECT_LT(std::chrono::steady_clock::now() - start, 500ms);
         EXPECT_EQ(channel, nullptr);
     }
 
-    TEST_P(StepTransportTest, AcceptNeverWaits)
+    TEST_F(UnixStepTransportTest, AcceptNeverWaits)
     {
         const auto start = std::chrono::steady_clock::now();
-        EXPECT_EQ(m_gazebo->accept(), nullptr);
+        EXPECT_EQ(m_gazebo.accept(), nullptr);
         EXPECT_LT(std::chrono::steady_clock::now() - start, 100ms);
     }
 
-    TEST_P(StepTransportTest, ReceiveGivesUpAtItsLimit)
+    TEST_F(UnixStepTransportTest, ReceiveGivesUpAtItsLimit)
     {
         Ends ends = join();
         ASSERT_TRUE(ends.gazebo && ends.drone);
@@ -211,7 +170,7 @@ namespace
         EXPECT_EQ(ends.gazebo->receive(hello, 0ms), StepChannel::ReceiveResult::TIMEOUT);
     }
 
-    TEST_P(StepTransportTest, TheMessagesKeepTheirBounds)
+    TEST_F(UnixStepTransportTest, TheMessagesKeepTheirBounds)
     {
         Ends ends = join();
         ASSERT_TRUE(ends.gazebo && ends.drone);
@@ -228,7 +187,7 @@ namespace
         }
     }
 
-    TEST_P(StepTransportTest, AMessageOfAnotherSizeIsRefused)
+    TEST_F(UnixStepTransportTest, AMessageOfAnotherSizeIsRefused)
     {
         Ends ends = join();
         ASSERT_TRUE(ends.gazebo && ends.drone);
@@ -242,7 +201,7 @@ namespace
         EXPECT_EQ(ends.gazebo->receive(hello, PATIENCE), StepChannel::ReceiveResult::FAILED);
     }
 
-    TEST_P(StepTransportTest, TheEndOfTheOtherIsSeen)
+    TEST_F(UnixStepTransportTest, TheEndOfTheOtherIsSeen)
     {
         Ends ends = join();
         ASSERT_TRUE(ends.gazebo && ends.drone);
@@ -252,11 +211,11 @@ namespace
         expectClosed(*ends.gazebo);
     }
 
-    TEST_P(StepTransportTest, ACrashOfTheOtherIsSeen)
+    TEST_F(UnixStepTransportTest, ACrashOfTheOtherIsSeen)
     {
-        const auto child = startADroneThatCrashes(*m_drone);
+        const auto child = startADroneThatCrashes(m_drone);
         ASSERT_GE(child, 0);
-        const std::unique_ptr<StepChannel> channel = acceptSoon(*m_gazebo);
+        const std::unique_ptr<StepChannel> channel = acceptSoon(m_gazebo);
         int status = 0;
         ASSERT_EQ(::waitpid(child, &status, 0), child);
         ASSERT_NE(channel, nullptr);
@@ -264,12 +223,11 @@ namespace
         StepHello hello;
         ASSERT_EQ(channel->receive(hello, PATIENCE), StepChannel::ReceiveResult::OK);
         EXPECT_EQ(hello.pid, CRASHED_PID);
-        // Over UDP, the send leaves and the refusal comes back to the receive.
-        EXPECT_NE(channel->send(StepHello{}), StepChannel::SendResult::FAILED);
+        EXPECT_EQ(channel->send(StepHello{}), StepChannel::SendResult::CLOSED);
         expectClosed(*channel);
     }
 
-    TEST_P(StepTransportTest, TheLastMessageIsReadAfterTheOtherIsGone)
+    TEST_F(UnixStepTransportTest, TheLastMessageIsReadAfterTheOtherIsGone)
     {
         Ends ends = join();
         ASSERT_TRUE(ends.gazebo && ends.drone);
@@ -284,7 +242,7 @@ namespace
         expectClosed(*ends.drone);
     }
 
-    TEST_P(StepTransportTest, TheLastMessageIsReadAfterASendToTheOneGone)
+    TEST_F(UnixStepTransportTest, TheLastMessageIsReadAfterASendToTheOneGone)
     {
         Ends ends = join();
         ASSERT_TRUE(ends.gazebo && ends.drone);
@@ -299,12 +257,13 @@ namespace
         expectClosed(*ends.drone);
     }
 
-    TEST_P(StepTransportTest, APlaceTakenIsTold)
+    TEST_F(UnixStepTransportTest, APlaceTakenIsTold)
     {
-        EXPECT_EQ(m_other->listen(), AbsStepTransport::ListenResult::TAKEN);
+        UnixStepTransport other{nameOfTheTest()};
+        EXPECT_EQ(other.listen(), AbsStepTransport::ListenResult::TAKEN);
     }
 
-    TEST_P(StepTransportTest, SeveralDronesConnect)
+    TEST_F(UnixStepTransportTest, SeveralDronesConnect)
     {
         Ends first = join();
         Ends second = join();
@@ -319,13 +278,6 @@ namespace
         EXPECT_EQ(answer.number, 1U);
     }
 
-    INSTANTIATE_TEST_SUITE_P(Transports,
-                             StepTransportTest,
-                             testing::Values(Transport::UNIX, Transport::UDP),
-                             [](const testing::TestParamInfo<Transport> &info) {
-                                 return info.param == Transport::UNIX ? "UNIX" : "UDP";
-                             });
-
     TEST(StepSocketNameTest, HoldsThePartitionAndTheDrone)
     {
         // The test program has one thread here.
@@ -335,7 +287,7 @@ namespace
         EXPECT_EQ(stepSocketNameOf("quad"), "quadrille-sim//quad");
     }
 
-    TEST(UnixStepTransportTest, ANameTooLongFails)
+    TEST(UnixStepTransportNameTest, ANameTooLongFails)
     {
         UnixStepTransport transport{std::string(TOO_LONG, 'x')};
         std::unique_ptr<StepChannel> channel;

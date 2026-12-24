@@ -13,12 +13,10 @@
 #include "sim/services/abs_step_queue.hpp"
 #include "sim/services/abs_step_transport.hpp"
 #include "sim/services/step_channel.hpp"
-#include "sim/services/udp_step_transport.hpp"
 #include "sim/services/unix_step_transport.hpp"
 #include "sim/types/join_result.hpp"
 #include "sim/types/link_state.hpp"
 #include "sim/types/step_frame_kind.hpp"
-#include "sim/types/step_transport_kind.hpp"
 #include "sim/utilities/step_socket_name.hpp"
 
 #include <act_os/clock.hpp>
@@ -56,16 +54,6 @@ namespace
     imu::Vector3 toVector3(const std::array<float, 3> &vector)
     {
         return {.x = vector[0], .y = vector[1], .z = vector[2]};
-    }
-
-    /** @brief Make the transport by which a drone joins */
-    std::unique_ptr<AbsStepTransport> transportOf(const SimConfig &config)
-    {
-        if (config.transport == StepTransportKind::UDP)
-        {
-            return std::make_unique<UdpStepTransport>(config.udpPort);
-        }
-        return std::make_unique<UnixStepTransport>(stepSocketNameOf(config.drone));
     }
 
 } // namespace
@@ -170,7 +158,7 @@ void SimManager::stop()
 LinkState SimManager::join()
 {
     std::unique_ptr<StepChannel> channel;
-    switch (transportOf(m_config)->connect(channel))
+    switch (UnixStepTransport{stepSocketNameOf(m_config.drone)}.connect(channel))
     {
         case AbsStepTransport::ConnectResult::OK:
             break;

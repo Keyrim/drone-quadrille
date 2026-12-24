@@ -6,7 +6,6 @@
 #include "sim/models/step_frame.hpp"
 #include "sim/services/abs_step_transport.hpp"
 #include "sim/services/step_server.hpp"
-#include "sim/services/udp_step_transport.hpp"
 #include "sim/services/unix_step_transport.hpp"
 #include "sim/types/step_frame_kind.hpp"
 #include "sim/utilities/step_socket_name.hpp"
@@ -30,7 +29,6 @@
 #include <memory>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace quadrille::sim
 {
@@ -80,28 +78,18 @@ void LockstepPlugin::Configure(const gz::sim::Entity &entity,
     const std::string drone = gz::sim::Model{entity}.Name(ecm);
     const std::string socket = stepSocketNameOf(drone);
 
-    std::vector<std::unique_ptr<AbsStepTransport>> transports;
-    const auto add = [&transports, &drone](std::unique_ptr<AbsStepTransport> transport,
-                                           const std::string &place) {
-        const AbsStepTransport::ListenResult result = transport->listen();
-        if (result == AbsStepTransport::ListenResult::OK)
-        {
-            transports.push_back(std::move(transport));
-            return;
-        }
-        gzwarn << "Lockstep of [" << drone << "]: no program can join by " << place << ", "
-               << (result == AbsStepTransport::ListenResult::TAKEN ? "taken by another program"
-                                                                   : "refused by the system")
-               << '\n';
-    };
-    add(std::make_unique<UnixStepTransport>(socket), "the Unix socket [" + socket + "]");
-    add(std::make_unique<UdpStepTransport>(STEP_UDP_PORT),
-        "the UDP port " + std::to_string(STEP_UDP_PORT));
-    if (transports.empty())
+    auto transport = std::make_unique<UnixStepTransport>(socket);
+    const AbsStepTransport::ListenResult result = transport->listen();
+    if (result != AbsStepTransport::ListenResult::OK)
     {
-        gzerr << "Lockstep of [" << drone << "]: no program can join" << '\n';
+        gzerr << "Lockstep of [" << drone << "]: no program can join by the Unix socket [" << socket
+              << "], "
+              << (result == AbsStepTransport::ListenResult::TAKEN ? "taken by another program"
+                                                                  : "refused by the system")
+              << '\n';
     }
-    m_server.emplace(std::move(transports));
+    // Made all the same: without a server, no sensor is read nor published.
+    m_server.emplace(std::move(transport));
 }
 
 gz::sim::System::PriorityType LockstepPlugin::ConfigurePriority()

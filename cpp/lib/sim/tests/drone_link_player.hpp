@@ -8,10 +8,8 @@
 #include "sim/services/abs_step_transport.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/services/step_server.hpp"
-#include "sim/services/udp_step_transport.hpp"
 #include "sim/services/unix_step_transport.hpp"
 #include "sim/types/step_frame_kind.hpp"
-#include "sim/types/step_transport_kind.hpp"
 #include "sim/utilities/step_socket_name.hpp"
 
 #include <gtest/gtest.h>
@@ -20,13 +18,11 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstdint>
 #include <future>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace quadrille::sim
 {
@@ -34,7 +30,7 @@ namespace quadrille::sim
 /**
  * @brief The test in the place of the plugin of Gazebo: the other end of the link of a drone, whose
  *        steps the test makes one at a time
- * @note It has a drone or a port of its own, out of the way of a running Gazebo and of the tests
+ * @note It has a drone of its own, out of the way of a running Gazebo and of the tests
  *       run at the same time. Its calls must never overlap, as those of StepServer.
  */
 class DroneLinkPlayer
@@ -52,12 +48,10 @@ class DroneLinkPlayer
 
     /**
      * @brief Listen for the program of a drone, from now on
-     * @param transport How it joins; over UDP, on a port that the system picks
      * @param drone The name of the drone
      */
-    explicit DroneLinkPlayer(StepTransportKind transport = StepTransportKind::UNIX,
-                             std::string drone = NewDrone())
-        : m_config{.drone = std::move(drone), .transport = transport},
+    explicit DroneLinkPlayer(std::string drone = NewDrone())
+        : m_config{.drone = std::move(drone)},
           m_server(listen())
     {
     }
@@ -163,27 +157,15 @@ class DroneLinkPlayer
     /** @brief The time between two greetings */
     static constexpr std::chrono::microseconds GREET_PERIOD{100};
 
-    /** @brief Make the transport of the configuration, which listens, its port then known */
-    std::vector<std::unique_ptr<AbsStepTransport>> listen()
+    /** @brief Make the transport of the configuration, which listens */
+    [[nodiscard]] std::unique_ptr<AbsStepTransport> listen() const
     {
-        std::vector<std::unique_ptr<AbsStepTransport>> transports;
-        if (m_config.transport == StepTransportKind::UDP)
-        {
-            auto udp = std::make_unique<UdpStepTransport>(std::uint16_t{0});
-            EXPECT_EQ(udp->listen(), AbsStepTransport::ListenResult::OK);
-            m_config.udpPort = udp->port();
-            transports.push_back(std::move(udp));
-        }
-        else
-        {
-            transports.push_back(
-                std::make_unique<UnixStepTransport>(stepSocketNameOf(m_config.drone)));
-            EXPECT_EQ(transports.back()->listen(), AbsStepTransport::ListenResult::OK);
-        }
-        return transports;
+        auto transport = std::make_unique<UnixStepTransport>(stepSocketNameOf(m_config.drone));
+        EXPECT_EQ(transport->listen(), AbsStepTransport::ListenResult::OK);
+        return transport;
     }
 
-    SimConfig m_config; ///< Before the server, whose transport is made from it
+    const SimConfig m_config; ///< Before the server, whose transport is made from it
     StepServer m_server;
 };
 

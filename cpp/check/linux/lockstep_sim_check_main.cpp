@@ -1,19 +1,17 @@
 // lockstep-sim-check: what a step of the lockstep costs Gazebo, with the flight code of the drone
-// in the loop, on one transport or the other. sim, imu, baro, attitude, esc and motor are put
-// together as in a flight controller; at each step, a small equal thrust is asked of the four
-// motors, so each answer carries speeds, and the drone stays on the ground. Two phases of the same
-// length: the real-time factor 1, then 100 asked, more than the laptop reaches, so that Gazebo goes
-// as fast as it can. After each, it logs, on two lines, the transport, the steps, the real-time
-// factor (simulated over real time), the wait of Gazebo for an answer (mean, median, 99 %,
-// longest), the samples missing and written over, and the turns of attitude without a sample. It
-// asks the factor 1 again before it ends, whatever ends it, then logs passed or FAILED, and returns
-// 0 or 1. It fails when a sample is missing or written over, when no step runs in a phase, when the
-// link with Gazebo ends, or at SIGINT or SIGTERM. Gazebo is started before it with
-// scripts/gazebo.sh --own-motors (docs/process/tests.md). Its figures are wrong when something else
-// loads the laptop.
+// in the loop. sim, imu, baro, attitude, esc and motor are put together as in a flight controller;
+// at each step, a small equal thrust is asked of the four motors, so each answer carries speeds,
+// and the drone stays on the ground. Two phases of the same length: the real-time factor 1, then
+// 100 asked, more than the laptop reaches, so that Gazebo goes as fast as it can. After each, it
+// logs, on two lines, the steps, the real-time factor (simulated over real time), the wait of
+// Gazebo for an answer (mean, median, 99 %, longest), the samples missing and written over, and the
+// turns of attitude without a sample. It asks the factor 1 again before it ends, whatever ends it,
+// then logs passed or FAILED, and returns 0 or 1. It fails when a sample is missing or written
+// over, when no step runs in a phase, when the link with Gazebo ends, or at SIGINT or SIGTERM.
+// Gazebo is started before it with scripts/gazebo.sh --own-motors (docs/process/tests.md). Its
+// figures are wrong when something else loads the laptop.
 //
-// Usage: lockstep-sim-check [--udp] [--seconds <n>]
-//   --udp          join Gazebo over UDP, rather than over its Unix socket
+// Usage: lockstep-sim-check [--seconds <n>]
 //   --seconds <n>  the length of each phase, in seconds of real time, 1 to 60; 10 by default
 
 #include "attitude/models/attitude_data.hpp"
@@ -39,7 +37,6 @@
 #include "sim/services/sim_manager.hpp"
 #include "sim/services/step_active_object.hpp"
 #include "sim/types/link_state.hpp"
-#include "sim/types/step_transport_kind.hpp"
 #include "sim/utilities/describe.hpp"
 #include "time/types/clocks.hpp"
 #include "wait_figures.hpp"
@@ -82,7 +79,6 @@ using quadrille::imu::ImuManager;
 using quadrille::motor::MotorManager;
 using quadrille::sim::LinkState;
 using quadrille::sim::SimManager;
-using quadrille::sim::StepTransportKind;
 using quadrille::sim::WaitFigures;
 using std::chrono::milliseconds;
 
@@ -114,7 +110,6 @@ constexpr timespec LOOK_PERIOD{.tv_sec = 0, .tv_nsec = 100'000'000};
 /** @brief What the arguments ask */
 struct Options
 {
-    StepTransportKind transport{StepTransportKind::UNIX};
     std::uint32_t seconds{DEFAULT_SECONDS}; ///< The length of each phase
 };
 
@@ -125,11 +120,7 @@ std::optional<Options> optionsOf(std::span<char *const> arguments)
     for (std::size_t index = 0; index < arguments.size(); ++index)
     {
         const std::string_view argument{arguments[index]};
-        if (argument == "--udp")
-        {
-            options.transport = StepTransportKind::UDP;
-        }
-        else if (argument == "--seconds" && index + 1 < arguments.size())
+        if (argument == "--seconds" && index + 1 < arguments.size())
         {
             const std::string_view value{arguments[++index]};
             const char *const valueEnd = std::to_address(value.end());
@@ -402,14 +393,12 @@ struct Bench
     const double realTimeFactor = std::chrono::duration<double>(measures.simulated) /
                                   std::chrono::duration<double>(measures.real);
     // Two lines: one would be cut, longer than a line of the logs.
-    const std::string_view transport =
-        bench.options.transport == StepTransportKind::UDP ? "udp" : "unix";
     const auto asked = static_cast<std::uint32_t>(factor);
-    bench.logger.info() << transport << ", factor " << asked << " asked: " << steps
-                        << " steps, real-time factor " << realTimeFactor << ", " << missing
-                        << " missing, " << writtenOver << " written over, "
-                        << after.backups - before.backups << " turns without sample";
-    bench.logger.info() << transport << ", factor " << asked << " asked: wait in us: mean "
+    bench.logger.info() << "factor " << asked << " asked: " << steps << " steps, real-time factor "
+                        << realTimeFactor << ", " << missing << " missing, " << writtenOver
+                        << " written over, " << after.backups - before.backups
+                        << " turns without sample";
+    bench.logger.info() << "factor " << asked << " asked: wait in us: mean "
                         << figures.mean / NS_PER_US << ", median " << figures.median / NS_PER_US
                         << ", 99 % " << figures.percentile99 / NS_PER_US << ", longest "
                         << figures.longest / NS_PER_US;
@@ -439,8 +428,7 @@ int main(int argc, char *argv[])
         optionsOf(std::span{argv, static_cast<std::size_t>(argc)}.subspan(1));
     if (!options.has_value())
     {
-        std::cerr << "usage: lockstep-sim-check [--udp] [--seconds <1 to " << MOST_SECONDS
-                  << ">]\n";
+        std::cerr << "usage: lockstep-sim-check [--seconds <1 to " << MOST_SECONDS << ">]\n";
         return EXIT_FAILURE;
     }
     // Before any thread is made: each one inherits the mask.
@@ -458,9 +446,8 @@ int main(int argc, char *argv[])
         std::cerr << "lockstep-sim-check: the thread of the timers did not start\n";
         return EXIT_FAILURE;
     }
-    SimManager sim{{.drone = std::string{DRONE},
-                    .transport = options->transport,
-                    .maxRotorSpeed = quadrille::sim::MOST_ROTOR_SPEED}};
+    SimManager sim{
+        {.drone = std::string{DRONE}, .maxRotorSpeed = quadrille::sim::MOST_ROTOR_SPEED}};
     // From here on, each way out stops sim first: once stop() has returned, no step runs, so none
     // calls what is being destroyed.
     if (!sim.init())
