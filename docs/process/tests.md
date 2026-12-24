@@ -101,24 +101,27 @@ The drone arms, climbs, turns each way around each axis, makes a full roll, then
 the air. The times are those of Gazebo, each from the first frame of the phase that `rc` was
 given. It grades:
 
-- the rates that `attitude` gives: how long the drone takes to turn as fast as asked, how far it
-  goes past it, and how much the other axes turn. The sticks that go back to their center ask for
-  a turn too, back to 0. Not graded: the last phase, and those that only bring the drone back to a
-  hover, after the roll and after the pitch;
+- the rates that `attitude` gives: how long the drone takes to be at 90 % of the way to the rate
+  asked, or past it, and stay so until the end of the phase; how far past it goes; and how much the
+  other axes turn. The sticks that go back to their center ask for a turn too, back to 0. Not
+  graded: the last phase, and those that only bring the drone back to a hover, after the roll and
+  after the pitch;
 - the speed of the drone when the roll, the pitch, the yaw and the full roll start, from its
   positions in Gazebo: under 3 m/s, whatever its direction. So a hover that is missed is told apart
   from a turn that is wrong;
 - the rotors at the idle, on the ground, the height after the climb, and the lowest one from there
   to the cut;
-- once disarmed, how long the commands take to be at 0, then the rotors to stop;
+- once disarmed, how long the commands take to be at 0, then the rotors to stop. The four motors
+  are to turn just before: else the arm switch is not what stopped them;
 - the samples of the IMU, none missing nor written over.
 
 It logs a line for each, and passes or fails. The
 [limits](../../cpp/lib/flight/tests/check/flight_grading.cpp) and the rates expected are its own,
-so that it does not agree with a fault of `flight`. It covers turns from a hover, and
-[not at speed](#manual-tests). `passed` says nothing of the gains on the real
-drone, whose figures are not those of the [model](../architecture/components/sim.md#the-drone-and-the-world),
-nor of the radio.
+so that it does not agree with a fault of `flight`. The first turn around each axis starts from a
+hover, and so does the full roll; the second turn of the roll and of the pitch starts at about
+5 m/s. Turns [at a higher speed](#manual-tests) are not covered. `passed` says nothing of the gains
+on the real drone, whose figures are not those of the
+[model](../architecture/components/sim.md#the-drone-and-the-world), nor of the radio.
 
 `baro-board-check` is the program of its own beside `imu-board-check`: the check of
 [baro](../architecture/components/baro.md) and of the shared bus of
@@ -486,23 +489,23 @@ over, and Gazebo kept the real time. The way is from the rate asked before to th
 | Roll, the two releases   | 64 ms                 | 9 %                 | 7 °/s               |
 | Pitch, nose down         | 58 ms                 | 8 %                 | 5 °/s               |
 | Pitch, nose up           | 51 ms                 | 18 %                | 12 °/s              |
-| Pitch, the two releases  | 63 ms                 | 9 %                 | 7 °/s               |
-| Yaw, the four phases     | 205 ms                | 0 %                 | 6 °/s               |
-| Full roll, at 670 °/s    | 57 ms                 | 9 %                 | 7 °/s               |
+| Pitch, the two releases  | 63 ms                 | 10 %                | 7 °/s               |
+| Yaw, the four phases     | 203 ms                | 0 %                 | 6 °/s               |
+| Full roll, at 670 °/s    | 57 ms                 | 9 %                 | 8 °/s               |
 | Full roll, released      | 57 ms                 | 9 %                 | 9 °/s               |
 
-The drone starts the roll at 0.4 m/s, the pitch at 0.6, the yaw at 0.9 and the full roll at 1.2. It
-is 10 m up after the climb, and never lower until the cut. The rotors turn at 292 to 303 rad/s at
+The drone starts the roll at 0.3 m/s, the pitch at 0.5, the yaw at 0.9 and the full roll at 1.2. It
+is 10 m up after the climb, and never lower until the cut. The rotors turn at 292 to 304 rad/s at
 the idle; the commands are at 0 in the step of the first frame that disarms, and the rotors stop
 211 ms later.
 
 At speed, the drone turns less well. The same turns were measured the same day after a climb with no
-slowing down, the first roll at 12.8 m/s up: the roll to the left went 28 % past the rate asked, and
-took 0.29 s to stop once released, over the limits of the check. Once the drone leans, the air comes
-from its side and pushes on the rotors, 23 mm above its centre of mass, which turns it further.
-Without that drag in the model, or with the rotors at the height of the centre of mass, the same
-flight was within the limits. The check does not cover it: whether it is good enough is for the
-owner to judge in flight.
+slowing down. The roll to the right, from 12.8 m/s up, went 22 % past the rate asked. The one to the
+left, from 8.4 m/s, 6.2 up and 5.6 across, went 28 % past it, and took 0.29 s to stop once released:
+both are over the limits of the check. Once the drone leans, the air comes from its side and pushes
+on the rotors, 23 mm above its centre of mass, which turns it further. Without that drag in the
+model, or with the rotors at the height of the centre of mass, the same flight was within the limits.
+The check does not cover it: whether it is good enough is for the owner to judge in flight.
 
 What the bench measured of `flight-controller-board`, on 2026-12-22, on commits
 `3af13a6` and `63a4ab4`, at rest, the GY-86 and the barometer plugged, no radio on. The

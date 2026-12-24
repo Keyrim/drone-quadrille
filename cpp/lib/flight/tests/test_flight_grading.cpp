@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <numbers>
 #include <optional>
 
@@ -134,6 +135,50 @@ namespace
         EXPECT_FALSE(grade.isRight);
     }
 
+    TEST(FlightGradingTest, ATurnThatDoesNotLastIsWrong)
+    {
+        // One sample at 185 degrees/s, nothing before nor after.
+        const RatesGrade grade =
+            gradeRates(recordOfRates([](int ms) { return Vector3{.x = ms == 60 ? 185.0F : 0.0F}; }),
+                       PHASE,
+                       FROM_REST);
+
+        EXPECT_FALSE(grade.reachedAfter.has_value());
+        EXPECT_FALSE(grade.isRight);
+    }
+
+    TEST(FlightGradingTest, AReleaseThatTurnsAgainIsWrong)
+    {
+        const ScriptedTurn release{.axis = &Vector3::x, .before = 200.0F, .asked = 0.0F};
+        // Still after 60 ms, then at 150 degrees/s the same way from 200 ms on.
+        const RatesGrade grade = gradeRates(
+            recordOfRates([](int ms) {
+                return Vector3{.x = ms < 200 ? 200.0F - climbTo(200.0F, 60, ms) : 150.0F};
+            }),
+            PHASE,
+            release);
+
+        EXPECT_FALSE(grade.reachedAfter.has_value());
+        EXPECT_FALSE(grade.isRight);
+    }
+
+    TEST(FlightGradingTest, ATurnIsTimedFromWhenItIsHeld)
+    {
+        // There after 50 ms, but under 90 % for one sample: in time, then late.
+        for (const int dip : {80, 120})
+        {
+            const RatesGrade grade =
+                gradeRates(recordOfRates([dip](int ms) {
+                               return Vector3{.x = ms == dip ? 170.0F : climbTo(200.0F, 50, ms)};
+                           }),
+                           PHASE,
+                           FROM_REST);
+
+            EXPECT_EQ(grade.reachedAfter, milliseconds{dip + 1});
+            EXPECT_EQ(grade.isRight, dip < 100) << dip;
+        }
+    }
+
     TEST(FlightGradingTest, AnOvershootIsAShareOfTheWay)
     {
         // 20 % over at the peak, then 30 %.
@@ -199,6 +244,34 @@ namespace
                          .isRight);
     }
 
+    TEST(FlightGradingTest, ARateThatIsNotANumberIsWrong)
+    {
+        constexpr float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
+
+        EXPECT_FALSE(
+            gradeRates(recordOfRates([](int /*ms*/) {
+                           return Vector3{.x = NOT_A_NUMBER, .y = NOT_A_NUMBER, .z = NOT_A_NUMBER};
+                       }),
+                       PHASE,
+                       std::nullopt)
+                .isRight);
+        // One sample alone, around another axis, then around the one that turns, while it does.
+        EXPECT_FALSE(gradeRates(recordOfRates([](int ms) {
+                                    return Vector3{.x = climbTo(200.0F, 50, ms),
+                                                   .y = ms == 300 ? NOT_A_NUMBER : 0.0F};
+                                }),
+                                PHASE,
+                                FROM_REST)
+                         .isRight);
+        EXPECT_FALSE(gradeRates(recordOfRates([](int ms) {
+                                    return Vector3{.x = ms == 20 ? NOT_A_NUMBER
+                                                                 : climbTo(200.0F, 50, ms)};
+                                }),
+                                PHASE,
+                                FROM_REST)
+                         .isRight);
+    }
+
     TEST(FlightGradingTest, TheOtherPhasesDoNotCount)
     {
         // Too fast just before the phase, and just after.
@@ -239,6 +312,21 @@ namespace
         EXPECT_FALSE(grade.isRight);
     }
 
+    TEST(FlightGradingTest, AnIdleThatIsNotANumberIsWrong)
+    {
+        constexpr double NOT_A_NUMBER = std::numeric_limits<double>::quiet_NaN();
+        FlightRecord record = emptyRecord();
+        record.rotors = {{.time = START + milliseconds{250}, .value = speedsOf(NOT_A_NUMBER)}};
+        EXPECT_FALSE(gradeIdle(record, PHASE).isRight);
+
+        // One rotor, in one sample, the others at the idle.
+        record.rotors = {
+            {.time = START + milliseconds{250}, .value = speedsOf(290.0)},
+            {.time = START + milliseconds{251}, .value = {290.0, NOT_A_NUMBER, 290.0, 290.0}},
+            {.time = START + milliseconds{252}, .value = speedsOf(290.0)}};
+        EXPECT_FALSE(gradeIdle(record, PHASE).isRight);
+    }
+
     TEST(FlightGradingTest, TheClimbIsTheHeightAtItsEnd)
     {
         FlightRecord record = emptyRecord();
@@ -267,6 +355,9 @@ namespace
         EXPECT_TRUE(grade.isRight);
 
         record.positions[2].value.z = 3.0;
+        EXPECT_FALSE(gradeLowest(record, PHASE - 1, PHASE + 1).isRight);
+
+        record.positions[2].value.z = std::numeric_limits<double>::quiet_NaN();
         EXPECT_FALSE(gradeLowest(record, PHASE - 1, PHASE + 1).isRight);
     }
 
@@ -346,6 +437,32 @@ namespace
         EXPECT_FALSE(gradeCut(recordOfCut(milliseconds{101}, milliseconds{390}), PHASE).isRight);
         EXPECT_TRUE(gradeCut(recordOfCut(milliseconds{10}, milliseconds{310}), PHASE).isRight);
         EXPECT_FALSE(gradeCut(recordOfCut(milliseconds{10}, milliseconds{311}), PHASE).isRight);
+    }
+
+    TEST(FlightGradingTest, ACutOfMotorsAlreadyStoppedIsWrong)
+    {
+        // Stopped since long before the arm switch is off.
+        EXPECT_FALSE(gradeCut(recordOfCut(milliseconds{-300}, milliseconds{-300}), PHASE).isRight);
+
+        // One motor alone: by its last command before the switch, then by the speed of its rotor.
+        FlightRecord record = recordOfCut(milliseconds{40}, milliseconds{200});
+        record.commands[9].value[2] = 0.0;
+        EXPECT_FALSE(gradeCut(record, PHASE).isRight);
+
+        record = recordOfCut(milliseconds{40}, milliseconds{200});
+        record.rotors[9].value[2] = 0.5;
+        EXPECT_FALSE(gradeCut(record, PHASE).isRight);
+    }
+
+    TEST(FlightGradingTest, ACutWithNothingSeenBeforeIsWrong)
+    {
+        FlightRecord record = recordOfCut(milliseconds{40}, milliseconds{200});
+        record.commands.erase(record.commands.begin(), record.commands.begin() + 10);
+        EXPECT_FALSE(gradeCut(record, PHASE).isRight);
+
+        record = recordOfCut(milliseconds{40}, milliseconds{200});
+        record.rotors.erase(record.rotors.begin(), record.rotors.begin() + 10);
+        EXPECT_FALSE(gradeCut(record, PHASE).isRight);
     }
 
     TEST(FlightGradingTest, ACutThatDoesNotLastIsWrong)

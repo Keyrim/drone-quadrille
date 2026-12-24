@@ -385,8 +385,8 @@ None.
   of the air makes it less. Every filter of this kind has it; the speed of a GPS
   corrects it. In the first 10 s after a start, at the fast speed, it is worse: 9°
   after 1 s, and 13° after 2 s. Nothing here keeps the drone on the ground meanwhile.
-- **A turn at speed** goes further than asked: the drag of the rotors, above the centre of mass,
-  turns the drone too. In simulation, 28 % past, from 12.8 m/s ([tests](../../process/tests.md#manual-tests)).
+- **A turn at speed** goes further than asked, by the drag of the rotors: in simulation, from 8.4 m/s,
+  28 % past, then 0.29 s to stop once released ([tests](../../process/tests.md#manual-tests)).
 - **A drone powered on in the hand**, then put down and armed at once, may be several
   degrees off, and nothing tells it ([the state](#the-state)).
 - **The vibrations of the motors** are not measured. They may take the acceleration

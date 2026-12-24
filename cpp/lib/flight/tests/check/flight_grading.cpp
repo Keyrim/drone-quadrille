@@ -92,6 +92,30 @@ namespace
         return since;
     }
 
+    /**
+     * @brief Tell whether the motors turned just before a time
+     * @param list Their speeds, or those asked of them
+     * @param time The time
+     * @param stopped The speed that a motor which turns is above
+     * @return Whether each one did, by the last speeds before that time; false when there is none
+     */
+    bool wereTurning(const std::vector<Timed<MotorSpeeds>> &list,
+                     Clock::time_point time,
+                     double stopped)
+    {
+        const auto after = std::ranges::lower_bound(list, time, {}, &Timed<MotorSpeeds>::time);
+        return after != list.begin() &&
+               std::ranges::all_of(std::prev(after)->value,
+                                   [stopped](double speed) { return speed > stopped; });
+    }
+
+    /** @brief The largest of two figures, for the logs: not a number as soon as one of them is not,
+     *         so that the line shows it */
+    float largestOf(float first, float second)
+    {
+        return std::isnan(first) || second <= first ? first : second;
+    }
+
 } // namespace
 
 RatesGrade gradeRates(const FlightRecord &record,
@@ -100,6 +124,8 @@ RatesGrade gradeRates(const FlightRecord &record,
 {
     const auto rates = inPhase(record.rates, record, phase);
     RatesGrade grade;
+    // Each value is compared with its limit: one that is not a number is not within it.
+    bool isWithin = !rates.empty();
     for (const Timed<imu::Vector3> &rate : rates)
     {
         for (float imu::Vector3::*const axis :
@@ -108,12 +134,18 @@ RatesGrade gradeRates(const FlightRecord &record,
             const float degrees = rate.value.*axis * DEGREES;
             if (!turn.has_value() || axis != turn->axis)
             {
-                grade.mostOther = std::max(grade.mostOther, std::fabs(degrees));
+                isWithin = isWithin && std::fabs(degrees) < MOST_OTHER;
+                grade.mostOther = largestOf(grade.mostOther, std::fabs(degrees));
                 continue;
             }
             const float share = (degrees - turn->before) / (turn->asked - turn->before);
-            grade.overshoot = std::max(grade.overshoot, share - 1.0F);
-            if (share >= REACHED && !grade.reachedAfter.has_value())
+            isWithin = isWithin && share - 1.0F <= MOST_OVERSHOOT;
+            grade.overshoot = largestOf(grade.overshoot, share - 1.0F);
+            if (!(share >= REACHED))
+            {
+                grade.reachedAfter.reset();
+            }
+            else if (!grade.reachedAfter.has_value())
             {
                 grade.reachedAfter = rate.time - record.phases.at(phase);
             }
@@ -124,10 +156,9 @@ RatesGrade gradeRates(const FlightRecord &record,
     if (turn.has_value())
     {
         const milliseconds most = turn->axis == &imu::Vector3::z ? MOST_YAW_TIME : MOST_TILT_TIME;
-        isTurnRight = grade.reachedAfter.has_value() && *grade.reachedAfter <= most &&
-                      grade.overshoot <= MOST_OVERSHOOT;
+        isTurnRight = grade.reachedAfter.has_value() && *grade.reachedAfter <= most;
     }
-    grade.isRight = !rates.empty() && isTurnRight && grade.mostOther < MOST_OTHER;
+    grade.isRight = isWithin && isTurnRight;
     return grade;
 }
 
@@ -147,14 +178,19 @@ IdleGrade gradeIdle(const FlightRecord &record, std::size_t phase)
         {
             const double speed = speeds.value.at(rotor);
             double &furthest = grade.furthest.at(rotor);
-            if (std::fabs(speed - IDLE_SPEED) > std::fabs(furthest - IDLE_SPEED))
+            if (std::isnan(speed) ||
+                std::fabs(speed - IDLE_SPEED) > std::fabs(furthest - IDLE_SPEED))
             {
                 furthest = speed;
             }
         }
     }
-    grade.isRight = std::ranges::all_of(grade.furthest, [](double speed) {
+    // Each speed, and not only the furthest one: one that is not a number is not at the idle.
+    const auto isAtIdle = [](double speed) {
         return std::fabs(speed - IDLE_SPEED) <= IDLE_TOLERANCE * IDLE_SPEED;
+    };
+    grade.isRight = std::ranges::all_of(rotors, [isAtIdle](const Timed<MotorSpeeds> &speeds) {
+        return std::ranges::all_of(speeds.value, isAtIdle);
     });
     return grade;
 }
@@ -183,7 +219,10 @@ HeightGrade gradeLowest(const FlightRecord &record, std::size_t after, std::size
     {
         const auto heightOf = [](const Timed<Position> &position) { return position.value.z; };
         grade.height = heightOf(*std::ranges::min_element(positions, {}, heightOf));
-        grade.isRight = *grade.height > LEAST_HEIGHT;
+        grade.isRight = std::ranges::all_of(
+            positions,
+            [](double height) { return height > LEAST_HEIGHT; },
+            heightOf);
     }
     return grade;
 }
@@ -211,6 +250,9 @@ HoverGrade gradeHover(const FlightRecord &record, std::size_t phase)
 CutGrade gradeCut(const FlightRecord &record, std::size_t phase)
 {
     CutGrade grade;
+    const Clock::time_point start = record.phases.at(phase);
+    grade.wereTurning = wereTurning(record.commands, start, 0.0) &&
+                        wereTurning(record.rotors, start, STOPPED_ROTOR);
     const std::optional<Clock::time_point> commands =
         stoppedSince(inPhase(record.commands, record, phase),
                      [](double speed) { return speed <= 0.0; });
@@ -218,15 +260,15 @@ CutGrade gradeCut(const FlightRecord &record, std::size_t phase)
     {
         return grade;
     }
-    grade.commandsAfter = *commands - record.phases.at(phase);
+    grade.commandsAfter = *commands - start;
     const std::optional<Clock::time_point> rotors =
         stoppedSince(inPhase(record.rotors, record, phase),
                      [](double speed) { return speed < STOPPED_ROTOR; });
     if (rotors.has_value())
     {
         grade.rotorsAfter = std::max(*rotors - *commands, Clock::duration::zero());
-        grade.isRight =
-            *grade.commandsAfter <= MOST_COMMANDS_TIME && *grade.rotorsAfter <= MOST_ROTORS_TIME;
+        grade.isRight = grade.wereTurning && *grade.commandsAfter <= MOST_COMMANDS_TIME &&
+                        *grade.rotorsAfter <= MOST_ROTORS_TIME;
     }
     return grade;
 }

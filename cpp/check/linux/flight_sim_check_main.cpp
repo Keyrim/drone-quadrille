@@ -186,7 +186,7 @@ bool checkRates(const Logger &logger, const FlightRecord &record, std::size_t ph
     }
     else
     {
-        logger.info() << played.name << ": never at 90 % of the way to " << asked
+        logger.info() << played.name << ": not held at 90 % of the way to " << asked
                       << " degrees/s, others within " << grade.mostOther << ": "
                       << verdictOf(grade.isRight);
     }
@@ -264,7 +264,12 @@ bool checkCut(const Logger &logger, const FlightRecord &record, std::size_t phas
 {
     const quadrille::flight::CutGrade grade = quadrille::flight::gradeCut(record, phase);
     const std::string_view name = SCRIPTED_FLIGHT.at(phase).name;
-    if (!grade.commandsAfter.has_value())
+    if (!grade.wereTurning)
+    {
+        logger.info() << name
+                      << ": the motors did not all turn before it: " << verdictOf(grade.isRight);
+    }
+    else if (!grade.commandsAfter.has_value())
     {
         logger.info() << name << ": the commands do not stay at 0: " << verdictOf(grade.isRight);
     }

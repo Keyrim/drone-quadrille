@@ -17,8 +17,9 @@ namespace quadrille::flight
 /** @brief How the drone turned in a phase */
 struct RatesGrade
 {
-    /** @brief From the phase given to rc to 90 % of the way to the rate asked; none when it was not
-     *         reached, or when no axis is asked to turn */
+    /** @brief From the phase given to rc to the first rate after which each one is at 90 % of the
+     *         way to the rate asked, or past it, until the end of the phase; none when the last one
+     *         is not, or when no axis is asked to turn */
     std::optional<act::os::Clock::duration> reachedAfter;
     float overshoot{0}; ///< How far it went past the rate asked, as a share of the way to it
     float mostOther{0}; ///< The largest rate around an axis not asked to turn, in degrees/s
@@ -50,6 +51,9 @@ struct HoverGrade
 /** @brief How the motors stopped */
 struct CutGrade
 {
+    /** @brief Whether the four motors were asked to turn, and did, just before the phase: else it
+     *         is not the arm switch that stopped them */
+    bool wereTurning{false};
     /** @brief From the phase given to rc to the first commands at 0, none turning after them; none
      *         when they do not end so */
     std::optional<act::os::Clock::duration> commandsAfter;
