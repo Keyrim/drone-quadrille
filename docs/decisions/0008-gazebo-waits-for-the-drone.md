@@ -35,10 +35,12 @@ How the two exchange a step:
   once, and two Gazebo with two partitions do not mix. Con: both ends on one
   machine.
 - **A plugin of Gazebo and UDP.** Pro: the one that could go between two
-  machines, once it listens on more than 127.0.0.1. Con: without a connection, a
-  Gazebo killed between two steps is taken for a pause by the drone, and a drone
-  that crashes while Gazebo is paused is seen at the next step only; one port, so
-  one Gazebo at a time.
+  machines, once it listens on more than 127.0.0.1, and with the same build at
+  both ends, as the messages are structs sent as their bytes. Con: without a
+  connection, a Gazebo killed between two steps is taken for a pause by the drone,
+  and a drone that crashes while Gazebo is paused is seen at the next step only;
+  one port, whatever the partition, so a program may join a Gazebo that is not its
+  own.
 
 ## Decision
 
@@ -46,12 +48,14 @@ How the two exchange a step:
   program of the drone, and waits for its answer before the next physics
   ([sim](../architecture/components/sim.md#the-step)).
 - The two transports, Unix socket and UDP, are built behind one interface, with
-  the same messages. TBD: which one stays; blocked by the owner's choice on
+  the same messages, structs sent as their bytes. TBD: which one stays; blocked
+  by the owner's choice on
   [the measures](../architecture/components/sim.md#what-the-lockstep-costs).
 
 ## Consequences
 
-- A drone that is slow makes Gazebo slow, and loses no sample.
+- A drone that is slow makes Gazebo slow, and loses no sample, up to 1 s a step,
+  past which Gazebo goes on without it.
 - The plugin makes the sensors of the drone, in place of the systems of Gazebo,
   and calculates the barometer itself
   ([sim](../architecture/components/sim.md#the-simulated-sensors)).

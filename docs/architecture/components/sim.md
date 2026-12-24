@@ -87,7 +87,8 @@ a frame before it takes the next one:
 4. The answer leaves, with [the speeds of the rotors](#the-simulated-esc) when
    there are some.
 
-So a drone that is slow makes Gazebo slow, and loses no sample.
+So a drone that is slow makes Gazebo slow, and loses no sample, up to
+[the limit of an answer](#joining-and-leaving).
 
 A queue is a `StepActiveObject`
 ([step_active_object.hpp](../../../cpp/lib/sim/include/sim/services/step_active_object.hpp)),
@@ -195,12 +196,12 @@ stays; blocked by the owner's choice
 | It starts, Gazebo running or paused          | Welcomes it, then waits for it from the next step on.                        | Goes on.                                        |
 | No Gazebo answers                            | -                                                                            | Looks for one for 5 s, then `init()` fails.     |
 | Another program has the drone                | Answers that the place is taken.                                             | `init()` fails.                                 |
-| The two have two versions of the protocol    | Says so.                                                                     | `init()` fails.                                 |
+| The two have two versions of the protocol    | Tells it.                                                                    | `init()` fails.                                 |
 | A step of the world is not 1 ms, one sample  | Sees it leave.                                                               | Leaves, `init()` fails.                         |
 | It stops or crashes                          | Sees it at once, a crash over UDP at the next frame or limit; goes on.       | -                                               |
-| It gives no answer for 1 s of real time      | Says it, ends the link, goes on.                                             | Ends in failure.                                |
+| It gives no answer for 1 s of real time      | Tells it, ends the link, goes on.                                            | Ends in failure.                                |
 | The same, but a debugger holds it            | Waits with no limit, until the debugger lets it go or ends it.               | Goes on.                                        |
-| The world is reset                           | Says it, ends the link; a new program may join.                              | Ends in failure.                                |
+| The world is reset                           | Tells it, ends the link; a new program may join.                             | Ends in failure.                                |
 | Gazebo closes                                | -                                                                            | Ends in failure.                                |
 
 `linkState()` says where the link is, and why it was not made or has ended;
@@ -213,23 +214,25 @@ too late, is seen with `gz sim -v 3` only; the program itself says why it ends.
 
 Measured with `lockstep-sim-check` on 2026-12-24, on the laptop, on commit
 `214c386`, one Gazebo without its window and nothing else heavy running. Each
-figure with a drone is the average of three runs, two with the camera. The wait is what the
-lockstep adds to Gazebo: the time that it stays stopped at a step, before the
-physics, until the answer is there, not a round trip. The camera, 1280 x 720 at
-60 images a second, its images read by a program, is not in the world of this
-repository.
+figure with a drone is an average: of three runs without the camera, of two with
+it. The wait is what the lockstep adds to Gazebo: the time that it stays stopped
+at a step, before the physics, until the answer is there, not a round trip. The
+camera, 1280 x 720 at 60 images a second, its images read by a program, is not in
+the world of this repository.
 
-| World      | Drone     | Real-time factor at 1 | Flat out | Mean wait at 1 | Mean wait flat out |
-| ---------- | --------- | --------------------- | -------- | -------------- | ------------------ |
-| No camera  | None      | -                     | 14       | -              | -                  |
-| No camera  | Over Unix | 1.000                 | 11.2     | 1.8 µs         | 5.4 µs             |
-| No camera  | Over UDP  | 1.000                 | 10.7     | 1.9 µs         | 5.7 µs             |
-| The camera | None      | 1.000                 | 3.3      | -              | -                  |
-| The camera | Over Unix | 1.000                 | 2.7      | 2.6 µs         | 39 µs              |
-| The camera | Over UDP  | 1.000                 | 2.7      | 2.2 µs         | 24 µs              |
+| World      | Drone     | Real-time factor at 1 | Factor flat out | Mean wait at 1 | Mean wait flat out |
+| ---------- | --------- | --------------------- | --------------- | -------------- | ------------------ |
+| No camera  | None      | -                     | 14              | -              | -                  |
+| No camera  | Over Unix | 1.000                 | 11.2            | 1.8 µs         | 5.4 µs             |
+| No camera  | Over UDP  | 1.000                 | 10.7            | 1.9 µs         | 5.7 µs             |
+| The camera | None      | 1.000                 | 3.3             | -              | -                  |
+| The camera | Over Unix | 1.000                 | 2.7             | 2.6 µs         | 38 µs              |
+| The camera | Over UDP  | 1.000                 | 2.7             | 2.2 µs         | 24 µs              |
 
-At real time, the wait is about 2 µs out of the 1000 of a step. No sample was
-missing or written over.
+At real time, the wait is about 2 µs out of the 1000 of a step. Over all the
+runs with a drone, 99 % of the waits of each stayed under 10 µs at real time and
+under 0.5 ms flat out, and the longest wait was 2.3 ms. No sample was missing or
+written over.
 
 ## The drone and the world
 
@@ -274,10 +277,13 @@ sets the pose of the drone: the gyroscope does not see such a move.
   with an error of ODE, and its window stays. Close it, and start Gazebo again.
 - One thread hides the races between two components, which each have a thread on the
   board: [the tests of attitude](../../process/tests.md) look for one.
-- A program held by a debugger holds Gazebo, whose end waits too: end the
-  program first.
+- A program held by a debugger holds Gazebo
+  ([joining and leaving](#joining-and-leaving)): end the program before Gazebo.
 - Over UDP, a Gazebo killed between two steps is taken for a pause by the drone,
   whose program goes on: stop it by hand.
-- Over UDP, a drone that crashes while Gazebo is paused is seen at the next step
-  only: until then, a new one is told that the place is taken.
-- UDP has one port, whatever the partition: one Gazebo at a time.
+- Over UDP, a crash while Gazebo is paused keeps the place taken
+  ([joining and leaving](#joining-and-leaving)): let Gazebo make a step before a
+  new program joins.
+- UDP has one port, whatever the partition: of two Gazebo, the first takes it, and
+  a program over UDP joins that one, which may not be its own. Run one Gazebo to
+  use UDP.

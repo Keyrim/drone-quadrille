@@ -176,7 +176,10 @@ ctest --preset linux
 The preset runs several tests at once, as many as
 [CMakePresets.json](../../cpp/CMakePresets.json) says: the longest ones
 wait on real time more than they compute. A test shares nothing with the
-others, neither a port nor a file.
+others, neither a port nor a file, but for one: each Gazebo of the tests of the
+plugin of the drone tries to take the UDP port of
+[the link](../architecture/components/sim.md#the-link-with-gazebo), and does
+without it when it is taken.
 
 A library with code for the flight controller board may also have a check
 of that code on the board, `<library>-board-check`, built by the
