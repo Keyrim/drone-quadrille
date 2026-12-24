@@ -529,11 +529,12 @@ on the network, started fresh: the verdict checks one start of one drone.
 
 ## Risks
 
-- The throughput. The whole loop at 250 Hz, 27 channels, takes about 90 records
-  a second, about 19 KB/s, of the 26 to 31 KB/s measured through the `gateway`,
-  which the logs share
+- The throughput. The whole loop at 250 Hz, 27 channels, the setpoint and the
+  thrusts among them, takes about 90 records a second, about 19 KB/s, of the 26
+  to 31 KB/s measured through the `gateway`, which the logs share
   ([datalink](datalink.md#variants)). The rates that hold are known with the
-  loop.
+  loop. The [example YAML file](#the-store-and-the-yaml-file), about 30 channels,
+  most of them at 50 Hz, takes about 45 records a second, about 10 KB/s.
 - A wide group fills records badly: from 39 channels, a record holds one of
   its samples. 40 channels at 250 Hz take 250 records a second, more than the
   link carries.

@@ -195,7 +195,8 @@ not followed. No panel sets the pose of the drone: the gyroscope does not see su
 ## Risks
 
 - A program that crashes leaves the rotors of Gazebo turning. So does a `stop()` whose
-  stops do not leave, and nothing tells it. Start Gazebo again.
+  stops do not leave, and nothing tells it. Run `flight-controller-sim` again: it sends stops
+  until it is armed, and the rotors stop about 0.2 s after its start.
 - A push of the mouse that spins the drone above about 50 rad/s, faster than the
   gyroscope measures, can make the physics diverge at a step of 1 ms: Gazebo then stops
   with an error of ODE, and its window stays. Close it, and start Gazebo again.

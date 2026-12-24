@@ -453,8 +453,9 @@ void publishCounters()
 }
 
 /** @brief Log how many frames of the ESC were lost since the start, late ones and errors of the
- *         DMA apart, when one of the two has changed since the last look, once esc is started:
- *         nothing sends a command, whose answer would tell it */
+ *         DMA apart, when one of the two has changed since the last look, once esc is started. For
+ *         the same loss, esc logs `send failed` at the next command, which attitude sends at each
+ *         of its turns; but this log alone gives the counts, and which of the two happened */
 void followLostFrames()
 {
     if (!isEscStarted)

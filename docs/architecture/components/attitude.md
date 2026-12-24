@@ -375,6 +375,8 @@ None.
 
 - **A setpoint that is not renewed** holds for good: the loop does not look at its age.
   What gives it is to cut the motors once it has lost the pilot.
+- **The last thrusts** are given again at each turn with no new sample, with no limit of time:
+  while the attitude stays `READY`, the loop does not look at how long `imu` has been silent.
 - **The field of the motors.** Their currents make a field of their own, which
   changes with the throttle: the heading may be wrong in flight, until it is
   measured with the motors on. The roll and the pitch are safe, as the compass

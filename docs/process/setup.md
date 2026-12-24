@@ -211,6 +211,8 @@ record the telemetry.
 - **Fly**: the [sticks](../architecture/components/flight.md#the-sticks) are those of
   acro: the drone does not level itself. It hovers at about 14 % of the throttle. The
   switch off cuts the motors.
+- **If nothing moves**: Gazebo may be paused, and no log says so. A program started then logs
+  `attitude: starting`, and no `ready` until Gazebo goes on.
 - **After a crash**: press Enter. The program stops, the drone is put back at its
   start once it rests, and a new program starts: arm it again.
 - **End**: Ctrl-C stops the program, and the motors with it.

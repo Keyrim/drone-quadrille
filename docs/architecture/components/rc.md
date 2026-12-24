@@ -307,6 +307,10 @@ other.
 `rc` is `LOST` after `LOSS_TIMEOUT`, as with the receiver. A radio plugged in
 again, or freed by another program, is taken at the next look. A program that
 starts with no radio, or with one that is taken, runs: `rc` stays `STARTING`.
+TBD: what comes of a radio switched off while its cable stays plugged in; blocked by
+the [flight with the radio](../../process/tests.md#manual-tests). If Linux keeps its
+device, each beat gives its last state again, for ever: `rc` never loses the link,
+and an armed drone stays armed.
 
 **The first report.** Linux keeps the state of a device from its reports, and
 starts with each axis at 0. Read at once, a radio plugged in with its arm

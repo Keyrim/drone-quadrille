@@ -194,7 +194,7 @@ to be 21 too. Measured with `rc-usb-check`
 | Throttle      | `ABS_Z`  | 21 stick down, 232 stick up.                |
 | Yaw stick     | `ABS_RX` | 127 at rest, more to the right.             |
 | Switch A      | `ABS_RY` | 21 off, 232 on; button `0x120` pressed off. |
-| Not moved yet | `ABS_RZ` | 21.                                         |
+| Nothing       | `ABS_RZ` | 21. Channel 6, not moved yet.               |
 
 Sources: its
 [manual](https://www.rccorner.ae/media/descriptions/20151222032156FS-i6S-User-Manual.pdf).

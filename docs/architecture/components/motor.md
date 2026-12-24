@@ -200,9 +200,9 @@ None.
 ## Risks
 
 - **A cut, then a release, between two calls of `apply()`**, is neither applied nor logged.
-  [flight](flight.md#the-cuts) alone releases, never in the call that cut, and from the thread it
-  cuts from. But a release could hide the cut of another thread. TBD: how a cut is never lost;
-  blocked by `estop`, before the first arming of the drone.
+  In a program that flies, [flight](flight.md#the-cuts) alone releases, never in the call that
+  cut, and from the thread it cuts from. But a release could hide the cut of another thread.
+  TBD: how a cut is never lost; blocked by `estop`, before the first arming of the drone.
 - **A silence of the thrusts does not cut the motors.** With no `apply()` for longer than
   [the hold](esc.md#the-hold), `esc` stops them; the next `apply()` turns them again, with no
   `release()`, and answers `OK`: only [a log of `esc`](esc.md#the-logs) tells it.

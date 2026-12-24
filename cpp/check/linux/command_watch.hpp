@@ -14,7 +14,7 @@ namespace quadrille
 
 /**
  * @brief The commands of the four motors, as sim sends them to Gazebo: the speeds asked of the
- *        rotors, on the topic of simMotorsOf(). Nothing else in the check knows where they are read
+ *        rotors, on the topic of simMotorsOf()
  * @note Their message has no time: each has that of the logical clock as it comes, a step late at
  *       most.
  */

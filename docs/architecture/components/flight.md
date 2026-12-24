@@ -198,7 +198,7 @@ None.
 - **A silence of the thrusts turns the motors again with no gesture.** When `attitude` gives
   `motor` nothing for longer than [the hold](esc.md#the-hold) of `esc`, the motors stop. `flight`
   does not see it: the drone stays armed, and the motors turn again with the next thrusts. It is
-  the one exception to the fresh gesture. TBD: whether such a silence is to cut for good; blocked
+  an exception to the fresh gesture. TBD: whether such a silence is to cut for good; blocked
   by the owner's choice, before the first arming of the drone
   ([motor](motor.md#risks)).
 - **A cut, then a release, within one turn of the loop** of `attitude` is not seen: the motors
