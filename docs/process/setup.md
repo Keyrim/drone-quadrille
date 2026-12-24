@@ -13,6 +13,7 @@ the owner's approval.
 - [Build, test, flash, debug](#build-test-flash-debug)
 - [Logs](#logs)
 - [Simulation](#simulation)
+  - [Fly with the radio](#fly-with-the-radio)
 - [Calibrate the IMU](#calibrate-the-imu)
 - [Before a push](#before-a-push)
 - [Hardware](#hardware)
@@ -187,6 +188,30 @@ discovery, `QUADRILLE_DATALINK_PORT` of
 simulated drone logs `heartbeat <n>` every second, so that its lines keep
 reaching the file while the `backend` is away. TBD: whether this line
 stays; blocked by the owner's choice.
+
+### Fly with the radio
+
+Switch the [FPV radio](#hardware) on, plug it into the laptop over USB, then run,
+each in a terminal of its own:
+
+```sh
+scripts/gazebo.sh
+scripts/fly.sh
+```
+
+`scripts/fly.sh` runs `flight-controller-sim`, once it is built
+(`scripts/build.sh linux flight-controller-sim`). The `backend` is needed only to
+record the telemetry.
+
+- **Arm**: move a stick, as the radio says nothing until something moves. With the
+  throttle down, put the arm switch, the switch A, off, then on
+  ([the arming](../architecture/components/flight.md#the-arming)).
+- **Fly**: the [sticks](../architecture/components/flight.md#the-sticks) are those of
+  acro: the drone does not level itself. It hovers at about 14 % of the throttle. The
+  switch off cuts the motors.
+- **After a crash**: press Enter. The program stops, the drone is put back at its
+  start once it rests, and a new program starts: arm it again.
+- **End**: Ctrl-C stops the program, and the motors with it.
 
 ## Calibrate the IMU
 
