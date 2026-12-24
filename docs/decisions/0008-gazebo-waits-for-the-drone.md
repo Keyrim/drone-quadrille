@@ -64,15 +64,16 @@ Both hold the factor 1, with and without the camera, and neither lost a sample.
   ([sim](../architecture/components/sim.md#the-step)).
 - The two exchange over the Unix socket alone, with messages that are structs sent
   as their bytes. UDP is not kept: the simulation runs on one laptop, where UDP
-  gains 0.4 µs a step at most at the factor 1, and brings the cons above. The
-  interface of the transport stays.
+  brings the cons above and no speed. Its wait is shorter with the camera, by
+  0.4 µs a step at the factor 1 and 14 µs flat out, for the same factor reached.
+  The interface of the transport stays.
 
 ## Consequences
 
 - A drone that is slow makes Gazebo slow, and loses no sample, up to 1 s a step,
   past which Gazebo goes on without it.
 - That limit is the one rule, whatever holds the program: a breakpoint of more
-  than 1 s ends its flight, and the program is started again.
+  than 1 s ends its flight, and the program is to be started again.
 - The plugin makes the sensors of the drone, in place of the systems of Gazebo,
   and calculates the barometer itself
   ([sim](../architecture/components/sim.md#the-simulated-sensors)).
