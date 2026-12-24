@@ -180,7 +180,22 @@ It is wired to `uart4` ([wiring](#wiring)), and read by
 [rc](../architecture/components/rc.md), which only listens to it. Sources:
 its [datasheet](https://evelta.com/content/datasheets/450-FS-A8S.pdf).
 
-The radio, over USB, is a standard HID joystick with 6 axes and 10 buttons.
+The radio, over USB, is a standard HID joystick with 6 axes and 10 buttons,
+named `Flysky BG-i6S emulator`. Each axis is declared from 0 to 254, and goes
+from 21 to 232 only: seen on the throttle and on switch A, and close to it at
+the high end of the other sticks. Their low end was not measured, and is taken
+to be 21 too. Measured with `rc-usb-check`
+([tests](../process/tests.md#manual-tests)):
+
+| Moved         | Input    | Raw values                                  |
+| ------------- | -------- | ------------------------------------------- |
+| Roll stick    | `ABS_X`  | About 127 at rest, more to the right.       |
+| Pitch stick   | `ABS_Y`  | About 127 at rest, more forward.            |
+| Throttle      | `ABS_Z`  | 21 stick down, 232 stick up.                |
+| Yaw stick     | `ABS_RX` | 127 at rest, more to the right.             |
+| Switch A      | `ABS_RY` | 21 off, 232 on; button `0x120` pressed off. |
+| Nothing       | `ABS_RZ` | 21. Channel 6, not moved yet.               |
+
 Sources: its
 [manual](https://www.rccorner.ae/media/descriptions/20151222032156FS-i6S-User-Manual.pdf).
 

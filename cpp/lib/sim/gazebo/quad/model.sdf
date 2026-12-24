@@ -1,33 +1,33 @@
 <?xml version="1.0"?>
 <!--
-  The frame of the simulated drone (docs/architecture/components/sim.md): its body, its rotors,
-  its motors and its sensors. X forward, Y left, Z up: the orange side is the front.
+  The simulated drone (docs/architecture/components/sim.md): its body, its rotors, its motors and
+  its sensors. Its motors turn at the speeds that its program gives, and the speeds of its rotors
+  are published. X forward, Y left, Z up: the orange side is the front.
 
-  The masses, the inertias, the arms and the motors are those of the X3, the example quadcopter of
-  Gazebo.
+  A typical 5-inch: the figures and what each comes from are in the doc.
 -->
 <sdf version="1.12">
-  <model name="quad_frame">
+  <model name="quad">
     <link name="body">
       <inertial>
-        <mass>1.5</mass>
+        <mass>0.68</mass>
         <inertia>
-          <ixx>0.0347563</ixx>
-          <iyy>0.07</iyy>
-          <izz>0.0977</izz>
+          <ixx>0.00165</ixx>
+          <iyy>0.00205</iyy>
+          <izz>0.00331</izz>
         </inertia>
       </inertial>
       <collision name="collision">
         <geometry>
           <box>
-            <size>0.47 0.47 0.11</size>
+            <size>0.22 0.22 0.06</size>
           </box>
         </geometry>
       </collision>
       <visual name="frame">
         <geometry>
           <box>
-            <size>0.2 0.1 0.05</size>
+            <size>0.11 0.05 0.03</size>
           </box>
         </geometry>
         <material>
@@ -36,10 +36,10 @@
         </material>
       </visual>
       <visual name="nose">
-        <pose>0.12 0 0 0 0 0</pose>
+        <pose>0.065 0 0 0 0 0</pose>
         <geometry>
           <box>
-            <size>0.05 0.06 0.03</size>
+            <size>0.025 0.03 0.018</size>
           </box>
         </geometry>
         <material>
@@ -48,10 +48,10 @@
         </material>
       </visual>
       <visual name="arm_front_right">
-        <pose>0.065 -0.11 0 0 0 -1.0371</pose>
+        <pose>0.03975 -0.03975 0 0 0 -0.7854</pose>
         <geometry>
           <box>
-            <size>0.2555 0.02 0.015</size>
+            <size>0.1124 0.012 0.008</size>
           </box>
         </geometry>
         <material>
@@ -60,11 +60,11 @@
         </material>
       </visual>
       <visual name="leg_front_right">
-        <pose>0.13 -0.22 -0.0175 0 0 0</pose>
+        <pose>0.0795 -0.0795 -0.015 0 0 0</pose>
         <geometry>
           <cylinder>
-            <radius>0.01</radius>
-            <length>0.075</length>
+            <radius>0.006</radius>
+            <length>0.03</length>
           </cylinder>
         </geometry>
         <material>
@@ -73,10 +73,10 @@
         </material>
       </visual>
       <visual name="arm_rear_left">
-        <pose>-0.065 0.1 0 0 0 2.1472</pose>
+        <pose>-0.03975 0.03975 0 0 0 2.3562</pose>
         <geometry>
           <box>
-            <size>0.2385 0.02 0.015</size>
+            <size>0.1124 0.012 0.008</size>
           </box>
         </geometry>
         <material>
@@ -85,11 +85,11 @@
         </material>
       </visual>
       <visual name="leg_rear_left">
-        <pose>-0.13 0.2 -0.0175 0 0 0</pose>
+        <pose>-0.0795 0.0795 -0.015 0 0 0</pose>
         <geometry>
           <cylinder>
-            <radius>0.01</radius>
-            <length>0.075</length>
+            <radius>0.006</radius>
+            <length>0.03</length>
           </cylinder>
         </geometry>
         <material>
@@ -98,10 +98,10 @@
         </material>
       </visual>
       <visual name="arm_front_left">
-        <pose>0.065 0.11 0 0 0 1.0371</pose>
+        <pose>0.03975 0.03975 0 0 0 0.7854</pose>
         <geometry>
           <box>
-            <size>0.2555 0.02 0.015</size>
+            <size>0.1124 0.012 0.008</size>
           </box>
         </geometry>
         <material>
@@ -110,11 +110,11 @@
         </material>
       </visual>
       <visual name="leg_front_left">
-        <pose>0.13 0.22 -0.0175 0 0 0</pose>
+        <pose>0.0795 0.0795 -0.015 0 0 0</pose>
         <geometry>
           <cylinder>
-            <radius>0.01</radius>
-            <length>0.075</length>
+            <radius>0.006</radius>
+            <length>0.03</length>
           </cylinder>
         </geometry>
         <material>
@@ -123,10 +123,10 @@
         </material>
       </visual>
       <visual name="arm_rear_right">
-        <pose>-0.065 -0.1 0 0 0 -2.1472</pose>
+        <pose>-0.03975 -0.03975 0 0 0 -2.3562</pose>
         <geometry>
           <box>
-            <size>0.2385 0.02 0.015</size>
+            <size>0.1124 0.012 0.008</size>
           </box>
         </geometry>
         <material>
@@ -135,11 +135,11 @@
         </material>
       </visual>
       <visual name="leg_rear_right">
-        <pose>-0.13 -0.2 -0.0175 0 0 0</pose>
+        <pose>-0.0795 -0.0795 -0.015 0 0 0</pose>
         <geometry>
           <cylinder>
-            <radius>0.01</radius>
-            <length>0.075</length>
+            <radius>0.006</radius>
+            <length>0.03</length>
           </cylinder>
         </geometry>
         <material>
@@ -152,8 +152,8 @@
         The IMU, the compass and the barometer. The noise of the first two is that of the GY-86 at
         rest, their bias what its calibration leaves; the noise of the barometer is assumed. The
         bias is the mean of the noise, not a <bias_mean>: Gazebo draws the sign of that one at each
-        start, and --seed does not fix it, as the three sensors draw from one generator at the same
-        time. The topics are the default ones, which hold the name of the drone:
+        start, unless --seed fixes it. The topics are the default ones, which hold the name of the
+        drone:
         /world/<world>/model/<drone>/link/body/sensor/<sensor>/...
       -->
       <sensor name="imu" type="imu">
@@ -245,24 +245,46 @@
           </pressure>
         </air_pressure>
       </sensor>
+
+      <!--
+        The onboard view, for the pilot: ahead of the frame and tilted up by 25 degrees, so that
+        no part of the drone is seen. 115 degrees across. Drawn only while something listens.
+      -->
+      <sensor name="fpv" type="camera">
+        <pose>0.115 0 0.03 0 -0.4363 0</pose>
+        <always_on>true</always_on>
+        <update_rate>60</update_rate>
+        <topic>/quad/fpv</topic>
+        <camera>
+          <horizontal_fov>2.0071</horizontal_fov>
+          <image>
+            <width>1280</width>
+            <height>720</height>
+          </image>
+          <clip>
+            <near>0.02</near>
+            <far>300</far>
+          </clip>
+        </camera>
+      </sensor>
     </link>
 
     <!-- The rotors, in the order of the motor commands; they touch nothing: the body does. -->
     <link name="rotor_0">
       <!-- front right -->
-      <pose>0.13 -0.22 0.023 0 0 0</pose>
+      <pose>0.0795 -0.0795 0.023 0 0 0</pose>
       <inertial>
         <mass>0.005</mass>
         <inertia>
-          <ixx>9.75e-07</ixx>
-          <iyy>4.17041e-05</iyy>
-          <izz>4.26041e-05</izz>
+          <ixx>5e-06</ixx>
+          <iyy>5e-06</iyy>
+          <izz>1e-05</izz>
         </inertia>
       </inertial>
       <visual name="blades">
         <geometry>
           <box>
-            <size>0.2 0.02 0.005</size>
+            <size>0.13 0.013 0.003</size>
           </box>
         </geometry>
         <material>
@@ -284,19 +306,19 @@
     </joint>
     <link name="rotor_1">
       <!-- rear left -->
-      <pose>-0.13 0.2 0.023 0 0 0</pose>
+      <pose>-0.0795 0.0795 0.023 0 0 0</pose>
       <inertial>
         <mass>0.005</mass>
         <inertia>
-          <ixx>9.75e-07</ixx>
-          <iyy>4.17041e-05</iyy>
-          <izz>4.26041e-05</izz>
+          <ixx>5e-06</ixx>
+          <iyy>5e-06</iyy>
+          <izz>1e-05</izz>
         </inertia>
       </inertial>
       <visual name="blades">
         <geometry>
           <box>
-            <size>0.2 0.02 0.005</size>
+            <size>0.13 0.013 0.003</size>
           </box>
         </geometry>
         <material>
@@ -318,19 +340,19 @@
     </joint>
     <link name="rotor_2">
       <!-- front left -->
-      <pose>0.13 0.22 0.023 0 0 0</pose>
+      <pose>0.0795 0.0795 0.023 0 0 0</pose>
       <inertial>
         <mass>0.005</mass>
         <inertia>
-          <ixx>9.75e-07</ixx>
-          <iyy>4.17041e-05</iyy>
-          <izz>4.26041e-05</izz>
+          <ixx>5e-06</ixx>
+          <iyy>5e-06</iyy>
+          <izz>1e-05</izz>
         </inertia>
       </inertial>
       <visual name="blades">
         <geometry>
           <box>
-            <size>0.2 0.02 0.005</size>
+            <size>0.13 0.013 0.003</size>
           </box>
         </geometry>
         <material>
@@ -352,19 +374,19 @@
     </joint>
     <link name="rotor_3">
       <!-- rear right -->
-      <pose>-0.13 -0.2 0.023 0 0 0</pose>
+      <pose>-0.0795 -0.0795 0.023 0 0 0</pose>
       <inertial>
         <mass>0.005</mass>
         <inertia>
-          <ixx>9.75e-07</ixx>
-          <iyy>4.17041e-05</iyy>
-          <izz>4.26041e-05</izz>
+          <ixx>5e-06</ixx>
+          <iyy>5e-06</iyy>
+          <izz>1e-05</izz>
         </inertia>
       </inertial>
       <visual name="blades">
         <geometry>
           <box>
-            <size>0.2 0.02 0.005</size>
+            <size>0.13 0.013 0.003</size>
           </box>
         </geometry>
         <material>
@@ -385,18 +407,18 @@
       </axis>
     </joint>
 
-    <!-- The motors: they turn the rotors at the speeds of the program, or of the autopilot. -->
+    <!-- The motors: they turn the rotors at the speeds that the program of the drone gives. -->
     <plugin filename="gz-sim-multicopter-motor-model-system"
             name="gz::sim::systems::MulticopterMotorModel">
       <robotNamespace>quad</robotNamespace>
       <jointName>rotor_0_joint</jointName>
       <linkName>rotor_0</linkName>
       <turningDirection>ccw</turningDirection>
-      <timeConstantUp>0.0125</timeConstantUp>
-      <timeConstantDown>0.025</timeConstantDown>
-      <maxRotVelocity>800</maxRotVelocity>
-      <motorConstant>8.54858e-06</motorConstant>
-      <momentConstant>0.016</momentConstant>
+      <timeConstantUp>0.020</timeConstantUp>
+      <timeConstantDown>0.030</timeConstantDown>
+      <maxRotVelocity>2800</maxRotVelocity>
+      <motorConstant>1.531e-06</motorConstant>
+      <momentConstant>0.013</momentConstant>
       <commandSubTopic>command/motor_speed</commandSubTopic>
       <actuator_number>0</actuator_number>
       <rotorDragCoefficient>8.06428e-05</rotorDragCoefficient>
@@ -411,11 +433,11 @@
       <jointName>rotor_1_joint</jointName>
       <linkName>rotor_1</linkName>
       <turningDirection>ccw</turningDirection>
-      <timeConstantUp>0.0125</timeConstantUp>
-      <timeConstantDown>0.025</timeConstantDown>
-      <maxRotVelocity>800</maxRotVelocity>
-      <motorConstant>8.54858e-06</motorConstant>
-      <momentConstant>0.016</momentConstant>
+      <timeConstantUp>0.020</timeConstantUp>
+      <timeConstantDown>0.030</timeConstantDown>
+      <maxRotVelocity>2800</maxRotVelocity>
+      <motorConstant>1.531e-06</motorConstant>
+      <momentConstant>0.013</momentConstant>
       <commandSubTopic>command/motor_speed</commandSubTopic>
       <actuator_number>1</actuator_number>
       <rotorDragCoefficient>8.06428e-05</rotorDragCoefficient>
@@ -430,11 +452,11 @@
       <jointName>rotor_2_joint</jointName>
       <linkName>rotor_2</linkName>
       <turningDirection>cw</turningDirection>
-      <timeConstantUp>0.0125</timeConstantUp>
-      <timeConstantDown>0.025</timeConstantDown>
-      <maxRotVelocity>800</maxRotVelocity>
-      <motorConstant>8.54858e-06</motorConstant>
-      <momentConstant>0.016</momentConstant>
+      <timeConstantUp>0.020</timeConstantUp>
+      <timeConstantDown>0.030</timeConstantDown>
+      <maxRotVelocity>2800</maxRotVelocity>
+      <motorConstant>1.531e-06</motorConstant>
+      <momentConstant>0.013</momentConstant>
       <commandSubTopic>command/motor_speed</commandSubTopic>
       <actuator_number>2</actuator_number>
       <rotorDragCoefficient>8.06428e-05</rotorDragCoefficient>
@@ -449,11 +471,11 @@
       <jointName>rotor_3_joint</jointName>
       <linkName>rotor_3</linkName>
       <turningDirection>cw</turningDirection>
-      <timeConstantUp>0.0125</timeConstantUp>
-      <timeConstantDown>0.025</timeConstantDown>
-      <maxRotVelocity>800</maxRotVelocity>
-      <motorConstant>8.54858e-06</motorConstant>
-      <momentConstant>0.016</momentConstant>
+      <timeConstantUp>0.020</timeConstantUp>
+      <timeConstantDown>0.030</timeConstantDown>
+      <maxRotVelocity>2800</maxRotVelocity>
+      <motorConstant>1.531e-06</motorConstant>
+      <momentConstant>0.013</momentConstant>
       <commandSubTopic>command/motor_speed</commandSubTopic>
       <actuator_number>3</actuator_number>
       <rotorDragCoefficient>8.06428e-05</rotorDragCoefficient>
@@ -461,6 +483,12 @@
       <motorSpeedPubTopic>motor_speed/3</motorSpeedPubTopic>
       <rotorVelocitySlowdownSim>10</rotorVelocitySlowdownSim>
       <motorType>velocity</motorType>
+    </plugin>
+
+    <!-- The speeds of the rotors, each the real one divided by rotorVelocitySlowdownSim. -->
+    <plugin filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
+      <topic>/quad/rotors</topic>
     </plugin>
 
     <!-- The sensors, and the link of a step with the program of the drone. -->

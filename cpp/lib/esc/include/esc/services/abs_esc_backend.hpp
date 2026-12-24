@@ -20,7 +20,7 @@ class AbsEscBackend
     {
         OK,
         BUSY,     ///< What it uses is taken already
-        NO_OUTPUT ///< It has nothing to send on: a clock that does not suit, no topic
+        NO_OUTPUT ///< It has nothing to send on: a clock that does not suit, no rotor speed
     };
 
     /** @brief The outcome of send() */

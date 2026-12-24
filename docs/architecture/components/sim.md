@@ -94,16 +94,24 @@ A queue is a `StepActiveObject`
 ([step_active_object.hpp](../../../cpp/lib/sim/include/sim/services/step_active_object.hpp)),
 which the program gives to a manager in place of an `act::ao::ActiveObject`: the
 manager sees no difference. A post from another thread, that of a timer of the
-system clock, waits for the next step. While no frame comes, as when Gazebo is
-paused, the queues are still emptied, every 20 ms. `flight-controller-sim` runs
-[imu](imu.md), [baro](baro.md) and [attitude](attitude.md) in the steps, their
-queues emptied in that order.
+system clock, waits for the next step. `flight-controller-sim` runs [rc](rc.md),
+[imu](imu.md), [baro](baro.md) and [attitude](attitude.md) in the steps, their queues
+emptied in that order: the sticks before the measures that they control.
+[flight](flight.md) has no queue: `rc` calls it, in the same steps.
+
+While no frame comes, as when Gazebo is paused, the queues are still emptied, every
+20 ms: `rc` goes on taking the radio, so an armed drone stays armed through a pause of
+any length, and the arm switch or a lost radio still disarms it meanwhile. A step that
+lasts longer than the timeout of the radio, up to
+[the limit of an answer](#joining-and-leaving), does not disarm either, unless the radio
+is gone: `rc` takes a frame before it looks at [its timer](rc.md#the-beat).
 
 The program makes its managers once `init()` returned, then calls `startSteps()`:
 until then, the time moves on, no measure is given, and each frame is answered.
 It calls `stop()` first when it stops: `stop()` returns once a step that runs is
-done, then ends the link, and nothing is called after it, while the components
-stop and are destroyed.
+done, then ends the link, and no step runs after it, while the components stop and are
+destroyed. The system clock goes on: the program then ends
+[the beat of the radio](rc.md#the-usb-radio), which calls `rc`, before it destroys `rc`.
 
 ## The simulated sensors
 
@@ -147,9 +155,8 @@ n − 1, at the command times the highest speed of a rotor, which the program gi
 in `SimConfig`
 ([gazebo_model.hpp](../../../cpp/lib/sim/include/sim/constants/gazebo_model.hpp)
 has that of the drone below). The plugin turns the rotors before the physics of
-the next step. An answer without speeds leaves the motors as they are: a program
-that sends no command leaves them to the autopilot. A command given while no
-frame comes leaves with the next answer.
+the next step. An answer without speeds leaves the motors as they are. A command
+given while no frame comes leaves with the next answer.
 
 Gazebo keeps the last speeds for ever. So the four rotors are stopped:
 
@@ -231,31 +238,56 @@ written over.
 
 ## The drone and the world
 
-The autopilot of Gazebo hides the commands of the motors. So the drone, `quad`, exists
-with it and without it, over one frame:
+The drone, `quad`, is one [model](../../../cpp/lib/sim/gazebo/quad/model.sdf): its body,
+its motors and its sensors. Its motors turn at the speeds of
+[the simulated ESC](#the-simulated-esc), and the speeds of its rotors are published.
 
-| Model                                                                                  | What it holds                                                                                                                        |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| [The frame](../../../cpp/lib/sim/gazebo/common/quad_frame/model.sdf)                   | The body, the motors, the sensors and the plugin of the drone.                                                                       |
-| [With the autopilot](../../../cpp/lib/sim/gazebo/autopilot/quad/model.sdf), by default | The frame, and the autopilot, which flies it.                                                                                        |
-| [Without it](../../../cpp/lib/sim/gazebo/own-motors/quad/model.sdf)                    | The frame, which turns its motors at the speeds of [the simulated ESC](#the-simulated-esc), and the speeds of its rotors, published. |
+It is a typical 5-inch. None of these figures is measured on the drone:
 
-Both have the same name and the same sensors: the world is the same, and
-[setup](../../process/setup.md#simulation) says how to start each.
+| Figure                                             | Value                                 | From                                                                                |
+| -------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------- |
+| Mass, battery and rotors included                  | 0.70 kg                               | Typical, 6S                                                                         |
+| Motors from the centre                             | 0.0795 m along X and along Y          | 225 mm from a motor to the opposite one                                             |
+| Inertia of the whole drone, X, Y, Z                | 0.0018, 0.0022, 0.0036 kg·m²          | Estimated from the mass and the size                                                |
+| Highest thrust of a motor                          | 12 N, 7 times the weight for the four | A 2207 motor at 6S, under its static thrust                                         |
+| Highest speed of a rotor                           | 2800 rad/s                            | 1750 KV at 6S, loaded                                                               |
+| `motorConstant`                                    | 1.531e-6                              | 12 / 2800²                                                                          |
+| `momentConstant`                                   | 0.013 m                               | Estimated for a 5.1-inch propeller                                                  |
+| Time constants, up and down                        | 0.020 and 0.030 s                     | Estimated                                                                           |
+| `rotorDragCoefficient`, `rollingMomentCoefficient` | 8.06428e-5 and 1e-6                   | Those of the X3, the example quadcopter of Gazebo: about 24 m/s held at 45° of tilt |
+| Body that touches the ground                       | 0.22 × 0.22 × 0.06 m                  | The size of the frame                                                               |
+
+Hovering takes 14 % of the throttle. The rotors have a mass, taken from the one of the
+body, so that the whole makes 0.70 kg.
 
 The sensors are the IMU, a sample per step of the physics, the compass and the
 barometer. Their noise and their bias are in the model, so the drone does not know
 them, and the exact attitude is left out of the message of the IMU. Their topics hold
-the name of the drone; those of the motors and of the autopilot are fixed, for one
-drone.
+the name of the drone; that of the speeds of the rotors is fixed, for one drone.
 
-Debt: the masses and the motors are those of the example quadcopter of Gazebo, the X3,
-for which the autopilot is set. They give way to the figures of the 5-inch, and the
-drone with the autopilot goes, when the control of the drone flies it.
+The onboard view, for the pilot, is a camera at the front of the drone, on the topic
+`/quad/fpv`: 1280 × 720 at 60 images a second, 115° across, tilted up by 25° as on an FPV
+drone, which leans forward to fly. No part of the drone is in its view. Nothing in the
+flight software reads it, and Gazebo draws it only while something listens to it.
 
 The [world](../../../cpp/lib/sim/gazebo/flight.sdf) `flight` gives its magnetic field by
-hand, so that the magnetic north is exactly its Y axis. Its window has no panel that
-sets the pose of the drone: the gyroscope does not see such a move.
+hand, so that the magnetic north is exactly its Y axis. Its models, in the
+[same folder](../../../cpp/lib/sim/gazebo), are there to be seen from the drone:
+
+- lines on the ground, one every 5 m, tell the speed and the height;
+- five gates, open on 2.5 m, make a loop of about 100 m to the left, the first one 15 m in
+  front of the drone;
+- three posts, of 2, 4 and 8 m, tell the height too.
+
+The gates and the posts can be hit, and none is within 5 m of the start. They are simple
+shapes, and the sky is a texture installed with Gazebo: nothing is downloaded.
+
+The window shows the onboard view, and in a column on its right the panel that pushes the
+drone and the 3D view. Its first docked panel takes the width that the column leaves, and
+the last one of the column the height that the others leave: their order in the world is
+the layout. The 3D view follows the drone because the world asks for it, on the topic
+`/gui/track`: with gz-gui 10.2, the target set in the panel `CameraTracking` is read, but
+not followed. No panel sets the pose of the drone: the gyroscope does not see such a move.
 
 ## Rules not followed
 

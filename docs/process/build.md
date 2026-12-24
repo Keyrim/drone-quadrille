@@ -120,7 +120,7 @@ chooses a container or a variant.
 
 The test programs of the boards are targets of their preset too, beside
 the containers: the board checks of [Commands](#commands). The laptop has
-seven, of the `linux` preset, built with every target, run by hand as
+nine, of the `linux` preset, built with every target, run by hand as
 [tests](tests.md#manual-tests) says:
 
 - `discovery-check`, a node of
@@ -139,7 +139,11 @@ seven, of the `linux` preset, built with every target, run by hand as
   [motor](../architecture/components/motor.md) on the drone of Gazebo;
 - `lockstep-sim-check`, the measure of what
   [the lockstep](../architecture/components/sim.md#the-link-with-gazebo) costs
-  Gazebo.
+  Gazebo;
+- `flight-sim-check`, which flies that drone by a script, with the components of
+  `flight-controller-sim`;
+- `rc-usb-check`, which shows what the
+  [USB radio](../architecture/components/rc.md#the-usb-radio) gives.
 
 `sim` is built by its own targets, in
 [CMakeLists.txt](../../cpp/lib/sim/CMakeLists.txt), on `linux` only:

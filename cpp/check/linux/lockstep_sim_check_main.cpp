@@ -1,14 +1,14 @@
 // lockstep-sim-check: what a step of the lockstep costs Gazebo, with the flight code of the drone
-// in the loop. sim, imu, baro, attitude, esc and motor are put together as in a flight controller;
-// at each step, a small equal thrust is asked of the four motors, so each answer carries speeds,
-// and the drone stays on the ground. Two phases of the same length: the real-time factor 1, then
+// in the loop. sim, esc, motor, attitude, imu and baro are put together as in a flight controller;
+// attitude is asked not to turn, at a small throttle, so each answer carries speeds, and the drone
+// stays on the ground. Two phases of the same length: the real-time factor 1, then
 // 100 asked, more than the laptop reaches, so that Gazebo goes as fast as it can. After each, it
 // logs, on two lines, the steps, the real-time factor (simulated over real time), the wait of
 // Gazebo for an answer (mean, median, 99 %, longest), the samples missing and written over, and the
 // turns of attitude without a sample. It asks the factor 1 again before it ends, whatever ends it,
 // then logs passed or FAILED, and returns 0 or 1. It fails when a sample is missing or written
 // over, when no step runs in a phase, when the link with Gazebo ends, or at SIGINT or SIGTERM.
-// Gazebo is started before it with scripts/gazebo.sh --own-motors (docs/process/tests.md). Its
+// Gazebo is started before it with scripts/gazebo.sh --headless (docs/process/tests.md). Its
 // figures are wrong when something else loads the laptop.
 //
 // Usage: lockstep-sim-check [--seconds <n>]
@@ -92,7 +92,7 @@ constexpr double REAL_TIME = 1.0;   ///< The factor of the first phase, and of t
 constexpr double FLAT_OUT = 100.0;  ///< That of the second one; Gazebo ignores 0
 constexpr unsigned SERVICE_TIMEOUT = 2000; ///< For the answer of the service, in ms
 
-constexpr float THRUST = 0.02F; ///< The thrust of each motor, too low to leave the ground
+constexpr float THROTTLE = 0.02F; ///< The throttle asked of attitude, too low to leave the ground
 
 constexpr std::uint32_t DEFAULT_SECONDS = 10;
 constexpr std::uint32_t MOST_SECONDS = 60; ///< Bounds what the waits of a phase take
@@ -171,8 +171,7 @@ struct Measures
 };
 
 /**
- * @brief What runs last in each step: asks the thrusts of the motors, and keeps the wait of Gazebo
- *        while a phase is measured
+ * @brief What runs last in each step: keeps the wait of Gazebo while a phase is measured
  * @note A queue with no message, emptied after those of the components. It is emptied more than
  *       once in a step, and while no step runs: a new step is told by the logical time.
  */
@@ -182,16 +181,11 @@ class StepProbe final : public quadrille::sim::AbsStepQueue
     /**
      * @brief Constructor
      * @param sim What says the time and the wait of a step; must outlive the probe
-     * @param motor What takes the thrusts; must outlive the probe
      * @param imu What counts the samples it missed; must outlive the probe
      * @param attitude What counts those written over; must outlive the probe
      */
-    StepProbe(SimManager &sim,
-              MotorManager &motor,
-              const ImuManager &imu,
-              const AttitudeManager &attitude)
+    StepProbe(SimManager &sim, const ImuManager &imu, const AttitudeManager &attitude)
         : m_sim(sim),
-          m_motor(motor),
           m_imu(imu),
           m_attitude(attitude)
     {
@@ -205,9 +199,6 @@ class StepProbe final : public quadrille::sim::AbsStepQueue
             return false;
         }
         m_step = time;
-        // What fails is logged by esc.
-        static_cast<void>(m_motor.apply(
-            {.frontRight = THRUST, .rearLeft = THRUST, .frontLeft = THRUST, .rearRight = THRUST}));
         // Read here: imu gives it to its own thread only, that of the steps.
         m_missed.store(m_imu.missedSamples(), std::memory_order_relaxed);
 
@@ -256,7 +247,6 @@ class StepProbe final : public quadrille::sim::AbsStepQueue
 
   private:
     SimManager &m_sim;
-    MotorManager &m_motor;
     const ImuManager &m_imu;
     const AttitudeManager &m_attitude;
 
@@ -491,9 +481,24 @@ int main(int argc, char *argv[])
                                      AttitudeManager::QUEUE_CAPACITY>
         attitudeEvents;
     Unused unused;
+    EscManager esc{diag, sim.escBackend()};
+    if (!esc.init())
+    {
+        logger.error() << "esc did not start";
+        sim.stop();
+        return EXIT_FAILURE;
+    }
+    // The settings by default are those of the drone of Gazebo.
+    MotorManager motor{diag, esc, quadrille::motor::MotorConfig{}};
+    if (!motor.init())
+    {
+        logger.error() << "motor did not start";
+        sim.stop();
+        return EXIT_FAILURE;
+    }
     // The managers are given their node; nothing is sent.
     quadrille::telemetry::SilentTelemetry telemetry{diag};
-    AttitudeManager attitude{clocks, diag, telemetry.root(), attitudeEvents, unused};
+    AttitudeManager attitude{clocks, diag, telemetry.root(), motor, attitudeEvents, unused};
     if (!attitude.init())
     {
         logger.error() << "attitude did not start";
@@ -527,26 +532,13 @@ int main(int argc, char *argv[])
         sim.stop();
         return EXIT_FAILURE;
     }
-    EscManager esc{diag, sim.escBackend()};
-    if (!esc.init())
-    {
-        logger.error() << "esc did not start";
-        sim.stop();
-        return EXIT_FAILURE;
-    }
-    // The settings by default are those of the drone of Gazebo.
-    MotorManager motor{diag, esc, quadrille::motor::MotorConfig{}};
-    if (!motor.init())
-    {
-        logger.error() << "motor did not start";
-        sim.stop();
-        return EXIT_FAILURE;
-    }
+    // The first thrusts after the release are those of this setpoint.
+    attitude.setSetpoint({.throttle = THROTTLE});
     motor.release();
     imuEvents.start(imu);
     baroEvents.start(baro);
     attitudeEvents.start(attitude);
-    StepProbe probe{sim, motor, imu, attitude};
+    StepProbe probe{sim, imu, attitude};
     sim.startSteps({imuEvents, baroEvents, attitudeEvents, probe});
     logger.info() << "lockstep-sim-check started";
 

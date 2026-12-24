@@ -125,6 +125,7 @@ namespace
                                                                           {"imu", 250},
                                                                           {"baro", 50},
                                                                           {"rc", 50},
+                                                                          {"flight", 50},
                                                                           {"attitude", 50},
                                                                           {"datalink", 0}};
         ASSERT_EQ(config.entries.size(), expected.size());

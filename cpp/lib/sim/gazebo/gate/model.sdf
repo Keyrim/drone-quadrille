@@ -1,0 +1,76 @@
+<?xml version="1.0"?>
+<!--
+  A gate to fly through, along its X (docs/architecture/components/sim.md): on the ground, an
+  opening of 2.5 m by 2.5 m between bars of 0.15 m, which can be hit. It glows a little: the side
+  that the sun does not light stays bright.
+-->
+<sdf version="1.12">
+  <model name="gate">
+    <static>true</static>
+    <link name="bars">
+      <collision name="left_collision">
+        <pose>0 1.325 1.25 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.15 0.15 2.5</size>
+          </box>
+        </geometry>
+      </collision>
+      <visual name="left">
+        <pose>0 1.325 1.25 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.15 0.15 2.5</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.95 0.4 0.05 1</ambient>
+          <diffuse>0.95 0.4 0.05 1</diffuse>
+          <emissive>0.6 0.2 0 1</emissive>
+        </material>
+      </visual>
+      <collision name="right_collision">
+        <pose>0 -1.325 1.25 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.15 0.15 2.5</size>
+          </box>
+        </geometry>
+      </collision>
+      <visual name="right">
+        <pose>0 -1.325 1.25 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.15 0.15 2.5</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.95 0.4 0.05 1</ambient>
+          <diffuse>0.95 0.4 0.05 1</diffuse>
+          <emissive>0.6 0.2 0 1</emissive>
+        </material>
+      </visual>
+      <collision name="top_collision">
+        <pose>0 0 2.575 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.15 2.8 0.15</size>
+          </box>
+        </geometry>
+      </collision>
+      <visual name="top">
+        <pose>0 0 2.575 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.15 2.8 0.15</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.95 0.4 0.05 1</ambient>
+          <diffuse>0.95 0.4 0.05 1</diffuse>
+          <emissive>0.6 0.2 0 1</emissive>
+        </material>
+      </visual>
+    </link>
+  </model>
+</sdf>

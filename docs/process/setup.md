@@ -13,6 +13,7 @@ the owner's approval.
 - [Build, test, flash, debug](#build-test-flash-debug)
 - [Logs](#logs)
 - [Simulation](#simulation)
+  - [Fly with the radio](#fly-with-the-radio)
 - [Calibrate the IMU](#calibrate-the-imu)
 - [Before a push](#before-a-push)
 - [Hardware](#hardware)
@@ -130,7 +131,7 @@ tool; a file is written as the rows come, so it may be opened while the
 `backend` runs. Which groups are sent, and at what rate, is the YAML file,
 `telemetry.yaml` in the working directory of the `backend`, or the path given as
 its second argument: `cpp/config/telemetry.yaml` is the example, which turns on the
-groups of the sensors, of the radio and of the attitude.
+groups of the sensors, of the radio, of `flight` and of the attitude.
 Save the file, and the `backend` sends the new rates to every drone within a
 second; its log of the ground says if the file is refused
 ([telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file)).
@@ -149,31 +150,24 @@ breakpoint of more than 1 s ends the flight of the program, while Gazebo goes on
 start the program again.
 
 ```sh
-scripts/gazebo.sh [--headless] [--own-motors]
+scripts/gazebo.sh [--headless]
 cpp/build/linux/app/backend/backend [<folder of the logs> [<YAML file of telemetry>]]
 cpp/build/linux/app/flight-controller/sim/flight-controller-sim
 ```
 
 `scripts/gazebo.sh` builds the plugin of the drone, then opens the window of Gazebo on the
 [simulated drone](../architecture/components/sim.md#the-drone-and-the-world), or
-runs without it, with `--headless`. With `--own-motors`, the drone has no autopilot: its
-motors turn at the commands sent to them, and neither the panel nor the topic below acts
-on it. In the window:
+runs without it, with `--headless`: the onboard view is still drawn, with no display. In
+the window:
 
-- **Push the drone**: hold Ctrl and drag it, with the right button to move it, with
-  the left one to turn it.
-- **Fly it**: the arrows of the panel "Fly the drone" set a speed, up first, and the
-  drone holds it until "Stop". The keyboard and the sliders of the panel do the same.
-- **Keep it in view**: right click on it, then "Track".
+- **See from the drone**: the large view on the left is that of its camera. It grows with
+  the window.
+- **Push the drone**: in the 3D view, at the bottom right, hold Ctrl and drag it, with the
+  right button to move it, with the left one to turn it. This view follows the drone, so
+  the drone keeps moving as long as the mouse pulls it.
 - **Start again**: the round arrow at the bottom left puts the world back at its start,
   paused. It ends a `flight-controller-sim` that runs
   ([time](../architecture/components/sim.md#time)): start it again.
-
-From a terminal, this stops the motors, and `true` allows them again:
-
-```sh
-gz topic -t /quad/enable -m gz.msgs.Boolean -p 'data: false'
-```
 
 To see the attitude that the code of the drone estimates, next to the exact one, start
 Gazebo, then this, and move the drone:
@@ -183,14 +177,14 @@ cpp/build/linux/check/linux/attitude-sim-check
 ```
 
 To cut the motors and turn each one by the code of the drone, and check the speeds of the
-rotors, start Gazebo with `--own-motors`, then this:
+rotors, start Gazebo, then this:
 
 ```sh
 cpp/build/linux/check/linux/motor-sim-check
 ```
 
 To measure what the lockstep costs Gazebo, the code of the drone in the loop, start
-Gazebo with `--own-motors`, then this, on a laptop that does nothing else:
+Gazebo with `--headless`, then this, on a laptop that does nothing else:
 
 ```sh
 cpp/build/linux/check/linux/lockstep-sim-check [--seconds <n>]
@@ -206,6 +200,32 @@ discovery, `QUADRILLE_DATALINK_PORT` of
 simulated drone logs `heartbeat <n>` every second, so that its lines keep
 reaching the file while the `backend` is away. TBD: whether this line
 stays; blocked by the owner's choice.
+
+### Fly with the radio
+
+Switch the [FPV radio](#hardware) on, plug it into the laptop over USB, then run,
+each in a terminal of its own:
+
+```sh
+scripts/gazebo.sh
+scripts/fly.sh
+```
+
+`scripts/fly.sh` runs `flight-controller-sim`, once it is built
+(`scripts/build.sh linux flight-controller-sim`). When another program has the drone, it
+says so, and ends. The `backend` is needed only to record the telemetry.
+
+- **Arm**: move a stick, as the radio says nothing until something moves. With the
+  throttle down, put the arm switch, the switch A, off, then on
+  ([the arming](../architecture/components/flight.md#the-arming)).
+- **Fly**: the [sticks](../architecture/components/flight.md#the-sticks) are those of
+  acro: the drone does not level itself. It hovers at about 14 % of the throttle. The
+  switch off cuts the motors.
+- **If nothing moves**: Gazebo may be paused, and no log says so. A program started then logs
+  `attitude: starting`, and no `ready` until Gazebo goes on.
+- **After a crash**: press Enter. The program stops, the drone is put back at its
+  start once it rests, and a new program starts: arm it again.
+- **End**: Ctrl-C stops the program, and the motors with it.
 
 ## Calibrate the IMU
 
@@ -265,6 +285,21 @@ udev rules of the host, are in
 The input devices of the host belong to its `input` group, which the
 container does not have: the FPV radio is opened through the access the
 host gives to the user of its session, uid 1000, as `dev`.
+
+To see what the FPV radio gives over USB, switch it on, plug it into the
+laptop, then run:
+
+```sh
+cpp/build/linux/check/linux/rc-usb-check
+```
+
+It writes a line ten times a second: each axis, the buttons pressed, the
+channels and the commands that [rc](../architecture/components/rc.md#the-usb-radio)
+makes of them. The lines start once the radio has reported something: move a
+stick if none comes. With no radio, it says so, and shows another joystick if there
+is one. With none, or while another program holds the radio, it says so and waits.
+Ctrl-C ends it. The [manual test](tests.md#manual-tests) says what to move, and what
+is expected.
 
 ## AI assistants
 

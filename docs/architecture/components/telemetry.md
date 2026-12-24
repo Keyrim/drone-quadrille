@@ -323,15 +323,15 @@ between two waits for the signal that stops it. The counters are
 
 ### The memory on the board
 
-`flight-controller-board` takes 101 764 bytes of the 128 KB of RAM, 29 400 of
-`.data` and 72 364 of `.bss`, as `arm-none-eabi-size` prints them:
+`flight-controller-board` takes 102 036 bytes of the 128 KB of RAM, 29 400 of
+`.data` and 72 636 of `.bss`, as `arm-none-eabi-size` prints them:
 
 - 53 284 without telemetry, the components that publish to it, `esc` and `motor`
   ([datalink](datalink.md#the-memory));
 - 27 560 for telemetry, of which 14 832 of `.data`, which are in flash too,
   beside about 22 KB of code;
-- 20 332 for `imu`, `baro`, `rc` and `attitude`: 16 384 for their stacks, 4 KB
-  each, 1 768 for their managers and 1 080 for their active objects; what is
+- 20 604 for `imu`, `baro`, `rc` and `attitude`: 16 384 for their stacks, 4 KB
+  each, 2 040 for their managers and 1 080 for their active objects; what is
   left holds the I2C bus, their backends and the receive ring of `rc`;
 - 588 for `esc` and `motor`, which publish nothing: 460 for the backend of the
   ESC, its frames included, the rest for the two managers mostly.
@@ -529,11 +529,12 @@ on the network, started fresh: the verdict checks one start of one drone.
 
 ## Risks
 
-- The throughput. The whole loop at 250 Hz, 27 channels, takes about 90 records
-  a second, about 19 KB/s, of the 26 to 31 KB/s measured through the `gateway`,
-  which the logs share
+- The throughput. The whole loop at 250 Hz, 27 channels, the setpoint and the
+  thrusts among them, takes about 90 records a second, about 19 KB/s, of the 26
+  to 31 KB/s measured through the `gateway`, which the logs share
   ([datalink](datalink.md#variants)). The rates that hold are known with the
-  loop.
+  loop. The [example YAML file](#the-store-and-the-yaml-file), about 30 channels,
+  most of them at 50 Hz, takes about 45 records a second, about 10 KB/s.
 - A wide group fills records badly: from 39 channels, a record holds one of
   its samples. 40 channels at 250 Hz take 250 records a second, more than the
   link carries.

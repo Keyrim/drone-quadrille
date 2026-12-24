@@ -1,7 +1,9 @@
+#include "attitude/constants/control_settings.hpp"
 #include "attitude/constants/loop_timings.hpp"
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/models/quaternion.hpp"
+#include "attitude/models/rate_setpoint.hpp"
 #include "attitude/services/attitude_estimator.hpp"
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
@@ -11,10 +13,14 @@
 #include "attitude/utilities/angles_of.hpp"
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
+#include "esc/models/esc_commands.hpp"
+#include "esc/services/esc_manager.hpp"
+#include "fake_esc_backend.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_state.hpp"
 #include "made_up_imu.hpp"
+#include "motor/services/motor_manager.hpp"
 #include "recording_attitude_listener.hpp"
 #include "recording_telemetry.hpp"
 #include "telemetry/models/channel_spec.hpp"
@@ -33,6 +39,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <optional>
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -50,52 +58,68 @@ namespace
     static_assert(std::is_base_of_v<AbsAttitudeListener, NullAttitudeListener> &&
                   !std::is_abstract_v<NullAttitudeListener>);
 
-    /** @brief A group of attitude, as it is made: three channels of one unit and one scale */
+    /** @brief The value of a count of each kind of channel: an angle, a rate, and a share of the
+     * most thrust */
+    constexpr float ANGLE_SCALE = 0.01F;
+    constexpr float RATE_SCALE = 0.0011F;
+    constexpr float SHARE_SCALE = 0.0001F;
+
+    constexpr std::array<telemetry::ChannelSpec, 3> ANGLE_CHANNELS{
+        {{.name = "roll", .unit = "deg", .scale = ANGLE_SCALE},
+         {.name = "pitch", .unit = "deg", .scale = ANGLE_SCALE},
+         {.name = "heading", .unit = "deg", .scale = ANGLE_SCALE, .offset = 180.0F}}};
+    constexpr std::array<telemetry::ChannelSpec, 3> RATE_CHANNELS{
+        {{.name = "x", .unit = "rad/s", .scale = RATE_SCALE},
+         {.name = "y", .unit = "rad/s", .scale = RATE_SCALE},
+         {.name = "z", .unit = "rad/s", .scale = RATE_SCALE}}};
+    constexpr std::array<telemetry::ChannelSpec, 4> SETPOINT_CHANNELS{
+        {{.name = "x", .unit = "rad/s", .scale = RATE_SCALE},
+         {.name = "y", .unit = "rad/s", .scale = RATE_SCALE},
+         {.name = "z", .unit = "rad/s", .scale = RATE_SCALE},
+         {.name = "throttle", .unit = "", .scale = SHARE_SCALE}}};
+    constexpr std::array<telemetry::ChannelSpec, 4> THRUST_CHANNELS{
+        {{.name = "front_right", .unit = "", .scale = SHARE_SCALE},
+         {.name = "rear_left", .unit = "", .scale = SHARE_SCALE},
+         {.name = "front_left", .unit = "", .scale = SHARE_SCALE},
+         {.name = "rear_right", .unit = "", .scale = SHARE_SCALE}}};
+
+    /** @brief A group of attitude, as it is made */
     struct ExpectedGroup
     {
-        std::string_view path;                 ///< Its path
-        std::string_view unit;                 ///< The unit of each channel
-        float scale;                           ///< The scale of each channel
-        std::array<std::string_view, 3> names; ///< The names of its channels
-        std::array<float, 3> offsets;          ///< The offsets of its channels
+        std::string_view path;                            ///< Its path
+        std::span<const telemetry::ChannelSpec> channels; ///< Its channels
     };
 
-    constexpr ExpectedGroup ANGLES{.path = "attitude.angles",
-                                   .unit = "deg",
-                                   .scale = 0.01F,
-                                   .names = {"roll", "pitch", "heading"},
-                                   .offsets = {0.0F, 0.0F, 180.0F}};
-    constexpr ExpectedGroup RATE{.path = "attitude.rate",
-                                 .unit = "rad/s",
-                                 .scale = 0.0011F,
-                                 .names = {"x", "y", "z"},
-                                 .offsets = {0.0F, 0.0F, 0.0F}};
+    constexpr ExpectedGroup ANGLES{.path = "attitude.angles", .channels = ANGLE_CHANNELS};
+    constexpr ExpectedGroup RATE{.path = "attitude.rate", .channels = RATE_CHANNELS};
+    constexpr ExpectedGroup SETPOINT{.path = "attitude.setpoint", .channels = SETPOINT_CHANNELS};
+    constexpr ExpectedGroup THRUSTS{.path = "attitude.thrusts", .channels = THRUST_CHANNELS};
+    constexpr std::array GROUPS{ANGLES, RATE, SETPOINT, THRUSTS};
 
     /** @brief The natural rate of the groups of attitude, in Hz */
     constexpr std::uint16_t NATURAL_HZ = 1000;
 
-    /** @brief Check a channel of a group, the one of an index */
+    /** @brief Check a channel of a group */
     void expectChannel(const telemetry::ChannelSpec &channel,
-                       std::size_t index,
-                       const ExpectedGroup &expected)
+                       const telemetry::ChannelSpec &expected)
     {
-        SCOPED_TRACE(expected.names.at(index));
-        EXPECT_EQ(std::string_view{channel.name}, expected.names.at(index));
-        EXPECT_EQ(std::string_view{channel.unit}, expected.unit);
+        SCOPED_TRACE(expected.name);
+        EXPECT_STREQ(channel.name, expected.name);
+        EXPECT_STREQ(channel.unit, expected.unit);
         EXPECT_FLOAT_EQ(channel.scale, expected.scale);
-        EXPECT_FLOAT_EQ(channel.offset, expected.offsets.at(index));
+        EXPECT_FLOAT_EQ(channel.offset, expected.offset);
     }
 
-    /** @brief Check a group, its three channels */
+    /** @brief Check a group, its rate and its channels */
     void expectGroup(const telemetry::TelemetryGroup *group, const ExpectedGroup &expected)
     {
         SCOPED_TRACE(expected.path);
         ASSERT_NE(group, nullptr);
         EXPECT_EQ(group->naturalHz(), NATURAL_HZ);
-        ASSERT_EQ(group->channels().size(), expected.names.size());
-        for (std::size_t i = 0; i < expected.names.size(); ++i)
+        ASSERT_EQ(group->channels().size(), expected.channels.size());
+        for (std::size_t i = 0; i < expected.channels.size(); ++i)
         {
-            expectChannel(group->channels()[i], i, expected);
+            expectChannel(group->channels()[i], expected.channels[i]);
         }
     }
 
@@ -106,9 +130,9 @@ namespace
         ASSERT_TRUE(data.orientation.has_value());
         const Angles angles = anglesOf(data.orientation.value_or(Quaternion{}));
         ASSERT_EQ(sample.values.size(), 3U);
-        EXPECT_NEAR(sample.values[0], angles.roll, ANGLES.scale);
-        EXPECT_NEAR(sample.values[1], angles.pitch, ANGLES.scale);
-        EXPECT_NEAR(sample.values[2], angles.heading, ANGLES.scale);
+        EXPECT_NEAR(sample.values[0], angles.roll, ANGLE_SCALE);
+        EXPECT_NEAR(sample.values[1], angles.pitch, ANGLE_SCALE);
+        EXPECT_NEAR(sample.values[2], angles.heading, ANGLE_SCALE);
     }
 
     /** @brief Check the rate published against that of the attitude told */
@@ -118,10 +142,82 @@ namespace
         ASSERT_TRUE(data.angularRate.has_value());
         const Vector3 rate = data.angularRate.value_or(Vector3{});
         ASSERT_EQ(sample.values.size(), 3U);
-        EXPECT_NEAR(sample.values[0], rate.x, RATE.scale);
-        EXPECT_NEAR(sample.values[1], rate.y, RATE.scale);
-        EXPECT_NEAR(sample.values[2], rate.z, RATE.scale);
+        EXPECT_NEAR(sample.values[0], rate.x, RATE_SCALE);
+        EXPECT_NEAR(sample.values[1], rate.y, RATE_SCALE);
+        EXPECT_NEAR(sample.values[2], rate.z, RATE_SCALE);
     }
+
+    /** @brief Check the setpoint published, at the time of the attitude told with it */
+    void expectSetpoint(const telemetry::PublishedSample &sample,
+                        const AttitudeData &data,
+                        const RateSetpoint &expected)
+    {
+        EXPECT_EQ(sample.time, data.time);
+        ASSERT_EQ(sample.values.size(), 4U);
+        EXPECT_NEAR(sample.values[0], expected.rate.x, RATE_SCALE);
+        EXPECT_NEAR(sample.values[1], expected.rate.y, RATE_SCALE);
+        EXPECT_NEAR(sample.values[2], expected.rate.z, RATE_SCALE);
+        EXPECT_NEAR(sample.values[3], expected.throttle, SHARE_SCALE);
+    }
+
+    /** @brief Check the thrusts published, at the time of the attitude told with them */
+    void expectThrusts(const telemetry::PublishedSample &sample,
+                       const AttitudeData &data,
+                       const esc::EscCommands &expected)
+    {
+        EXPECT_EQ(sample.time, data.time);
+        ASSERT_EQ(sample.values.size(), expected.size());
+        for (std::size_t i = 0; i < expected.size(); ++i)
+        {
+            EXPECT_NEAR(sample.values[i], expected.at(i), SHARE_SCALE) << i;
+        }
+    }
+
+    /** @brief Check that two vectors are the same, or both absent */
+    void expectSameVector(const std::optional<Vector3> &actual,
+                          const std::optional<Vector3> &expected)
+    {
+        ASSERT_EQ(actual.has_value(), expected.has_value());
+        const Vector3 found = actual.value_or(Vector3{});
+        const Vector3 wanted = expected.value_or(Vector3{});
+        EXPECT_EQ(found.x, wanted.x);
+        EXPECT_EQ(found.y, wanted.y);
+        EXPECT_EQ(found.z, wanted.z);
+    }
+
+    /** @brief Check that two attitudes are the same */
+    void expectSameAttitude(const AttitudeData &actual, const AttitudeData &expected)
+    {
+        EXPECT_EQ(actual.state, expected.state);
+        EXPECT_EQ(actual.time, expected.time);
+        EXPECT_EQ(actual.heading, expected.heading);
+        expectSameVector(actual.angularRate, expected.angularRate);
+        ASSERT_EQ(actual.orientation.has_value(), expected.orientation.has_value());
+        const Quaternion found = actual.orientation.value_or(Quaternion{});
+        const Quaternion wanted = expected.orientation.value_or(Quaternion{});
+        EXPECT_EQ(found.w, wanted.w);
+        expectSameVector(Vector3{.x = found.x, .y = found.y, .z = found.z},
+                         Vector3{.x = wanted.x, .y = wanted.y, .z = wanted.z});
+    }
+
+    /** @brief The four motors stopped */
+    constexpr esc::EscCommands STOPS{0.0F, 0.0F, 0.0F, 0.0F};
+
+    /** @brief A throttle of a half, and no turn wanted */
+    constexpr RateSetpoint HALF_THROTTLE{.rate = {}, .throttle = 0.5F};
+
+    /** @brief The same, and a turn wanted around X, at 1 rad/s */
+    constexpr RateSetpoint TURN{.rate = {.x = 1.0F, .y = 0.0F, .z = 0.0F}, .throttle = 0.5F};
+
+    /** @brief What a still drone is sent for TURN by the first sample of the control: its
+     *         proportional part alone, the right motors down and the left ones up */
+    constexpr esc::EscCommands FIRST_OF_TURN{0.5F - PROPORTIONAL_GAINS.x,
+                                             0.5F + PROPORTIONAL_GAINS.x,
+                                             0.5F + PROPORTIONAL_GAINS.x,
+                                             0.5F - PROPORTIONAL_GAINS.x};
+
+    /** @brief How far a command may be from the one expected: the offset learnt is nearly zero */
+    constexpr float NEAR = 0.001F;
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class AttitudeManagerTest : public testing::Test
@@ -134,6 +230,7 @@ namespace
               m_manager({.system = m_system, .logical = m_logical},
                         m_diag,
                         m_telemetry.root(),
+                        m_motor,
                         m_events,
                         m_listener)
         {
@@ -142,6 +239,8 @@ namespace
         void SetUp() override
         {
             ASSERT_TRUE(m_diag.init());
+            ASSERT_TRUE(m_esc.init());
+            ASSERT_TRUE(m_motor.init());
             ASSERT_TRUE(m_manager.init());
             // Nothing runs before turn(), the start of the object included.
             m_events.start(m_manager);
@@ -216,12 +315,77 @@ namespace
             return m_listener.last();
         }
 
+        /** @brief READY, the motors released, and a setpoint given */
+        void flying(const RateSetpoint &setpoint)
+        {
+            ready();
+            m_manager.setSetpoint(setpoint);
+            m_motor.release();
+        }
+
+        /** @brief The backup makes a turn, no sample having come for BACKUP_PERIOD */
+        void backup()
+        {
+            const std::uint32_t before = m_manager.turnsWithoutSample();
+            m_logical.advance(BACKUP_PERIOD);
+            turn();
+            ASSERT_EQ(m_manager.turnsWithoutSample(), before + 1);
+        }
+
+        /** @brief Check that what was done since the last such check, or since forgetSent(), sent
+         *         the four commands once, near those expected */
+        void expectSentOnce(const esc::EscCommands &expected, float tolerance = NEAR)
+        {
+            ASSERT_EQ(m_backend.sent.size(), 1U);
+            for (std::size_t i = 0; i < expected.size(); ++i)
+            {
+                EXPECT_NEAR(m_backend.sent.front().at(i), expected.at(i), tolerance) << i;
+            }
+            forgetSent();
+        }
+
+        /** @brief Check how many samples each group published */
+        void expectPublished(std::size_t count)
+        {
+            for (const ExpectedGroup &group : GROUPS)
+            {
+                EXPECT_EQ(m_telemetry.samplesOf(group.path).size(), count) << group.path;
+            }
+        }
+
+        /** @return The commands sent last; there must be some */
+        [[nodiscard]] esc::EscCommands lastSent() const
+        {
+            EXPECT_FALSE(m_backend.sent.empty());
+            return m_backend.sent.empty() ? esc::EscCommands{} : m_backend.sent.back();
+        }
+
+        /** @return The sample that a group published last; there must be one */
+        [[nodiscard]] telemetry::PublishedSample lastPublished(const ExpectedGroup &group)
+        {
+            const std::vector<telemetry::PublishedSample> samples =
+                m_telemetry.samplesOf(group.path);
+            EXPECT_FALSE(samples.empty()) << group.path;
+            return samples.empty() ? telemetry::PublishedSample{} : samples.back();
+        }
+
+        /** @brief Forget what was sent */
+        void forgetSent()
+        {
+            m_backend.sent.clear();
+        }
+
         act::timer::ManualTimerManager m_system;
         act::timer::ManualTimerManager m_logical;
         diag::CaptureLogSink m_sink;
         diag::DiagManager m_diag{{.system = m_system, .logical = m_logical}, m_sink};
         RecordingAttitudeListener m_listener;
         telemetry::RecordingTelemetry m_telemetry{m_diag};
+        esc::FakeEscBackend m_backend;
+        esc::EscManager m_esc{m_diag, m_backend};
+        /** @brief On the curve 0, a command is a thrust; the places are in the order of the
+         *         outputs */
+        motor::MotorManager m_motor{m_diag, m_esc, {.curve = 0.0F}};
         act::ao::ManualActiveObject<AttitudeEvent> m_events;
         AttitudeManager m_manager;
         MadeUpImu m_imu;
@@ -498,7 +662,7 @@ namespace
 
     TEST_F(AttitudeManagerTest, MakesItsGroups)
     {
-        for (const ExpectedGroup &expected : {ANGLES, RATE})
+        for (const ExpectedGroup &expected : GROUPS)
         {
             expectGroup(m_telemetry.group(expected.path), expected);
         }
@@ -534,38 +698,34 @@ namespace
         imuIs(ImuState::STARTING);
         turn();
         ASSERT_EQ(last().state, AttitudeState::STARTING);
-        EXPECT_TRUE(m_telemetry.samplesOf(ANGLES.path).empty());
-        EXPECT_TRUE(m_telemetry.samplesOf(RATE.path).empty());
+        expectPublished(0);
 
         measuring();
         ASSERT_EQ(last().state, AttitudeState::READY);
         const std::size_t ready = m_telemetry.samplesOf(ANGLES.path).size();
         EXPECT_GT(ready, 0U);
+        expectPublished(ready);
 
         imuIs(ImuState::LOST);
         turn();
         ASSERT_EQ(last().state, AttitudeState::LOST);
-        EXPECT_EQ(m_telemetry.samplesOf(ANGLES.path).size(), ready);
-        EXPECT_EQ(m_telemetry.samplesOf(RATE.path).size(), ready);
+        expectPublished(ready);
 
         measuring();
         ASSERT_EQ(last().state, AttitudeState::READY);
-        EXPECT_GT(m_telemetry.samplesOf(ANGLES.path).size(), ready);
-        EXPECT_GT(m_telemetry.samplesOf(RATE.path).size(), ready);
+        const std::size_t readyAgain = m_telemetry.samplesOf(ANGLES.path).size();
+        EXPECT_GT(readyAgain, ready);
+        expectPublished(readyAgain);
     }
 
     TEST_F(AttitudeManagerTest, ATurnOfTheBackupPublishesNothing)
     {
-        ready();
-        const std::size_t angles = m_telemetry.samplesOf(ANGLES.path).size();
-        const std::size_t rate = m_telemetry.samplesOf(RATE.path).size();
+        flying(HALF_THROTTLE);
+        const std::size_t before = m_telemetry.samplesOf(ANGLES.path).size();
 
-        m_logical.advance(BACKUP_PERIOD);
-        turn();
+        backup();
 
-        ASSERT_EQ(m_manager.turnsWithoutSample(), 1U);
-        EXPECT_EQ(m_telemetry.samplesOf(ANGLES.path).size(), angles);
-        EXPECT_EQ(m_telemetry.samplesOf(RATE.path).size(), rate);
+        expectPublished(before);
     }
 
     TEST_F(AttitudeManagerTest, AHeadingOfZeroIsReadBack)
@@ -575,7 +735,7 @@ namespace
         const std::vector<telemetry::PublishedSample> angles = m_telemetry.samplesOf(ANGLES.path);
         ASSERT_FALSE(angles.empty());
         EXPECT_NEAR(m_listener.lastAngles().heading, 0.0F, 0.001F);
-        EXPECT_NEAR(angles.back().values.at(2), 0.0F, ANGLES.scale);
+        EXPECT_NEAR(angles.back().values.at(2), 0.0F, ANGLE_SCALE);
     }
 
     TEST_F(AttitudeManagerTest, AHeadingJustUnderAWholeTurnIsReadBack)
@@ -590,7 +750,7 @@ namespace
         const std::vector<telemetry::PublishedSample> angles = m_telemetry.samplesOf(ANGLES.path);
         ASSERT_FALSE(angles.empty());
         EXPECT_NEAR(m_listener.lastAngles().heading, HEADING, 0.001F);
-        EXPECT_NEAR(angles.back().values.at(2), HEADING, ANGLES.scale);
+        EXPECT_NEAR(angles.back().values.at(2), HEADING, ANGLE_SCALE);
     }
 
     TEST_F(AttitudeManagerTest, TellsTheListenerFirst)
@@ -614,6 +774,234 @@ namespace
         EXPECT_EQ(rate, (std::vector<std::size_t>{before}));
         EXPECT_EQ(m_telemetry.samplesOf(ANGLES.path).size(), before + 1);
         EXPECT_EQ(m_telemetry.samplesOf(RATE.path).size(), before + 1);
+    }
+
+    TEST_F(AttitudeManagerTest, EachSampleSendsItsThrusts)
+    {
+        flying(HALF_THROTTLE);
+        forgetSent();
+
+        for (int k = 0; k < 20; ++k)
+        {
+            still(1);
+            expectSentOnce({0.5F, 0.5F, 0.5F, 0.5F});
+        }
+    }
+
+    TEST_F(AttitudeManagerTest, StopsUntilReady)
+    {
+        m_manager.setSetpoint(HALF_THROTTLE);
+        m_motor.release();
+
+        // From the power-up on, the IMU silent.
+        turn();
+        backup();
+        expectSentOnce(STOPS, 0.0F);
+        for (const ImuState state : {ImuState::STARTING, ImuState::MEASURING})
+        {
+            imuIs(state);
+            turn();
+            expectSentOnce(STOPS, 0.0F);
+        }
+        for (std::uint32_t k = 1; k < AttitudeEstimator::START_SAMPLES; ++k)
+        {
+            still(1);
+            expectSentOnce(STOPS, 0.0F);
+        }
+        backup();
+        ASSERT_EQ(last().state, AttitudeState::STARTING);
+        expectSentOnce(STOPS, 0.0F);
+
+        still(1);
+        ASSERT_EQ(last().state, AttitudeState::READY);
+        expectSentOnce({0.5F, 0.5F, 0.5F, 0.5F});
+    }
+
+    TEST_F(AttitudeManagerTest, StopsOnceLost)
+    {
+        flying(HALF_THROTTLE);
+        forgetSent();
+        still(1);
+        expectSentOnce({0.5F, 0.5F, 0.5F, 0.5F});
+
+        imuIs(ImuState::LOST);
+        turn();
+        ASSERT_EQ(last().state, AttitudeState::LOST);
+        expectSentOnce(STOPS, 0.0F);
+
+        for (int k = 0; k < 3; ++k)
+        {
+            backup();
+            expectSentOnce(STOPS, 0.0F);
+        }
+    }
+
+    TEST_F(AttitudeManagerTest, TheBackupSendsTheSameAgain)
+    {
+        // A turn wanted, which the drone does not make: the control would send others.
+        flying(TURN);
+        still(100);
+        const esc::EscCommands sent = lastSent();
+        ASSERT_GT(sent.at(1), FIRST_OF_TURN.at(1) + NEAR);
+        m_manager.setSetpoint({});
+        forgetSent();
+
+        backup();
+
+        expectSentOnce(sent, 0.0F);
+    }
+
+    TEST_F(AttitudeManagerTest, ASampleWithoutValuesSendsTheSameAgain)
+    {
+        flying(TURN);
+        still(100);
+        const esc::EscCommands sent = lastSent();
+        forgetSent();
+
+        m_manager.onImuData(m_imu.emptySample());
+        turn();
+
+        expectSentOnce(sent, 0.0F);
+    }
+
+    TEST_F(AttitudeManagerTest, CutHoldsTheControlAtItsStart)
+    {
+        ready();
+        m_manager.setSetpoint(TURN);
+        forgetSent();
+        for (int k = 0; k < 1000; ++k)
+        {
+            still(1);
+            expectSentOnce(STOPS, 0.0F);
+        }
+
+        m_motor.release();
+        still(1);
+
+        expectSentOnce(FIRST_OF_TURN);
+    }
+
+    TEST_F(AttitudeManagerTest, ACutForgetsTheFlight)
+    {
+        flying(TURN);
+        still(1000);
+        // The integral of a second.
+        ASSERT_GT(lastSent().at(1), FIRST_OF_TURN.at(1) + 0.04F);
+
+        m_motor.cut();
+        still(1);
+        m_motor.release();
+        forgetSent();
+        still(1);
+
+        expectSentOnce(FIRST_OF_TURN);
+    }
+
+    TEST_F(AttitudeManagerTest, AReleaseWithoutASampleTurnsNothing)
+    {
+        // What was sent before the cut is not sent again.
+        flying(HALF_THROTTLE);
+        still(1);
+        m_motor.cut();
+        still(1);
+        m_motor.release();
+        forgetSent();
+
+        backup();
+
+        expectSentOnce(STOPS, 0.0F);
+    }
+
+    TEST_F(AttitudeManagerTest, ALossForgetsTheFlight)
+    {
+        flying(TURN);
+        still(1000);
+
+        imuIs(ImuState::LOST);
+        turn();
+        imuIs(ImuState::MEASURING);
+        turn();
+        still(AttitudeEstimator::START_SAMPLES - 1);
+        forgetSent();
+        still(1);
+
+        ASSERT_EQ(last().state, AttitudeState::READY);
+        expectSentOnce(FIRST_OF_TURN);
+    }
+
+    TEST_F(AttitudeManagerTest, ASetpointWakesNothing)
+    {
+        flying(HALF_THROTTLE);
+        forgetSent();
+
+        m_manager.setSetpoint(TURN);
+
+        EXPECT_EQ(m_events.pending(), 0U);
+        EXPECT_TRUE(m_backend.sent.empty());
+
+        // The last one wins.
+        m_manager.setSetpoint(HALF_THROTTLE);
+        still(1);
+        expectSentOnce({0.5F, 0.5F, 0.5F, 0.5F});
+    }
+
+    TEST_F(AttitudeManagerTest, TheLastAttitudeIsThatTold)
+    {
+        expectSameAttitude(m_manager.lastAttitude(), AttitudeData{});
+        // In the call of the listener too.
+        m_listener.duringCall = [this] { expectSameAttitude(m_manager.lastAttitude(), last()); };
+
+        ready();
+        sample({.x = 1.0F, .y = 0.5F, .z = -0.5F}, LEVEL_UP);
+        turn();
+        ASSERT_EQ(last().time, m_imu.time);
+        expectSameAttitude(m_manager.lastAttitude(), last());
+
+        // A turn that tells nothing keeps it.
+        backup();
+        expectSameAttitude(m_manager.lastAttitude(), last());
+
+        imuIs(ImuState::LOST);
+        turn();
+        ASSERT_EQ(last().state, AttitudeState::LOST);
+        expectSameAttitude(m_manager.lastAttitude(), last());
+    }
+
+    TEST_F(AttitudeManagerTest, TheThrustsAreSentBeforeTheListenerIsTold)
+    {
+        flying(HALF_THROTTLE);
+        forgetSent();
+        std::size_t sent = 0;
+        m_listener.duringCall = [&] { sent = m_backend.sent.size(); };
+
+        still(1);
+
+        EXPECT_EQ(sent, 1U);
+    }
+
+    TEST_F(AttitudeManagerTest, PublishesTheControl)
+    {
+        constexpr RateSetpoint EVERY_AXIS{.rate = {.x = 1.0F, .y = -2.0F, .z = 0.5F},
+                                          .throttle = 0.4F};
+        ready();
+        m_manager.setSetpoint(EVERY_AXIS);
+
+        // Cut: what is wanted, and the stops.
+        still(1);
+        expectSetpoint(lastPublished(SETPOINT), last(), EVERY_AXIS);
+        expectThrusts(lastPublished(THRUSTS), last(), STOPS);
+        const std::size_t before = m_telemetry.samplesOf(THRUSTS.path).size();
+
+        // Released: what is sent, four thrusts apart from each other.
+        m_motor.release();
+        still(1);
+        const esc::EscCommands sent = lastSent();
+        ASSERT_GT(sent.at(2), sent.at(0) + NEAR);
+        ASSERT_GT(sent.at(0), sent.at(3) + NEAR);
+        ASSERT_GT(sent.at(3), sent.at(1) + NEAR);
+        expectPublished(before + 1);
+        expectSetpoint(lastPublished(SETPOINT), last(), EVERY_AXIS);
+        expectThrusts(lastPublished(THRUSTS), last(), sent);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

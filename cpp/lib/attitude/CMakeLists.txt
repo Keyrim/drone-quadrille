@@ -1,4 +1,4 @@
-# attitude: the orientation of the drone, from the measures of imu
+# attitude: the orientation of the drone, from the measures of imu, and the control of its rates
 # (docs/architecture/components/attitude.md).
 #
 # quadrille-attitude is the same on every node.
@@ -7,14 +7,16 @@ add_library(quadrille-attitude STATIC
     src/services/attitude_filter.cpp
     src/services/attitude_estimator.cpp
     src/services/attitude_manager.cpp
+    src/services/rate_controller.cpp
     src/types/attitude_state.cpp
     src/types/heading_state.cpp
     src/utilities/angles_of.cpp
+    src/utilities/mix.cpp
     src/utilities/rotations.cpp
 )
 target_include_directories(quadrille-attitude PUBLIC include)
 target_link_libraries(quadrille-attitude
-    PUBLIC quadrille-imu quadrille-diag quadrille-time quadrille-telemetry act_ao
+    PUBLIC quadrille-imu quadrille-motor quadrille-diag quadrille-time quadrille-telemetry act_ao
     PRIVATE quadrille-warnings
 )
 
@@ -35,10 +37,12 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_attitude_estimator.cpp
             tests/test_attitude_manager.cpp
             tests/test_attitude_threads.cpp
+            tests/test_mix.cpp
+            tests/test_rate_controller.cpp
             tests/test_rotations.cpp
-        LIBS attitude-check quadrille-attitude quadrille-diag-linux telemetry-test-support
+        LIBS attitude-check esc-check quadrille-attitude quadrille-diag-linux telemetry-test-support
     )
-    target_include_directories(attitude-tests PRIVATE tests ../diag/tests)
+    target_include_directories(attitude-tests PRIVATE tests ../diag/tests ../esc/tests)
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
@@ -47,6 +51,7 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
     target_link_libraries(attitude-board-check
         PRIVATE
             quadrille-attitude
+            esc-check
             quadrille-imu-stm32f405
             quadrille-i2c-stm32f405
             quadrille-time-stm32f405

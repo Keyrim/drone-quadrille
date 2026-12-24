@@ -72,29 +72,26 @@ quadrille_unit_test(sim-tests
         tests/test_step_active_object.cpp
         tests/test_step_server.cpp
         tests/test_step_transport.cpp
-    LIBS quadrille-sim quadrille-sim-link quadrille-attitude quadrille-diag-linux
+    LIBS quadrille-sim quadrille-sim-link quadrille-attitude esc-check quadrille-diag-linux
         telemetry-test-support
         gz-msgs::gz-msgs gz-sim::gz-sim gz-transport::gz-transport sdformat::sdformat
 )
 target_include_directories(sim-tests PRIVATE src ../baro/tests ../diag/tests ../imu/tests)
 target_compile_definitions(sim-tests PRIVATE
-    QUADRILLE_QUAD_FRAME_SDF="${CMAKE_CURRENT_SOURCE_DIR}/gazebo/common/quad_frame/model.sdf"
-    QUADRILLE_GAZEBO_MODELS="${CMAKE_CURRENT_SOURCE_DIR}/gazebo/own-motors:${CMAKE_CURRENT_SOURCE_DIR}/gazebo/common"
+    QUADRILLE_QUAD_SDF="${CMAKE_CURRENT_SOURCE_DIR}/gazebo/quad/model.sdf"
+    QUADRILLE_GAZEBO_MODELS="${CMAKE_CURRENT_SOURCE_DIR}/gazebo"
     QUADRILLE_SIM_PLUGIN_DIR="$<TARGET_FILE_DIR:quadrille-sim-plugin>"
 )
 # Loaded by the Gazebo of the tests, not linked.
 add_dependencies(sim-tests quadrille-sim-plugin)
 
-# The SDF of the world and of each drone is valid; the plugins they name are not loaded. gz sdf
-# returns 0 even when the check fails, so its answer is read; it finds the models by SDF_PATH.
-foreach(drone autopilot own-motors)
-    add_test(NAME sim-gazebo-sdf-${drone}
-        COMMAND gz sdf --check ${CMAKE_CURRENT_SOURCE_DIR}/gazebo/flight.sdf
-    )
-    set_tests_properties(sim-gazebo-sdf-${drone} PROPERTIES
-        ENVIRONMENT
-            SDF_PATH=${CMAKE_CURRENT_SOURCE_DIR}/gazebo/${drone}:${CMAKE_CURRENT_SOURCE_DIR}/gazebo/common
-        PASS_REGULAR_EXPRESSION "Valid\\."
-        FAIL_REGULAR_EXPRESSION "Error;Warning"
-    )
-endforeach()
+# The SDF of the world and of the drone is valid; the plugins they name are not loaded. gz sdf
+# returns 0 even when the check fails, so its answer is read; it finds the model by SDF_PATH.
+add_test(NAME sim-gazebo-sdf
+    COMMAND gz sdf --check ${CMAKE_CURRENT_SOURCE_DIR}/gazebo/flight.sdf
+)
+set_tests_properties(sim-gazebo-sdf PROPERTIES
+    ENVIRONMENT SDF_PATH=${CMAKE_CURRENT_SOURCE_DIR}/gazebo
+    PASS_REGULAR_EXPRESSION "Valid\\."
+    FAIL_REGULAR_EXPRESSION "Error;Warning"
+)

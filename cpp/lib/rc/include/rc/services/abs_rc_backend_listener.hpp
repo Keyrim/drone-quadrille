@@ -10,8 +10,9 @@ class AbsRcBackendListener
 {
   public:
     /**
-     * @brief Something to take: called from an interrupt
-     * @note It only tells; the frames come with AbsRcBackend::take().
+     * @brief Something to take: called from an interrupt, or from a thread, the one of the timers
+     *        for instance
+     * @note It only tells, and never waits; the frames come with AbsRcBackend::take().
      */
     virtual void onReceivedFromInterrupt() = 0;
 

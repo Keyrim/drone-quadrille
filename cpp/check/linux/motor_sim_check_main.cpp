@@ -8,7 +8,7 @@
 // program stops the simulation, which is to stop the rotors within 1 s. It logs a line per phase,
 // then passed or FAILED, and returns 0 or 1. It waits for a paused Gazebo to go on, and fails when
 // the link with it ends, or when no speed comes from it any more; SIGINT or SIGTERM stops the
-// rotors, and fails it. Gazebo is started before it with scripts/gazebo.sh --own-motors
+// rotors, and fails it. Gazebo is started before it with scripts/gazebo.sh
 // (docs/process/tests.md).
 //
 // Usage: motor-sim-check
@@ -22,12 +22,12 @@
 #include "motor/services/motor_manager.hpp"
 #include "motor_places.hpp"
 #include "motor_sequence.hpp"
+#include "rotor_watch.hpp"
 #include "sim/constants/gazebo_model.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/types/link_state.hpp"
 #include "sim/utilities/describe.hpp"
 #include "time/types/clocks.hpp"
-#include "time_of.hpp"
 
 #include <act_os/clock.hpp>
 #include <act_timer/abs_timer_manager.hpp>
@@ -40,12 +40,10 @@
 // The POSIX signals, which <csignal> does not declare.
 #include <signal.h> // NOLINT(modernize-deprecated-headers,hicpp-deprecated-headers)
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -54,7 +52,6 @@
 #include <functional>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -65,6 +62,12 @@
 namespace
 {
 
+using quadrille::HeardSpeeds;
+using quadrille::ROTORS_TOPIC;
+using quadrille::RotorSpeeds;
+using quadrille::RotorWatch;
+using quadrille::STOPPED_BELOW;
+using quadrille::StopResult;
 using quadrille::esc::ESC_OUTPUTS;
 using quadrille::esc::EscManager;
 using quadrille::esc::MotorSequence;
@@ -78,11 +81,8 @@ using std::chrono::milliseconds;
 
 constexpr std::string_view DRONE = "quad"; ///< The drone in the world of cpp/lib/sim/gazebo/
 
-/** @brief The topic of the joints of the drone, its rotors, without its autopilot */
-constexpr std::string_view ROTORS_TOPIC = "/quad/rotors";
-
-constexpr float THRUST = 0.04F;       ///< The thrust of a motor that turns
-constexpr float CLIMB_THRUST = 0.75F; ///< That of the four to leave the ground
+constexpr float THRUST = 0.04F;      ///< The thrust of a motor that turns
+constexpr float CLIMB_THRUST = 0.2F; ///< That of the four to leave the ground
 // With none, sequenceOf() gives the climb a length of 0, which the check would never leave.
 static_assert(CLIMB_THRUST > 0.0F);
 
@@ -90,206 +90,14 @@ constexpr milliseconds TICK{1};          ///< The time between two commands, on 
 constexpr milliseconds CUT_PHASE{1000};  ///< The length of a phase on the motor cut
 constexpr milliseconds CHECKED_END{500}; ///< The end of a phase, whose speeds are checked
 constexpr double TOLERANCE = 0.02;       ///< Of the speed of a rotor that turns, as a share of it
-constexpr double STOPPED_BELOW = 1.0;    ///< The speed under which a rotor is stopped, in rad/s
-constexpr std::chrono::seconds STOP_TIME{1}; ///< For the rotors to stop, in the time of Gazebo
 
 /** @brief The fewest speeds of a phase that are checked: half of those of its end, one a
  *         millisecond, as gz-transport drops messages in silence when the laptop is too slow */
 constexpr std::uint32_t FEWEST_SPEEDS = CHECKED_END / TICK / 2;
 
-/** @brief How long, on the clock of the laptop, no speed may come before Gazebo is taken to be
- *         gone, or, once the simulation is stopped, their time may stand still before it is taken
- *         to be paused */
-constexpr std::chrono::seconds SPEEDS_SILENCE{2};
-
 /** @brief The time between two looks at the signals, at the link with Gazebo and at the end of the
  *         sequence */
 constexpr timespec LOOK_PERIOD{.tv_sec = 0, .tv_nsec = 100'000'000};
-
-/** @brief A speed per rotor, in rad/s of the rotor, without its direction */
-using RotorSpeeds = std::array<double, ESC_OUTPUTS>;
-
-/** @brief The speeds heard while a window was open */
-struct HeardSpeeds
-{
-    std::uint32_t count{0}; ///< The messages heard, those of a time that stands still left out
-    RotorSpeeds lowest{};   ///< Of each rotor; meaningless when count is 0
-    RotorSpeeds highest{};  ///< The same
-};
-
-/** @brief How the rotors stopped */
-enum class StopResult : std::uint8_t
-{
-    OK,            ///< Each one is stopped, in time
-    STILL_TURNING, ///< One still turned STOP_TIME later
-    PAUSED,        ///< The time of the speeds stands still: it cannot be told
-    SILENT,        ///< No speed came any more
-};
-
-/** @brief Whether each rotor is stopped */
-bool areStopped(const RotorSpeeds &speeds)
-{
-    return std::ranges::all_of(speeds, [](double speed) { return speed < STOPPED_BELOW; });
-}
-
-/**
- * @brief The speeds of the rotors, as Gazebo publishes them
- * @note It points at nothing, so that the subscriber that writes to it may share it: gz-transport
- *       may still hand it a message once unsubscribed, and it lives until that call returns.
- */
-class RotorWatch
-{
-  public:
-    /** @brief Take the joints of the drone, from the thread of gz-transport */
-    void onRotors(const gz::msgs::Model &model)
-    {
-        RotorSpeeds speeds{};
-        std::size_t found = 0;
-        for (std::size_t rotor = 0; rotor < ESC_OUTPUTS; ++rotor)
-        {
-            const std::string name = "rotor_" + std::to_string(rotor) + "_joint";
-            for (const gz::msgs::Joint &joint : model.joint())
-            {
-                if (joint.name() == name)
-                {
-                    speeds.at(rotor) =
-                        std::fabs(joint.axis1().velocity()) * quadrille::sim::ROTOR_SPEED_SLOWDOWN;
-                    ++found;
-                    break;
-                }
-            }
-        }
-        if (found != ESC_OUTPUTS)
-        {
-            return;
-        }
-
-        const std::scoped_lock guard{m_mutex};
-        const act::os::Clock::time_point time = quadrille::sim::timeOf(model.header().stamp());
-        // A paused Gazebo goes on publishing, with the same time and the same speeds.
-        const bool isNewTime = time > m_lastTime;
-        m_last = speeds;
-        m_lastTime = time;
-        m_arrival = std::chrono::steady_clock::now();
-        if (!areStopped(speeds))
-        {
-            m_stoppedSince.reset();
-        }
-        else if (!m_stoppedSince.has_value())
-        {
-            m_stoppedSince = time;
-        }
-        if (isNewTime && m_window.has_value())
-        {
-            for (std::size_t rotor = 0; rotor < ESC_OUTPUTS; ++rotor)
-            {
-                double &lowest = m_window->lowest.at(rotor);
-                double &highest = m_window->highest.at(rotor);
-                lowest =
-                    m_window->count == 0 ? speeds.at(rotor) : std::min(lowest, speeds.at(rotor));
-                highest = std::max(highest, speeds.at(rotor));
-            }
-            ++m_window->count;
-        }
-        m_heard.notify_all();
-    }
-
-    /** @brief Keep, from now on, the lowest and the highest speed of each rotor */
-    void openWindow()
-    {
-        const std::scoped_lock guard{m_mutex};
-        m_window.emplace();
-    }
-
-    /** @return What was heard since openWindow(), nothing when it was not called */
-    [[nodiscard]] HeardSpeeds closeWindow()
-    {
-        const std::scoped_lock guard{m_mutex};
-        const HeardSpeeds heard = m_window.value_or(HeardSpeeds{});
-        m_window.reset();
-        return heard;
-    }
-
-    /** @brief Wait for the first speeds, SPEEDS_SILENCE at most; @return Whether they came */
-    [[nodiscard]] bool waitForSpeeds()
-    {
-        std::unique_lock guard{m_mutex};
-        return m_heard.wait_for(guard, SPEEDS_SILENCE, [this] { return m_arrival.has_value(); });
-    }
-
-    /** @return Whether no speed came for SPEEDS_SILENCE; after waitForSpeeds() */
-    [[nodiscard]] bool isSilent() const
-    {
-        const std::scoped_lock guard{m_mutex};
-        return isSilentNow();
-    }
-
-    /** @return The time of the last speeds, in the time of Gazebo */
-    [[nodiscard]] act::os::Clock::time_point lastTime() const
-    {
-        const std::scoped_lock guard{m_mutex};
-        return m_lastTime;
-    }
-
-    /**
-     * @brief Wait for each rotor to be stopped, STOP_TIME at most after a time, both in the time of
-     *        the messages: the logical clock stands still once the simulation is stopped
-     * @note It gives up when that time stands still for SPEEDS_SILENCE.
-     * @param from The time of the speeds when the stop was asked
-     * @param speeds Set to the last speeds heard
-     * @param taken Set to the time, from from, of the first speeds with each rotor stopped, or of
-     *        the last ones when one still turns
-     * @return Whether they stopped
-     */
-    [[nodiscard]] StopResult waitForStop(act::os::Clock::time_point from,
-                                         RotorSpeeds &speeds,
-                                         milliseconds &taken)
-    {
-        std::unique_lock guard{m_mutex};
-        act::os::Clock::time_point seen = from;
-        while (true)
-        {
-            const auto isLater = [this, &seen] { return m_lastTime > seen; };
-            if (!m_heard.wait_for(guard, SPEEDS_SILENCE, isLater))
-            {
-                return isSilentNow() ? StopResult::SILENT : StopResult::PAUSED;
-            }
-            seen = m_lastTime;
-            speeds = m_last;
-            const act::os::Clock::duration after = m_stoppedSince.value_or(m_lastTime) - from;
-            // The rotors may have been stopped before the stop was asked.
-            taken = std::max(std::chrono::duration_cast<milliseconds>(after), milliseconds{0});
-            if (after > STOP_TIME)
-            {
-                return StopResult::STILL_TURNING;
-            }
-            if (m_stoppedSince.has_value())
-            {
-                return StopResult::OK;
-            }
-        }
-    }
-
-  private:
-    /** @brief isSilent(), the mutex held */
-    [[nodiscard]] bool isSilentNow() const
-    {
-        return m_arrival.has_value() &&
-               std::chrono::steady_clock::now() - *m_arrival >= SPEEDS_SILENCE;
-    }
-
-  private:
-    mutable std::mutex m_mutex;      ///< Held by each access to what follows
-    std::condition_variable m_heard; ///< Told at each speeds
-    RotorSpeeds m_last{};
-    act::os::Clock::time_point m_lastTime;
-    /** @brief When the last speeds came, on the clock of the laptop; none before the first */
-    std::optional<std::chrono::steady_clock::time_point> m_arrival;
-    /** @brief The time of the first speeds since which each rotor is stopped; none while one
-     *         turns */
-    std::optional<act::os::Clock::time_point> m_stoppedSince;
-    std::optional<HeardSpeeds> m_window;
-};
 
 /** @brief A phase of the check */
 struct CheckPhase
@@ -592,7 +400,7 @@ int main()
     {
         sim.stop();
         logger.error() << "no speed of a rotor on " << ROTORS_TOPIC
-                       << ": start Gazebo with scripts/gazebo.sh --own-motors";
+                       << ": start Gazebo with scripts/gazebo.sh";
         return EXIT_FAILURE;
     }
 

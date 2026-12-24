@@ -69,6 +69,10 @@ simulated drone, and talks to the backend directly, with no gateway. The
 backend reads the exact state of each simulated drone from Gazebo, to
 record it with the flight.
 
+The flight controller reads the FPV radio itself, plugged into the laptop: one
+radio flies one drone
+([ADR-0009](../decisions/0009-the-radio-read-by-the-simulated-drone.md)).
+
 The simulated time is the clock of Gazebo: [sim](components/sim.md#time)
 says how each simulated drone follows it.
 
@@ -81,10 +85,10 @@ flowchart LR
     subgraph browser[Browser]
         WP[web page]
     end
-    R([FPV radio]) -->|"sticks [USB joystick]"| BE
+    R([FPV radio]) -->|"sticks [USB joystick]"| FC
     FC <-->|"time, sensors, motor commands [Unix socket]"| GZ([Gazebo])
     GZ -->|"exact state [gz-transport]"| BE
-    BE <-->|"drone data, sticks [UDP, localhost]"| FC
+    BE <-->|"drone data [UDP, localhost]"| FC
     BE <-->|"page, actions [HTTP, WebSocket]"| WP
 ```
 
@@ -94,12 +98,12 @@ All are owned by this project, in this repository. The C++ ones are built
 by the CMake build of `cpp/`, the web page is served as is from `web/`
 ([technology](technology.md#code-bases)).
 
-| Container           | Perimeter                                                                                                                                     | Imposed by                                                                  | Variants                   | Nodes                                              |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------- | -------------------------------------------------- |
-| `flight-controller` | Everything the drone does in flight: sensors, estimation, control, flight modes, failsafes, emergency stop, the drone's end of the data link. | The flight controller board, the only one wired to the sensors and the ESC. | `board`; `sim`, on Gazebo. | Flight controller board (`board`), laptop (`sim`). |
-| `gateway`           | Carries the drone data between the UART of the flight controller and the Wi-Fi network.                                                       | The Wi-Fi module, the only one on the Wi-Fi network.                        | None.                      | Wi-Fi module.                                      |
-| `backend`           | The ground: the drones heard, the recording of every flight, the radio plugged into the laptop, and the server of the web page.               | The laptop.                                                                 | None.                      | Laptop.                                            |
-| `web page`          | What the pilot sees and does.                                                                                                                 | The browser, imposed by the [constraints](../specs/context.md#constraints). | None.                      | Browser.                                           |
+| Container           | Perimeter                                                                                                                                                     | Imposed by                                                                  | Variants                   | Nodes                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------- | -------------------------------------------------- |
+| `flight-controller` | Everything the drone does in flight: sensors, pilot commands, estimation, control, flight modes, failsafes, emergency stop, the drone's end of the data link. | The flight controller board, the only one wired to the sensors and the ESC. | `board`; `sim`, on Gazebo. | Flight controller board (`board`), laptop (`sim`). |
+| `gateway`           | Carries the drone data between the UART of the flight controller and the Wi-Fi network.                                                                       | The Wi-Fi module, the only one on the Wi-Fi network.                        | None.                      | Wi-Fi module.                                      |
+| `backend`           | The ground: the drones heard, the recording of every flight, and the server of the web page.                                                                  | The laptop.                                                                 | None.                      | Laptop.                                            |
+| `web page`          | What the pilot sees and does.                                                                                                                                 | The browser, imposed by the [constraints](../specs/context.md#constraints). | None.                      | Browser.                                           |
 
 ## Nodes
 
