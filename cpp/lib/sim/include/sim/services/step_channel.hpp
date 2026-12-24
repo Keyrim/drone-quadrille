@@ -74,7 +74,7 @@ class StepChannel final
 
   private:
     /** @brief send() of the bytes of a message */
-    [[nodiscard]] SendResult sendBytes(std::span<const std::byte> message);
+    [[nodiscard]] SendResult sendBytes(std::span<const std::byte> message) const;
 
     /** @brief receive() into the bytes of a message */
     [[nodiscard]] ReceiveResult receiveBytes(std::span<std::byte> message,

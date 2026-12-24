@@ -73,13 +73,13 @@
 namespace
 {
 
+using quadrille::WaitFigures;
 using quadrille::attitude::AttitudeManager;
 using quadrille::esc::EscManager;
 using quadrille::imu::ImuManager;
 using quadrille::motor::MotorManager;
 using quadrille::sim::LinkState;
 using quadrille::sim::SimManager;
-using quadrille::sim::WaitFigures;
 using std::chrono::milliseconds;
 
 constexpr std::string_view DRONE = "quad"; ///< The drone in the world of cpp/lib/sim/gazebo/
@@ -343,17 +343,30 @@ struct Bench
     const quadrille::diag::Logger &logger;
 };
 
+/** @brief What a phase gave */
+enum class PhaseResult : std::uint8_t
+{
+    OK,          ///< It ran to its end, and no sample was lost
+    NO_FACTOR,   ///< Gazebo did not take the factor
+    INTERRUPTED, ///< A signal came
+    LINK_ENDED,  ///< The link with Gazebo ended
+    NO_STEP,     ///< No step ran
+    LOSSES,      ///< Samples were missing, or written over
+};
+
 /**
- * @brief Run a phase at a factor, and log its liness
- * @return Whether it passed; the reason logged when not
+ * @brief Run a phase at a factor, and log its lines
+ * @param bench What the phase works with
+ * @param factor The factor asked, above 0
+ * @return OK when it passed; the reason is logged when not
  */
-[[nodiscard]] bool runPhase(const Bench &bench, double factor)
+[[nodiscard]] PhaseResult runPhase(const Bench &bench, double factor)
 {
     const Losses before = bench.probe.losses();
     if (askFactor(bench.node, factor) != FactorResult::OK)
     {
         bench.logger.error() << "the real-time factor is not set by " << PHYSICS_SERVICE;
-        return false;
+        return PhaseResult::NO_FACTOR;
     }
     // Room for a step each millisecond at the highest factor asked, and a second more; written
     // once here, so that no page of it is first touched in a step.
@@ -374,22 +387,22 @@ struct Bench
             break;
         case WaitResult::INTERRUPTED:
             bench.logger.error() << "interrupted before the end of the phases";
-            return false;
+            return PhaseResult::INTERRUPTED;
         case WaitResult::LINK_ENDED:
             bench.logger.error() << quadrille::sim::describe(bench.sim.linkState());
-            return false;
+            return PhaseResult::LINK_ENDED;
     }
     if (measures.real <= std::chrono::steady_clock::duration::zero())
     {
         bench.logger.error() << "no step in the phase: is Gazebo paused?";
-        return false;
+        return PhaseResult::NO_STEP;
     }
 
     const Losses after = bench.probe.losses();
     const std::uint32_t missing = after.missing - before.missing;
     const std::uint32_t writtenOver = after.writtenOver - before.writtenOver;
     const std::size_t steps = measures.waits.size();
-    const WaitFigures figures = quadrille::sim::figuresOf(measures.waits);
+    const WaitFigures figures = quadrille::figuresOf(measures.waits);
     const double realTimeFactor = std::chrono::duration<double>(measures.simulated) /
                                   std::chrono::duration<double>(measures.real);
     // Two lines: one would be cut, longer than a line of the logs.
@@ -402,7 +415,7 @@ struct Bench
                         << figures.mean / NS_PER_US << ", median " << figures.median / NS_PER_US
                         << ", 99 % " << figures.percentile99 / NS_PER_US << ", longest "
                         << figures.longest / NS_PER_US;
-    return missing == 0 && writtenOver == 0;
+    return missing == 0 && writtenOver == 0 ? PhaseResult::OK : PhaseResult::LOSSES;
 }
 
 /**
@@ -545,7 +558,8 @@ int main(int argc, char *argv[])
                       .probe = probe,
                       .node = node,
                       .logger = logger};
-    bool hasPassed = runPhase(bench, REAL_TIME) && runPhase(bench, FLAT_OUT);
+    bool hasPassed = runPhase(bench, REAL_TIME) == PhaseResult::OK &&
+                     runPhase(bench, FLAT_OUT) == PhaseResult::OK;
     // Whatever ended the phases, and before the drone leaves: the world goes on as it started.
     if (askFactor(node, REAL_TIME) != FactorResult::OK)
     {

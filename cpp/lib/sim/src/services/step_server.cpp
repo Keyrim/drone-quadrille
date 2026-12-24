@@ -11,7 +11,6 @@
 #include "sim/types/step_frame_kind.hpp"
 
 #include <chrono>
-#include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -78,7 +77,8 @@ void StepServer::greet(std::chrono::nanoseconds time, std::chrono::nanoseconds s
     takeVisitor();
     for (auto visitor = m_visitors.begin(); visitor != m_visitors.end();)
     {
-        visitor = hear(*visitor, time, step) ? m_visitors.erase(visitor) : visitor + 1;
+        visitor = hear(*visitor, time, step) == HearResult::SILENT ? visitor + 1
+                                                                   : m_visitors.erase(visitor);
     }
 }
 
@@ -91,19 +91,25 @@ void StepServer::takeVisitor()
     }
 }
 
-bool StepServer::hear(Visitor &visitor,
-                      std::chrono::nanoseconds time,
-                      std::chrono::nanoseconds step)
+StepServer::HearResult StepServer::hear(Visitor &visitor,
+                                        std::chrono::nanoseconds time,
+                                        std::chrono::nanoseconds step)
 {
     StepHello hello;
-    const auto result = visitor.channel->receive(hello, std::chrono::nanoseconds::zero());
-    if (result == StepChannel::ReceiveResult::OK)
+    switch (visitor.channel->receive(hello, std::chrono::nanoseconds::zero()))
     {
-        welcome(visitor, hello, time, step);
-        return true;
+        case StepChannel::ReceiveResult::OK:
+            welcome(visitor, hello, time, step);
+            return HearResult::OK;
+        case StepChannel::ReceiveResult::TIMEOUT:
+            return std::chrono::steady_clock::now() - visitor.since < m_answerTimeout
+                       ? HearResult::SILENT
+                       : HearResult::LOST;
+        case StepChannel::ReceiveResult::CLOSED:
+        case StepChannel::ReceiveResult::FAILED:
+            break;
     }
-    return result != StepChannel::ReceiveResult::TIMEOUT ||
-           std::chrono::steady_clock::now() - visitor.since >= m_answerTimeout;
+    return HearResult::LOST;
 }
 
 void StepServer::welcome(Visitor &visitor,

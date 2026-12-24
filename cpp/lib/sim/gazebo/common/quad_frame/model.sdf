@@ -385,7 +385,7 @@
       </axis>
     </joint>
 
-    <!-- The motors: they turn the rotors at the speeds asked on /quad/command/motor_speed. -->
+    <!-- The motors: they turn the rotors at the speeds of the program, or of the autopilot. -->
     <plugin filename="gz-sim-multicopter-motor-model-system"
             name="gz::sim::systems::MulticopterMotorModel">
       <robotNamespace>quad</robotNamespace>

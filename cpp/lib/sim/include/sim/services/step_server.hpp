@@ -45,6 +45,7 @@ class StepServer final
     /**
      * @brief Wait for the answer of the last frame, before the physics of a step. A drone that left
      *        while no frame waits is seen too, without waiting
+     * @note LEFT speaks of the drone before when a new one joined since a send found it gone.
      * @param answer Set to the answer when the result is ANSWERED; left as it is otherwise
      * @return What the wait gave; LEFT and TOO_LATE are given once
      */
@@ -85,18 +86,35 @@ class StepServer final
         std::chrono::steady_clock::time_point since; ///< When it was taken
     };
 
+    /** @brief What became of a visitor that is heard */
+    enum class HearResult : std::uint8_t
+    {
+        OK,     ///< Its hello is answered: it joined, or is refused
+        SILENT, ///< Its hello may still come
+        LOST    ///< Its hello never will: it left, was too long to say it, or said something else
+    };
+
     /** @brief Take one new visitor, when one connects */
     void takeVisitor();
 
     /**
      * @brief Read the hello of a visitor, without waiting, and answer it
-     * @return true when the visitor is done with: joined, refused, or to drop
+     * @param visitor The visitor; its channel is moved out when it joins
+     * @param time The simulated time
+     * @param step The length of a step of the physics
+     * @return SILENT when the visitor is to be heard again; otherwise, it is done with
      */
-    [[nodiscard]] bool hear(Visitor &visitor,
-                            std::chrono::nanoseconds time,
-                            std::chrono::nanoseconds step);
+    [[nodiscard]] HearResult hear(Visitor &visitor,
+                                  std::chrono::nanoseconds time,
+                                  std::chrono::nanoseconds step);
 
-    /** @brief Answer the hello of a visitor, which joins when it is welcome */
+    /**
+     * @brief Answer the hello of a visitor, which joins when it is welcome
+     * @param visitor The visitor; its channel is moved out when it joins
+     * @param hello What it said
+     * @param time The simulated time
+     * @param step The length of a step of the physics
+     */
     void welcome(Visitor &visitor,
                  const StepHello &hello,
                  std::chrono::nanoseconds time,

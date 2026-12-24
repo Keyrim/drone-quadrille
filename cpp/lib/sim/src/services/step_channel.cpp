@@ -24,7 +24,7 @@ StepChannel::~StepChannel()
     ::close(m_socket);
 }
 
-StepChannel::SendResult StepChannel::sendBytes(std::span<const std::byte> message)
+StepChannel::SendResult StepChannel::sendBytes(std::span<const std::byte> message) const
 {
     while (::send(m_socket, message.data(), message.size(), MSG_NOSIGNAL | MSG_DONTWAIT) < 0)
     {

@@ -15,7 +15,8 @@ struct SimConfig
     /** @brief The speed of a rotor at the command 1, in rad/s; the ESC does not start unless it is
      *         above 0 and finite */
     double maxRotorSpeed{0.0};
-    /** @brief How long init() looks for Gazebo, in real time */
+    /** @brief How long init() looks for Gazebo, in real time; it may last longer by the wait for a
+     *         welcome, WELCOME_TIMEOUT */
     std::chrono::milliseconds gazeboTimeout{GAZEBO_TIMEOUT};
 };
 

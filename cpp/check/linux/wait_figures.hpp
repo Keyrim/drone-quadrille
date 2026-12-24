@@ -6,16 +6,16 @@
 #include <numeric>
 #include <vector>
 
-namespace quadrille::sim
+namespace quadrille
 {
 
 /** @brief The figures of the waits of Gazebo, one per step, in the unit of the waits */
 struct WaitFigures
 {
-    double mean{0};
+    double mean{0};         ///< 0 when there is no wait, as the others
     double median{0};       ///< The higher of the two middle ones when their number is even
     double percentile99{0}; ///< The smallest one that 99 % of them do not pass
-    double longest{0};
+    double longest{0};      ///< The highest one
 };
 
 /**
@@ -42,4 +42,4 @@ struct WaitFigures
             .longest = static_cast<double>(waits.back())};
 }
 
-} // namespace quadrille::sim
+} // namespace quadrille
