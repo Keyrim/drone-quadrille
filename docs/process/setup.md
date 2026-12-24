@@ -138,10 +138,13 @@ second; its log of the ground says if the file is refused
 ## Simulation
 
 To run the simulation, in the devcontainer, start Gazebo, then the `backend`,
-then `flight-controller-sim`, each in a terminal of its own. The last one waits
-for the clock of Gazebo and reads the sensors of the drone in its world: when
-they give nothing, it
-[ends in failure](../architecture/components/sim.md#the-simulated-sensors).
+then `flight-controller-sim`, each in a terminal of its own. The last one joins
+the drone of Gazebo, which then
+[waits for it at each step](../architecture/components/sim.md#the-step). It ends
+in failure when no Gazebo answers, when Gazebo is closed, when the world is
+reset, or when it answers a step too late
+([joining and leaving](../architecture/components/sim.md#joining-and-leaving)).
+One program has the drone at a time: stop it before you start a check below.
 
 ```sh
 scripts/gazebo.sh [--headless] [--own-motors]
@@ -149,7 +152,7 @@ cpp/build/linux/app/backend/backend [<folder of the logs> [<YAML file of telemet
 cpp/build/linux/app/flight-controller/sim/flight-controller-sim
 ```
 
-`scripts/gazebo.sh` opens the window of Gazebo on the
+`scripts/gazebo.sh` builds the plugin of the drone, then opens the window of Gazebo on the
 [simulated drone](../architecture/components/sim.md#the-drone-and-the-world), or
 runs without it, with `--headless`. With `--own-motors`, the drone has no autopilot: its
 motors turn at the commands sent to them, and neither the panel nor the topic below acts
@@ -161,8 +164,8 @@ on it. In the window:
   drone holds it until "Stop". The keyboard and the sliders of the panel do the same.
 - **Keep it in view**: right click on it, then "Track".
 - **Start again**: the round arrow at the bottom left puts the world back at its start,
-  paused. Not while a `flight-controller-sim` runs: its
-  [time](../architecture/components/sim.md#time) would stand still.
+  paused. It ends a `flight-controller-sim` that runs
+  ([time](../architecture/components/sim.md#time)): start it again.
 
 From a terminal, this stops the motors, and `true` allows them again:
 
@@ -182,6 +185,14 @@ rotors, start Gazebo with `--own-motors`, then this:
 
 ```sh
 cpp/build/linux/check/linux/motor-sim-check
+```
+
+To measure what the lockstep costs Gazebo, the code of the drone in the loop, over
+the Unix socket or UDP, start Gazebo with `--own-motors`, then this, on a laptop
+that does nothing else:
+
+```sh
+cpp/build/linux/check/linux/lockstep-sim-check [--udp] [--seconds <n>]
 ```
 
 [The manual tests](tests.md#manual-tests) say what each logs, and what is expected.
