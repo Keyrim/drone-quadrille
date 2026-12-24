@@ -13,4 +13,11 @@ namespace quadrille::attitude
  */
 [[nodiscard]] Angles anglesOf(const Quaternion &orientation);
 
+/**
+ * @brief Get how far a drone leans, whatever its heading
+ * @param orientation The orientation, of norm 1
+ * @return The angle between up and the up of the drone, in degrees: 0 level, 180 on its back
+ */
+[[nodiscard]] float tiltOf(const Quaternion &orientation);
+
 } // namespace quadrille::attitude

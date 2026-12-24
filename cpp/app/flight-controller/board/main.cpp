@@ -1,9 +1,9 @@
 // flight-controller, board variant: the flight software on the flight controller board. Its logs
 // go to RTT, and to the backend through the Wi-Fi module, by the reliable delivery, and so does its
 // telemetry. imu reads the GY-86 and baro the BMP581 on the I2C1 bus they share, rc listens to the
-// iBUS receiver on UART4, attitude takes the samples of imu; each publishes to telemetry. esc sends
-// the commands of the four motors by DShot, and motor, over it, keeps them cut: nothing applies a
-// thrust yet, so only stops leave, and no motor turns.
+// iBUS receiver on UART4, attitude takes the samples of imu; each publishes to telemetry. At each
+// sample, attitude gives four thrusts to motor, which keeps the motors cut, as nothing releases
+// them: esc sends only stops by DShot, and no motor turns.
 
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
@@ -303,8 +303,12 @@ enum class StartComponentsResult : std::uint8_t
     }
 
     // attitude before imu, whose listener it is.
-    quadrille::attitude::AttitudeManager &attitude =
-        attitudeManager.emplace(clocks, diagManager, parent, attitudeThread, attitudeListener);
+    quadrille::attitude::AttitudeManager &attitude = attitudeManager.emplace(clocks,
+                                                                             diagManager,
+                                                                             parent,
+                                                                             motor,
+                                                                             attitudeThread,
+                                                                             attitudeListener);
     if (!attitude.init())
     {
         logger.error() << "attitude did not start: no attitude, no sensor, no rc";

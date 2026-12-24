@@ -44,6 +44,16 @@ Each call sends four commands to `esc`, and returns what `esc` answers. It never
 [a time](esc.md#the-hold) at most. While the motors are cut, the four commands are stops,
 and the thrusts are not looked at.
 
+Three things are not here, but in [attitude](attitude.md), which makes the thrusts:
+
+- **The idle**: here, a thrust of 0 stops a motor, whether the drone is armed or not. The
+  [mix](attitude.md#the-mix) never goes under its idle in flight ([debt](#debt)).
+- **The motor cap**: here, a thrust goes up to 1. The mix holds the cap, 1 today, so no limit.
+  It is a cap of the thrust, where the [glossary](../../specs/glossary.md#domain-terms) says
+  of the command: the same at 1, but not under, on the [curve](#the-thrust-curve) of the drone.
+- **The telemetry**: `motor` publishes nothing. The thrusts it is given are in the group
+  [`attitude.thrusts`](attitude.md#the-telemetry).
+
 `init()` cuts the motors, then checks the [settings](#variants): it returns `false` when
 [they are wrong](#the-place-of-each-motor). Until it succeeds, `apply()` sends stops, even
 after a release.
@@ -62,12 +72,11 @@ place of each motor, and the thrust curve.
 | The drone of [Gazebo](sim.md#the-drone-and-the-world) | `MotorConfig{}`, the values by default                                                                                 | In the order of the outputs, as its rotors are     | 1, exact: a command is [a speed](sim.md#the-simulated-esc) |
 
 The program `flight-controller` starts `esc`, then `motor`, before `attitude` and the
-sensors, on the board and in simulation. It calls neither `apply()` nor `release()`: the ESC
-gets the stops that `esc` sends from its start, Gazebo gets no command, and the program turns
-no motor.
+sensors, on the board and in simulation. [The loop](attitude.md#the-loop) of `attitude` gives
+the thrusts: it calls `apply()` at each of its turns, 1000 times a second. Nothing calls
+`release()`: the ESC and Gazebo get stops only, and the program turns no motor.
 
-TBD: what gives the thrusts; blocked by the control of [attitude](attitude.md#code). TBD: what
-cuts the motors and what releases them; blocked by `flight` and `estop`.
+TBD: what cuts the motors and what releases them; blocked by `flight` and `estop`.
 
 The test programs of `motor` are `motor-board-check` on the board, which turns the
 [motors on the bench](../../process/tests.md#motors-on-the-bench), and `motor-sim-check` in
@@ -176,17 +185,10 @@ The cut of the start is no change: it is not logged.
   thrust, on a stand or in the first flights. It is lower if the ESC already straightens its
   curve, as some do. With a wrong one the drone still flies, but the control reacts more at
   one end of the throttle than at the other.
-- `motor` has no idle: a thrust of 0 stops a motor, whether the drone is armed or not. TBD:
-  the idle of an [armed](../../specs/scenarios/arming.md#what-the-pilot-sees) drone; blocked
-  by the arming, in `flight`, and by the lowest command at which each motor holds
-  ([hardware](../../hardware/hardware.md#esc)).
-- `motor` has no motor cap: a thrust goes up to 1. TBD: a cap of the thrust, or of the command,
-  as the [glossary](../../specs/glossary.md#domain-terms) says; on the
-  [curve](#the-thrust-curve) of the drone, half of the one is not half of the other. Blocked by
-  the owner, with the control of `attitude`, which
-  [applies it](../logical-components.md#components).
-- `motor` publishes no telemetry. TBD: its groups; blocked by the control of `attitude`, as
-  nothing gives a thrust before.
+- The idle of an [armed](../../specs/scenarios/arming.md#what-the-pilot-sees) drone, in
+  [attitude](attitude.md#the-mix), is not measured: a thrust of 0.01, which the curve of the
+  drone makes a command of 0.022. TBD: whether each motor holds at it; blocked by the lowest
+  command at which each one does ([hardware](../../hardware/hardware.md#esc)).
 
 ## Rules not followed
 

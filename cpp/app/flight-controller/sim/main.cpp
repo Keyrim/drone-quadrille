@@ -2,9 +2,9 @@
 // Gazebo. Its logs go to its console, and to the backend through the reliable delivery, and so does
 // its telemetry. imu, baro and attitude run in the steps of the simulation: imu reads the simulated
 // IMU and compass, baro the simulated barometer, attitude takes the samples of imu; each publishes
-// to telemetry. esc sends the commands of the four motors to Gazebo, and motor, over it, keeps them
-// cut: nothing applies a thrust yet, so the program sends no command, and turns no motor. It runs
-// until SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing in the first second of
+// to telemetry. At each sample, attitude gives four thrusts to motor, which keeps the motors cut,
+// as nothing releases them yet: esc sends Gazebo stops only, and no motor turns. It runs until
+// SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing in the first second of
 // simulated time.
 
 #include "attitude/services/attitude_manager.hpp"
@@ -179,8 +179,12 @@ class FlightComponents
         }
 
         // attitude before imu, whose listener it is.
-        quadrille::attitude::AttitudeManager &attitude =
-            m_attitude.emplace(m_clocks, m_diag, parent, m_attitudeEvents, m_attitudeListener);
+        quadrille::attitude::AttitudeManager &attitude = m_attitude.emplace(m_clocks,
+                                                                            m_diag,
+                                                                            parent,
+                                                                            motor,
+                                                                            m_attitudeEvents,
+                                                                            m_attitudeListener);
         if (!attitude.init())
         {
             logger.error() << "attitude did not start: no attitude, no sensor";

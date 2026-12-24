@@ -31,8 +31,8 @@ target_compile_definitions(telemetry-sim-check
 # The attitude of the drone of Gazebo, estimated from its sensors, against the exact one.
 quadrille_linux_executable(attitude-sim-check attitude_sim_check_main.cpp)
 target_link_libraries(attitude-sim-check PRIVATE
-    attitude-check quadrille-sim quadrille-imu quadrille-baro quadrille-attitude
-    quadrille-time-linux quadrille-diag-linux telemetry-test-support)
+    attitude-check quadrille-sim quadrille-esc quadrille-motor quadrille-imu quadrille-baro
+    quadrille-attitude quadrille-time-linux quadrille-diag-linux telemetry-test-support)
 
 # Each motor of the drone of Gazebo turned by its place, and the motor cut, checked on the speeds
 # of the rotors.

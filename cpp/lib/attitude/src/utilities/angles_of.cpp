@@ -46,4 +46,11 @@ Angles anglesOf(const Quaternion &orientation)
             .heading = heading};
 }
 
+float tiltOf(const Quaternion &orientation)
+{
+    const imu::Vector3 up = rotate(orientation, {.x = 0.0F, .y = 0.0F, .z = 1.0F});
+    // Not the arc cosine of its height alone, which rounds off a small tilt.
+    return std::atan2(std::hypot(up.x, up.y), up.z) * DEGREES;
+}
+
 } // namespace quadrille::attitude

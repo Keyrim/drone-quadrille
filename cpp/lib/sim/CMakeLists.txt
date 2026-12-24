@@ -34,7 +34,7 @@ quadrille_unit_test(sim-tests
         tests/test_sim_manager.cpp
         tests/test_sim_steps.cpp
         tests/test_step_active_object.cpp
-    LIBS quadrille-sim quadrille-attitude quadrille-diag-linux telemetry-test-support
+    LIBS quadrille-sim quadrille-attitude esc-check quadrille-diag-linux telemetry-test-support
         sdformat::sdformat
 )
 target_include_directories(sim-tests PRIVATE ../baro/tests ../diag/tests ../imu/tests)
