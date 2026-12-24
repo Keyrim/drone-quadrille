@@ -106,11 +106,6 @@ bool AttitudeManager::init()
     return m_estimator.init() && m_controller.init();
 }
 
-void AttitudeManager::onStart()
-{
-    m_backup.startOnce(BACKUP_PERIOD);
-}
-
 void AttitudeManager::handle(const AttitudeEvent &event)
 {
     std::visit([this](const auto &message) { take(message); }, event);

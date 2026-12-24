@@ -129,9 +129,9 @@ tested on the laptop, over
 `FakeUartPort` of [uart](uart.md#variants), `ManualActiveObject` of
 `act_ao` and `ManualTimerManager` of `act_timer`.
 
-The program gives `rc` no listener: the commands are only published. TBD: what
-takes them; blocked by `flight`. In simulation, `flight-controller` runs without
-`rc` yet ([debt](#debt)).
+[flight](flight.md) is the listener that takes the commands. A program without it
+gives `rc` no listener: the commands are only published. In simulation,
+`flight-controller` runs without `rc` yet ([debt](#debt)).
 
 The test programs of `rc` are `rc-board-check`, on the board, and
 `rc-usb-check`, on the laptop with the USB radio. Both are described in
@@ -387,7 +387,8 @@ once too, as a noisy line at power-up is a failure. The state is named by
 - The channels, their ends and the arm threshold as parameters: constants
   until `params` exists, TBD; blocked by `params`.
 - The [USB radio](#the-usb-radio) in the `flight-controller` of a simulated
-  drone. TBD; blocked by `flight`, which takes its commands.
+  drone. TBD; blocked by the program, which does not run
+  [flight](flight.md) yet.
 
 ## Rules not followed
 

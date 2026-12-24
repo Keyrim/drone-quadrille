@@ -73,10 +73,12 @@ place of each motor, and the thrust curve.
 
 The program `flight-controller` starts `esc`, then `motor`, before `attitude` and the
 sensors, on the board and in simulation. [The loop](attitude.md#the-loop) of `attitude` gives
-the thrusts: it calls `apply()` at each of its turns, 1000 times a second. Nothing calls
-`release()`: the ESC and Gazebo get stops only, and the program turns no motor.
+the thrusts: it calls `apply()` at each of its turns, 1000 times a second.
 
-TBD: what cuts the motors and what releases them; blocked by `flight` and `estop`.
+[flight](flight.md) releases the motors, when the pilot [arms](flight.md#the-arming), and
+[cuts](flight.md#the-cuts) them. Without it, `flight-controller` never calls `release()`: the
+ESC and Gazebo get stops only, and no motor turns. TBD: what else cuts them; blocked by
+`estop`.
 
 The test programs of `motor` are `motor-board-check` on the board, which turns the
 [motors on the bench](../../process/tests.md#motors-on-the-bench), and `motor-sim-check` in
@@ -197,14 +199,15 @@ None.
 ## Risks
 
 - **A cut, then a release, between two calls of `apply()`**, is neither applied nor logged.
-  From two threads, a release could so hide the cut of the pilot. TBD: who releases, and how
-  a cut is never lost; blocked by `flight` and `estop`, before the first arming.
+  [flight](flight.md#the-cuts) alone releases, never in the call that cut, and from the thread it
+  cuts from. But a release could hide the cut of another thread. TBD: how a cut is never lost;
+  blocked by `estop`, before the first arming of the drone.
 - **A silence of the thrusts does not cut the motors.** With no `apply()` for longer than
   [the hold](esc.md#the-hold), `esc` stops them; the next `apply()` turns them again, with no
   `release()`, and answers `OK`: only [a log of `esc`](esc.md#the-logs) tells it.
   [Failsafe](../../specs/scenarios/failsafe.md#motor-cut) says that after a motor cut, nothing
   restarts the motors but a new arming. TBD: whether such a silence is to cut for good; blocked
-  by `flight`, before the first arming.
+  by the owner's choice, before the first arming of the drone.
 - **Two motors swapped** in the order are not refused
   ([the place of each motor](#the-place-of-each-motor)), and a control that turns the wrong
   motors flips the drone. So the bench is done again when the order or the wires change.

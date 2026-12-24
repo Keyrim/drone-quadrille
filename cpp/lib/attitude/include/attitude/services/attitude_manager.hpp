@@ -1,5 +1,6 @@
 #pragma once
 
+#include "attitude/constants/loop_timings.hpp"
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/models/rate_setpoint.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
@@ -105,9 +106,19 @@ class AttitudeManager : public act::foundation::AbsManager,
      */
     bool init() override;
 
-    /** @brief Start the backup, in the thread of the object: the loop beats even if the IMU never
-     *         tells anything */
-    void onStart() override;
+    /**
+     * @brief Start the backup, in the thread of the object: the loop beats even if the IMU never
+     *        tells anything
+     * @note Defined here, through the one of the base, so that each file that includes this
+     *       header instantiates the base's: a virtual function of a template left uninstantiated
+     *       differs between compilers (portability-template-virtual-member-function), as in
+     *       datalink.
+     */
+    void onStart() override
+    {
+        act::ao::AbsActiveObjectHandler<AttitudeEvent>::onStart();
+        m_backup.startOnce(BACKUP_PERIOD);
+    }
 
     /**
      * @brief Make a turn of the loop, in the thread of the object
