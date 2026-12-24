@@ -67,6 +67,8 @@ StepChannel::ReceiveResult StepChannel::receiveBytes(std::span<std::byte> messag
             ::recv(m_socket, message.data(), message.size(), MSG_TRUNC | MSG_DONTWAIT);
         if (received == 0)
         {
+            // UDP has this one empty message only: what follows it is kept here.
+            m_gone = true;
             return ReceiveResult::CLOSED;
         }
         if (received > 0)

@@ -17,6 +17,7 @@ namespace quadrille::sim
 class AbsStepTransport
 {
   public:
+    /** @brief What became of a listen() */
     enum class ListenResult : std::uint8_t
     {
         OK,    ///< The drones can connect
@@ -24,6 +25,7 @@ class AbsStepTransport
         FAILED ///< The system refused the socket
     };
 
+    /** @brief What became of a connect() */
     enum class ConnectResult : std::uint8_t
     {
         OK,        ///< The channel is made

@@ -249,8 +249,7 @@ namespace
 
         ends.drone.reset();
 
-        StepHello hello;
-        EXPECT_EQ(ends.gazebo->receive(hello, PATIENCE), StepChannel::ReceiveResult::CLOSED);
+        expectClosed(*ends.gazebo);
     }
 
     TEST_P(StepTransportTest, ACrashOfTheOtherIsSeen)
@@ -282,7 +281,7 @@ namespace
         StepAnswer last;
         ASSERT_EQ(ends.drone->receive(last, PATIENCE), StepChannel::ReceiveResult::OK);
         EXPECT_EQ(last.number, 2U);
-        EXPECT_EQ(ends.drone->receive(last, PATIENCE), StepChannel::ReceiveResult::CLOSED);
+        expectClosed(*ends.drone);
     }
 
     TEST_P(StepTransportTest, TheLastMessageIsReadAfterASendToTheOneGone)
@@ -297,7 +296,7 @@ namespace
         StepAnswer last;
         ASSERT_EQ(ends.drone->receive(last, PATIENCE), StepChannel::ReceiveResult::OK);
         EXPECT_EQ(last.number, 2U);
-        EXPECT_EQ(ends.drone->receive(last, PATIENCE), StepChannel::ReceiveResult::CLOSED);
+        expectClosed(*ends.drone);
     }
 
     TEST_P(StepTransportTest, APlaceTakenIsTold)

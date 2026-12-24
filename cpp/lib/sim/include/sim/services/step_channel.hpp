@@ -18,6 +18,7 @@ namespace quadrille::sim
 class StepChannel final
 {
   public:
+    /** @brief What became of a message to send */
     enum class SendResult : std::uint8_t
     {
         OK,     ///< The message left
@@ -25,6 +26,7 @@ class StepChannel final
         FAILED  ///< The socket refused the message, its queue full included
     };
 
+    /** @brief What a wait for a message gave */
     enum class ReceiveResult : std::uint8_t
     {
         OK,      ///< A message is read
@@ -81,7 +83,7 @@ class StepChannel final
                                              std::chrono::nanoseconds timeout);
 
     const int m_socket;
-    bool m_gone{false}; ///< The socket told that the other end is gone
+    bool m_gone{false}; ///< The socket or an empty message told that the other end is gone
 };
 
 } // namespace quadrille::sim
