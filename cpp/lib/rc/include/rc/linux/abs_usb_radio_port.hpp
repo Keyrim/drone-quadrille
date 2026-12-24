@@ -4,7 +4,6 @@
 #include "rc/linux/usb_radio_state.hpp"
 
 #include <cstdint>
-#include <optional>
 #include <string_view>
 
 namespace quadrille::rc
@@ -22,6 +21,14 @@ class AbsUsbRadioPort
         TAKEN ///< A radio was found, and none is free: another program holds it
     };
 
+    /** @brief The outcome of read() */
+    enum class ReadResult : std::uint8_t
+    {
+        OK,      ///< The state is that of the radio
+        WAITING, ///< The radio has reported nothing yet since it was opened: its state is not known
+        GONE     ///< The radio is gone, and closed; or none is held
+    };
+
     /**
      * @brief Look for a radio, and hold the first one that is free: no other program can then read
      *        it, until it is gone or this program ends
@@ -32,10 +39,11 @@ class AbsUsbRadioPort
     [[nodiscard]] virtual OpenResult open(const UsbRadioMap &map) = 0;
 
     /**
-     * @brief Read where the inputs of the radio held are
-     * @return Its state; empty when the radio is gone, which is then closed, or when none is held
+     * @brief Read where the inputs of the radio held are; it never waits for the radio
+     * @param state Set to the state of the radio, only when it is OK
+     * @return OK, or why there is no state
      */
-    [[nodiscard]] virtual std::optional<UsbRadioState> read() = 0;
+    [[nodiscard]] virtual ReadResult read(UsbRadioState &state) = 0;
 
     /**
      * @brief Tell the name of the radio held, as its device gives it

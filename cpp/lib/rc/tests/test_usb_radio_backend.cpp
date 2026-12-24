@@ -10,6 +10,7 @@
 #include "rc/linux/usb_radio_map.hpp"
 #include "rc/linux/usb_radio_state.hpp"
 #include "rc/models/rc_channels.hpp"
+#include "rc/models/rc_commands.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_backend_listener.hpp"
 #include "rc/services/abs_rc_listener.hpp"
@@ -63,6 +64,14 @@ namespace
             value += STEP;
             state.axes.at(code) = {.value = value, .min = 0, .max = MOST};
         }
+        return state;
+    }
+
+    /** @brief The same radio, its arm switch on */
+    UsbRadioState armedState()
+    {
+        UsbRadioState state = radioState();
+        state.axes.at(ABS_RY) = {.value = 1, .min = 0, .max = 1};
         return state;
     }
 
@@ -256,6 +265,51 @@ namespace
         EXPECT_EQ(lines(), 3U);
     }
 
+    TEST_F(UsbRadioBackendAloneTest, NoFrameBeforeTheFirstReport)
+    {
+        m_port.plugSilent();
+        start();
+
+        run(ONE_SECOND);
+
+        EXPECT_GT(m_listener.told, 0U);
+        EXPECT_TRUE(m_listener.frames.empty());
+        // Held, and not looked for again.
+        EXPECT_EQ(m_port.opens, 1U);
+        EXPECT_EQ(m_sink.linesWith({"Radio of the test", "move a stick"}), 1U);
+        EXPECT_EQ(lines(), 1U);
+
+        m_port.plug(armedState());
+        run(A_WHILE);
+
+        // The arm switch is on from the first frame: no frame tells it off, then on.
+        ASSERT_FALSE(m_listener.frames.empty());
+        EXPECT_EQ(m_listener.frames.front().at(ARM_CHANNEL - 1), CHANNEL_MAX_US);
+        EXPECT_EQ(m_port.opens, 1U);
+        EXPECT_EQ(lines(), 1U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, GoneBeforeTheFirstReport)
+    {
+        m_port.plugSilent();
+        start();
+        run(A_WHILE);
+        ASSERT_EQ(m_port.opens, 1U);
+
+        m_port.unplug();
+        run(FIVE_SECONDS);
+
+        EXPECT_TRUE(m_listener.frames.empty());
+        EXPECT_EQ(m_sink.linesWith({"gone"}), 1U);
+        EXPECT_EQ(lines(), 2U);
+        EXPECT_GE(m_port.opens, 5U);
+
+        m_port.plug(radioState());
+        run(ONE_SECOND);
+
+        EXPECT_FALSE(m_listener.frames.empty());
+    }
+
     TEST_F(UsbRadioBackendAloneTest, TheChannelsFollowTheMapGiven)
     {
         UsbRadioMap map{};
@@ -384,6 +438,57 @@ namespace
         EXPECT_FALSE(m_listener.data.at(before + 1).commands.has_value());
         EXPECT_EQ(m_listener.data.back().state, RcState::RECEIVING);
         EXPECT_TRUE(m_listener.data.back().commands.has_value());
+    }
+
+    TEST_F(UsbRadioBackendInRcTest, StaysStartingBeforeTheFirstReport)
+    {
+        m_port.plugSilent();
+        ASSERT_TRUE(m_manager.init());
+        m_events.start(m_manager);
+
+        run(ONE_SECOND);
+
+        EXPECT_EQ(m_port.opens, 1U);
+        EXPECT_TRUE(m_listener.data.empty());
+
+        m_port.plug(radioState());
+        run(A_WHILE);
+
+        ASSERT_FALSE(m_listener.data.empty());
+        EXPECT_EQ(m_listener.data.front().state, RcState::RECEIVING);
+    }
+
+    TEST_F(UsbRadioBackendInRcTest, StaysLostBeforeTheFirstReport)
+    {
+        m_port.plug(armedState());
+        ASSERT_TRUE(m_manager.init());
+        m_events.start(m_manager);
+        run(ONE_SECOND);
+        m_port.unplug();
+        run(ONE_SECOND);
+        ASSERT_FALSE(m_listener.data.empty());
+        ASSERT_EQ(m_listener.data.back().state, RcState::LOST);
+        const std::size_t before = m_listener.data.size();
+        const std::size_t opens = m_port.opens;
+
+        // Plugged in again with its arm switch still on, and nothing that moves.
+        m_port.plugSilent();
+        run(FIVE_SECONDS);
+
+        EXPECT_EQ(m_port.opens, opens + 1);
+        EXPECT_EQ(m_listener.data.size(), before);
+
+        m_port.plug(armedState());
+        run(A_WHILE);
+
+        ASSERT_GT(m_listener.data.size(), before + 1);
+        EXPECT_EQ(m_listener.data.at(before).state, RcState::RECEIVING);
+        // No frame of this link has the switch off: it is not the gesture that arms.
+        for (std::size_t index = before + 1; index < m_listener.data.size(); ++index)
+        {
+            ASSERT_TRUE(m_listener.data.at(index).commands.has_value());
+            ASSERT_TRUE(m_listener.data.at(index).commands.value_or(RcCommands{}).armed);
+        }
     }
 
 } // namespace

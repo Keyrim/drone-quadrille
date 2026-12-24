@@ -13,8 +13,6 @@
 #include <act_os/clock.hpp>
 #include <act_timer/timer.hpp>
 
-#include <optional>
-
 namespace quadrille::rc
 {
 
@@ -49,15 +47,21 @@ void UsbRadioBackend::take()
     {
         return;
     }
-    const std::optional<UsbRadioState> state = m_port.read();
-    if (!state.has_value())
+    UsbRadioState state;
+    switch (m_port.read(state))
     {
-        m_radio = Radio::NONE;
-        m_logger.warning() << "radio gone";
-        return;
+        case AbsUsbRadioPort::ReadResult::OK:
+            ++m_frames;
+            m_listener->onFrame(channelsOf(state, m_map));
+            break;
+        case AbsUsbRadioPort::ReadResult::WAITING:
+            // No frame, rather than one that is not true: rc then has no link.
+            break;
+        case AbsUsbRadioPort::ReadResult::GONE:
+            m_radio = Radio::NONE;
+            m_logger.warning() << "radio gone";
+            break;
     }
-    ++m_frames;
-    m_listener->onFrame(channelsOf(*state, m_map));
 }
 
 RcBackendCounters UsbRadioBackend::counters() const
@@ -88,7 +92,7 @@ void UsbRadioBackend::look()
     {
         case AbsUsbRadioPort::OpenResult::OK:
             m_radio = Radio::HELD;
-            m_logger.info() << "radio found: " << m_port.name();
+            m_logger.info() << "radio found, move a stick if it stays silent: " << m_port.name();
             break;
         case AbsUsbRadioPort::OpenResult::NONE:
             m_radio = Radio::NONE;

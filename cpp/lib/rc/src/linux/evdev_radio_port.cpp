@@ -22,7 +22,6 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -34,15 +33,13 @@ namespace quadrille::rc
 namespace
 {
 
+    using ReadResult = AbsUsbRadioPort::ReadResult;
+
     /** @brief Where Linux puts its input devices */
     constexpr std::string_view FOLDER = "/dev/input";
 
     /** @brief What the name of an event device starts with, before its number */
     constexpr std::string_view EVENT_DEVICE = "event";
-
-    /** @brief The longest wait for the first report of a radio just opened: several of those of a
-     *         radio that sends them all along */
-    constexpr int FIRST_REPORT_MS = 50;
 
     /** @brief The bits of a word in which the kernel gives which inputs a device has */
     constexpr std::size_t WORD_BITS = std::numeric_limits<unsigned long>::digits;
@@ -152,18 +149,55 @@ namespace
     }
 
     /**
-     * @brief Wait for a radio just opened to send where its inputs are
-     * @note Until then, the kernel gives the state that it kept: 0 for each axis of a radio just
-     *       plugged in, or the last one read before. An arm switch that is on could read off in the
-     *       first frame, then on: a gesture that the pilot did not make. The kernel tells a report
-     *       only when it changes that state: when nothing comes for FIRST_REPORT_MS, the state is
-     *       taken to be right.
+     * @brief Tell, without waiting, whether a radio has reported something since it was opened
+     * @note The kernel answers POLLIN once the events of a whole report are there. Nothing reads
+     *       them, then nor later: where the inputs are is asked instead, and the kernel drops the
+     *       oldest events by itself.
+     * @return OK when it has, WAITING when it has not, GONE when it is gone
      */
-    void waitForReport(int device)
+    ReadResult firstReport(int device)
     {
+        constexpr int NO_WAIT = 0;
         pollfd events{.fd = device, .events = POLLIN, .revents = 0};
-        // Whatever ends the wait, the state is then read, which tells a radio that is gone.
-        static_cast<void>(::poll(&events, 1, FIRST_REPORT_MS));
+        if (::poll(&events, 1, NO_WAIT) < 0 ||
+            (events.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0)
+        {
+            return ReadResult::GONE;
+        }
+        return (events.revents & POLLIN) != 0 ? ReadResult::OK : ReadResult::WAITING;
+    }
+
+    /**
+     * @brief Ask where the inputs of a radio are
+     * @param device The radio, which has reported
+     * @param axes The axes that it has
+     * @param state Set only when it is OK
+     * @return OK, or GONE
+     */
+    ReadResult readInputs(int device, const std::bitset<ABS_CNT> &axes, UsbRadioState &state)
+    {
+        UsbRadioState inputs;
+        for (std::size_t code = 0; code < axes.size(); ++code)
+        {
+            if (!axes.test(code))
+            {
+                continue;
+            }
+            input_absinfo axis{};
+            if (ask(device, EVIOCGABS(code), &axis) < 0)
+            {
+                return ReadResult::GONE;
+            }
+            inputs.axes.at(code) = {.value = axis.value, .min = axis.minimum, .max = axis.maximum};
+        }
+        KernelBits<KEY_CNT> pressed{};
+        if (ask(device, EVIOCGKEY(sizeof(pressed)), pressed.data()) < 0)
+        {
+            return ReadResult::GONE;
+        }
+        inputs.pressed = bitsOf<KEY_CNT>(pressed);
+        state = inputs;
+        return ReadResult::OK;
     }
 
 } // namespace
@@ -195,7 +229,6 @@ AbsUsbRadioPort::OpenResult EvdevRadioPort::open(const UsbRadioMap &map)
             m_device = device;
             m_axes = inputs.axes;
             m_name = nameOf(device);
-            waitForReport(device);
             return OpenResult::OK;
         }
         isTaken = isTaken || held == HoldResult::TAKEN;
@@ -204,35 +237,25 @@ AbsUsbRadioPort::OpenResult EvdevRadioPort::open(const UsbRadioMap &map)
     return isTaken ? OpenResult::TAKEN : OpenResult::NONE;
 }
 
-std::optional<UsbRadioState> EvdevRadioPort::read()
+AbsUsbRadioPort::ReadResult EvdevRadioPort::read(UsbRadioState &state)
 {
     if (m_device < 0)
     {
-        return std::nullopt;
+        return ReadResult::GONE;
     }
-    UsbRadioState state;
-    for (std::size_t code = 0; code < m_axes.size(); ++code)
+    // Asked until it has reported, and never again before the next open(): a radio that is still
+    // reports nothing.
+    ReadResult result = m_hasReported ? ReadResult::OK : firstReport(m_device);
+    if (result == ReadResult::OK)
     {
-        if (!m_axes.test(code))
-        {
-            continue;
-        }
-        input_absinfo axis{};
-        if (ask(m_device, EVIOCGABS(code), &axis) < 0)
-        {
-            close();
-            return std::nullopt;
-        }
-        state.axes.at(code) = {.value = axis.value, .min = axis.minimum, .max = axis.maximum};
+        m_hasReported = true;
+        result = readInputs(m_device, m_axes, state);
     }
-    KernelBits<KEY_CNT> pressed{};
-    if (ask(m_device, EVIOCGKEY(sizeof(pressed)), pressed.data()) < 0)
+    if (result == ReadResult::GONE)
     {
         close();
-        return std::nullopt;
     }
-    state.pressed = bitsOf<KEY_CNT>(pressed);
-    return state;
+    return result;
 }
 
 std::string_view EvdevRadioPort::name() const
@@ -249,6 +272,7 @@ void EvdevRadioPort::close()
     // The kernel frees the radio with it.
     ::close(m_device);
     m_device = -1;
+    m_hasReported = false;
     m_axes.reset();
     m_name.clear();
 }

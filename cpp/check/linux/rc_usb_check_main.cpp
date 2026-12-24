@@ -3,8 +3,9 @@
 // its inputs, then writes a line ten times a second: each axis with its code, its value and its
 // range, the codes of the buttons pressed, the 14 channels that FS_I6S_MAP makes of them, in
 // microseconds, and the commands that rc makes of the channels. The codes are those of
-// linux/input-event-codes.h. It says when there is no radio, when another program holds it and when
-// it is gone, then waits for one; it runs until SIGINT or SIGTERM (docs/process/tests.md).
+// linux/input-event-codes.h. The lines start once the radio has reported something. It says when it
+// waits for that, when there is no radio, when another program holds it and when it is gone; it
+// runs until SIGINT or SIGTERM (docs/process/tests.md).
 //
 // Usage: rc-usb-check
 
@@ -44,6 +45,7 @@ using quadrille::rc::UsbAxis;
 using quadrille::rc::UsbRadioMap;
 using quadrille::rc::UsbRadioState;
 using OpenResult = EvdevRadioPort::OpenResult;
+using ReadResult = EvdevRadioPort::ReadResult;
 
 /** @brief The time between two lines, which is the time a signal is waited for */
 constexpr timespec LINE_PERIOD{.tv_sec = 0, .tv_nsec = 100'000'000};
@@ -106,7 +108,7 @@ class RadioReader
     {
     }
 
-    /** @brief Write a line if a radio is held, else look for one, each second */
+    /** @brief Write a line if a radio is held and has reported, or look for one, each second */
     void onPeriod()
     {
         if (m_last != OpenResult::OK)
@@ -117,14 +119,24 @@ class RadioReader
         {
             return;
         }
-        const std::optional<UsbRadioState> state = m_port.read();
-        if (!state.has_value())
+        UsbRadioState state;
+        switch (m_port.read(state))
         {
-            m_logger.warning() << "radio gone";
-            m_last = OpenResult::NONE;
-            return;
+            case ReadResult::OK:
+                m_console.write(lineOf(state));
+                break;
+            case ReadResult::WAITING:
+                if (!m_isWaitTold)
+                {
+                    m_isWaitTold = true;
+                    m_logger.info() << "waiting for the first report of the radio: move a stick";
+                }
+                break;
+            case ReadResult::GONE:
+                m_logger.warning() << "radio gone";
+                m_last = OpenResult::NONE;
+                break;
         }
-        m_console.write(lineOf(*state));
     }
 
   private:
@@ -147,6 +159,7 @@ class RadioReader
         switch (result)
         {
             case OpenResult::OK:
+                m_isWaitTold = false;
                 m_logger.info() << "radio found: " << m_port.name();
                 break;
             case OpenResult::NONE:
@@ -163,6 +176,7 @@ class RadioReader
     EvdevRadioPort m_port;
     std::optional<OpenResult> m_last; ///< What was last told; empty before the first look
     unsigned m_periods{0};            ///< The periods spent with no radio held
+    bool m_isWaitTold{false};         ///< Whether the wait of the radio held was told
 };
 
 /**

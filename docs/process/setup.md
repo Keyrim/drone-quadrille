@@ -256,8 +256,9 @@ cpp/build/linux/check/linux/rc-usb-check
 
 It writes a line ten times a second: each axis, the buttons pressed, the
 channels and the commands that [rc](../architecture/components/rc.md#the-usb-radio)
-makes of them. With no radio, or while another program holds it, it says so
-and waits. Ctrl-C ends it. The [manual test](tests.md#manual-tests) says what
+makes of them. The lines start once the radio has reported something: move a
+stick if none comes. With no radio, or while another program holds it, it says
+so and waits. Ctrl-C ends it. The [manual test](tests.md#manual-tests) says what
 to move, and what is expected.
 
 ## AI assistants

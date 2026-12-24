@@ -249,10 +249,11 @@ which the tests replace. The real port is `EvdevRadioPort`.
 stick held still must not lose the link. So the backend waits for no event: a
 timer of the system clock tells the manager, every 7 ms as iBUS does, that
 there is something to take. `take()`, in the thread of `rc`, does the rest:
-it reads where each axis and each button is, and gives one frame. No thread
-is added. `stop()` ends the beat, and waits for the call in progress: after
-it, the manager may be destroyed. Of the counters, only `validFrames`
-counts: the kernel gives neither bytes nor a checksum.
+it reads where each axis and each button is, and gives one frame, once the
+radio has made its first report, below. No thread is added. `stop()` ends the
+beat, and waits for the call in progress: after it, the manager may be
+destroyed. Of the counters, only `validFrames` counts: the kernel gives
+neither bytes nor a checksum.
 
 **The radio taken.** While none is held, `take()` looks for one each second,
 in the order of the numbers of the devices. It takes the first one that:
@@ -288,12 +289,14 @@ blocked by the radio plugged into the laptop and read with `rc-usb-check`.
 again, or freed by another program, is taken at the next look. A program that
 starts with no radio, or with one that is taken, runs: `rc` stays `STARTING`.
 
-**The first frame.** Linux keeps the state of a device from its reports, and
+**The first report.** Linux keeps the state of a device from its reports, and
 starts with each axis at 0. Read at once, a radio plugged in with its arm
 switch on would give a frame with the switch off, then one with it on: the
-gesture that arms, which the pilot did not make. So the port, once it holds a
-radio, waits for its first report, 50 ms at most, before the first read
-([risks](#risks)).
+gesture that arms, which the pilot did not make. So what Linux kept is never
+given as a frame: until the radio held has reported something, `take()` gives
+nothing, and waits for nothing. `rc` stays `STARTING` meanwhile, or `LOST`. A
+radio whose inputs are all where Linux knew them reports nothing: its first
+frame comes once something moves, a stick or the arm switch, and is true.
 
 ### The active object
 
@@ -354,12 +357,12 @@ failure would flood the link of the logs. As built, in
 `UsbRadioBackend` logs under the name of `rc` too, one line at each change and
 none at each look for a radio:
 
-| What                            | Logged                                   |
-| ------------------------------- | ---------------------------------------- |
-| No radio is there               | One warning: `no radio`.                 |
-| Another program holds the radio | One warning: `taken by another program`. |
-| A radio is held                 | One info: `radio found`, with its name.  |
-| The radio held is unplugged     | One warning: `radio gone`.               |
+| What                            | Logged                                                                                   |
+| ------------------------------- | ---------------------------------------------------------------------------------------- |
+| No radio is there               | One warning: `no radio`.                                                                 |
+| Another program holds the radio | One warning: `taken by another program`.                                                 |
+| A radio is held                 | One info: `radio found`, with its name, and what to do if it stays silent: move a stick. |
+| The radio held is unplugged     | One warning: `radio gone`.                                                               |
 
 A run of dropped frames starts each time `rc` enters `RECEIVING`: at its
 first valid frame, and at the first one after a loss. While `LOST`, the run
@@ -404,14 +407,6 @@ once too, as a noisy line at power-up is a failure. The state is named by
   counted in `laps`, but for a lap by less than half the ring
   ([uart](uart.md#risks)), which shows only as frames dropped or missing.
 - The object of `rc` adds its stack to the RAM of the board.
-- The wait before the [first frame](#the-usb-radio) of the USB radio is enough
-  only if the radio sends its reports all along. If it sends one only when
-  something moves, an arm switch that is on when the radio is plugged in reads
-  off until then, and seems to be switched on at the first move of a stick.
-  TBD: which of the two the FS-i6S does; blocked by the radio plugged into the
-  laptop.
-- To open the USB radio holds the thread of `rc` for up to 100 ms, once, when
-  it is found: the kernel waits 50 ms when it starts to read a USB device,
-  then the port waits for the first report. In simulation, that thread runs
-  the steps. Another joystick that `rc` refuses can cost the 50 ms of the
-  kernel at each look, each second, as long as no radio is held.
+- The kernel sleeps for 50 ms when a USB joystick is opened, in the thread of
+  `rc`, which runs the steps in simulation: once when the radio is found, and at
+  each look, each second, for another joystick that `rc` refuses.

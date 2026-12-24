@@ -36,11 +36,20 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         return OpenResult::OK;
     }
 
-    [[nodiscard]] std::optional<UsbRadioState> read() override
+    [[nodiscard]] ReadResult read(UsbRadioState &state) override
     {
         // As the real one: a radio gone is closed, and one not held gives nothing.
         m_isHeld = m_isHeld && m_plugged.has_value();
-        return m_isHeld ? m_plugged : std::nullopt;
+        if (!m_isHeld)
+        {
+            return ReadResult::GONE;
+        }
+        if (!m_hasReported)
+        {
+            return ReadResult::WAITING;
+        }
+        state = *m_plugged;
+        return ReadResult::OK;
     }
 
     [[nodiscard]] std::string_view name() const override
@@ -48,11 +57,21 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         return m_isHeld ? std::string_view{radioName} : std::string_view{};
     }
 
-    /** @brief Plug a radio in, free, or move the inputs of the one plugged in */
+    /** @brief Plug a radio in, free, which reports at once, or move the inputs of the one plugged
+     *         in, which reports them */
     void plug(const UsbRadioState &state)
     {
         m_plugged = state;
         m_isTaken = false;
+        m_hasReported = true;
+    }
+
+    /** @brief Plug a radio in, free, which reports nothing until plug() moves its inputs */
+    void plugSilent()
+    {
+        m_plugged.emplace();
+        m_isTaken = false;
+        m_hasReported = false;
     }
 
     /** @brief Plug a radio in, held by another program */
@@ -76,6 +95,7 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
     std::optional<UsbRadioState> m_plugged; ///< The state of the radio; empty when none is there
     bool m_isTaken{false};                  ///< Whether another program holds it
     bool m_isHeld{false};                   ///< Whether open() took it, until it is gone
+    bool m_hasReported{false};              ///< Whether it reported where its inputs are
 };
 
 } // namespace quadrille::rc

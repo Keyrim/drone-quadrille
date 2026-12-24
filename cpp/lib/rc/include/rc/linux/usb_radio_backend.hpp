@@ -34,7 +34,9 @@ class AbsUsbRadioPort;
  * only tells the listener: the radio is looked for, held and read in take(), in the thread of rc.
  *
  * No radio, or one that another program holds, is not a failure: no frame is given, and the backend
- * looks for one again each RETRY. It logs each change once: no radio, a radio taken, found, gone.
+ * looks for one again each RETRY. A radio held that has reported nothing yet gives no frame either:
+ * where its inputs are is not known until one moves. The backend logs each change once: no radio, a
+ * radio taken, found, gone.
  */
 class UsbRadioBackend final : public AbsRcBackend
 {
@@ -69,6 +71,7 @@ class UsbRadioBackend final : public AbsRcBackend
 
     /**
      * @brief Look for a radio if none is held and RETRY has passed, then give a frame if one is
+     *        held, and has reported something
      * @note Called in the thread of rc, once start() returned.
      */
     void take() override;
