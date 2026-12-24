@@ -1,0 +1,115 @@
+#pragma once
+
+#include "diag/services/logger.hpp"
+#include "rc/linux/usb_radio_map.hpp"
+#include "rc/models/rc_backend_counters.hpp"
+#include "rc/services/abs_rc_backend.hpp"
+#include "rc/services/abs_rc_backend_listener.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_os/clock.hpp>
+#include <act_timer/abs_timer_manager.hpp>
+#include <act_timer/timer.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+
+namespace quadrille::diag
+{
+class DiagManager;
+} // namespace quadrille::diag
+
+namespace quadrille::rc
+{
+
+class AbsUsbRadioPort;
+
+/**
+ * @brief The backend of a radio plugged into the laptop by USB: a frame at each beat, made from
+ *        where its inputs are
+ *
+ * A joystick sends something only when it moves: the backend does not wait for it, and a timer of
+ * the system clock beats instead, so that a radio whose sticks are still is not lost. The timer
+ * only tells the listener: the radio is looked for, held and read in take(), in the thread of rc.
+ *
+ * No radio, or one that another program holds, is not a failure: no frame is given, and the backend
+ * looks for one again each RETRY. It logs each change once: no radio, a radio taken, found, gone.
+ */
+class UsbRadioBackend final : public AbsRcBackend
+{
+  public:
+    /** @brief The time between two frames: the one of iBUS */
+    static constexpr act::os::Clock::duration BEAT{std::chrono::milliseconds{7}};
+    /** @brief The time between two looks for a radio, while none is held */
+    static constexpr act::os::Clock::duration RETRY{std::chrono::seconds{1}};
+
+    /**
+     * @brief Constructor
+     * @param clocks The timer managers: the system clock gives the beat; it must outlive the
+     *        backend
+     * @param diag The logs; must outlive the backend
+     * @param port Where the radio is looked for; it must outlive the backend, and is used from the
+     *        thread of rc only
+     * @param map The input of each channel, copied
+     */
+    UsbRadioBackend(time::Clocks clocks,
+                    diag::DiagManager &diag,
+                    AbsUsbRadioPort &port,
+                    const UsbRadioMap &map = FS_I6S_MAP);
+
+    /**
+     * @brief Start the beat; the first one comes after BEAT
+     * @note Called once.
+     * @param listener Told at each beat, from the thread of the timers, and of each frame; it must
+     *        outlive the backend, or live until stop() returned
+     * @return OK, always, with a radio or not
+     */
+    [[nodiscard]] StartResult start(AbsRcBackendListener &listener) override;
+
+    /**
+     * @brief Look for a radio if none is held and RETRY has passed, then give a frame if one is
+     * @note Called in the thread of rc, once start() returned.
+     */
+    void take() override;
+
+    /** @copydoc AbsRcBackend::counters */
+    [[nodiscard]] RcBackendCounters counters() const override;
+
+    /**
+     * @brief End the beat: once it returned, the listener is told nothing more
+     * @note Not from the thread of the timers, as it waits for the call in progress; nor while
+     *       start() runs. It does nothing when there is no beat. A take() that the thread of rc
+     *       still makes gives its frame: that thread is stopped before the listener is destroyed.
+     */
+    void stop();
+
+  private:
+    /** @brief What the last look for a radio found, which is what was last logged */
+    enum class Radio : std::uint8_t
+    {
+        UNKNOWN, ///< Not looked for yet
+        NONE,    ///< None is there, or the one held is gone
+        TAKEN,   ///< Another program holds it
+        HELD     ///< Held, and read at each beat
+    };
+
+    /** @brief Look for a radio, unless RETRY has not passed since the last look */
+    void look();
+
+    act::timer::AbsTimerManager &m_timers; ///< The system clock
+    diag::Logger m_logger;
+    AbsUsbRadioPort &m_port;
+    UsbRadioMap m_map;
+    AbsRcBackendListener *m_listener{nullptr};
+
+    // Of the thread of rc.
+    Radio m_radio{Radio::UNKNOWN};
+    std::optional<act::os::Clock::time_point> m_lastLook; ///< Empty before the first one
+    std::uint32_t m_frames{0};                            ///< The frames given
+
+    // Last: destroyed first, waiting for its call in progress, before what the call uses.
+    std::optional<act::timer::Timer> m_beat; ///< Empty when the beat is not started, or ended
+};
+
+} // namespace quadrille::rc

@@ -120,7 +120,7 @@ chooses a container or a variant.
 
 The test programs of the boards are targets of their preset too, beside
 the containers: the board checks of [Commands](#commands). The laptop has
-six, of the `linux` preset, built with every target, run by hand as
+seven, of the `linux` preset, built with every target, run by hand as
 [tests](tests.md#manual-tests) says:
 
 - `discovery-check`, a node of
@@ -136,7 +136,9 @@ six, of the `linux` preset, built with every target, run by hand as
   `telemetry-sim-check` or the board's `telemetry-board-check`;
 - `attitude-sim-check` and `motor-sim-check`, the checks of
   [attitude](../architecture/components/attitude.md) and of
-  [motor](../architecture/components/motor.md) on the drone of Gazebo.
+  [motor](../architecture/components/motor.md) on the drone of Gazebo;
+- `rc-usb-check`, which shows what the
+  [USB radio](../architecture/components/rc.md#the-usb-radio) gives.
 
 `telemetry` is built by its own targets, in
 [CMakeLists.txt](../../cpp/lib/telemetry/CMakeLists.txt): `quadrille-telemetry`

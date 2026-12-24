@@ -247,6 +247,19 @@ The input devices of the host belong to its `input` group, which the
 container does not have: the FPV radio is opened through the access the
 host gives to the user of its session, uid 1000, as `dev`.
 
+To see what the FPV radio gives over USB, switch it on, plug it into the
+laptop, then run:
+
+```sh
+cpp/build/linux/check/linux/rc-usb-check
+```
+
+It writes a line ten times a second: each axis, the buttons pressed, the
+channels and the commands that [rc](../architecture/components/rc.md#the-usb-radio)
+makes of them. With no radio, or while another program holds it, it says so
+and waits. Ctrl-C ends it. The [manual test](tests.md#manual-tests) says what
+to move, and what is expected.
+
 ## AI assistants
 
 [AGENTS.md](../../AGENTS.md), at the root, is the entry point of every

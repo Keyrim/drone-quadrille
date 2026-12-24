@@ -40,3 +40,9 @@ quadrille_linux_executable(motor-sim-check motor_sim_check_main.cpp)
 target_link_libraries(motor-sim-check PRIVATE
     esc-check motor-check quadrille-sim quadrille-esc quadrille-motor quadrille-time-linux
     quadrille-diag-linux)
+
+# The radio plugged in by USB: its raw inputs, its channels and its commands, ten times a second,
+# until a signal.
+quadrille_linux_executable(rc-usb-check rc_usb_check_main.cpp)
+target_link_libraries(rc-usb-check PRIVATE
+    quadrille-rc-linux quadrille-time-linux quadrille-diag-linux)

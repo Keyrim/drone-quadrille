@@ -1,0 +1,246 @@
+#include "rc/linux/usb_radio_channels.hpp"
+#include "rc/linux/usb_radio_map.hpp"
+#include "rc/linux/usb_radio_state.hpp"
+#include "rc/models/rc_channels.hpp"
+
+#include <linux/input-event-codes.h>
+
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+
+namespace quadrille::rc
+{
+namespace
+{
+
+    // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the ranges and
+    // the values of the axes of made-up joysticks, and the microseconds expected of them
+
+    using Kind = UsbRadioInput::Kind;
+
+    /** @brief The width of channel 1 when it is on ABS_X, at a value of a range */
+    std::uint16_t widthOf(const UsbAxis &axis, bool isReversed = false)
+    {
+        UsbRadioMap map{};
+        map.at(0) = {.kind = Kind::AXIS, .code = ABS_X, .isReversed = isReversed};
+        UsbRadioState state;
+        state.axes.at(ABS_X) = axis;
+        return channelsOf(state, map).at(0);
+    }
+
+    /** @brief The width of channel 1 when it is on BTN_TRIGGER, pressed or not */
+    std::uint16_t widthOf(bool isPressed, bool isReversed)
+    {
+        UsbRadioMap map{};
+        map.at(0) = {.kind = Kind::BUTTON, .code = BTN_TRIGGER, .isReversed = isReversed};
+        UsbRadioState state;
+        state.pressed.set(BTN_TRIGGER, isPressed);
+        return channelsOf(state, map).at(0);
+    }
+
+    /** @brief What a device has, by the codes of its axes and of its buttons */
+    UsbDeviceInputs inputsOf(std::initializer_list<std::size_t> axes,
+                             std::initializer_list<std::size_t> buttons)
+    {
+        UsbDeviceInputs inputs;
+        for (const std::size_t axis : axes)
+        {
+            inputs.axes.set(axis);
+        }
+        for (const std::size_t button : buttons)
+        {
+            inputs.buttons.set(button);
+        }
+        return inputs;
+    }
+
+    /** @brief A joystick with the six axes of the radio, and one button */
+    UsbDeviceInputs radioInputs()
+    {
+        return inputsOf({ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ}, {BTN_JOYSTICK});
+    }
+
+    TEST(UsbRadioChannels, AnAxisGoesFromItsRangeToTheOneOfAChannel)
+    {
+        EXPECT_EQ(widthOf({.value = 0, .min = 0, .max = 2047}), 1000);
+        EXPECT_EQ(widthOf({.value = 2047, .min = 0, .max = 2047}), 2000);
+        EXPECT_EQ(widthOf({.value = 128, .min = 0, .max = 255}), 1502);
+        EXPECT_EQ(widthOf({.value = -32768, .min = -32768, .max = 32767}), 1000);
+        EXPECT_EQ(widthOf({.value = 0, .min = -32768, .max = 32767}), 1500);
+        EXPECT_EQ(widthOf({.value = 32767, .min = -32768, .max = 32767}), 2000);
+    }
+
+    TEST(UsbRadioChannels, TheWidestRangeDoesNotOverflow)
+    {
+        EXPECT_EQ(widthOf({.value = INT32_MIN, .min = INT32_MIN, .max = INT32_MAX}), 1000);
+        EXPECT_EQ(widthOf({.value = 0, .min = INT32_MIN, .max = INT32_MAX}), 1500);
+        EXPECT_EQ(widthOf({.value = INT32_MAX, .min = INT32_MIN, .max = INT32_MAX}), 2000);
+    }
+
+    TEST(UsbRadioChannels, AReversedAxisGoesTheOtherWay)
+    {
+        EXPECT_EQ(widthOf({.value = 0, .min = 0, .max = 2047}, true), 2000);
+        EXPECT_EQ(widthOf({.value = 2047, .min = 0, .max = 2047}, true), 1000);
+        EXPECT_EQ(widthOf({.value = 128, .min = 0, .max = 255}, true), 1498);
+    }
+
+    TEST(UsbRadioChannels, AValueOutOfItsRangeIsHeldAtTheNearestEnd)
+    {
+        EXPECT_EQ(widthOf({.value = -5, .min = 0, .max = 2047}), 1000);
+        EXPECT_EQ(widthOf({.value = 3000, .min = 0, .max = 2047}), 2000);
+        EXPECT_EQ(widthOf({.value = 3000, .min = 0, .max = 2047}, true), 1000);
+    }
+
+    TEST(UsbRadioChannels, AnAxisWithNoRangeIsAtTheLowEnd)
+    {
+        EXPECT_EQ(widthOf({.value = 7, .min = 7, .max = 7}), 1000);
+        // Reversed too: an axis that tells nothing never arms.
+        EXPECT_EQ(widthOf({.value = 7, .min = 7, .max = 7}, true), 1000);
+    }
+
+    TEST(UsbRadioChannels, AButtonIsAtOneEndOrTheOther)
+    {
+        EXPECT_EQ(widthOf(false, false), 1000);
+        EXPECT_EQ(widthOf(true, false), 2000);
+        EXPECT_EQ(widthOf(false, true), 2000);
+        EXPECT_EQ(widthOf(true, true), 1000);
+    }
+
+    TEST(UsbRadioChannels, AChannelWithNoInputIsAtTheLowEnd)
+    {
+        UsbRadioState state;
+        state.axes.at(ABS_X) = {.value = 2047, .min = 0, .max = 2047};
+        state.pressed.set(BTN_TRIGGER);
+
+        for (const std::uint16_t width : channelsOf(state, UsbRadioMap{}))
+        {
+            EXPECT_EQ(width, 1000);
+        }
+    }
+
+    TEST(UsbRadioChannels, AnInputThatTheStateDoesNotHaveIsAtTheLowEnd)
+    {
+        UsbRadioMap map{};
+        map.at(0) = {.kind = Kind::AXIS, .code = ABS_X};
+        map.at(1) = {.kind = Kind::AXIS, .code = ABS_Y, .isReversed = true};
+        // Codes past the last one of Linux.
+        map.at(2) = {.kind = Kind::AXIS, .code = ABS_CNT, .isReversed = true};
+        map.at(3) = {.kind = Kind::BUTTON, .code = KEY_CNT, .isReversed = true};
+
+        for (const std::uint16_t width : channelsOf(UsbRadioState{}, map))
+        {
+            EXPECT_EQ(width, 1000);
+        }
+    }
+
+    TEST(UsbRadioChannels, EachChannelTakesItsInput)
+    {
+        UsbRadioMap map{};
+        map.at(0) = {.kind = Kind::AXIS, .code = ABS_RY};
+        map.at(4) = {.kind = Kind::BUTTON, .code = BTN_THUMB};
+        map.at(13) = {.kind = Kind::AXIS, .code = ABS_X, .isReversed = true};
+        UsbRadioState state;
+        state.axes.at(ABS_RY) = {.value = 25, .min = 0, .max = 100};
+        state.axes.at(ABS_X) = {.value = 10, .min = 0, .max = 100};
+        state.pressed.set(BTN_THUMB);
+
+        const RcChannels channels = channelsOf(state, map);
+
+        const RcChannels expected{1250,
+                                  1000,
+                                  1000,
+                                  1000,
+                                  2000,
+                                  1000,
+                                  1000,
+                                  1000,
+                                  1000,
+                                  1000,
+                                  1000,
+                                  1000,
+                                  1000,
+                                  1900};
+        EXPECT_EQ(channels, expected);
+    }
+
+    TEST(UsbRadioChannels, AJoystickWithTheInputsOfTheMapIsARadio)
+    {
+        EXPECT_TRUE(isRadio(radioInputs(), FS_I6S_MAP));
+    }
+
+    TEST(UsbRadioChannels, ARadioHasFiveAxes)
+    {
+        EXPECT_TRUE(isRadio(inputsOf({ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY}, {BTN_JOYSTICK}), {}));
+        EXPECT_FALSE(isRadio(inputsOf({ABS_X, ABS_Y, ABS_Z, ABS_RX}, {BTN_JOYSTICK}), {}));
+    }
+
+    TEST(UsbRadioChannels, ARadioHasAButtonOfAJoystickOrOfAGamepad)
+    {
+        UsbDeviceInputs inputs = radioInputs();
+        inputs.buttons.reset();
+        EXPECT_FALSE(isRadio(inputs, FS_I6S_MAP));
+
+        // Those on either side are of other devices.
+        inputs.buttons.set(BTN_JOYSTICK - 1);
+        inputs.buttons.set(BTN_THUMBR + 1);
+        EXPECT_FALSE(isRadio(inputs, FS_I6S_MAP));
+
+        inputs.buttons.set(BTN_THUMBR);
+        EXPECT_TRUE(isRadio(inputs, FS_I6S_MAP));
+    }
+
+    TEST(UsbRadioChannels, WhatIsTouchedIsNotARadio)
+    {
+        UsbDeviceInputs touched = radioInputs();
+        touched.buttons.set(BTN_TOUCH);
+        EXPECT_FALSE(isRadio(touched, FS_I6S_MAP));
+        EXPECT_FALSE(isRadio(touched, {}));
+
+        UsbDeviceInputs multitouch = radioInputs();
+        multitouch.axes.set(ABS_MT_POSITION_X);
+        EXPECT_FALSE(isRadio(multitouch, FS_I6S_MAP));
+        EXPECT_FALSE(isRadio(multitouch, {}));
+    }
+
+    TEST(UsbRadioChannels, ARadioHasEachInputOfTheFirstFiveChannels)
+    {
+        for (const std::size_t missing : {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY})
+        {
+            SCOPED_TRACE(missing);
+            UsbDeviceInputs inputs = radioInputs();
+            inputs.axes.reset(missing);
+            // Five axes are left: only the map refuses it.
+            EXPECT_TRUE(isRadio(inputs, {}));
+            EXPECT_FALSE(isRadio(inputs, FS_I6S_MAP));
+        }
+
+        // The sixth channel is not used.
+        UsbDeviceInputs inputs = radioInputs();
+        inputs.axes.reset(ABS_RZ);
+        EXPECT_TRUE(isRadio(inputs, FS_I6S_MAP));
+    }
+
+    TEST(UsbRadioChannels, ARadioHasTheButtonOfItsMap)
+    {
+        UsbRadioMap map = FS_I6S_MAP;
+        map.at(4) = {.kind = Kind::BUTTON, .code = BTN_THUMB};
+        UsbDeviceInputs inputs = radioInputs();
+        EXPECT_FALSE(isRadio(inputs, map));
+
+        inputs.buttons.set(BTN_THUMB);
+        EXPECT_TRUE(isRadio(inputs, map));
+
+        // Codes past the last one of Linux: no device has them.
+        map.at(4) = {.kind = Kind::BUTTON, .code = KEY_CNT};
+        EXPECT_FALSE(isRadio(inputs, map));
+        map.at(4) = {.kind = Kind::AXIS, .code = ABS_CNT};
+        EXPECT_FALSE(isRadio(inputs, map));
+    }
+
+    // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
+
+} // namespace
+} // namespace quadrille::rc
