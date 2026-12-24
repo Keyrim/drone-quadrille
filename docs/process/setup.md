@@ -189,12 +189,11 @@ rotors, start Gazebo with `--own-motors`, then this:
 cpp/build/linux/check/linux/motor-sim-check
 ```
 
-To measure what the lockstep costs Gazebo, the code of the drone in the loop, over
-the Unix socket or UDP, start Gazebo with `--own-motors`, then this, on a laptop
-that does nothing else:
+To measure what the lockstep costs Gazebo, the code of the drone in the loop, start
+Gazebo with `--own-motors`, then this, on a laptop that does nothing else:
 
 ```sh
-cpp/build/linux/check/linux/lockstep-sim-check [--udp] [--seconds <n>]
+cpp/build/linux/check/linux/lockstep-sim-check [--seconds <n>]
 ```
 
 [The manual tests](tests.md#manual-tests) say what each logs, and what is expected.

@@ -176,39 +176,36 @@ A change of one of them raises the version of the protocol
 ([step_link.hpp](../../../cpp/lib/sim/include/sim/constants/step_link.hpp)). A
 message of another size, or an answer to another frame, ends the link.
 
-It goes over one of two transports, behind `AbsStepTransport`:
-
-- a Unix socket, named `quadrille-sim/<GZ_PARTITION>/<drone>` in the abstract
-  namespace: a crash leaves no file, and two Gazebo with two partitions do not
-  mix;
-- UDP on 127.0.0.1, at the port 14600.
-
-The plugin listens on both; when one of the two is taken, the other serves
-alone. The program picks one in `SimConfig`, the Unix socket by default. No
-program offers UDP, except `lockstep-sim-check --udp`. TBD: which transport
-stays; blocked by the owner's choice
-([ADR-0008](../../decisions/0008-gazebo-waits-for-the-drone.md)).
+The messages go over a Unix socket
+([ADR-0008](../../decisions/0008-gazebo-waits-for-the-drone.md)), behind
+`AbsStepTransport`. Its name is `quadrille-sim/<GZ_PARTITION>/<drone>`, in the
+abstract namespace: a crash leaves no file, and two Gazebo with two partitions do
+not mix. When the plugin cannot listen, as another Gazebo has the name or the
+partition makes it too long, it logs the reason as an error, and the world runs with
+no program.
 
 ### Joining and leaving
 
-| What happens                                               | Gazebo                                                                 | The program of the drone                    |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------- |
-| It starts, Gazebo running or paused                        | Welcomes it, then waits for it from the next step on.                  | Goes on.                                    |
-| No Gazebo answers                                          | -                                                                      | Looks for one for 5 s, then `init()` fails. |
-| Another program has the drone                              | Answers that the place is taken.                                       | `init()` fails.                             |
-| The two have two versions of the protocol                  | Tells it.                                                              | `init()` fails.                             |
-| A step of the world is not 1 ms, one sample                | Sees it leave.                                                         | Leaves, `init()` fails.                     |
-| It stops or crashes                                        | Sees it at once, a crash over UDP at the next frame or limit; goes on. | -                                           |
-| It gives no answer for 1 s of real time, whatever holds it | Tells it, ends the link, goes on.                                      | Ends in failure, once it runs again.        |
-| The world is reset                                         | Tells it, ends the link; a new program may join.                       | Ends in failure.                            |
-| Gazebo closes                                              | -                                                                      | Ends in failure.                            |
+| What happens                                               | Gazebo                                                | The program of the drone                    |
+| ---------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------- |
+| It starts, Gazebo running or paused                        | Welcomes it, then waits for it from the next step on. | Goes on.                                    |
+| No Gazebo answers                                          | -                                                     | Looks for one for 5 s, then `init()` fails. |
+| Another program has the drone                              | Answers that the place is taken.                      | `init()` fails.                             |
+| The two have two versions of the protocol                  | Tells it.                                             | `init()` fails.                             |
+| A step of the world is not 1 ms, one sample                | Sees it leave.                                        | Leaves, `init()` fails.                     |
+| It stops or crashes                                        | Sees it at once, goes on.                             | -                                           |
+| It gives no answer for 1 s of real time, whatever holds it | Tells it, ends the link, goes on.                     | Ends in failure, once it runs again.        |
+| The world is reset                                         | Tells it, ends the link; a new program may join.      | Ends in failure.                            |
+| Gazebo closes                                              | -                                                     | Ends in failure.                            |
 
 `linkState()` says where the link is, and why it was not made or has ended;
 `describe()` gives the sentence that the programs show. A program that does not
 answer is dropped at the same limit whatever holds it: a slow step, an endless loop,
-a SIGSTOP or a breakpoint. Gazebo shows
-only its errors by default: that a port is taken, or that a program left or was
-too late, is seen with `gz sim -v 3` only; the program itself says why it ends.
+a SIGSTOP or a breakpoint.
+
+Gazebo shows only its errors by default, such as a socket or a sensor refused. That a
+program left or was too late is seen with `gz sim -v 3` only; the program itself says
+why it ends.
 
 ### What the lockstep costs
 
@@ -220,16 +217,14 @@ at a step, before the physics, until the answer is there, not a round trip. The
 camera, 1280 x 720 at 60 images a second, its images read by a program, is not in
 the world of this repository.
 
-| World      | Drone     | Real-time factor at 1 | Factor flat out | Mean wait at 1 | Mean wait flat out |
-| ---------- | --------- | --------------------- | --------------- | -------------- | ------------------ |
-| No camera  | None      | -                     | 14              | -              | -                  |
-| No camera  | Over Unix | 1.000                 | 11.2            | 1.8 µs         | 5.4 µs             |
-| No camera  | Over UDP  | 1.000                 | 10.7            | 1.9 µs         | 5.7 µs             |
-| The camera | None      | 1.000                 | 3.3             | -              | -                  |
-| The camera | Over Unix | 1.000                 | 2.7             | 2.6 µs         | 38 µs              |
-| The camera | Over UDP  | 1.000                 | 2.7             | 2.2 µs         | 24 µs              |
+| World      | Drone | Real-time factor at 1 | Factor flat out | Mean wait at 1 | Mean wait flat out |
+| ---------- | ----- | --------------------- | --------------- | -------------- | ------------------ |
+| No camera  | None  | -                     | 14              | -              | -                  |
+| No camera  | One   | 1.000                 | 11.2            | 1.8 µs         | 5.4 µs             |
+| The camera | None  | 1.000                 | 3.3             | -              | -                  |
+| The camera | One   | 1.000                 | 2.7             | 2.6 µs         | 38 µs              |
 
-At real time, the wait is about 2 µs out of the 1000 of a step. Over all the
+At real time, the mean wait is under 3 µs out of the 1000 of a step. Over all the
 runs with a drone, 99 % of the waits of each stayed under 10 µs at real time and
 under 0.5 ms flat out, and the longest wait was 2.3 ms. No sample was missing or
 written over.
@@ -279,11 +274,3 @@ sets the pose of the drone: the gyroscope does not see such a move.
   board: [the tests of attitude](../../process/tests.md) look for one.
 - A breakpoint that holds a program for more than 1 s ends its flight
   ([joining and leaving](#joining-and-leaving)): start the program again.
-- Over UDP, a Gazebo killed between two steps is taken for a pause by the drone,
-  whose program goes on: stop it by hand.
-- Over UDP, a crash while Gazebo is paused keeps the place taken
-  ([joining and leaving](#joining-and-leaving)): let Gazebo make a step before a
-  new program joins.
-- UDP has one port, whatever the partition: of two Gazebo, the first takes it, and
-  a program over UDP joins that one, which may not be its own. Run one Gazebo to
-  use UDP.

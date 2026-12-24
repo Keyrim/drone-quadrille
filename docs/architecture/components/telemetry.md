@@ -565,10 +565,10 @@ on the network, started fresh: the verdict checks one start of one drone.
   ([the figures of the board](#the-memory-on-the-board)).
 - The thread falls behind when `datalink` holds its lock long or the loop
   leaves it little time: the queue fills, and samples are lost, counted. In
-  simulation, a stall of the clock of Gazebo does the same: its steps then come
-  at once, faster than the passes, which are on the system clock. A drone may
-  lose a few samples this way just after its start
-  ([tests](../../process/tests.md#manual-tests)).
+  simulation, a Gazebo that goes much faster than real time does the same, as the
+  passes are on the system clock. With the example YAML file, on 2026-12-24, no
+  sample was lost at real time nor at 5 times it; some were with Gazebo as fast as
+  it goes.
 - A `backend` that restarts while a drone runs opens a new file: the rows of
   one start of the drone may be in two files, and the descriptions are sent
   again at its next configuration.

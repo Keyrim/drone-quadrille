@@ -42,15 +42,30 @@ How the two exchange a step:
   one port, whatever the partition, so a program may join a Gazebo that is not its
   own.
 
+The last two were built behind one interface, with the same messages, and measured
+in turn on 2026-12-24, on commit `214c386`, in the conditions of
+[sim](../architecture/components/sim.md#what-the-lockstep-costs):
+
+| World      | Measure                   | Unix socket | UDP    |
+| ---------- | ------------------------- | ----------- | ------ |
+| No camera  | Factor flat out           | 11.2        | 10.7   |
+| No camera  | Mean wait at the factor 1 | 1.8 µs      | 1.9 µs |
+| No camera  | Mean wait flat out        | 5.4 µs      | 5.7 µs |
+| The camera | Factor flat out           | 2.7         | 2.7    |
+| The camera | Mean wait at the factor 1 | 2.6 µs      | 2.2 µs |
+| The camera | Mean wait flat out        | 38 µs       | 24 µs  |
+
+Both hold the factor 1, with and without the camera, and neither lost a sample.
+
 ## Decision
 
 - A plugin in the model of the drone sends the sensors of each step to the
   program of the drone, and waits for its answer before the next physics
   ([sim](../architecture/components/sim.md#the-step)).
-- The two transports, Unix socket and UDP, are built behind one interface, with
-  the same messages, structs sent as their bytes. TBD: which one stays; blocked
-  by the owner's choice on
-  [the measures](../architecture/components/sim.md#what-the-lockstep-costs).
+- The two exchange over the Unix socket alone, with messages that are structs sent
+  as their bytes. UDP is not kept: the simulation runs on one laptop, where UDP
+  gains 0.4 µs a step at most at the factor 1, and brings the cons above. The
+  interface of the transport stays.
 
 ## Consequences
 
@@ -61,6 +76,7 @@ How the two exchange a step:
 - The plugin makes the sensors of the drone, in place of the systems of Gazebo,
   and calculates the barometer itself
   ([sim](../architecture/components/sim.md#the-simulated-sensors)).
+- Gazebo and the program of a drone run on one machine.
 - Gazebo loads a library of this repository, built before it starts.
 - A reset of the world ends the program of the drone, whose time never goes
   back.

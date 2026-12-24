@@ -82,7 +82,7 @@ flowchart LR
         WP[web page]
     end
     R([FPV radio]) -->|"sticks [USB joystick]"| BE
-    FC <-->|"time, sensors, motor commands [Unix socket or UDP]"| GZ([Gazebo])
+    FC <-->|"time, sensors, motor commands [Unix socket]"| GZ([Gazebo])
     GZ -->|"exact state [gz-transport]"| BE
     BE <-->|"drone data, sticks [UDP, localhost]"| FC
     BE <-->|"page, actions [HTTP, WebSocket]"| WP
