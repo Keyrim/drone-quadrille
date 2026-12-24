@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <gz/math/Inertial.hh>
 #include <gz/math/Vector3.hh>
 #include <sdf/Element.hh>
 #include <sdf/Joint.hh>
@@ -16,8 +17,10 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace quadrille::sim
@@ -26,6 +29,22 @@ namespace
 {
 
     constexpr std::size_t MOTORS = 4; ///< The motors of the drone
+
+    // The figures of the design (docs/architecture/components/sim.md): a typical 5-inch.
+    constexpr double MASS = 0.70;                                    ///< In kg, rotors included
+    constexpr std::array<double, 3> INERTIA{0.0018, 0.0022, 0.0036}; ///< X, Y, Z, in kg.m2
+    constexpr double INERTIA_TOLERANCE = 0.02;                       ///< Of each, as a share of it
+    constexpr double ARM = 0.0795;       ///< From the centre to a motor, along X and along Y, in m
+    constexpr double MOST_THRUST = 12.0; ///< Of a motor, in N
+
+    /** @brief The figures of each motor, by the name of their element in its plugin */
+    constexpr std::array<std::pair<const char *, double>, 5> MOTOR_FIGURES{{
+        {"momentConstant", 0.013},
+        {"timeConstantUp", 0.020},
+        {"timeConstantDown", 0.030},
+        {"rotorDragCoefficient", 8.06428e-05},
+        {"rollingMomentCoefficient", 1e-06},
+    }};
 
     /** @brief Where a rotor is, and the way it turns */
     struct RotorPlace
@@ -51,13 +70,13 @@ namespace
         return "rotor_" + std::to_string(rotor) + "_joint";
     }
 
-    /** @brief The frame of the drone, the SDF that holds its motors (gazebo/common/) */
+    /** @brief The model of the drone, the SDF that holds its motors (gazebo/quad/) */
     class GazeboModelTest : public testing::Test
     {
       protected:
         void SetUp() override
         {
-            const sdf::Errors errors = m_root.Load(QUADRILLE_QUAD_FRAME_SDF);
+            const sdf::Errors errors = m_root.Load(QUADRILLE_QUAD_SDF);
             ASSERT_TRUE(errors.empty()) << errors.front().Message();
             ASSERT_NE(m_root.Model(), nullptr);
             for (sdf::ElementPtr plugin = m_root.Model()->Element()->FindElement("plugin");
@@ -140,8 +159,9 @@ namespace
             ASSERT_NE(joint, nullptr) << place.name;
             const sdf::Link *link = m_root.Model()->LinkByName(joint->ChildName());
             ASSERT_NE(link, nullptr) << place.name;
-            EXPECT_GT(link->RawPose().X() * place.forward, 0.0) << place.name;
-            EXPECT_GT(link->RawPose().Y() * place.left, 0.0) << place.name;
+            // Brought to the front left by its signs: the side and the distance in one.
+            EXPECT_NEAR(link->RawPose().X() * place.forward, ARM, 1e-6) << place.name;
+            EXPECT_NEAR(link->RawPose().Y() * place.left, ARM, 1e-6) << place.name;
         }
     }
 
@@ -165,6 +185,46 @@ namespace
             // Gazebo turns a rotor around this axis: one that points down would swap the ways.
             ASSERT_NE(joint->Axis(), nullptr) << rotor;
             EXPECT_EQ(joint->Axis()->Xyz(), gz::math::Vector3d::UnitZ) << rotor;
+        }
+    }
+
+    TEST_F(GazeboModelTest, WeighsAsTheDesign)
+    {
+        gz::math::Inertiald whole;
+        for (std::uint64_t index = 0; index < m_root.Model()->LinkCount(); ++index)
+        {
+            gz::math::Inertiald inertial;
+            const sdf::Errors errors =
+                m_root.Model()->LinkByIndex(index)->ResolveInertial(inertial, "__model__");
+            ASSERT_TRUE(errors.empty()) << errors.front().Message();
+            whole += inertial;
+        }
+
+        EXPECT_NEAR(whole.MassMatrix().Mass(), MASS, 0.001);
+        // About the centre of mass, along the axes of the model.
+        EXPECT_NEAR(whole.Moi()(0, 0), INERTIA[0], INERTIA_TOLERANCE * INERTIA[0]);
+        EXPECT_NEAR(whole.Moi()(1, 1), INERTIA[1], INERTIA_TOLERANCE * INERTIA[1]);
+        EXPECT_NEAR(whole.Moi()(2, 2), INERTIA[2], INERTIA_TOLERANCE * INERTIA[2]);
+    }
+
+    TEST_F(GazeboModelTest, EachMotorGivesTwelveNewtons)
+    {
+        for (const sdf::ElementPtr &motor : m_motors)
+        {
+            EXPECT_NEAR(motor->Get<double>("motorConstant") * MOST_ROTOR_SPEED * MOST_ROTOR_SPEED,
+                        MOST_THRUST,
+                        0.02);
+        }
+    }
+
+    TEST_F(GazeboModelTest, EachMotorIsThatOfTheDesign)
+    {
+        for (const sdf::ElementPtr &motor : m_motors)
+        {
+            for (const auto &[figure, value] : MOTOR_FIGURES)
+            {
+                EXPECT_DOUBLE_EQ(motor->Get<double>(figure), value) << figure;
+            }
         }
     }
 

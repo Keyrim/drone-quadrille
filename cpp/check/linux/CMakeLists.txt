@@ -34,8 +34,8 @@ target_link_libraries(attitude-sim-check PRIVATE
     attitude-check quadrille-sim quadrille-imu quadrille-baro quadrille-attitude
     quadrille-time-linux quadrille-diag-linux telemetry-test-support)
 
-# Each motor of the drone of Gazebo, without its autopilot, turned by its place, and the motor cut,
-# checked on the speeds of the rotors.
+# Each motor of the drone of Gazebo turned by its place, and the motor cut, checked on the speeds
+# of the rotors.
 quadrille_linux_executable(motor-sim-check motor_sim_check_main.cpp)
 target_link_libraries(motor-sim-check PRIVATE
     esc-check motor-check quadrille-sim quadrille-esc quadrille-motor quadrille-time-linux

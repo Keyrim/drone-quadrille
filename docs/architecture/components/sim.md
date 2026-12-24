@@ -126,27 +126,32 @@ A command is sent from [a step](#the-step) only.
 
 ## The drone and the world
 
-The autopilot of Gazebo hides the commands of the motors. So the drone, `quad`, exists
-with it and without it, over one frame:
+The drone, `quad`, is one [model](../../../cpp/lib/sim/gazebo/quad/model.sdf): its body,
+its motors and its sensors. Its motors turn at the speeds of
+[the simulated ESC](#the-simulated-esc), and the speeds of its rotors are published.
 
-| Model                                                                                  | What it holds                                                                                                                        |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| [The frame](../../../cpp/lib/sim/gazebo/common/quad_frame/model.sdf)                   | The body, the motors and the sensors.                                                                                                |
-| [With the autopilot](../../../cpp/lib/sim/gazebo/autopilot/quad/model.sdf), by default | The frame, and the autopilot, which flies it.                                                                                        |
-| [Without it](../../../cpp/lib/sim/gazebo/own-motors/quad/model.sdf)                    | The frame, which turns its motors at the speeds of [the simulated ESC](#the-simulated-esc), and the speeds of its rotors, published. |
+It is a typical 5-inch. None of these figures is measured on the drone:
 
-Both have the same name and the same sensors: the world is the same, and
-[setup](../../process/setup.md#simulation) says how to start each.
+| Figure                                             | Value                                 | From                                                                                |
+| -------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------- |
+| Mass, battery and rotors included                  | 0.70 kg                               | Typical, 6S                                                                         |
+| Motors from the centre                             | 0.0795 m along X and along Y          | 225 mm from a motor to the opposite one                                             |
+| Inertia of the whole drone, X, Y, Z                | 0.0018, 0.0022, 0.0036 kg·m²          | Estimated from the mass and the size                                                |
+| Highest thrust of a motor                          | 12 N, 7 times the weight for the four | A 2207 motor at 6S, under its static thrust                                         |
+| Highest speed of a rotor                           | 2800 rad/s                            | 1750 KV at 6S, loaded                                                               |
+| `motorConstant`                                    | 1.531e-6                              | 12 / 2800²                                                                          |
+| `momentConstant`                                   | 0.013 m                               | Estimated for a 5.1-inch propeller                                                  |
+| Time constants, up and down                        | 0.020 and 0.030 s                     | Estimated                                                                           |
+| `rotorDragCoefficient`, `rollingMomentCoefficient` | 8.06428e-5 and 1e-6                   | Those of the X3, the example quadcopter of Gazebo: about 24 m/s held at 45° of tilt |
+| Body that touches the ground                       | 0.22 × 0.22 × 0.06 m                  | The size of the frame                                                               |
+
+Hovering takes 14 % of the throttle. The rotors have a mass, taken from the one of the
+body, so that the whole makes 0.70 kg.
 
 The sensors are the IMU, a sample per step of the physics, the compass and the
 barometer. Their noise and their bias are in the model, so the drone does not know
 them, and the exact attitude is left out of the message of the IMU. Their topics hold
-the name of the drone; those of the motors and of the autopilot are fixed, for one
-drone.
-
-Debt: the masses and the motors are those of the example quadcopter of Gazebo, the X3,
-for which the autopilot is set. They give way to the figures of the 5-inch, and the
-drone with the autopilot goes, when the control of the drone flies it.
+the name of the drone; those of the motors are fixed, for one drone.
 
 The [world](../../../cpp/lib/sim/gazebo/flight.sdf) `flight` gives its magnetic field by
 hand, so that the magnetic north is exactly its Y axis. Its window has no panel that

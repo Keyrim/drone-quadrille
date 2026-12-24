@@ -8,7 +8,7 @@
 // program stops the simulation, which is to stop the rotors within 1 s. It logs a line per phase,
 // then passed or FAILED, and returns 0 or 1. It waits for a paused Gazebo to go on, and fails when
 // nothing comes from it any more; SIGINT or SIGTERM stops the rotors, and fails it. Gazebo is
-// started before it with scripts/gazebo.sh --own-motors (docs/process/tests.md).
+// started before it with scripts/gazebo.sh (docs/process/tests.md).
 //
 // Usage: motor-sim-check
 
@@ -75,11 +75,11 @@ using std::chrono::milliseconds;
 
 constexpr std::string_view DRONE = "quad"; ///< The drone in the world of cpp/lib/sim/gazebo/
 
-/** @brief The topic of the joints of the drone, its rotors, without its autopilot */
+/** @brief The topic of the joints of the drone, its rotors */
 constexpr std::string_view ROTORS_TOPIC = "/quad/rotors";
 
-constexpr float THRUST = 0.04F;       ///< The thrust of a motor that turns
-constexpr float CLIMB_THRUST = 0.75F; ///< That of the four to leave the ground
+constexpr float THRUST = 0.04F;      ///< The thrust of a motor that turns
+constexpr float CLIMB_THRUST = 0.2F; ///< That of the four to leave the ground
 // With none, sequenceOf() gives the climb a length of 0, which the check would never leave.
 static_assert(CLIMB_THRUST > 0.0F);
 
@@ -545,7 +545,7 @@ int main()
         sim.stop();
         // No logs yet: they read the time of sim.
         std::cerr << "motor-sim-check: no time came from Gazebo, or gz-transport refused a topic; "
-                     "start Gazebo first, with scripts/gazebo.sh --own-motors\n";
+                     "start Gazebo first, with scripts/gazebo.sh\n";
         return EXIT_FAILURE;
     }
     const quadrille::time::Clocks clocks{.system = timers, .logical = sim.logicalTimers()};
@@ -589,7 +589,7 @@ int main()
     {
         sim.stop();
         logger.error() << "no speed of a rotor on " << ROTORS_TOPIC
-                       << ": start Gazebo with scripts/gazebo.sh --own-motors";
+                       << ": start Gazebo with scripts/gazebo.sh";
         return EXIT_FAILURE;
     }
 

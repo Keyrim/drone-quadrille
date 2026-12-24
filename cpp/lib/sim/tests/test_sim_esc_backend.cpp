@@ -393,7 +393,7 @@ namespace
         const SimMotors motors = simMotorsOf("quad");
 
         EXPECT_EQ(motors.topic, "/quad/command/motor_speed");
-        EXPECT_EQ(motors.maxSpeed, 800.0);
+        EXPECT_EQ(motors.maxSpeed, 2800.0);
     }
 
 } // namespace

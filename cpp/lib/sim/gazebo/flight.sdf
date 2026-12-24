@@ -141,14 +141,6 @@
           <property key="state" type="string">docked</property>
         </gz-gui>
       </plugin>
-      <!-- Flies it: gives a speed to its autopilot. -->
-      <plugin filename="Teleop" name="Fly the drone">
-        <gz-gui>
-          <title>Fly the drone</title>
-          <property key="state" type="string">docked</property>
-        </gz-gui>
-        <topic>/quad/cmd_vel</topic>
-      </plugin>
     </gui>
 
     <light name="sun" type="directional">
@@ -188,7 +180,7 @@
     <!-- On the ground, facing east. -->
     <include>
       <uri>model://quad</uri>
-      <pose>0 0 0.055 0 0 0</pose>
+      <pose>0 0 0.035 0 0 0</pose>
     </include>
   </world>
 </sdf>
