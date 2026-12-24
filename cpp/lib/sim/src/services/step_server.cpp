@@ -96,35 +96,42 @@ StepServer::Wait StepServer::checkDrone()
 
 void StepServer::greet(std::chrono::nanoseconds time, std::chrono::nanoseconds step)
 {
-    takeVisitor();
-    if (!m_visitor)
+    takeVisitors();
+    for (auto visitor = m_visitors.begin(); visitor != m_visitors.end();)
     {
-        return;
+        visitor = hear(*visitor, time, step) ? m_visitors.erase(visitor) : visitor + 1;
     }
+}
+
+void StepServer::takeVisitors()
+{
+    for (const auto &transport : m_transports)
+    {
+        if (auto channel = transport->accept())
+        {
+            m_visitors.push_back(
+                {.channel = std::move(channel), .since = std::chrono::steady_clock::now()});
+        }
+    }
+}
+
+bool StepServer::hear(Visitor &visitor,
+                      std::chrono::nanoseconds time,
+                      std::chrono::nanoseconds step)
+{
     StepHello hello;
-    const auto result = m_visitor->receive(hello, std::chrono::nanoseconds::zero());
+    const auto result = visitor.channel->receive(hello, std::chrono::nanoseconds::zero());
     if (result == StepChannel::ReceiveResult::OK)
     {
-        welcome(hello, time, step);
+        welcome(visitor, hello, time, step);
+        return true;
     }
-    else if (result != StepChannel::ReceiveResult::TIMEOUT ||
-             std::chrono::steady_clock::now() - m_visitorSince >= m_answerTimeout)
-    {
-        m_visitor.reset();
-    }
+    return result != StepChannel::ReceiveResult::TIMEOUT ||
+           std::chrono::steady_clock::now() - visitor.since >= m_answerTimeout;
 }
 
-void StepServer::takeVisitor()
-{
-    for (auto transport = m_transports.begin(); !m_visitor && transport != m_transports.end();
-         ++transport)
-    {
-        m_visitor = (*transport)->accept();
-        m_visitorSince = std::chrono::steady_clock::now();
-    }
-}
-
-void StepServer::welcome(const StepHello &hello,
+void StepServer::welcome(Visitor &visitor,
+                         const StepHello &hello,
                          std::chrono::nanoseconds time,
                          std::chrono::nanoseconds step)
 {
@@ -138,15 +145,15 @@ void StepServer::welcome(const StepHello &hello,
         answer.result = JoinResult::BUSY;
     }
     // A visitor refused, or gone, is dropped.
-    if (m_visitor->send(answer) == StepChannel::SendResult::OK && answer.result == JoinResult::OK)
+    if (visitor.channel->send(answer) == StepChannel::SendResult::OK &&
+        answer.result == JoinResult::OK)
     {
-        m_drone = std::move(m_visitor);
+        m_drone = std::move(visitor.channel);
         m_pid = hello.pid;
         m_number = 0;
         m_awaited = false;
         m_waited = std::chrono::nanoseconds::zero();
     }
-    m_visitor.reset();
 }
 
 void StepServer::sendStep(StepFrame frame)

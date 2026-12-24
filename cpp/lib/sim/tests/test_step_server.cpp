@@ -131,6 +131,28 @@ namespace
         server.end(StepFrameKind::WORLD_RESET);
     }
 
+    /** @brief Read the answer of the server to a hello */
+    StepWelcome welcomeOf(StepChannel &drone)
+    {
+        StepWelcome welcome;
+        EXPECT_EQ(drone.receive(welcome, PATIENCE), StepChannel::ReceiveResult::OK);
+        return welcome;
+    }
+
+    /** @brief Call greet() until the server sends something to a visitor, or for PATIENCE */
+    void greetUntilHeard(StepServer &server, StepChannel &visitor)
+    {
+        const auto limit = std::chrono::steady_clock::now() + PATIENCE;
+        StepWelcome welcome;
+        while (visitor.receive(welcome, std::chrono::nanoseconds::zero()) ==
+                   StepChannel::ReceiveResult::TIMEOUT &&
+               std::chrono::steady_clock::now() < limit)
+        {
+            server.greet(TIME, STEP);
+            std::this_thread::sleep_for(1ms);
+        }
+    }
+
     /** @brief Expect one frame of a step, then why the link ends, then its end */
     void expectEnded(StepChannel &drone, StepFrameKind reason)
     {
@@ -376,11 +398,53 @@ namespace
         ASSERT_EQ(m_drone->connect(silent), AbsStepTransport::ConnectResult::OK);
         const auto start = std::chrono::steady_clock::now();
         m_server->greet(TIME, STEP);
-
+        // It holds no place: another one joins while it is heard.
         EXPECT_NE(joinDrone(), nullptr);
+
+        greetUntilHeard(*m_server, *silent);
 
         EXPECT_GE(std::chrono::steady_clock::now() - start, LIMIT);
         expectClosed(*silent);
+    }
+
+    TEST_F(StepServerTest, TheFirstToComeTakesThePlace)
+    {
+        std::unique_ptr<StepChannel> first;
+        std::unique_ptr<StepChannel> second;
+        ASSERT_EQ(m_drone->connect(first), AbsStepTransport::ConnectResult::OK);
+        m_server->greet(TIME, STEP);
+        ASSERT_EQ(m_drone->connect(second), AbsStepTransport::ConnectResult::OK);
+        m_server->greet(TIME, STEP);
+
+        ASSERT_EQ(second->send(StepHello{}), StepChannel::SendResult::OK);
+        ASSERT_EQ(first->send(StepHello{}), StepChannel::SendResult::OK);
+        m_server->greet(TIME, STEP);
+
+        EXPECT_EQ(welcomeOf(*first).result, JoinResult::OK);
+        EXPECT_EQ(welcomeOf(*second).result, JoinResult::BUSY);
+    }
+
+    TEST_F(StepServerTest, ADroneIsNotHeldBackByTheKnocksGivenUp)
+    {
+        constexpr int GIVEN_UP = 3;
+        auto udp = std::make_unique<UdpStepTransport>(0);
+        const UdpStepTransport &listener = *udp;
+        StepServer server{only(std::move(udp))};
+        ASSERT_EQ(server.listen(), 1U);
+        UdpStepTransport drone{listener.port()};
+        // Nothing greets yet: each knock stays queued, and no one says hello for it.
+        for (int knock = 0; knock < GIVEN_UP; ++knock)
+        {
+            std::unique_ptr<StepChannel> channel;
+            ASSERT_EQ(drone.connect(channel), AbsStepTransport::ConnectResult::NO_GAZEBO);
+        }
+
+        const auto start = std::chrono::steady_clock::now();
+        StepWelcome welcome{.result = JoinResult::BUSY};
+        const std::unique_ptr<StepChannel> channel = join(server, drone, welcome);
+
+        EXPECT_EQ(welcome.result, JoinResult::OK);
+        EXPECT_LT(std::chrono::steady_clock::now() - start, ANSWER_TIMEOUT / 5);
     }
 
     TEST_F(StepServerTest, AnAnswerOfAnotherFrameEndsTheLink)

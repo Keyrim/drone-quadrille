@@ -64,7 +64,8 @@ class StepServer final
 
     /**
      * @brief Answer a drone that asks to join, without waiting; to be called at each step, paused
-     *        or not. One visitor is heard at a time, the others wait for their turn
+     *        or not. It takes one new visitor from each transport, and hears every visitor that has
+     *        not said its hello, in the order they came: a silent one holds back no other
      * @param time The simulated time
      * @param step The length of a step of the physics
      */
@@ -89,11 +90,27 @@ class StepServer final
     [[nodiscard]] bool hasDrone() const;
 
   private:
-    /** @brief Take a visitor from the transports, when there is none */
-    void takeVisitor();
+    /** @brief A drone connected, its hello awaited */
+    struct Visitor
+    {
+        std::unique_ptr<StepChannel> channel;        ///< Null once the drone has joined
+        std::chrono::steady_clock::time_point since; ///< When it was taken
+    };
 
-    /** @brief Answer the hello of the visitor, which joins when it is welcome */
-    void welcome(const StepHello &hello,
+    /** @brief Take one new visitor from each transport, when one connects */
+    void takeVisitors();
+
+    /**
+     * @brief Read the hello of a visitor, without waiting, and answer it
+     * @return true when the visitor is done with: joined, refused, or to drop
+     */
+    [[nodiscard]] bool hear(Visitor &visitor,
+                            std::chrono::nanoseconds time,
+                            std::chrono::nanoseconds step);
+
+    /** @brief Answer the hello of a visitor, which joins when it is welcome */
+    void welcome(Visitor &visitor,
+                 const StepHello &hello,
                  std::chrono::nanoseconds time,
                  std::chrono::nanoseconds step);
 
@@ -104,8 +121,7 @@ class StepServer final
     const std::chrono::nanoseconds m_answerTimeout;
     const std::function<bool(std::int32_t)> m_isHeld;
 
-    std::unique_ptr<StepChannel> m_visitor; ///< Connected, its hello awaited
-    std::chrono::steady_clock::time_point m_visitorSince;
+    std::vector<Visitor> m_visitors;      ///< In the order they came
     std::unique_ptr<StepChannel> m_drone; ///< Null when no drone has joined
     std::int32_t m_pid{0};                ///< Of the program of the drone
     std::uint64_t m_number{0};            ///< Of the last frame sent to the drone
