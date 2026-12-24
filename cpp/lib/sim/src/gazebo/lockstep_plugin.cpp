@@ -151,8 +151,11 @@ void LockstepPlugin::PostUpdate(const gz::sim::UpdateInfo &info,
         return;
     }
     StepFrame frame{.timeNs = info.simTime.count()};
-    m_sensors.read(info.simTime, ecm, frame);
-    m_server->sendStep(frame);
+    // With no sample, no frame: the program sees in the times that one is missing.
+    if (m_sensors.read(info.simTime, ecm, frame))
+    {
+        m_server->sendStep(frame);
+    }
 }
 
 void LockstepPlugin::Reset(const gz::sim::UpdateInfo & /*info*/,

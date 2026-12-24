@@ -42,14 +42,17 @@ class DroneSensors final
     /**
      * @brief Measure, after the physics of a step; to be called only once make() returned OK
      *
-     * The IMU measures at each call, the compass and the barometer at the rate of their model.
+     * The IMU measures at each call, the compass and the barometer at the rate of their model. When
+     * the IMU fails, which is logged, the two others wait for the next step; a compass that fails
+     * gives no new field.
      * @param time The simulated time, later than at the call before
      * @param ecm The entities of the world
-     * @param frame Set to what the sensors measured
+     * @param frame Set to what the sensors measured; not to be used when there is no sample
+     * @return Whether the IMU gave its sample
      */
-    void read(std::chrono::steady_clock::duration time,
-              const gz::sim::EntityComponentManager &ecm,
-              StepFrame &frame);
+    [[nodiscard]] bool read(std::chrono::steady_clock::duration time,
+                            const gz::sim::EntityComponentManager &ecm,
+                            StepFrame &frame);
 
   private:
     gz::sim::Entity m_imuEntity{gz::sim::kNullEntity};       ///< Of the IMU, in the world

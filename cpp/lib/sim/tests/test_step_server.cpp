@@ -59,9 +59,10 @@ namespace
                testing::UnitTest::GetInstance()->current_test_info()->name();
     }
 
-    /** @brief The transports of a server, one only */
+    /** @brief The transports of a server, one only, which listens from now on */
     std::vector<std::unique_ptr<AbsStepTransport>> only(std::unique_ptr<AbsStepTransport> transport)
     {
+        EXPECT_EQ(transport->listen(), AbsStepTransport::ListenResult::OK);
         std::vector<std::unique_ptr<AbsStepTransport>> transports;
         transports.push_back(std::move(transport));
         return transports;
@@ -203,7 +204,7 @@ namespace
             serve();
         }
 
-        /** @brief Make the server of the test, and listen */
+        /** @brief Make the server of the test, whose transport listens */
         void serve(std::function<bool(std::int32_t)> isHeld = isTraced)
         {
             m_server.reset();
@@ -211,7 +212,6 @@ namespace
                 only(std::make_unique<UnixStepTransport>(nameOfTheTest())),
                 LIMIT,
                 std::move(isHeld));
-            ASSERT_EQ(m_server->listen(), 1U);
         }
 
         /** @brief Join a drone that is welcome */
@@ -245,9 +245,9 @@ namespace
         const UdpStepTransport &listener = *udp;
         std::vector<std::unique_ptr<AbsStepTransport>> transports =
             only(std::make_unique<UnixStepTransport>(nameOfTheTest() + "/both"));
+        ASSERT_EQ(udp->listen(), AbsStepTransport::ListenResult::OK);
         transports.push_back(std::move(udp));
         StepServer server{std::move(transports), LIMIT};
-        ASSERT_EQ(server.listen(), 2U);
 
         UnixStepTransport unixDrone{nameOfTheTest() + "/both"};
         UdpStepTransport udpDrone{listener.port()};
@@ -430,7 +430,6 @@ namespace
         auto udp = std::make_unique<UdpStepTransport>(0);
         const UdpStepTransport &listener = *udp;
         StepServer server{only(std::move(udp))};
-        ASSERT_EQ(server.listen(), 1U);
         UdpStepTransport drone{listener.port()};
         // Nothing greets yet: each knock stays queued, and no one says hello for it.
         for (int knock = 0; knock < GIVEN_UP; ++knock)
@@ -483,16 +482,6 @@ namespace
         ASSERT_NE(drone, nullptr);
         m_server->sendStep({});
         EXPECT_EQ(frameOf(*drone).number, 1U);
-    }
-
-    TEST_F(StepServerTest, OneTransportTakenLeavesTheOther)
-    {
-        std::vector<std::unique_ptr<AbsStepTransport>> transports =
-            only(std::make_unique<UnixStepTransport>(nameOfTheTest()));
-        transports.push_back(std::make_unique<UdpStepTransport>(0));
-        StepServer server{std::move(transports)};
-
-        EXPECT_EQ(server.listen(), 1U);
     }
 
     /** @brief Whether this process has a tracer, as its own status says */

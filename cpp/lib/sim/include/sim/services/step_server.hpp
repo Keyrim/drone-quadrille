@@ -10,7 +10,6 @@
 #include "sim/utilities/is_traced.hpp"
 
 #include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -38,7 +37,7 @@ class StepServer final
 
     /**
      * @brief Make the end of Gazebo
-     * @param transports Where the drones connect
+     * @param transports Where the drones connect: each listens already
      * @param answerTimeout The longest to wait for an answer, or for the hello of a drone that
      *        connects, in real time
      * @param isHeld Whether a debugger holds the process of a process id: its answer is then waited
@@ -47,12 +46,6 @@ class StepServer final
     explicit StepServer(std::vector<std::unique_ptr<AbsStepTransport>> transports,
                         std::chrono::nanoseconds answerTimeout = ANSWER_TIMEOUT,
                         std::function<bool(std::int32_t)> isHeld = isTraced);
-
-    /**
-     * @brief Listen on each transport
-     * @return The count of the transports that do
-     */
-    [[nodiscard]] std::size_t listen();
 
     /**
      * @brief Wait for the answer of the last frame, before the physics of a step. A drone that left

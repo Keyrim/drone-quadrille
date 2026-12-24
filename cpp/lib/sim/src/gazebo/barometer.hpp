@@ -31,26 +31,32 @@ class Barometer final
     };
 
     /**
-     * @brief Take the model of the barometer, and announce its topic; to be called once
+     * @brief Take the model of the barometer, and announce its topic; the reason of a failure is
+     *        logged
      * @param model The sensor of the SDF, its name and its topic set
      * @return OK when the barometer measures
      */
     [[nodiscard]] LoadResult load(const sdf::Sensor &model);
 
     /**
-     * @brief Measure the pressure when it is time, at the rate of the model, and publish it
+     * @brief Measure the pressure when it is time, at the rate of the model, and publish it; a
+     *        message that does not leave is lost on the topic only
      * @param time The simulated time
      * @param altitude The altitude of the barometer in the world, in m
-     * @return The pressure published, in pascal; empty when it is not time yet
+     * @return The pressure measured, in pascal; empty when it is not time yet
      */
     [[nodiscard]] std::optional<double> measure(std::chrono::steady_clock::duration time,
                                                 double altitude);
 
   private:
-    gz::transport::Node m_node;
-    gz::transport::Node::Publisher m_topic;
-    gz::sensors::NoisePtr m_noise;   ///< Null when the model has none
-    std::string m_frame;             ///< The frame of the messages
+    /** @brief Publish a pressure, in pascal, at a simulated time; a failure is logged */
+    void publish(std::chrono::steady_clock::duration time, double pressure);
+
+    std::optional<gz::transport::Node> m_node;             ///< None before load()
+    std::optional<gz::transport::Node::Publisher> m_topic; ///< None before load()
+    gz::sensors::NoisePtr m_noise;                         ///< Null when the model has none
+    std::string m_name;                                    ///< Of the sensor, for the log
+    std::string m_frame;                                   ///< The frame of the messages
     double m_referenceAltitude{0.0}; ///< Of the origin of the world above the sea, in m
     std::chrono::steady_clock::duration m_period{0}; ///< 0 to measure at each step
     std::chrono::steady_clock::duration m_next{0};   ///< The time of the next measure

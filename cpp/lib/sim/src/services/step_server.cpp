@@ -11,7 +11,6 @@
 #include "sim/types/step_frame_kind.hpp"
 
 #include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -28,19 +27,6 @@ StepServer::StepServer(std::vector<std::unique_ptr<AbsStepTransport>> transports
       m_answerTimeout(answerTimeout),
       m_isHeld(std::move(isHeld))
 {
-}
-
-std::size_t StepServer::listen()
-{
-    std::size_t listening = 0;
-    for (const auto &transport : m_transports)
-    {
-        if (transport->listen() == AbsStepTransport::ListenResult::OK)
-        {
-            ++listening;
-        }
-    }
-    return listening;
 }
 
 StepServer::Wait StepServer::waitForAnswer(StepAnswer &answer)

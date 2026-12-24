@@ -119,16 +119,21 @@ namespace
           </world>
         </sdf>)"};
 
-    /** @brief A world where the drone names the plugin and has no sensor */
-    const std::string WORLD_WITHOUT_SENSORS{R"(<?xml version="1.0"?>
-        <sdf version="1.12">
-          <world name="test">
-            <model name="quad">
-              <link name="body"/>
-              <plugin filename="quadrille-sim-plugin" name="quadrille::sim::LockstepPlugin"/>
-            </model>
-          </world>
-        </sdf>)"};
+    /** @brief A world where the drone names the plugin and has only the sensors given, in SDF */
+    std::string worldWith(const std::string &sensors)
+    {
+        return R"(<?xml version="1.0"?>
+            <sdf version="1.12">
+              <world name="test">
+                <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+                <model name="quad">
+                  <link name="body">)" +
+               sensors + R"(</link>
+                  <plugin filename="quadrille-sim-plugin" name="quadrille::sim::LockstepPlugin"/>
+                </model>
+              </world>
+            </sdf>)";
+    }
 
     /** @brief What a program does of a step: it may complete the answer, whose number is set */
     using Program = std::function<void(const StepFrame &, StepAnswer &)>;
@@ -586,10 +591,12 @@ namespace
         EXPECT_NEAR(seen().back().rotorSpeed, 0.0, 0.1);
     }
 
-    TEST(LockstepPluginWithoutSensorsTest, WelcomesNoDrone)
+    /** @brief Expect the program of a drone to get no answer, from a world that runs all the same
+     */
+    void expectNoDroneWelcomed(const std::string &world)
     {
         gz::common::Console::SetVerbosity(0); // the errors expected are not shown
-        gz::sim::Server gazebo{configOf(WORLD_WITHOUT_SENSORS)};
+        gz::sim::Server gazebo{configOf(world)};
         UnixStepTransport transport{stepSocketNameOf(DRONE)};
         std::unique_ptr<StepChannel> drone;
         ASSERT_EQ(transport.connect(drone), AbsStepTransport::ConnectResult::OK);
@@ -597,6 +604,27 @@ namespace
         EXPECT_TRUE(gazebo.Run(true, 2, false));
         StepWelcome welcome;
         EXPECT_EQ(drone->receive(welcome, 0ns), StepChannel::ReceiveResult::TIMEOUT);
+    }
+
+    TEST(LockstepPluginWithoutSensorsTest, WelcomesNoDrone)
+    {
+        expectNoDroneWelcomed(worldWith(""));
+    }
+
+    // No name of a topic can be made of "@".
+
+    TEST(LockstepPluginWithoutSensorsTest, ARefusedImuWelcomesNoDrone)
+    {
+        expectNoDroneWelcomed(worldWith(R"(<sensor name="imu" type="imu"><topic>@</topic></sensor>
+                         <sensor name="compass" type="magnetometer"/>
+                         <sensor name="barometer" type="air_pressure"/>)"));
+    }
+
+    TEST(LockstepPluginWithoutSensorsTest, ARefusedBarometerWelcomesNoDrone)
+    {
+        expectNoDroneWelcomed(worldWith(R"(<sensor name="imu" type="imu"/>
+                         <sensor name="compass" type="magnetometer"/>
+                         <sensor name="barometer" type="air_pressure"><topic>@</topic></sensor>)"));
     }
 
 } // namespace
