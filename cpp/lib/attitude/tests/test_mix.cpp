@@ -1,0 +1,141 @@
+#include "attitude/constants/control_settings.hpp"
+#include "attitude/utilities/mix.hpp"
+#include "imu/models/vector3.hpp"
+#include "motor/models/motor_thrusts.hpp"
+
+#include <gtest/gtest.h>
+
+#include <random>
+
+namespace quadrille::attitude
+{
+namespace
+{
+
+    using imu::Vector3;
+    using motor::MotorThrusts;
+
+    constexpr float NEAR = 1e-5F;
+
+    /** @brief Mix, and compare the four thrusts, and whether a demand did not fit */
+    void expectMix(float throttle,
+                   const Vector3 &demand,
+                   const MotorThrusts &expected,
+                   bool isReduced)
+    {
+        const MixResult result = mix(throttle, demand);
+
+        const testing::Message about = testing::Message()
+                                       << "throttle " << throttle << ", demand " << demand.x << ' '
+                                       << demand.y << ' ' << demand.z;
+        EXPECT_NEAR(result.thrusts.frontRight, expected.frontRight, NEAR) << about;
+        EXPECT_NEAR(result.thrusts.rearLeft, expected.rearLeft, NEAR) << about;
+        EXPECT_NEAR(result.thrusts.frontLeft, expected.frontLeft, NEAR) << about;
+        EXPECT_NEAR(result.thrusts.rearRight, expected.rearRight, NEAR) << about;
+        EXPECT_EQ(result.isReduced, isReduced) << about;
+    }
+
+    /** @brief Whether a thrust is one that a motor that turns may be given */
+    bool isWithinLimits(float thrust)
+    {
+        return thrust >= IDLE_THRUST && thrust <= MOTOR_CAP;
+    }
+
+    // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the throttles,
+    // the demands and their thrusts are the cases themselves
+
+    TEST(MixTest, EachAxisOnEachPlace)
+    {
+        expectMix(0.5F,
+                  {.x = 0.1F, .y = 0.0F, .z = 0.0F},
+                  {.frontRight = 0.4F, .rearLeft = 0.6F, .frontLeft = 0.6F, .rearRight = 0.4F},
+                  false);
+        expectMix(0.5F,
+                  {.x = 0.0F, .y = 0.1F, .z = 0.0F},
+                  {.frontRight = 0.4F, .rearLeft = 0.6F, .frontLeft = 0.4F, .rearRight = 0.6F},
+                  false);
+        expectMix(0.5F,
+                  {.x = 0.0F, .y = 0.0F, .z = 0.1F},
+                  {.frontRight = 0.4F, .rearLeft = 0.4F, .frontLeft = 0.6F, .rearRight = 0.6F},
+                  false);
+    }
+
+    TEST(MixTest, TheEndsOfTheThrottle)
+    {
+        expectMix(0.0F,
+                  {},
+                  {.frontRight = 0.01F, .rearLeft = 0.01F, .frontLeft = 0.01F, .rearRight = 0.01F},
+                  false);
+        expectMix(1.0F,
+                  {},
+                  {.frontRight = 1.0F, .rearLeft = 1.0F, .frontLeft = 1.0F, .rearRight = 1.0F},
+                  false);
+    }
+
+    TEST(MixTest, TheThrottleMovesForTheDemandToFit)
+    {
+        expectMix(0.0F,
+                  {.x = 0.1F, .y = 0.0F, .z = 0.0F},
+                  {.frontRight = 0.01F, .rearLeft = 0.21F, .frontLeft = 0.21F, .rearRight = 0.01F},
+                  false);
+        expectMix(1.0F,
+                  {.x = 0.1F, .y = 0.0F, .z = 0.0F},
+                  {.frontRight = 0.8F, .rearLeft = 1.0F, .frontLeft = 1.0F, .rearRight = 0.8F},
+                  false);
+    }
+
+    TEST(MixTest, TheYawIsReducedFirst)
+    {
+        expectMix(0.5F,
+                  {.x = 0.4F, .y = 0.0F, .z = 0.3F},
+                  {.frontRight = 0.01F, .rearLeft = 0.81F, .frontLeft = 1.0F, .rearRight = 0.2F},
+                  true);
+        // The other way.
+        expectMix(0.5F,
+                  {.x = -0.4F, .y = 0.0F, .z = -0.3F},
+                  {.frontRight = 1.0F, .rearLeft = 0.2F, .frontLeft = 0.01F, .rearRight = 0.81F},
+                  true);
+    }
+
+    TEST(MixTest, ThenTheRollAndThePitchTogether)
+    {
+        expectMix(0.5F,
+                  {.x = 1.0F, .y = 0.0F, .z = 0.2F},
+                  {.frontRight = 0.01F, .rearLeft = 1.0F, .frontLeft = 1.0F, .rearRight = 0.01F},
+                  true);
+        // The pitch stays the half of the roll: 0.33 and 0.165.
+        expectMix(0.5F,
+                  {.x = 0.6F, .y = 0.3F, .z = 0.0F},
+                  {.frontRight = 0.01F, .rearLeft = 1.0F, .frontLeft = 0.67F, .rearRight = 0.34F},
+                  true);
+    }
+
+    TEST(MixTest, NeverOutOfItsLimits)
+    {
+        constexpr int DRAWS = 10'000;
+        constexpr unsigned SEED = 1;
+        // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a fixed seed, so that a run is reproducible
+        std::mt19937 random(SEED);
+        std::uniform_real_distribution<float> throttles(0.0F, 1.0F);
+        std::uniform_real_distribution<float> demands(-3.0F, 3.0F);
+        for (int draw = 0; draw < DRAWS; ++draw)
+        {
+            const float throttle = throttles(random);
+            const float x = demands(random);
+            const float y = demands(random);
+            const float z = demands(random);
+
+            const MotorThrusts thrusts = mix(throttle, {.x = x, .y = y, .z = z}).thrusts;
+
+            ASSERT_TRUE(isWithinLimits(thrusts.frontRight) && isWithinLimits(thrusts.rearLeft) &&
+                        isWithinLimits(thrusts.frontLeft) && isWithinLimits(thrusts.rearRight))
+                << "throttle " << throttle << ", demand " << x << ' ' << y << ' ' << z << ": "
+                << thrusts.frontRight << ' ' << thrusts.rearLeft << ' ' << thrusts.frontLeft << ' '
+                << thrusts.rearRight;
+        }
+    }
+
+    // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
+
+} // namespace
+} // namespace quadrille::attitude
