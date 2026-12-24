@@ -56,10 +56,11 @@ How the two exchange a step:
 
 - A drone that is slow makes Gazebo slow, and loses no sample, up to 1 s a step,
   past which Gazebo goes on without it.
+- That limit is the one rule, whatever holds the program: a breakpoint of more
+  than 1 s ends its flight, and the program is started again.
 - The plugin makes the sensors of the drone, in place of the systems of Gazebo,
   and calculates the barometer itself
   ([sim](../architecture/components/sim.md#the-simulated-sensors)).
 - Gazebo loads a library of this repository, built before it starts.
 - A reset of the world ends the program of the drone, whose time never goes
   back.
-- A program held by a debugger holds Gazebo.

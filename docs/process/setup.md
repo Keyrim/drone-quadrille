@@ -144,7 +144,9 @@ the drone of Gazebo, which then
 in failure when no Gazebo answers, when Gazebo is closed, when the world is
 reset, or when it answers a step too late
 ([joining and leaving](../architecture/components/sim.md#joining-and-leaving)).
-One program has the drone at a time: stop it before you start a check below.
+One program has the drone at a time: stop it before you start a check below. A
+breakpoint of more than 1 s ends the flight of the program, which is started again,
+while Gazebo goes on.
 
 ```sh
 scripts/gazebo.sh [--headless] [--own-motors]

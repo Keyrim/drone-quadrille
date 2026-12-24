@@ -12,7 +12,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -21,11 +20,9 @@ namespace quadrille::sim
 {
 
 StepServer::StepServer(std::unique_ptr<AbsStepTransport> transport,
-                       std::chrono::nanoseconds answerTimeout,
-                       std::function<bool(std::int32_t)> isHeld)
+                       std::chrono::nanoseconds answerTimeout)
     : m_transport(std::move(transport)),
-      m_answerTimeout(answerTimeout),
-      m_isHeld(std::move(isHeld))
+      m_answerTimeout(answerTimeout)
 {
 }
 
@@ -47,11 +44,7 @@ StepServer::Wait StepServer::waitForAnswer(StepAnswer &answer)
 
     const auto start = std::chrono::steady_clock::now();
     StepAnswer received;
-    auto result = m_drone->receive(received, m_answerTimeout);
-    while (result == StepChannel::ReceiveResult::TIMEOUT && m_isHeld(m_pid))
-    {
-        result = m_drone->receive(received, m_answerTimeout);
-    }
+    const auto result = m_drone->receive(received, m_answerTimeout);
     if (result == StepChannel::ReceiveResult::TIMEOUT)
     {
         end(StepFrameKind::TOO_LATE);
@@ -132,7 +125,6 @@ void StepServer::welcome(Visitor &visitor,
         answer.result == JoinResult::OK)
     {
         m_drone = std::move(visitor.channel);
-        m_pid = hello.pid;
         m_number = 0;
         m_awaited = false;
         m_waited = std::chrono::nanoseconds::zero();

@@ -173,7 +173,7 @@ namespace
             EXPECT_EQ(transport.connect(channel), AbsStepTransport::ConnectResult::OK);
             if (channel)
             {
-                EXPECT_EQ(channel->send(StepHello{.pid = ::getpid()}), StepChannel::SendResult::OK);
+                EXPECT_EQ(channel->send(StepHello{}), StepChannel::SendResult::OK);
                 m_thread =
                     std::thread{[this, frames, held = std::move(channel)] { run(*held, frames); }};
             }
@@ -604,7 +604,7 @@ namespace
         UnixStepTransport transport{stepSocketNameOf(DRONE)};
         std::unique_ptr<StepChannel> drone;
         ASSERT_EQ(transport.connect(drone), AbsStepTransport::ConnectResult::OK);
-        ASSERT_EQ(drone->send(StepHello{.pid = ::getpid()}), StepChannel::SendResult::OK);
+        ASSERT_EQ(drone->send(StepHello{}), StepChannel::SendResult::OK);
         EXPECT_TRUE(gazebo.Run(true, 2, false));
         StepWelcome welcome;
         EXPECT_EQ(drone->receive(welcome, 0ns), StepChannel::ReceiveResult::TIMEOUT);

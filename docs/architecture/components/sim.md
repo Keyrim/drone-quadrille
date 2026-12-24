@@ -191,22 +191,22 @@ stays; blocked by the owner's choice
 
 ### Joining and leaving
 
-| What happens                                 | Gazebo                                                                       | The program of the drone                        |
-| -------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------- |
-| It starts, Gazebo running or paused          | Welcomes it, then waits for it from the next step on.                        | Goes on.                                        |
-| No Gazebo answers                            | -                                                                            | Looks for one for 5 s, then `init()` fails.     |
-| Another program has the drone                | Answers that the place is taken.                                             | `init()` fails.                                 |
-| The two have two versions of the protocol    | Tells it.                                                                    | `init()` fails.                                 |
-| A step of the world is not 1 ms, one sample  | Sees it leave.                                                               | Leaves, `init()` fails.                         |
-| It stops or crashes                          | Sees it at once, a crash over UDP at the next frame or limit; goes on.       | -                                               |
-| It gives no answer for 1 s of real time      | Tells it, ends the link, goes on.                                            | Ends in failure.                                |
-| The same, but a debugger holds it            | Waits with no limit, until the debugger lets it go or ends it.               | Goes on.                                        |
-| The world is reset                           | Tells it, ends the link; a new program may join.                             | Ends in failure.                                |
-| Gazebo closes                                | -                                                                            | Ends in failure.                                |
+| What happens                                               | Gazebo                                                                 | The program of the drone                    |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------- |
+| It starts, Gazebo running or paused                        | Welcomes it, then waits for it from the next step on.                  | Goes on.                                    |
+| No Gazebo answers                                          | -                                                                      | Looks for one for 5 s, then `init()` fails. |
+| Another program has the drone                              | Answers that the place is taken.                                       | `init()` fails.                             |
+| The two have two versions of the protocol                  | Tells it.                                                              | `init()` fails.                             |
+| A step of the world is not 1 ms, one sample                | Sees it leave.                                                         | Leaves, `init()` fails.                     |
+| It stops or crashes                                        | Sees it at once, a crash over UDP at the next frame or limit; goes on. | -                                           |
+| It gives no answer for 1 s of real time, whatever holds it | Tells it, ends the link, goes on.                                      | Ends in failure, once it runs again.        |
+| The world is reset                                         | Tells it, ends the link; a new program may join.                       | Ends in failure.                            |
+| Gazebo closes                                              | -                                                                      | Ends in failure.                            |
 
 `linkState()` says where the link is, and why it was not made or has ended;
-`describe()` gives the sentence that the programs show. A debugger is seen by
-`TracerPid` in `/proc/<pid>/status`, read once the limit is reached. Gazebo shows
+`describe()` gives the sentence that the programs show. A program that does not
+answer is dropped at the same limit whatever holds it: a slow step, an endless loop,
+a SIGSTOP or a breakpoint. Gazebo shows
 only its errors by default: that a port is taken, or that a program left or was
 too late, is seen with `gz sim -v 3` only; the program itself says why it ends.
 
@@ -277,8 +277,8 @@ sets the pose of the drone: the gyroscope does not see such a move.
   with an error of ODE, and its window stays. Close it, and start Gazebo again.
 - One thread hides the races between two components, which each have a thread on the
   board: [the tests of attitude](../../process/tests.md) look for one.
-- A program held by a debugger holds Gazebo
-  ([joining and leaving](#joining-and-leaving)): end the program before Gazebo.
+- A breakpoint that holds a program for more than 1 s ends its flight
+  ([joining and leaving](#joining-and-leaving)): start the program again.
 - Over UDP, a Gazebo killed between two steps is taken for a pause by the drone,
   whose program goes on: stop it by hand.
 - Over UDP, a crash while Gazebo is paused keeps the place taken

@@ -22,8 +22,6 @@
 #include <act_os/clock.hpp>
 #include <act_timer/abs_timer_manager.hpp>
 
-#include <unistd.h>
-
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -169,7 +167,7 @@ LinkState SimManager::join()
     }
 
     // A hello that does not leave has no answer.
-    static_cast<void>(channel->send(StepHello{.pid = ::getpid()}));
+    static_cast<void>(channel->send(StepHello{}));
     StepWelcome welcome;
     switch (channel->receive(welcome, WELCOME_TIMEOUT))
     {

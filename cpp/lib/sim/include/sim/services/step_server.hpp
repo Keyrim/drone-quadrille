@@ -7,11 +7,9 @@
 #include "sim/services/abs_step_transport.hpp"
 #include "sim/services/step_channel.hpp"
 #include "sim/types/step_frame_kind.hpp"
-#include "sim/utilities/is_traced.hpp"
 
 #include <chrono>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <vector>
 
@@ -40,12 +38,9 @@ class StepServer final
      * @param transport Where the drones connect, which listens already; none joins when it does not
      * @param answerTimeout The longest to wait for an answer, or for the hello of a drone that
      *        connects, in real time
-     * @param isHeld Whether a debugger holds the process of a process id: its answer is then waited
-     *        for past the limit
      */
     explicit StepServer(std::unique_ptr<AbsStepTransport> transport,
-                        std::chrono::nanoseconds answerTimeout = ANSWER_TIMEOUT,
-                        std::function<bool(std::int32_t)> isHeld = isTraced);
+                        std::chrono::nanoseconds answerTimeout = ANSWER_TIMEOUT);
 
     /**
      * @brief Wait for the answer of the last frame, before the physics of a step. A drone that left
@@ -112,11 +107,9 @@ class StepServer final
 
     const std::unique_ptr<AbsStepTransport> m_transport;
     const std::chrono::nanoseconds m_answerTimeout;
-    const std::function<bool(std::int32_t)> m_isHeld;
 
     std::vector<Visitor> m_visitors;      ///< In the order they came
     std::unique_ptr<StepChannel> m_drone; ///< Null when no drone has joined
-    std::int32_t m_pid{0};                ///< Of the program of the drone
     std::uint64_t m_number{0};            ///< Of the last frame sent to the drone
     bool m_awaited{false};                ///< The last frame waits for its answer
     bool m_leftUntold{false};             ///< A send found the drone gone

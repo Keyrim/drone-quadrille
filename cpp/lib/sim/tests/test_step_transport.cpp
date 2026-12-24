@@ -31,8 +31,8 @@ namespace
     /** @brief The longest a test waits for what must come */
     constexpr std::chrono::seconds PATIENCE{1};
 
-    /** @brief The process id that the drone which crashes says */
-    constexpr std::int32_t CRASHED_PID = 42;
+    /** @brief The version that the drone which crashes says */
+    constexpr std::uint32_t CRASHED_VERSION = 42;
 
     /** @brief A length that no name of a Unix socket holds */
     constexpr std::size_t TOO_LONG = 200;
@@ -77,7 +77,7 @@ namespace
             std::unique_ptr<StepChannel> channel;
             if (drone.connect(channel) == AbsStepTransport::ConnectResult::OK)
             {
-                static_cast<void>(channel->send(StepHello{.pid = CRASHED_PID}));
+                static_cast<void>(channel->send(StepHello{.version = CRASHED_VERSION}));
             }
             // No destructor runs: nothing says that the link ends.
             ::_exit(0);
@@ -121,12 +121,11 @@ namespace
         Ends ends = join();
         ASSERT_TRUE(ends.gazebo && ends.drone);
 
-        const StepHello hello{.version = 7, .pid = 1234};
+        const StepHello hello{.version = 7};
         ASSERT_EQ(ends.drone->send(hello), StepChannel::SendResult::OK);
         StepHello heard;
         ASSERT_EQ(ends.gazebo->receive(heard, PATIENCE), StepChannel::ReceiveResult::OK);
         EXPECT_EQ(heard.version, 7U);
-        EXPECT_EQ(heard.pid, 1234);
 
         const StepWelcome welcome{.version = 7,
                                   .result = JoinResult::BUSY,
@@ -222,7 +221,7 @@ namespace
 
         StepHello hello;
         ASSERT_EQ(channel->receive(hello, PATIENCE), StepChannel::ReceiveResult::OK);
-        EXPECT_EQ(hello.pid, CRASHED_PID);
+        EXPECT_EQ(hello.version, CRASHED_VERSION);
         EXPECT_EQ(channel->send(StepHello{}), StepChannel::SendResult::CLOSED);
         expectClosed(*channel);
     }

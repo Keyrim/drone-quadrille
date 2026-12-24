@@ -9,26 +9,18 @@
 #include "sim/services/unix_step_transport.hpp"
 #include "sim/types/join_result.hpp"
 #include "sim/types/step_frame_kind.hpp"
-#include "sim/utilities/is_traced.hpp"
 
 #include <gtest/gtest.h>
 
-#include <signal.h> // NOLINT(*-deprecated-headers): kill() comes from it
-#include <stdlib.h> // NOLINT(*-deprecated-headers): WIFSTOPPED() comes from it
-#include <sys/ptrace.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <fstream>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
-#include <utility>
 
 namespace quadrille::sim
 {
@@ -81,8 +73,7 @@ namespace
         EXPECT_EQ(drone.connect(channel), AbsStepTransport::ConnectResult::OK);
         if (channel != nullptr)
         {
-            EXPECT_EQ(channel->send(StepHello{.version = version, .pid = ::getpid()}),
-                      StepChannel::SendResult::OK);
+            EXPECT_EQ(channel->send(StepHello{.version = version}), StepChannel::SendResult::OK);
             server.greet(TIME, STEP);
             EXPECT_EQ(channel->receive(welcome, 0ns), StepChannel::ReceiveResult::OK);
         }
@@ -173,14 +164,7 @@ namespace
         void SetUp() override
         {
             m_drone = std::make_unique<UnixStepTransport>(nameOfTheTest());
-            serve();
-        }
-
-        /** @brief Make the server of the test, whose transport listens */
-        void serve(std::function<bool(std::int32_t)> isHeld = isTraced)
-        {
-            m_server.reset();
-            m_server = std::make_unique<StepServer>(listener(), LIMIT, std::move(isHeld));
+            m_server = std::make_unique<StepServer>(listener(), LIMIT);
         }
 
         /** @brief Join a drone that is welcome */
@@ -336,30 +320,6 @@ namespace
         EXPECT_EQ(m_server->waitForAnswer(m_answer), StepServer::Wait::NOTHING);
     }
 
-    TEST_F(StepServerTest, ADroneHeldByADebuggerIsAwaited)
-    {
-        constexpr int HELD = 3;
-        std::unique_ptr<StepChannel> drone;
-        int asked = 0;
-        // The drone answers from the last limit that finds it held.
-        serve([&drone, &asked](std::int32_t pid) {
-            EXPECT_EQ(pid, ::getpid());
-            if (++asked == HELD)
-            {
-                answerTo(*drone, 1);
-            }
-            return asked <= HELD;
-        });
-        drone = joinDrone();
-        ASSERT_NE(drone, nullptr);
-        m_server->sendStep({});
-
-        const auto start = std::chrono::steady_clock::now();
-        EXPECT_EQ(m_server->waitForAnswer(m_answer), StepServer::Wait::ANSWERED);
-        EXPECT_GE(std::chrono::steady_clock::now() - start, HELD * LIMIT);
-        EXPECT_EQ(asked, HELD);
-    }
-
     TEST_F(StepServerTest, AVisitorThatSaysNothingIsDropped)
     {
         std::unique_ptr<StepChannel> silent;
@@ -454,57 +414,6 @@ namespace
         ASSERT_NE(drone, nullptr);
         m_server->sendStep({});
         EXPECT_EQ(frameOf(*drone).number, 1U);
-    }
-
-    /** @brief Whether this process has a tracer, as its own status says */
-    bool thisProcessHasATracer()
-    {
-        std::ifstream status{"/proc/self/status"};
-        std::string word;
-        while (status >> word)
-        {
-            if (word == "TracerPid:")
-            {
-                status >> word;
-                return word != "0";
-            }
-        }
-        ADD_FAILURE() << "No TracerPid in the status";
-        return false;
-    }
-
-    /**
-     * @brief Start a child process traced by this one, stopped
-     * @return Its process id, negative when it did not start or did not stop
-     */
-    auto startATracedChild()
-    {
-        const auto child = ::fork();
-        if (child == 0)
-        {
-            // The interface of ptrace() of the system is variadic.
-            ::ptrace(PTRACE_TRACEME, 0, nullptr, nullptr); // NOLINT(*-vararg)
-            static_cast<void>(::raise(SIGSTOP));
-            ::_exit(0);
-        }
-        int status = 0;
-        const bool stopped =
-            child > 0 && ::waitpid(child, &status, WUNTRACED) == child && WIFSTOPPED(status);
-        return stopped ? child : -1;
-    }
-
-    TEST(IsTracedTest, SeesATracer)
-    {
-        const auto child = startATracedChild();
-        ASSERT_GT(child, 0);
-
-        EXPECT_TRUE(isTraced(child));
-        EXPECT_EQ(isTraced(::getpid()), thisProcessHasATracer());
-        EXPECT_FALSE(isTraced(std::numeric_limits<std::int32_t>::max()));
-
-        ASSERT_EQ(::kill(child, SIGKILL), 0);
-        int status = 0;
-        ASSERT_EQ(::waitpid(child, &status, 0), child);
     }
 
 } // namespace
