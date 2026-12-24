@@ -216,6 +216,8 @@ namespace
         EXPECT_FALSE(gradeRates(record, PHASE, std::nullopt).isRight);
         EXPECT_FALSE(gradeIdle(record, PHASE).isRight);
         EXPECT_FALSE(gradeClimb(record, PHASE).isRight);
+        EXPECT_FALSE(gradeLowest(record, PHASE - 1, PHASE).isRight);
+        EXPECT_FALSE(gradeHover(record, PHASE).isRight);
         EXPECT_FALSE(gradeCut(record, PHASE).isRight);
     }
 
@@ -240,15 +242,79 @@ namespace
     TEST(FlightGradingTest, TheClimbIsTheHeightAtItsEnd)
     {
         FlightRecord record = emptyRecord();
-        record.heights = {{.time = START + milliseconds{390}, .value = 2.0},
-                          {.time = START + milliseconds{405}, .value = 3.5},
-                          {.time = START + milliseconds{420}, .value = 9.0}};
-        const ClimbGrade grade = gradeClimb(record, PHASE);
+        record.positions = {{.time = START + milliseconds{390}, .value = {.z = 2.0}},
+                            {.time = START + milliseconds{405}, .value = {.z = 3.5}},
+                            {.time = START + milliseconds{420}, .value = {.z = 9.0}}};
+        const HeightGrade grade = gradeClimb(record, PHASE);
         EXPECT_DOUBLE_EQ(grade.height.value_or(0.0), 3.5);
         EXPECT_TRUE(grade.isRight);
 
-        record.heights[1].value = 3.0;
+        record.positions[1].value.z = 3.0;
         EXPECT_FALSE(gradeClimb(record, PHASE).isRight);
+    }
+
+    TEST(FlightGradingTest, TheLowestHeightIsTheOneBetweenTheTwoPhases)
+    {
+        // Low before the end of the first phase, and once the second one started.
+        FlightRecord record = emptyRecord();
+        record.positions = {{.time = START - milliseconds{1}, .value = {.z = 1.0}},
+                            {.time = START, .value = {.z = 8.0}},
+                            {.time = START + milliseconds{200}, .value = {.z = 3.5}},
+                            {.time = START + milliseconds{390}, .value = {.z = 6.0}},
+                            {.time = START + LENGTH, .value = {.z = 2.0}}};
+        const HeightGrade grade = gradeLowest(record, PHASE - 1, PHASE + 1);
+        EXPECT_DOUBLE_EQ(grade.height.value_or(0.0), 3.5);
+        EXPECT_TRUE(grade.isRight);
+
+        record.positions[2].value.z = 3.0;
+        EXPECT_FALSE(gradeLowest(record, PHASE - 1, PHASE + 1).isRight);
+    }
+
+    /** @brief A flight whose drone moves at a speed, in m/s, around the end of the phase */
+    FlightRecord recordOfSpeed(const Position &speed)
+    {
+        constexpr double SECONDS = 0.016;
+        FlightRecord record = emptyRecord();
+        // Far away, then two positions around the end of the phase, then far away again.
+        record.positions = {
+            {.time = START + milliseconds{376}, .value = {.x = -50.0, .y = 0.0, .z = 90.0}},
+            {.time = START + milliseconds{392}, .value = {.x = 5.0, .y = 4.0, .z = 20.0}},
+            {.time = START + milliseconds{408},
+             .value = {.x = 5.0 + (speed.x * SECONDS),
+                       .y = 4.0 + (speed.y * SECONDS),
+                       .z = 20.0 + (speed.z * SECONDS)}},
+            {.time = START + milliseconds{424}, .value = {.x = 50.0, .y = 0.0, .z = 90.0}}};
+        return record;
+    }
+
+    TEST(FlightGradingTest, AHoverIsASpeedUnderThreeInAnyDirection)
+    {
+        for (const Position &speed : {Position{.x = -2.9}, Position{.y = 2.9}, Position{.z = -2.9}})
+        {
+            const HoverGrade grade = gradeHover(recordOfSpeed(speed), PHASE);
+            EXPECT_NEAR(grade.speed.value_or(0.0), 2.9, 0.001);
+            EXPECT_TRUE(grade.isRight);
+        }
+        for (const Position &speed : {Position{.x = -3.1},
+                                      Position{.y = 3.1},
+                                      Position{.z = -3.1},
+                                      Position{.x = 2.0, .y = 2.0, .z = 2.0}})
+        {
+            EXPECT_FALSE(gradeHover(recordOfSpeed(speed), PHASE).isRight);
+        }
+    }
+
+    TEST(FlightGradingTest, AHoverNeedsAPositionOnEachSide)
+    {
+        FlightRecord record = recordOfSpeed({});
+        record.positions.resize(2);
+        EXPECT_FALSE(gradeHover(record, PHASE).speed.has_value());
+        EXPECT_FALSE(gradeHover(record, PHASE).isRight);
+
+        record = recordOfSpeed({});
+        record.positions.erase(record.positions.begin(), record.positions.begin() + 2);
+        EXPECT_FALSE(gradeHover(record, PHASE).speed.has_value());
+        EXPECT_FALSE(gradeHover(record, PHASE).isRight);
     }
 
     /** @brief A flight whose commands, then rotors, stop some time after the start of the phase */
@@ -320,6 +386,11 @@ namespace
         for (const FlightPhase &phase : SCRIPTED_FLIGHT)
         {
             const Vector3 asked = askedBy(phase);
+            if (phase.check == PhaseCheck::NONE)
+            {
+                before = asked;
+                continue;
+            }
             Vector3 expected;
             if (phase.turn.has_value())
             {
@@ -332,6 +403,24 @@ namespace
             }
             before = asked;
         }
+    }
+
+    TEST(ScriptedFlightTest, EachAxisIsTurnedFromAHover)
+    {
+        // An axis is turned one way, then the other: only its first turn starts from a hover.
+        int hovers = 0;
+        for (std::size_t phase = 1; phase < SCRIPTED_FLIGHT.size(); ++phase)
+        {
+            const FlightPhase &played = SCRIPTED_FLIGHT.at(phase);
+            const FlightPhase &before = SCRIPTED_FLIGHT.at(phase - 1);
+            if (played.turn.has_value() && !before.turn.has_value())
+            {
+                EXPECT_EQ(before.check, PhaseCheck::HOVER) << played.name;
+                ++hovers;
+            }
+        }
+        // The roll, the pitch, the yaw and the full roll.
+        EXPECT_EQ(hovers, 4);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

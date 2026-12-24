@@ -53,8 +53,10 @@ void FlightRecorder::onPoses(const gz::msgs::Pose_V &poses)
         if (pose.name() == m_drone)
         {
             const std::scoped_lock guard{m_mutex};
-            m_record.heights.push_back(
-                {.time = sim::timeOf(poses.header().stamp()), .value = pose.position().z()});
+            m_record.positions.push_back({.time = sim::timeOf(poses.header().stamp()),
+                                          .value = {.x = pose.position().x(),
+                                                    .y = pose.position().y(),
+                                                    .z = pose.position().z()}});
             return;
         }
     }

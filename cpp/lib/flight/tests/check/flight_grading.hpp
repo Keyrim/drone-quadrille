@@ -32,10 +32,18 @@ struct IdleGrade
     bool isRight{false};
 };
 
-/** @brief How high the drone was after a phase */
-struct ClimbGrade
+/** @brief How high the drone was */
+struct HeightGrade
 {
-    std::optional<double> height; ///< In m; none when no height came
+    std::optional<double> height; ///< In m; none when no position came
+    bool isRight{false};
+};
+
+/** @brief How still the drone was after a phase */
+struct HoverGrade
+{
+    /** @brief In m/s, whatever its direction; none when no position came around that time */
+    std::optional<double> speed;
     bool isRight{false};
 };
 
@@ -76,7 +84,27 @@ struct CutGrade
  * @param phase The phase, whose end is known
  * @return The grade
  */
-[[nodiscard]] ClimbGrade gradeClimb(const FlightRecord &record, std::size_t phase);
+[[nodiscard]] HeightGrade gradeClimb(const FlightRecord &record, std::size_t phase);
+
+/**
+ * @brief Grade the lowest height of the drone from the end of a phase to the start of another one
+ * @param record The flight
+ * @param after The phase whose end is the first time looked at
+ * @param until The phase whose start is the last one, after the end of the other one
+ * @return The grade
+ */
+[[nodiscard]] HeightGrade gradeLowest(const FlightRecord &record,
+                                      std::size_t after,
+                                      std::size_t until);
+
+/**
+ * @brief Grade the speed of the drone at the end of a phase, from the positions around it: what the
+ *        next phase starts from
+ * @param record The flight
+ * @param phase The phase, whose end is known
+ * @return The grade
+ */
+[[nodiscard]] HoverGrade gradeHover(const FlightRecord &record, std::size_t phase);
 
 /**
  * @brief Grade the stop of the motors in a phase that disarms

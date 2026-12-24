@@ -23,9 +23,11 @@ struct ScriptedTurn
 /** @brief What is checked of a phase */
 enum class PhaseCheck : std::uint8_t
 {
+    NONE,  ///< Nothing: it only brings the drone back to a hover
     RATES, ///< The rates of the drone
     IDLE,  ///< The rates, and the rotors at the idle
     CLIMB, ///< The rates, and the height at the end
+    HOVER, ///< The rates, and the speed at the end, which the next phase turns from
     CUT,   ///< The commands and the rotors, which stop: nothing controls the rates any more
 };
 
@@ -64,10 +66,16 @@ struct FlightPhase
 /**
  * @brief The flight of flight-sim-check: armed, up, a turn each way around each axis, a full roll,
  *        then disarmed in the air
+ *
+ * The roll, the pitch, the yaw and the full roll each start from a hover, as the drag of the rotors
+ * turns a drone that goes fast. Nothing holds the speed: the drone climbs, then slows down with no
+ * throttle; and it leaves the roll and the pitch at about 6 m/s, on the side and down, so it leans
+ * the other way with more throttle, then leans back and settles. The lengths and the throttles of
+ * these phases were calculated for the drone of the model: another one needs others.
  * @note The rates and their signs are those of the docs of flight, written here and not asked of
  * its code: the check must not agree with a fault of it.
  */
-inline constexpr std::array<FlightPhase, 19> SCRIPTED_FLIGHT{{
+inline constexpr std::array<FlightPhase, 29> SCRIPTED_FLIGHT{{
     {.name = "waits",
      .length = std::chrono::milliseconds{1500},
      .channels = channelsOf(1500, 1500, 1000, 1500, 1000)},
@@ -76,12 +84,16 @@ inline constexpr std::array<FlightPhase, 19> SCRIPTED_FLIGHT{{
      .channels = channelsOf(1500, 1500, 1000, 1500, 2000),
      .check = PhaseCheck::IDLE},
     {.name = "climbs",
-     .length = std::chrono::milliseconds{1200},
+     .length = std::chrono::milliseconds{1400},
      .channels = channelsOf(1500, 1500, 1300, 1500, 2000),
      .check = PhaseCheck::CLIMB},
-    {.name = "hovers",
+    {.name = "slows down",
+     .length = std::chrono::milliseconds{1600},
+     .channels = channelsOf(1500, 1500, 1000, 1500, 2000)},
+    {.name = "hovers before the roll",
      .length = std::chrono::milliseconds{300},
-     .channels = channelsOf(1500, 1500, 1143, 1500, 2000)},
+     .channels = channelsOf(1500, 1500, 1143, 1500, 2000),
+     .check = PhaseCheck::HOVER},
     {.name = "roll, right side down",
      .length = std::chrono::milliseconds{400},
      .channels = channelsOf(1761, 1500, 1143, 1500, 2000),
@@ -98,6 +110,22 @@ inline constexpr std::array<FlightPhase, 19> SCRIPTED_FLIGHT{{
      .length = std::chrono::milliseconds{300},
      .channels = channelsOf(1500, 1500, 1143, 1500, 2000),
      .turn = {{.axis = &imu::Vector3::x, .before = -200.0F, .asked = 0.0F}}},
+    {.name = "leans to the left, to slow down",
+     .length = std::chrono::milliseconds{160},
+     .channels = channelsOf(1239, 1500, 1390, 1500, 2000),
+     .check = PhaseCheck::NONE},
+    {.name = "leans back from the left",
+     .length = std::chrono::milliseconds{160},
+     .channels = channelsOf(1761, 1500, 1390, 1500, 2000),
+     .check = PhaseCheck::NONE},
+    {.name = "settles after the roll",
+     .length = std::chrono::milliseconds{600},
+     .channels = channelsOf(1500, 1500, 1130, 1500, 2000),
+     .check = PhaseCheck::NONE},
+    {.name = "hovers before the pitch",
+     .length = std::chrono::milliseconds{300},
+     .channels = channelsOf(1500, 1500, 1143, 1500, 2000),
+     .check = PhaseCheck::HOVER},
     {.name = "pitch, nose down",
      .length = std::chrono::milliseconds{400},
      .channels = channelsOf(1500, 1761, 1143, 1500, 2000),
@@ -114,6 +142,22 @@ inline constexpr std::array<FlightPhase, 19> SCRIPTED_FLIGHT{{
      .length = std::chrono::milliseconds{300},
      .channels = channelsOf(1500, 1500, 1143, 1500, 2000),
      .turn = {{.axis = &imu::Vector3::y, .before = -200.0F, .asked = 0.0F}}},
+    {.name = "leans back, to slow down",
+     .length = std::chrono::milliseconds{160},
+     .channels = channelsOf(1500, 1239, 1360, 1500, 2000),
+     .check = PhaseCheck::NONE},
+    {.name = "leans forward again",
+     .length = std::chrono::milliseconds{160},
+     .channels = channelsOf(1500, 1761, 1360, 1500, 2000),
+     .check = PhaseCheck::NONE},
+    {.name = "settles after the pitch",
+     .length = std::chrono::milliseconds{400},
+     .channels = channelsOf(1500, 1500, 1130, 1500, 2000),
+     .check = PhaseCheck::NONE},
+    {.name = "hovers before the yaw",
+     .length = std::chrono::milliseconds{300},
+     .channels = channelsOf(1500, 1500, 1143, 1500, 2000),
+     .check = PhaseCheck::HOVER},
     {.name = "yaw, nose to the right",
      .length = std::chrono::milliseconds{400},
      .channels = channelsOf(1500, 1500, 1143, 1761, 2000),
@@ -130,6 +174,10 @@ inline constexpr std::array<FlightPhase, 19> SCRIPTED_FLIGHT{{
      .length = std::chrono::milliseconds{300},
      .channels = channelsOf(1500, 1500, 1143, 1500, 2000),
      .turn = {{.axis = &imu::Vector3::z, .before = 200.0F, .asked = 0.0F}}},
+    {.name = "hovers before the full roll",
+     .length = std::chrono::milliseconds{300},
+     .channels = channelsOf(1500, 1500, 1143, 1500, 2000),
+     .check = PhaseCheck::HOVER},
     {.name = "full roll",
      .length = std::chrono::milliseconds{560},
      .channels = channelsOf(2000, 1500, 1143, 1500, 2000),

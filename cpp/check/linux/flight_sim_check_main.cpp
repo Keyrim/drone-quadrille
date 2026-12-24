@@ -1,14 +1,15 @@
 // flight-sim-check: the simulated drone flown by a script, with no radio and nobody at the sticks,
 // by the components of flight-controller-sim. A backend of rc plays the flight of
 // scripted_flight.hpp: the drone arms, climbs, turns each way around each axis, makes a full roll,
-// then is disarmed in the air, about 10 s in all. The rates that attitude told, the commands sent
-// to the rotors, the speeds of the rotors and the height are recorded, at their times in Gazebo;
-// once the flight is over, each phase is graded on them by flight_grading.hpp. It logs a line per
-// phase, a second one for the rotors at the idle and for the height of the climb, one for the
-// samples of the IMU, then passed or FAILED, and returns 0 or 1. Left cut in the air, the drone
-// falls: start Gazebo again before another run. It waits for a paused Gazebo to go on, and fails
-// when nothing comes from it any more, or at SIGINT or SIGTERM, which stop the rotors: the phases
-// that are over are graded all the same. Gazebo is started before it with scripts/gazebo.sh
+// then is disarmed in the air, about 14 s in all. The rates that attitude told, the commands sent
+// to the rotors, the speeds of the rotors and the position are recorded, at their times in Gazebo;
+// once the flight is over, each phase is graded on them by flight_grading.hpp, but the ones that
+// only bring the drone back to a hover. It logs a line per phase, a second one for the rotors at
+// the idle, the height of the climb, the speed at the end of each hover and the lowest height, one
+// for the samples of the IMU, then passed or FAILED, and returns 0 or 1. Left cut in the air, the
+// drone falls: start Gazebo again before another run. It waits for a paused Gazebo to go on, and
+// fails when nothing comes from it any more, or at SIGINT or SIGTERM, which stop the rotors: the
+// phases that are over are graded all the same. Gazebo is started before it with scripts/gazebo.sh
 // (docs/process/tests.md). Not beside a program that flies the drone.
 //
 // Usage: flight-sim-check
@@ -41,6 +42,7 @@
 // The POSIX signals, which <csignal> does not declare.
 #include <signal.h> // NOLINT(modernize-deprecated-headers,hicpp-deprecated-headers)
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -204,7 +206,7 @@ bool checkIdle(const Logger &logger, const FlightRecord &record, std::size_t pha
 /** @brief The same, of the height after a phase */
 bool checkClimb(const Logger &logger, const FlightRecord &record, std::size_t phase)
 {
-    const quadrille::flight::ClimbGrade grade = quadrille::flight::gradeClimb(record, phase);
+    const quadrille::flight::HeightGrade grade = quadrille::flight::gradeClimb(record, phase);
     if (grade.height.has_value())
     {
         logger.info() << SCRIPTED_FLIGHT.at(phase).name << ": " << *grade.height
@@ -213,7 +215,46 @@ bool checkClimb(const Logger &logger, const FlightRecord &record, std::size_t ph
     else
     {
         logger.info() << SCRIPTED_FLIGHT.at(phase).name
-                      << ": no height came: " << verdictOf(grade.isRight);
+                      << ": no position came: " << verdictOf(grade.isRight);
+    }
+    return grade.isRight;
+}
+
+/** @brief The same, of the speed that the next phase turns from */
+bool checkHover(const Logger &logger, const FlightRecord &record, std::size_t phase)
+{
+    const quadrille::flight::HoverGrade grade = quadrille::flight::gradeHover(record, phase);
+    if (grade.speed.has_value())
+    {
+        logger.info() << SCRIPTED_FLIGHT.at(phase).name << ": " << *grade.speed
+                      << " m/s at the end: " << verdictOf(grade.isRight);
+    }
+    else
+    {
+        logger.info() << SCRIPTED_FLIGHT.at(phase).name
+                      << ": no position came: " << verdictOf(grade.isRight);
+    }
+    return grade.isRight;
+}
+
+/** @brief The same, of the lowest height from the end of the climb to the start of a phase */
+bool checkLowest(const Logger &logger, const FlightRecord &record, std::size_t phase)
+{
+    const auto *const climb =
+        std::ranges::find(SCRIPTED_FLIGHT, PhaseCheck::CLIMB, &FlightPhase::check);
+    const quadrille::flight::HeightGrade grade =
+        quadrille::flight::gradeLowest(record,
+                                       static_cast<std::size_t>(climb - SCRIPTED_FLIGHT.begin()),
+                                       phase);
+    if (grade.height.has_value())
+    {
+        logger.info() << "from the climb to the cut: " << *grade.height
+                      << " m up at the lowest: " << verdictOf(grade.isRight);
+    }
+    else
+    {
+        logger.info() << "from the climb to the cut: no position came: "
+                      << verdictOf(grade.isRight);
     }
     return grade.isRight;
 }
@@ -246,6 +287,8 @@ bool checkPhase(const Logger &logger, const FlightRecord &record, std::size_t ph
 {
     switch (SCRIPTED_FLIGHT.at(phase).check)
     {
+        case PhaseCheck::NONE:
+            return true;
         case PhaseCheck::RATES:
             return checkRates(logger, record, phase);
         case PhaseCheck::IDLE:
@@ -258,8 +301,16 @@ bool checkPhase(const Logger &logger, const FlightRecord &record, std::size_t ph
             const bool areRatesRight = checkRates(logger, record, phase);
             return checkClimb(logger, record, phase) && areRatesRight;
         }
+        case PhaseCheck::HOVER:
+        {
+            const bool areRatesRight = checkRates(logger, record, phase);
+            return checkHover(logger, record, phase) && areRatesRight;
+        }
         case PhaseCheck::CUT:
-            return checkCut(logger, record, phase);
+        {
+            const bool isHeightRight = checkLowest(logger, record, phase);
+            return checkCut(logger, record, phase) && isHeightRight;
+        }
     }
     return false;
 }

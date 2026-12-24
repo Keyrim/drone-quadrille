@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -35,7 +36,8 @@ namespace
     constexpr double IDLE_TOLERANCE = 0.2;    ///< As a share of it
     constexpr milliseconds SPIN_UP_TIME{200}; ///< For the rotors to reach it, the arming included
 
-    constexpr double LEAST_HEIGHT = 3.0; ///< After the climb, in m
+    constexpr double LEAST_HEIGHT = 3.0;     ///< From the climb to the cut, in m
+    constexpr double MOST_HOVER_SPEED = 3.0; ///< Of a drone taken as still, in m/s
 
     constexpr milliseconds MOST_COMMANDS_TIME{
         100};                                     ///< From the arm switch off to the commands at 0
@@ -157,18 +159,52 @@ IdleGrade gradeIdle(const FlightRecord &record, std::size_t phase)
     return grade;
 }
 
-ClimbGrade gradeClimb(const FlightRecord &record, std::size_t phase)
+HeightGrade gradeClimb(const FlightRecord &record, std::size_t phase)
 {
-    const auto after = std::ranges::lower_bound(record.heights,
+    const auto after = std::ranges::lower_bound(record.positions,
                                                 record.phases.at(phase + 1),
                                                 {},
-                                                &Timed<double>::time);
-    ClimbGrade grade;
-    if (after != record.heights.end())
+                                                &Timed<Position>::time);
+    HeightGrade grade;
+    if (after != record.positions.end())
     {
-        grade.height = after->value;
-        grade.isRight = after->value > LEAST_HEIGHT;
+        grade.height = after->value.z;
+        grade.isRight = after->value.z > LEAST_HEIGHT;
     }
+    return grade;
+}
+
+HeightGrade gradeLowest(const FlightRecord &record, std::size_t after, std::size_t until)
+{
+    const auto positions =
+        between(record.positions, record.phases.at(after + 1), record.phases.at(until));
+    HeightGrade grade;
+    if (!positions.empty())
+    {
+        const auto heightOf = [](const Timed<Position> &position) { return position.value.z; };
+        grade.height = heightOf(*std::ranges::min_element(positions, {}, heightOf));
+        grade.isRight = *grade.height > LEAST_HEIGHT;
+    }
+    return grade;
+}
+
+HoverGrade gradeHover(const FlightRecord &record, std::size_t phase)
+{
+    const auto after = std::ranges::lower_bound(record.positions,
+                                                record.phases.at(phase + 1),
+                                                {},
+                                                &Timed<Position>::time);
+    HoverGrade grade;
+    if (after == record.positions.begin() || after == record.positions.end())
+    {
+        return grade;
+    }
+    const auto before = std::prev(after);
+    const double way = std::hypot(after->value.x - before->value.x,
+                                  after->value.y - before->value.y,
+                                  after->value.z - before->value.z);
+    grade.speed = way / std::chrono::duration<double>{after->time - before->time}.count();
+    grade.isRight = *grade.speed < MOST_HOVER_SPEED;
     return grade;
 }
 

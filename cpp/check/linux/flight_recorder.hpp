@@ -21,7 +21,7 @@ namespace quadrille
 
 /**
  * @brief Keeps what is seen of the drone in a flight: the rates of attitude, the speeds of the
- *        rotors and the height that Gazebo gives
+ *        rotors and the position that Gazebo gives
  * @note It points at nothing, so that the subscribers that write to it may share it: gz-transport
  *       may still hand it a message once unsubscribed, and it lives until that call returns.
  */
