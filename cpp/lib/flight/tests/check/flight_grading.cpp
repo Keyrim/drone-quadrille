@@ -1,0 +1,203 @@
+#include "flight_grading.hpp"
+
+#include "flight_record.hpp"
+#include "imu/models/vector3.hpp"
+#include "scripted_flight.hpp"
+
+#include <act_os/clock.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <numbers>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace quadrille::flight
+{
+
+namespace
+{
+
+    using act::os::Clock;
+    using std::chrono::milliseconds;
+
+    constexpr milliseconds MOST_TILT_TIME{100}; ///< To 90 % of the way, around X or Y
+    constexpr milliseconds MOST_YAW_TIME{250};  ///< The same, around Z
+    constexpr float REACHED = 0.9F;             ///< The share of the way that is timed
+    constexpr float MOST_OVERSHOOT = 0.25F;     ///< As a share of the way
+    constexpr float MOST_OTHER = 30.0F;         ///< Around an axis not asked to turn, degrees/s
+
+    constexpr double IDLE_SPEED = 280.0;      ///< Of a rotor, in rad/s
+    constexpr double IDLE_TOLERANCE = 0.2;    ///< As a share of it
+    constexpr milliseconds SPIN_UP_TIME{200}; ///< For the rotors to reach it, the arming included
+
+    constexpr double LEAST_HEIGHT = 3.0; ///< After the climb, in m
+
+    constexpr milliseconds MOST_COMMANDS_TIME{
+        100};                                     ///< From the arm switch off to the commands at 0
+    constexpr milliseconds MOST_ROTORS_TIME{300}; ///< From there to the rotors stopped
+    constexpr double STOPPED_ROTOR = 1.0;         ///< The speed a stopped rotor is under, rad/s
+
+    /** @brief The degrees in a radian */
+    constexpr float DEGREES = 180.0F / std::numbers::pi_v<float>;
+
+    /** @brief The part of a list from a time to another one, which is not in it */
+    template <typename TValue>
+    std::span<const Timed<TValue>> between(const std::vector<Timed<TValue>> &list,
+                                           Clock::time_point from,
+                                           Clock::time_point to)
+    {
+        const auto first = std::ranges::lower_bound(list, from, {}, &Timed<TValue>::time);
+        const auto last = std::ranges::lower_bound(first, list.end(), to, {}, &Timed<TValue>::time);
+        return {first, last};
+    }
+
+    /** @brief The part of a list in a phase */
+    template <typename TValue>
+    std::span<const Timed<TValue>> inPhase(const std::vector<Timed<TValue>> &list,
+                                           const FlightRecord &record,
+                                           std::size_t phase)
+    {
+        return between(list, record.phases.at(phase), record.phases.at(phase + 1));
+    }
+
+    /**
+     * @brief Find when the motors stopped
+     * @param list Their speeds, or those asked of them
+     * @param isStopped Whether a motor is stopped, from its speed
+     * @return The time of the first speeds after which none turns; none when the last ones turn, or
+     *         when there is none
+     */
+    std::optional<Clock::time_point> stoppedSince(std::span<const Timed<MotorSpeeds>> list,
+                                                  bool (*isStopped)(double))
+    {
+        std::optional<Clock::time_point> since;
+        for (const Timed<MotorSpeeds> &speeds : list)
+        {
+            if (!std::ranges::all_of(speeds.value, isStopped))
+            {
+                since.reset();
+            }
+            else if (!since.has_value())
+            {
+                since = speeds.time;
+            }
+        }
+        return since;
+    }
+
+} // namespace
+
+RatesGrade gradeRates(const FlightRecord &record,
+                      std::size_t phase,
+                      const std::optional<ScriptedTurn> &turn)
+{
+    const auto rates = inPhase(record.rates, record, phase);
+    RatesGrade grade;
+    for (const Timed<imu::Vector3> &rate : rates)
+    {
+        for (float imu::Vector3::*const axis :
+             std::array{&imu::Vector3::x, &imu::Vector3::y, &imu::Vector3::z})
+        {
+            const float degrees = rate.value.*axis * DEGREES;
+            if (!turn.has_value() || axis != turn->axis)
+            {
+                grade.mostOther = std::max(grade.mostOther, std::fabs(degrees));
+                continue;
+            }
+            const float share = (degrees - turn->before) / (turn->asked - turn->before);
+            grade.overshoot = std::max(grade.overshoot, share - 1.0F);
+            if (share >= REACHED && !grade.reachedAfter.has_value())
+            {
+                grade.reachedAfter = rate.time - record.phases.at(phase);
+            }
+        }
+    }
+
+    bool isTurnRight = true;
+    if (turn.has_value())
+    {
+        const milliseconds most = turn->axis == &imu::Vector3::z ? MOST_YAW_TIME : MOST_TILT_TIME;
+        isTurnRight = grade.reachedAfter.has_value() && *grade.reachedAfter <= most &&
+                      grade.overshoot <= MOST_OVERSHOOT;
+    }
+    grade.isRight = !rates.empty() && isTurnRight && grade.mostOther < MOST_OTHER;
+    return grade;
+}
+
+IdleGrade gradeIdle(const FlightRecord &record, std::size_t phase)
+{
+    const auto rotors =
+        between(record.rotors, record.phases.at(phase) + SPIN_UP_TIME, record.phases.at(phase + 1));
+    IdleGrade grade;
+    if (rotors.empty())
+    {
+        return grade;
+    }
+    grade.furthest.fill(IDLE_SPEED);
+    for (const Timed<MotorSpeeds> &speeds : rotors)
+    {
+        for (std::size_t rotor = 0; rotor < speeds.value.size(); ++rotor)
+        {
+            const double speed = speeds.value.at(rotor);
+            double &furthest = grade.furthest.at(rotor);
+            if (std::fabs(speed - IDLE_SPEED) > std::fabs(furthest - IDLE_SPEED))
+            {
+                furthest = speed;
+            }
+        }
+    }
+    grade.isRight = std::ranges::all_of(grade.furthest, [](double speed) {
+        return std::fabs(speed - IDLE_SPEED) <= IDLE_TOLERANCE * IDLE_SPEED;
+    });
+    return grade;
+}
+
+ClimbGrade gradeClimb(const FlightRecord &record, std::size_t phase)
+{
+    const auto after = std::ranges::lower_bound(record.heights,
+                                                record.phases.at(phase + 1),
+                                                {},
+                                                &Timed<double>::time);
+    ClimbGrade grade;
+    if (after != record.heights.end())
+    {
+        grade.height = after->value;
+        grade.isRight = after->value > LEAST_HEIGHT;
+    }
+    return grade;
+}
+
+CutGrade gradeCut(const FlightRecord &record, std::size_t phase)
+{
+    CutGrade grade;
+    const std::optional<Clock::time_point> commands =
+        stoppedSince(inPhase(record.commands, record, phase),
+                     [](double speed) { return speed <= 0.0; });
+    if (!commands.has_value())
+    {
+        return grade;
+    }
+    grade.commandsAfter = *commands - record.phases.at(phase);
+    const std::optional<Clock::time_point> rotors =
+        stoppedSince(inPhase(record.rotors, record, phase),
+                     [](double speed) { return speed < STOPPED_ROTOR; });
+    if (rotors.has_value())
+    {
+        grade.rotorsAfter = std::max(*rotors - *commands, Clock::duration::zero());
+        grade.isRight =
+            *grade.commandsAfter <= MOST_COMMANDS_TIME && *grade.rotorsAfter <= MOST_ROTORS_TIME;
+    }
+    return grade;
+}
+
+bool areSamplesWhole(const FlightRecord &record)
+{
+    return record.missingSamples == 0 && record.overwrittenSamples == 0;
+}
+
+} // namespace quadrille::flight

@@ -14,11 +14,20 @@ target_link_libraries(quadrille-flight
 )
 
 if(QUADRILLE_NODE STREQUAL "linux")
+    # The scripted flight of the check in simulation, and what grades it.
+    add_library(flight-check STATIC tests/check/flight_grading.cpp)
+    target_include_directories(flight-check PUBLIC tests/check)
+    target_link_libraries(flight-check
+        PUBLIC quadrille-imu quadrille-esc quadrille-rc
+        PRIVATE quadrille-warnings
+    )
+
     quadrille_unit_test(flight-tests
         SOURCES
+            tests/test_flight_grading.cpp
             tests/test_flight_manager.cpp
             tests/test_setpoint_of.cpp
-        LIBS quadrille-flight quadrille-diag-linux telemetry-test-support
+        LIBS flight-check quadrille-flight quadrille-diag-linux telemetry-test-support
     )
     target_include_directories(flight-tests PRIVATE ../attitude/tests ../diag/tests ../esc/tests)
 endif()
