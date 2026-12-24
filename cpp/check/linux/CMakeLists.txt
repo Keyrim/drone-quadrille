@@ -45,3 +45,11 @@ quadrille_linux_executable(motor-sim-check motor_sim_check_main.cpp)
 target_link_libraries(motor-sim-check PRIVATE
     esc-check motor-check quadrille-sim quadrille-esc quadrille-motor quadrille-time-linux
     quadrille-diag-linux gz-msgs::gz-msgs gz-transport::gz-transport)
+
+# What a step of the lockstep costs Gazebo, the flight code of the drone in the loop, over each
+# transport, at real time then as fast as Gazebo goes.
+quadrille_linux_executable(lockstep-sim-check lockstep_sim_check_main.cpp)
+target_link_libraries(lockstep-sim-check PRIVATE
+    quadrille-sim quadrille-imu quadrille-baro quadrille-attitude quadrille-esc quadrille-motor
+    quadrille-time-linux quadrille-diag-linux telemetry-test-support
+    gz-msgs::gz-msgs gz-transport::gz-transport)
