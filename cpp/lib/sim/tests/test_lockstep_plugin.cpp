@@ -2,7 +2,6 @@
 #include "sim/constants/gazebo_model.hpp"
 #include "sim/constants/sim_timings.hpp"
 #include "sim/constants/step_link.hpp"
-#include "sim/models/sensor_topics.hpp"
 #include "sim/models/step_answer.hpp"
 #include "sim/models/step_frame.hpp"
 #include "sim/models/step_hello.hpp"
@@ -12,7 +11,6 @@
 #include "sim/services/unix_step_transport.hpp"
 #include "sim/types/join_result.hpp"
 #include "sim/types/step_frame_kind.hpp"
-#include "sim/utilities/sensor_topics_of.hpp"
 #include "sim/utilities/step_socket_name.hpp"
 
 #include <gtest/gtest.h>
@@ -91,6 +89,13 @@ namespace
 
     /** @brief The name of the drone in the world */
     const std::string DRONE{"quad"};
+
+    /** @brief The topic of the IMU, the default one of Gazebo */
+    const std::string IMU_TOPIC{"/world/test/model/quad/link/body/sensor/imu/imu"};
+
+    /** @brief The topic of the barometer, the default one of Gazebo */
+    const std::string BAROMETER_TOPIC{
+        "/world/test/model/quad/link/body/sensor/barometer/air_pressure"};
 
     /** @brief The world flight of gazebo/ without its window, as fast as it can: the drone falls a
      *         few centimetres at most */
@@ -509,9 +514,8 @@ namespace
     TEST_F(LockstepPluginTest, TheTopicsGiveTheSameValues)
     {
         constexpr std::size_t FRAMES = 100;
-        const SensorTopics topics = sensorTopicsOf("test", DRONE);
-        Listener<gz::msgs::IMU> imu{topics.imu};
-        Listener<gz::msgs::FluidPressure> barometer{topics.barometer};
+        Listener<gz::msgs::IMU> imu{IMU_TOPIC};
+        Listener<gz::msgs::FluidPressure> barometer{BAROMETER_TOPIC};
         Drone drone{FRAMES};
         run(FRAMES);
 
@@ -536,7 +540,7 @@ namespace
     TEST_F(LockstepPluginTest, RunsWithNoDrone)
     {
         constexpr std::size_t STEPS = 100;
-        Listener<gz::msgs::IMU> imu{sensorTopicsOf("test", DRONE).imu};
+        Listener<gz::msgs::IMU> imu{IMU_TOPIC};
         run(STEPS);
         EXPECT_EQ(seen().size(), STEPS);
         EXPECT_EQ(imu.messages(STEPS).size(), STEPS);

@@ -1,6 +1,4 @@
 #include "sim/constants/gazebo_model.hpp"
-#include "sim/models/sim_motors.hpp"
-#include "sim/utilities/sim_motors_of.hpp"
 
 #include <gtest/gtest.h>
 
@@ -104,17 +102,6 @@ namespace
         for (const sdf::ElementPtr &motor : m_motors)
         {
             EXPECT_DOUBLE_EQ(motor->Get<double>("rotorVelocitySlowdownSim"), ROTOR_SPEED_SLOWDOWN);
-        }
-    }
-
-    TEST_F(GazeboModelTest, EachMotorListensOnTheTopicOfTheCode)
-    {
-        const SimMotors motors = simMotorsOf("quad");
-        for (const sdf::ElementPtr &motor : m_motors)
-        {
-            EXPECT_EQ("/" + motor->Get<std::string>("robotNamespace") + "/" +
-                          motor->Get<std::string>("commandSubTopic"),
-                      motors.topic);
         }
     }
 

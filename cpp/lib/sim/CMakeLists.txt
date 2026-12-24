@@ -3,15 +3,15 @@
 # the step that runs its components; its simulated ESC, which turns the rotors of Gazebo; and the
 # drone and the world that Gazebo loads, in gazebo/. Built on the laptop only.
 
-find_package(gz-transport REQUIRED)
-find_package(gz-msgs REQUIRED)
 # Reads the model of the drone as Gazebo does, for the tests.
 find_package(sdformat REQUIRED)
 # What the plugin of the drone uses, and the server of Gazebo of the tests.
 find_package(gz-common REQUIRED)
+find_package(gz-msgs REQUIRED)
 find_package(gz-plugin REQUIRED COMPONENTS register)
 find_package(gz-sensors REQUIRED COMPONENTS imu magnetometer)
 find_package(gz-sim REQUIRED)
+find_package(gz-transport REQUIRED)
 
 # The link of a step, between Gazebo and the program of a drone: the standard library and the
 # sockets only, so that neither end brings the other its dependencies. Position-independent, to go
@@ -28,20 +28,19 @@ set_target_properties(quadrille-sim-link PROPERTIES POSITION_INDEPENDENT_CODE ON
 target_include_directories(quadrille-sim-link PUBLIC include)
 target_link_libraries(quadrille-sim-link PRIVATE quadrille-warnings)
 
+# The end of the drone: nothing of Gazebo in it.
 add_library(quadrille-sim STATIC
     src/services/sim_baro_backend.cpp
     src/services/sim_esc_backend.cpp
     src/services/sim_imu_backend.cpp
     src/services/sim_manager.cpp
-    src/utilities/sensor_topics_of.cpp
-    src/utilities/sim_motors_of.cpp
-    src/utilities/time_of.cpp
+    src/utilities/describe.cpp
 )
 target_include_directories(quadrille-sim PUBLIC include)
 target_link_libraries(quadrille-sim
     PUBLIC
-        quadrille-imu quadrille-baro quadrille-esc act_ao act_foundation act_timer
-        gz-transport::gz-transport gz-msgs::gz-msgs
+        quadrille-sim-link quadrille-imu quadrille-baro quadrille-esc
+        act_ao act_foundation act_timer
     PRIVATE quadrille-warnings
 )
 
@@ -63,6 +62,7 @@ target_link_libraries(quadrille-sim-plugin PRIVATE
 quadrille_unit_test(sim-tests
     SOURCES
         src/gazebo/pressure_at.cpp
+        tests/test_describe.cpp
         tests/test_gazebo_model.cpp
         tests/test_lockstep_plugin.cpp
         tests/test_pressure_at.cpp
@@ -76,7 +76,7 @@ quadrille_unit_test(sim-tests
         tests/test_step_transport.cpp
     LIBS quadrille-sim quadrille-sim-link quadrille-attitude quadrille-diag-linux
         telemetry-test-support
-        gz-sim::gz-sim sdformat::sdformat
+        gz-msgs::gz-msgs gz-sim::gz-sim gz-transport::gz-transport sdformat::sdformat
 )
 target_include_directories(sim-tests PRIVATE src ../baro/tests ../diag/tests ../imu/tests)
 target_compile_definitions(sim-tests PRIVATE

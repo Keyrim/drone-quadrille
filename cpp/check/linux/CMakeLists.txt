@@ -1,6 +1,10 @@
 # The test programs of the laptop, built with every target of the linux preset and run by hand
 # (docs/process/tests.md).
 
+# What Gazebo alone knows of the drone, which the checks of the simulation read from its topics.
+find_package(gz-msgs REQUIRED)
+find_package(gz-transport REQUIRED)
+
 # One node of datalink over UDP on the port of the discovery, which tells the nodes it finds.
 quadrille_linux_executable(discovery-check discovery_check.cpp)
 target_link_libraries(discovery-check PRIVATE
@@ -32,11 +36,12 @@ target_compile_definitions(telemetry-sim-check
 quadrille_linux_executable(attitude-sim-check attitude_sim_check_main.cpp)
 target_link_libraries(attitude-sim-check PRIVATE
     attitude-check quadrille-sim quadrille-imu quadrille-baro quadrille-attitude
-    quadrille-time-linux quadrille-diag-linux telemetry-test-support)
+    quadrille-time-linux quadrille-diag-linux telemetry-test-support
+    gz-msgs::gz-msgs gz-transport::gz-transport)
 
 # Each motor of the drone of Gazebo, without its autopilot, turned by its place, and the motor cut,
 # checked on the speeds of the rotors.
 quadrille_linux_executable(motor-sim-check motor_sim_check_main.cpp)
 target_link_libraries(motor-sim-check PRIVATE
     esc-check motor-check quadrille-sim quadrille-esc quadrille-motor quadrille-time-linux
-    quadrille-diag-linux)
+    quadrille-diag-linux gz-msgs::gz-msgs gz-transport::gz-transport)
