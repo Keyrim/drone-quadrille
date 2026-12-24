@@ -13,8 +13,10 @@ find_package(sdformat REQUIRED)
 # into a plugin.
 add_library(quadrille-sim-link STATIC
     src/services/step_channel.cpp
+    src/services/step_server.cpp
     src/services/udp_step_transport.cpp
     src/services/unix_step_transport.cpp
+    src/utilities/is_traced.cpp
     src/utilities/step_socket_name.cpp
 )
 set_target_properties(quadrille-sim-link PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -47,6 +49,7 @@ quadrille_unit_test(sim-tests
         tests/test_sim_manager.cpp
         tests/test_sim_steps.cpp
         tests/test_step_active_object.cpp
+        tests/test_step_server.cpp
         tests/test_step_transport.cpp
     LIBS quadrille-sim quadrille-sim-link quadrille-attitude quadrille-diag-linux
         telemetry-test-support

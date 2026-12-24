@@ -1,0 +1,117 @@
+#pragma once
+
+#include "sim/constants/step_link.hpp"
+#include "sim/models/step_answer.hpp"
+#include "sim/models/step_frame.hpp"
+#include "sim/models/step_hello.hpp"
+#include "sim/services/abs_step_transport.hpp"
+#include "sim/services/step_channel.hpp"
+#include "sim/types/step_frame_kind.hpp"
+#include "sim/utilities/is_traced.hpp"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace quadrille::sim
+{
+
+/**
+ * @brief The end of Gazebo of the link of a step: who has joined, the wait for its answers, its
+ *        limit, who has left. One drone at most
+ * @note No lock: the calls must never overlap.
+ */
+class StepServer final
+{
+  public:
+    /** @brief What a wait for the answer of a frame gave */
+    enum class Wait : std::uint8_t
+    {
+        NOTHING,  ///< No drone, or no frame since the last call
+        ANSWERED, ///< The answer of the last frame is read
+        LEFT,     ///< The drone left, or sent what is not the answer awaited: the link has ended
+        TOO_LATE  ///< No answer came in time: the link has ended
+    };
+
+    /**
+     * @brief Make the end of Gazebo
+     * @param transports Where the drones connect
+     * @param answerTimeout The longest to wait for an answer, or for the hello of a drone that
+     *        connects, in real time
+     * @param isHeld Whether a debugger holds the process of a process id: its answer is then waited
+     *        for past the limit
+     */
+    explicit StepServer(std::vector<std::unique_ptr<AbsStepTransport>> transports,
+                        std::chrono::nanoseconds answerTimeout = ANSWER_TIMEOUT,
+                        std::function<bool(std::int32_t)> isHeld = isTraced);
+
+    /**
+     * @brief Listen on each transport
+     * @return The count of the transports that do
+     */
+    [[nodiscard]] std::size_t listen();
+
+    /**
+     * @brief Wait for the answer of the last frame, before the physics of a step. A drone that left
+     *        while no frame waits is seen too, without waiting
+     * @param answer Set to the answer when the result is ANSWERED; left as it is otherwise
+     * @return What the wait gave; LEFT and TOO_LATE are given once
+     */
+    [[nodiscard]] Wait waitForAnswer(StepAnswer &answer);
+
+    /**
+     * @brief Answer a drone that asks to join, without waiting; to be called at each step, paused
+     *        or not. One visitor is heard at a time, the others wait for their turn
+     * @param time The simulated time
+     * @param step The length of a step of the physics
+     */
+    void greet(std::chrono::nanoseconds time, std::chrono::nanoseconds step);
+
+    /**
+     * @brief Send a frame to the drone that has joined, if any, after the physics of a step
+     * @param frame The sensors of the step; its kind, number and waitedNs are set here
+     */
+    void sendStep(StepFrame frame);
+
+    /**
+     * @brief Tell the drone why the link ends, then end it; nothing when there is no drone
+     * @param reason Why the link ends
+     */
+    void end(StepFrameKind reason);
+
+    /**
+     * @brief Tell whether a drone has joined
+     * @return true when one has, and the link with it has not ended
+     */
+    [[nodiscard]] bool hasDrone() const;
+
+  private:
+    /** @brief Take a visitor from the transports, when there is none */
+    void takeVisitor();
+
+    /** @brief Answer the hello of the visitor, which joins when it is welcome */
+    void welcome(const StepHello &hello,
+                 std::chrono::nanoseconds time,
+                 std::chrono::nanoseconds step);
+
+    /** @brief See, without waiting, whether the drone left while no frame waits */
+    [[nodiscard]] Wait checkDrone();
+
+    const std::vector<std::unique_ptr<AbsStepTransport>> m_transports;
+    const std::chrono::nanoseconds m_answerTimeout;
+    const std::function<bool(std::int32_t)> m_isHeld;
+
+    std::unique_ptr<StepChannel> m_visitor; ///< Connected, its hello awaited
+    std::chrono::steady_clock::time_point m_visitorSince;
+    std::unique_ptr<StepChannel> m_drone; ///< Null when no drone has joined
+    std::int32_t m_pid{0};                ///< Of the program of the drone
+    std::uint64_t m_number{0};            ///< Of the last frame sent to the drone
+    bool m_awaited{false};                ///< The last frame waits for its answer
+    bool m_leftUntold{false};             ///< A send found the drone gone
+    std::chrono::nanoseconds m_waited{0}; ///< For the answer of the frame before
+};
+
+} // namespace quadrille::sim
