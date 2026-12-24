@@ -322,6 +322,18 @@ namespace
             TIMES);
     }
 
+    /** @brief Expect the frames of a drone to be those of each step in a row, from the first of the
+     *         world */
+    void expectInARow(std::span<const StepFrame> frames)
+    {
+        std::uint64_t number = 0;
+        for (const StepFrame &frame : frames)
+        {
+            EXPECT_EQ(frame.timeNs, (STEP * (number + 1)).count());
+            EXPECT_EQ(frame.number, ++number);
+        }
+    }
+
     /** @brief Expect the vector of a frame to be that of a message */
     void expectSame(const std::array<float, 3> &vector, const gz::msgs::Vector3d &message)
     {
@@ -372,6 +384,16 @@ namespace
         void run(std::uint64_t steps)
         {
             ASSERT_TRUE(server().Run(true, steps, false));
+        }
+
+        /** @brief Let the world turn a few times, paused */
+        void pause()
+        {
+            constexpr int TURNS = 5;
+            for (int turn = 0; turn < TURNS; ++turn)
+            {
+                ASSERT_TRUE(server().RunOnce(true));
+            }
         }
 
         gz::sim::Server &server()
@@ -456,12 +478,7 @@ namespace
         EXPECT_GE(std::chrono::steady_clock::now() - start, FRAMES * 2ms);
 
         ASSERT_EQ(drone.frames().size(), FRAMES);
-        std::uint64_t number = 0;
-        for (const StepFrame &frame : drone.frames())
-        {
-            EXPECT_EQ(frame.timeNs, (STEP * (number + 1)).count());
-            EXPECT_EQ(frame.number, ++number);
-        }
+        expectInARow(drone.frames());
     }
 
     TEST_F(LockstepPluginTest, ACommandTurnsTheRotorsAtTheNextStep)
@@ -489,6 +506,20 @@ namespace
         EXPECT_EQ(drone.welcome().result, JoinResult::OK);
         EXPECT_EQ(drone.welcome().timeNs, STEP.count());
         EXPECT_EQ(drone.welcome().stepNs, STEP.count());
+    }
+
+    TEST_F(LockstepPluginTest, ADroneStaysJoinedThroughThePauses)
+    {
+        constexpr std::size_t FRAMES = 10;
+        constexpr std::size_t BEFORE = 4;
+        Drone drone{FRAMES};
+        run(BEFORE);
+        pause();
+        run(1); // one step asked in the pause
+        pause();
+        run(FRAMES - BEFORE - 1);
+        ASSERT_EQ(drone.frames().size(), FRAMES);
+        expectInARow(drone.frames());
     }
 
     TEST_F(LockstepPluginTest, TheMeasuresAreThoseOfTheModel)
@@ -593,6 +624,47 @@ namespace
         EXPECT_NE(start.acceleration.at(0), 0.0F); // the noise: a sample is never exactly 0
         expectMeasuresAtRest(second.frames());
         EXPECT_NEAR(seen().back().rotorSpeed, 0.0, 0.1);
+    }
+
+    /**
+     * @brief Expect a world whose drone cannot listen to run, its sensors published, and to say why
+     * @param config The configuration of its server
+     * @param reason What its errors must hold
+     */
+    void expectRunsAndSays(const gz::sim::ServerConfig &config, const std::string &reason)
+    {
+        constexpr std::size_t STEPS = 20;
+        Listener<gz::msgs::IMU> imu{IMU_TOPIC};
+        gz::common::Console::SetVerbosity(1); // the default one of Gazebo: the errors only
+        testing::internal::CaptureStderr();
+        gz::sim::Server gazebo{config};
+        const bool hasRun = gazebo.Run(true, STEPS, false);
+        const std::string errors = testing::internal::GetCapturedStderr();
+        EXPECT_TRUE(hasRun);
+        EXPECT_NE(errors.find("no program can join"), std::string::npos) << errors;
+        EXPECT_NE(errors.find(reason), std::string::npos) << errors;
+        EXPECT_EQ(imu.messages(STEPS).size(), STEPS);
+    }
+
+    TEST(LockstepPluginWithoutSocketTest, ANameTakenIsSaid)
+    {
+        const gz::sim::ServerConfig config = configOf(WORLD);
+        UnixStepTransport other{stepSocketNameOf(DRONE)};
+        ASSERT_EQ(other.listen(), AbsStepTransport::ListenResult::OK);
+        expectRunsAndSays(config, "another Gazebo");
+    }
+
+    TEST(LockstepPluginWithoutSocketTest, ANameTooLongIsSaid)
+    {
+        const gz::sim::ServerConfig config = configOf(WORLD);
+        // With the rest of the name, more than a socket takes.
+        const std::string partition(100, 'x');
+        // setenv() races with a getenv() of another thread only: no Gazebo runs before nor after.
+        // NOLINTBEGIN(concurrency-mt-unsafe)
+        ASSERT_EQ(::setenv("GZ_PARTITION", partition.c_str(), 1), 0);
+        expectRunsAndSays(config, "File name too long");
+        EXPECT_EQ(::unsetenv("GZ_PARTITION"), 0); // for the tests that follow
+        // NOLINTEND(concurrency-mt-unsafe)
     }
 
     /** @brief Expect the program of a drone to get no answer, from a world that runs all the same

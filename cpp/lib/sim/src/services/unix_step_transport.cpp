@@ -88,6 +88,7 @@ AbsStepTransport::ListenResult UnixStepTransport::listen()
     Address address;
     if (!fits(m_name, address))
     {
+        errno = ENAMETOOLONG;
         return ListenResult::FAILED;
     }
     const int sock = openSocket();
@@ -99,6 +100,7 @@ AbsStepTransport::ListenResult UnixStepTransport::listen()
     {
         const int reason = errno;
         ::close(sock);
+        errno = reason;
         return reason == EADDRINUSE ? ListenResult::TAKEN : ListenResult::FAILED;
     }
     m_listener = sock;

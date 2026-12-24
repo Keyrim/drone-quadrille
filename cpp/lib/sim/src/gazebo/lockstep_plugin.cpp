@@ -25,9 +25,11 @@
 #include <sdf/Element.hh>
 
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 
 namespace quadrille::sim
@@ -82,11 +84,11 @@ void LockstepPlugin::Configure(const gz::sim::Entity &entity,
     const AbsStepTransport::ListenResult result = transport->listen();
     if (result != AbsStepTransport::ListenResult::OK)
     {
+        const std::string reason = result == AbsStepTransport::ListenResult::TAKEN
+                                       ? "another Gazebo has it"
+                                       : std::generic_category().message(errno);
         gzerr << "Lockstep of [" << drone << "]: no program can join by the Unix socket [" << socket
-              << "], "
-              << (result == AbsStepTransport::ListenResult::TAKEN ? "taken by another program"
-                                                                  : "refused by the system")
-              << '\n';
+              << "]: " << reason << '\n';
     }
     // Made all the same: without a server, no sensor is read nor published.
     m_server.emplace(std::move(transport));

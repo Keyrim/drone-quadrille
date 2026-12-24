@@ -20,7 +20,7 @@ class AbsStepTransport
     {
         OK,    ///< The drones can connect
         TAKEN, ///< Another listener holds the place
-        FAILED ///< The system refused the socket
+        FAILED ///< The system refused the socket; errno says why
     };
 
     /** @brief What became of a connect() */

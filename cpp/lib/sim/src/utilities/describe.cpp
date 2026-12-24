@@ -16,7 +16,8 @@ std::string_view describe(LinkState state)
         case LinkState::NOT_JOINED:
             return "this program has not joined Gazebo, or has left it: start it again";
         case LinkState::NO_GAZEBO:
-            return "no Gazebo answers for this drone: start it first, with scripts/gazebo.sh";
+            return "no Gazebo answers for this drone: start it first, with scripts/gazebo.sh, or "
+                   "read its errors if it runs already";
         case LinkState::BUSY:
             return "another program has this drone: stop it first";
         case LinkState::OTHER_VERSION:
@@ -26,7 +27,7 @@ std::string_view describe(LinkState state)
             return "a step of the world is not the period of the IMU: set its max_step_size to "
                    "0.001";
         case LinkState::FAILED:
-            return "the link with Gazebo failed: start both again";
+            return "the link with Gazebo failed: read the errors of Gazebo, then start both again";
         case LinkState::WORLD_RESET:
             return "the world was reset, and the time of the drone never goes back: start this "
                    "program again";
