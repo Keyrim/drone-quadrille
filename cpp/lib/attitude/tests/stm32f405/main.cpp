@@ -1,10 +1,11 @@
 // attitude-board-check: the attitude of the drone, from the GY-86 of the flight controller board,
-// watched on RTT. imu and attitude each run in the thread of their object. The loop of attitude
-// logs, every 100 turns, the state of the attitude, the roll, the pitch, the heading and what the
-// heading follows; and, every 1000, the samples missed and without values, the samples written
-// over, the turns without sample, the longest turn, the longest delay from a sample to the end of
-// its turn, the stack left in both threads, then the offset of the gyroscope it learnt. Turn the
-// board by hand to see the angles follow.
+// watched on RTT. imu and attitude each run in the thread of their object. attitude gives its
+// thrusts to motor, which nothing releases, over an ESC that sends nothing: no motor can turn. The
+// loop of attitude logs, every 100 turns, the state of the attitude, the roll, the pitch, the
+// heading and what the heading follows; and, every 1000, the samples missed and without values, the
+// samples written over, the turns without sample, the longest turn, the longest delay from a sample
+// to the end of its turn, the stack left in both threads, then the offset of the gyroscope it
+// learnt. Turn the board by hand to see the angles follow.
 
 #include "attitude/constants/filter_settings.hpp"
 #include "attitude/models/angles.hpp"
@@ -18,6 +19,7 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
+#include "esc/services/esc_manager.hpp"
 #include "i2c/stm32f405/i2c1_bus.hpp"
 #include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
@@ -29,6 +31,9 @@
 #include "imu/stm32f405/pa15_data_ready.hpp"
 #include "imu/types/imu_event.hpp"
 #include "imu/types/imu_state.hpp"
+#include "motor/services/motor_manager.hpp"
+#include "motor/stm32f405/drone_motor_config.hpp"
+#include "null_esc_backend.hpp"
 #include "silent_telemetry.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
@@ -314,9 +319,9 @@ class TimedLoop final : public act::ao::AbsActiveObjectHandler<AttitudeEvent>
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
-// starts, and started by main(). The attitude and imu are made before the init() of diagManager:
-// their constructors only create loggers, timers and groups of telemetry, which do not need it
-// started.
+// starts, and started by main(). esc, motor, attitude and imu are made before the init() of
+// diagManager: their constructors only create loggers, timers and groups of telemetry, which do not
+// need it started.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 quadrille::time::Tim5Counter timeCounter;
 quadrille::time::Tim5TimerManager timers{timeCounter, quadrille::time::Tim5Counter::Channel::CH3};
@@ -336,8 +341,13 @@ act::os::ThreadStack<ATTITUDE_STACK_BYTES> attitudeStack;
 LastAttitude lastAttitude;
 /** @brief imu and attitude are given their node; nothing is sent */
 quadrille::telemetry::SilentTelemetry silentTelemetry{diagManager};
+/** @brief Takes the commands of motor, and sends them nowhere */
+quadrille::esc::NullEscBackend escBackend;
+quadrille::esc::EscManager escManager{diagManager, escBackend};
+quadrille::motor::MotorManager motorManager{
+    diagManager, escManager, quadrille::motor::DRONE_MOTOR_CONFIG};
 AttitudeManager attitudeManager{
-    clocks, diagManager, silentTelemetry.root(), attitudeEvents, lastAttitude};
+    clocks, diagManager, silentTelemetry.root(), motorManager, attitudeEvents, lastAttitude};
 CountingListener listener{attitudeManager};
 TimedLoop timedLoop{timers, diagManager, attitudeManager, lastAttitude, listener};
 quadrille::imu::ImuManager imuManager{clocks,
@@ -377,6 +387,16 @@ int main()
     {
         logger.error() << "attitude-board-check: the clock of APB1 does not allow the I2C fast "
                           "mode";
+        halt();
+    }
+    if (!escManager.init())
+    {
+        logger.error() << "attitude-board-check: esc did not start";
+        halt();
+    }
+    if (!motorManager.init())
+    {
+        logger.error() << "attitude-board-check: motor did not start";
         halt();
     }
     if (!attitudeManager.init())

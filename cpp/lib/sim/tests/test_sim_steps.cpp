@@ -6,6 +6,7 @@
 #include "baro/types/baro_event.hpp"
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
+#include "esc/services/esc_manager.hpp"
 #include "gazebo_player.hpp"
 #include "imu/models/compass_data.hpp"
 #include "imu/models/imu_config.hpp"
@@ -15,6 +16,9 @@
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/types/imu_event.hpp"
+#include "motor/models/motor_config.hpp"
+#include "motor/services/motor_manager.hpp"
+#include "null_esc_backend.hpp"
 #include "recording_baro_listener.hpp"
 #include "recording_imu_listener.hpp"
 #include "silent_telemetry.hpp"
@@ -308,6 +312,7 @@ namespace
         {
             ASSERT_TRUE(initAt(m_sim, 0ms));
             ASSERT_TRUE(m_diag.init());
+            ASSERT_TRUE(m_esc.init() && m_motor.init());
             ASSERT_TRUE(m_attitude.init());
             ASSERT_TRUE(m_baro.init());
             ASSERT_TRUE(m_imu.init());
@@ -374,9 +379,13 @@ namespace
         StepActiveObject<baro::BaroEvent, baro::BaroManager::QUEUE_CAPACITY> m_baroEvents;
         StepActiveObject<attitude::AttitudeEvent, attitude::AttitudeManager::QUEUE_CAPACITY>
             m_attitudeEvents;
+        // The motors stay cut, over an ESC that turns nothing.
+        esc::NullEscBackend m_escBackend;
+        esc::EscManager m_esc{m_diag, m_escBackend};
+        motor::MotorManager m_motor{m_diag, m_esc, motor::MotorConfig{}};
         attitude::NullAttitudeListener m_attitudeListener;
         attitude::AttitudeManager m_attitude{
-            m_clocks, m_diag, m_telemetry.root(), m_attitudeEvents, m_attitudeListener};
+            m_clocks, m_diag, m_telemetry.root(), m_motor, m_attitudeEvents, m_attitudeListener};
         baro::RecordingBaroListener m_baroListener;
         baro::BaroManager m_baro{m_clocks,
                                  m_diag,

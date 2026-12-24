@@ -797,8 +797,8 @@ are estimated from the sizes of the storage, not measured on a board.
 
 On the flight controller board, a record held takes 216 bytes. The
 program of the board, `flight-controller-board`, takes 53 284 bytes of
-RAM (13 952 of `.data`, 39 332 of `.bss`) without telemetry and the
-components that publish to it;
+RAM (13 952 of `.data`, 39 332 of `.bss`) without telemetry, the
+components that publish to it, `esc` and `motor`;
 [telemetry](telemetry.md#the-memory-on-the-board) says what they add and the
 total. In those 53 284, as measured, from the sizes of its symbols in the ELF:
 

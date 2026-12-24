@@ -1,7 +1,7 @@
 # attitude <!-- omit from toc -->
 
-Read by: anyone who uses the attitude of the drone, or who changes how it is
-calculated.
+Read by: anyone who uses the attitude of the drone, who asks it to turn, or who
+changes how the attitude is calculated or how the rates are controlled.
 Changed: when the realisation of `attitude` changes, after the owner's
 approval.
 
@@ -11,8 +11,11 @@ approval.
 - [Variants](#variants)
 - [Inside](#inside)
   - [The loop](#the-loop)
+  - [The setpoint and the last attitude](#the-setpoint-and-the-last-attitude)
   - [The active object](#the-active-object)
   - [The filter](#the-filter)
+  - [The control](#the-control)
+  - [The mix](#the-mix)
   - [The state](#the-state)
   - [The state of the heading](#the-state-of-the-heading)
   - [The telemetry](#the-telemetry)
@@ -25,8 +28,8 @@ approval.
 
 [`cpp/lib/attitude`](../../../cpp/lib/attitude): the orientation of the drone and
 its angular rates, from the measures of [imu](imu.md), and the control loop, which
-goes from those measures to the motor commands. A component uses it through
-`AttitudeManager`
+goes from those measures to the thrust wanted of each motor. A component uses it
+through `AttitudeManager`
 ([attitude_manager.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_manager.hpp)):
 it is the listener that the program gives to `imu`, runs [the loop](#the-loop), and
 is itself given a listener, `AbsAttitudeListener`
@@ -48,15 +51,27 @@ contract of `AbsAttitudeListener`.
 A calculation uses the quaternion, right at any angle. `anglesOf()`
 ([angles_of.hpp](../../../cpp/lib/attitude/include/attitude/utilities/angles_of.hpp))
 turns it into the [angles](../concepts.md#axes) that a person reads, for the
-logs and the ground.
+logs and the ground. `tiltOf()`, beside it, gives how far the drone leans, in
+degrees, whatever its heading.
+
+A component asks the drone to turn by `setSetpoint()`, which takes one model,
+`RateSetpoint`
+([rate_setpoint.hpp](../../../cpp/lib/attitude/include/attitude/models/rate_setpoint.hpp)):
+the three angular rates wanted, in rad/s in the axes of the drone, and the
+throttle, from 0 to 1. It reads the last attitude by `lastAttitude()`. Both are
+called [from any thread](#the-setpoint-and-the-last-attitude).
+
+The thrusts go to [motor](motor.md), which the program gives to the manager.
 
 The manager owns the services that the loop calls:
 
 - `AttitudeEstimator`
   ([attitude_estimator.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_estimator.hpp))
   makes the attitude from the measures;
-- the control, which makes the motor commands from a setpoint and that attitude.
-  TBD; blocked by `motor` and `flight`, which do not exist yet.
+- `RateController`
+  ([rate_controller.hpp](../../../cpp/lib/attitude/include/attitude/services/rate_controller.hpp))
+  makes the thrust wanted of each motor, from the setpoint and the angular rate of
+  that attitude: [the control](#the-control), then [the mix](#the-mix).
 
 `AttitudeManager::init()` returns `true`: nothing in it can fail. The program calls
 it before it starts the object of `attitude` and that of `imu`. When it stops, it
@@ -71,13 +86,16 @@ of the drone. The program gives it its thread, an
 [active object](#the-active-object), and the timer managers of its clocks,
 `time::Clocks` ([time](time.md)).
 
-The program `flight-controller` runs `attitude` on the board and in simulation, and
-gives it a `NullAttitudeListener`: the attitude is only published. TBD: what takes
-it; blocked by `flight`.
+The program `flight-controller` runs `attitude` over `motor`, on the board and in
+simulation, and gives it a `NullAttitudeListener`: the attitude is published, and no
+component is told of it. In simulation, [flight](flight.md) gives the setpoint, and reads
+the last attitude. On the board, no program runs `flight` yet: the setpoint stays at 0,
+and [nothing releases](motor.md#variants) the motors.
 
 The test programs of `attitude` are `attitude-board-check` on the board and
 `attitude-sim-check` in simulation, against the exact attitude, described in
-[tests](../../process/tests.md#manual-tests).
+[tests](../../process/tests.md#manual-tests). Both keep the motors cut, and that of the
+board sends the ESC nothing, not even stops.
 
 ## Inside
 
@@ -92,8 +110,20 @@ The control loop makes a turn at each sample of the IMU, in a thread of its own
 2. In the thread of `attitude`, the turn takes the deposits that are new. It gives
    the estimator the sample, or the change of state, then the field of the compass,
    read in the step of that sample or before.
-3. At the end of the turn, the manager tells its listener the attitude that the
-   estimator made, if any, then [publishes](#the-telemetry) it.
+3. The manager gives `motor` the four thrusts of the turn, by one call of
+   `apply()`.
+4. At the end of the turn, the manager tells its listener the attitude that the
+   estimator made, if any, then [publishes](#the-telemetry) it with the setpoint and
+   the thrusts.
+
+The thrusts of a turn:
+
+| The turn                                              | The thrusts                                                                                              |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `READY`, with a sample that has values                | Those of [the control](#the-control).                                                                    |
+| `READY`, with none: the backup, or a read that failed | Those of the turn before: [the hold](esc.md#the-hold) of `esc` goes on until `imu` says that it is lost. |
+| Any other [state](#the-state)                         | Four 0, which stop the motors. The control is held at its start.                                         |
+| The motors [cut](motor.md#the-motor-cut)              | The same, whatever the state: the first thrusts after a release owe nothing to the flight before.        |
 
 There is one place per kind of data, the IMU and the compass: the last deposit wins,
 and is given to the estimator once. The places are written and taken under one
@@ -125,6 +155,17 @@ the orientation for good.
 ([attitude_filter.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_filter.hpp))
 holds the orientation, with no clock and no log: the tests fly it on made-up
 motions, whose true orientation is known.
+
+### The setpoint and the last attitude
+
+The setpoint is a deposit too: the last one wins, and stays for every turn until the
+next one. It posts no wake-up, as a turn comes at each sample. `lastAttitude()` gives a
+copy of the attitude told last to the listener, `STARTING` before the first one. Both
+are copied under the critical section of the deposits, so they are called from any
+thread, and not from an interrupt.
+
+A turn reads the cut of the motors before the setpoint. So who gives a setpoint, then
+releases the motors, has it in the first thrusts, and never the one before.
 
 ### The active object
 
@@ -181,6 +222,64 @@ and the GPS in the same calculation, for much more code and settings. It brings
 little until there is a position to hold, and can replace this one behind the same
 interface.
 
+### The control
+
+The control follows angular rates, and does not use the orientation: one that is off
+does not disturb it. Each axis has its PID, with `e` the rate wanted less the rate
+measured:
+
+```text
+demand = Kp * e + integral of (Ki * e) - Kd * (derivative of the rate measured)
+```
+
+A demand is what each motor adds or takes off, as a share of the most that it gives.
+
+- **The derivative** is that of the rate measured, and not of `e`: a setpoint that
+  jumps adds none. It is filtered, as it is mostly noise.
+- **The integral** is held within a bound. It does not grow while the demand
+  [does not fit](#the-mix) in the thrusts, nor before the throttle has gone once above
+  `TAKE_OFF_THROTTLE`: on the ground the drone cannot turn, and would jump at the
+  take-off.
+- **The span** between two samples is measured on their times, as in the filter, and
+  counted for `MOST_CONTROL_SPAN` at most: after a silence, nothing says how the rate
+  went.
+- **A setpoint that is not finite** is taken as no turn and no throttle.
+
+The settings, with what each one is for, are in
+[control_settings.hpp](../../../cpp/lib/attitude/include/attitude/constants/control_settings.hpp).
+They are those of a typical 5-inch, chosen on a calculated drone, and one set serves the
+board and the simulation ([debt](#debt)).
+
+`RateController` has no clock and no log: the tests fly it on a made-up drone, with its
+mass, its motors and their delay.
+
+### The mix
+
+`mix()`
+([mix.hpp](../../../cpp/lib/attitude/include/attitude/utilities/mix.hpp))
+shares the throttle `t` and the demands `x`, `y` and `z`, around the three
+[axes](imu.md#the-axes), between the four motors:
+
+| Place       | Thrust          |
+| ----------- | --------------- |
+| Front right | `t - x - y - z` |
+| Rear left   | `t + x + y - z` |
+| Front left  | `t + x - y + z` |
+| Rear right  | `t - x + y + z` |
+
+- Around X, a positive demand takes the right side down: the left motors push more.
+- Around Y, it takes the nose down: the rear motors push more.
+- Around Z, it takes the nose to the left: the two motors that
+  [turn clockwise](motor.md#the-place-of-each-motor) push more, as the drone is turned the
+  other way than its propellers.
+
+Each thrust stays between the **idle**, `IDLE_THRUST`, and the
+[motor cap](../../specs/glossary.md#domain-terms), `MOTOR_CAP`, both in the settings of the
+control: a motor never stops in flight, and the cap is one of the thrust, not of the
+command. When the demands do not fit, the one around Z is reduced first, then the two
+others together. Then the four thrusts move up or down together. So the drone still turns
+as asked with the throttle at 0, or at its most.
+
 ### The state
 
 | State      | Lasts                                                                                              |
@@ -221,16 +320,22 @@ field accepted again brings it back slowly.
 `AttitudeManager` is given a node of
 [telemetry](telemetry.md#the-tree-and-its-paths), under which it makes its own,
 `attitude`. It publishes the attitude just after the listener is told, with the
-same time, and only while the state is `READY`.
+same time, and only while the state is `READY`. The setpoint and the thrusts of the
+turn come with it, at that time too.
 
-| Group             | Channels        | Unit    | Natural rate | Scale  | Offset |
-| ----------------- | --------------- | ------- | ------------ | ------ | ------ |
-| `attitude.angles` | `roll`, `pitch` | `deg`   | 1000 Hz      | 0.01   | 0      |
-| `attitude.angles` | `heading`       | `deg`   | 1000 Hz      | 0.01   | 180    |
-| `attitude.rate`   | `x`, `y`, `z`   | `rad/s` | 1000 Hz      | 0.0011 | 0      |
+| Group               | Channels                                               | Unit    | Natural rate | Scale  | Offset |
+| ------------------- | ------------------------------------------------------ | ------- | ------------ | ------ | ------ |
+| `attitude.angles`   | `roll`, `pitch`                                        | `deg`   | 1000 Hz      | 0.01   | 0      |
+| `attitude.angles`   | `heading`                                              | `deg`   | 1000 Hz      | 0.01   | 180    |
+| `attitude.rate`     | `x`, `y`, `z`                                          | `rad/s` | 1000 Hz      | 0.0011 | 0      |
+| `attitude.setpoint` | `x`, `y`, `z`                                          | `rad/s` | 1000 Hz      | 0.0011 | 0      |
+| `attitude.setpoint` | `throttle`                                             | None    | 1000 Hz      | 0.0001 | 0      |
+| `attitude.thrusts`  | `front_right`, `rear_left`, `front_left`, `rear_right` | None    | 1000 Hz      | 0.0001 | 0      |
 
 The offset of the heading puts 0 to 360° on 16 bits. The angles are calculated only
-when their group is on.
+when their group is on. The thrusts are those given to `motor`: four 0 while the motors
+are cut. Those of a turn that tells no attitude, and the stops of a loss, are not
+published.
 
 ### The logs
 
@@ -251,10 +356,16 @@ no gravity.
   blocked by the barometer and the [gps](../logical-components.md#components),
   which the filter does not take yet. Each will leave a [deposit](#the-loop), with no
   wake-up.
-- The settings are constants. TBD: tuned from the ground; blocked by `params`,
-  which does not exist yet.
-- The settings were chosen on made-up motions and on records of the board turned by
-  hand. TBD: those of a flight; blocked by a drone that flies.
+- The settings of the filter and of the control are constants. TBD: tuned from the
+  ground; blocked by `params`, which does not exist yet.
+- The settings of the filter were chosen on made-up motions and on records of the board
+  turned by hand, and those of the control on a calculated drone. TBD: those of a
+  flight; blocked by a drone that flies.
+- The longest turn of the loop and the stack left in its thread were not measured on
+  the board with the control. TBD: both; blocked by the
+  [bench](../../process/tests.md#manual-tests). `attitude-board-check` logs them, but
+  without the frames of the ESC, which only `flight-controller-board` starts from that
+  thread.
 
 ## Rules not followed
 
@@ -262,6 +373,10 @@ None.
 
 ## Risks
 
+- **A setpoint that is not renewed** holds for good: the loop does not look at its age.
+  What gives it is to cut the motors once it has lost the pilot.
+- **The last thrusts** are given again at each turn with no new sample, with no limit of time:
+  while the attitude stays `READY`, the loop does not look at how long `imu` has been silent.
 - **The field of the motors.** Their currents make a field of their own, which
   changes with the throttle: the heading may be wrong in flight, until it is
   measured with the motors on. The roll and the pitch are safe, as the compass
@@ -272,6 +387,15 @@ None.
   of the air makes it less. Every filter of this kind has it; the speed of a GPS
   corrects it. In the first 10 s after a start, at the fast speed, it is worse: 9°
   after 1 s, and 13° after 2 s. Nothing here keeps the drone on the ground meanwhile.
+- **A turn at the throttle of a hover.** The thrust then has the norm of the gravity
+  whatever the tilt, and is taken for it: during the rolls of the
+  [scripted flight](../../process/tests.md#levels), in simulation, the vertical goes up to
+  27° off. The field then looks too vertical and is refused, and the logs may say that the
+  heading drifts. [The control](#the-control) does not use the orientation, but the ground is
+  shown one that is wrong by as much. A mode that levels the drone would need a better
+  estimator first.
+- **A turn at speed** goes further than asked, by the drag of the rotors: in simulation, from 8.4 m/s,
+  28 % past, then 0.29 s to stop once released ([tests](../../process/tests.md#manual-tests)).
 - **A drone powered on in the hand**, then put down and armed at once, may be several
   degrees off, and nothing tells it ([the state](#the-state)).
 - **The vibrations of the motors** are not measured. They may take the acceleration

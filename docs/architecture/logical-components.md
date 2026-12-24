@@ -33,7 +33,8 @@ block-beta
     space:7
     space:3 esc space:3
     space:7
-    IMU(["IMU, compass"]) BARO(["Barometer"]) GPS(["GPS"]) ESC(["ESC"]) space:2 RX(["RC receiver"])
+    IMU(["IMU, compass"]) BARO(["Barometer"]) GPS(["GPS"]) ESC(["ESC"])
+    space:2 RX(["RC receiver<br/>or FPV radio"])
 
     BROWSER <--> ui
     recorder -- "recorded flight" --> ui
@@ -50,7 +51,8 @@ block-beta
     rc -- "pilot commands" --> flight
     rc -- "arm switch" --> estop
     power -- "battery" --> flight
-    attitude -- "motor commands" --> motor
+    attitude -- "motor thrusts" --> motor
+    flight -- "release, cut" --> motor
     estop -- "motor cut" --> motor
     motor --> esc
     esc -- "battery voltage" --> power
@@ -62,28 +64,26 @@ block-beta
 ```
 
 Arrows with no label: `imu` and `gps` pass measurements, as `baro` does,
-`motor` passes the motor commands on to `esc`, and `flight` passes the
+`motor` passes the motor commands to `esc`, and `flight` passes the
 setpoint down to `attitude`, which passes the state of the drone up to it.
 
 The components below serve the others, and their arrows to them are not
 drawn. `telemetry` and `diag` take from every component of the drone and
 pass to `recorder` and `ui`. What goes between the drone and the ground is
 carried by `datalink`. On the simulation platform, `sim` takes the place of
-the hardware under `imu`, `baro`, `gps`, `rc` and `esc`, and passes the
-exact state of the drone to `recorder`.
+the hardware under `imu`, `baro`, `gps` and `esc`, and passes the exact state
+of the drone to `recorder`; `rc` reads the FPV radio itself, plugged into the
+laptop, in place of the RC receiver
+([ADR-0009](../decisions/0009-the-radio-read-by-the-simulated-drone.md)).
 
 ```mermaid
 block-beta
-    columns 8
-    space:7 RADIO(["FPV radio"])
-    space:8
-    time params diag telemetry datalink sim space pilot_input["pilot-input"]
-    space:3 wifi space:4
-    space:8
-    space:3 WIFI(["Wi-Fi network"]) space GZ(["Gazebo"]) space:2
+    columns 6
+    time params diag telemetry datalink sim
+    space:3 wifi space:2
+    space:6
+    space:3 WIFI(["Wi-Fi network"]) space GZ(["Gazebo"])
 
-    RADIO --> pilot_input
-    pilot_input -- "pilot commands" --> sim
     datalink <--> WIFI
     wifi <--> WIFI
     sim <--> GZ
@@ -91,30 +91,29 @@ block-beta
 
 ## Components
 
-| Component             | Responsibility                                                                                                                                                |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `imu`                 | Angular rates, accelerations and magnetic field, from the IMU and the compass, calibrated, in the axes of the drone.                                          |
-| `baro`                | Pressure, from the barometer.                                                                                                                                 |
-| `gps`                 | Position and velocity, from the GPS.                                                                                                                          |
-| `rc`                  | The pilot commands and the switches of the radio, whatever the path of the radio link.                                                                        |
-| `motor`               | The motors: the motor commands applied, and the motor cut.                                                                                                    |
-| `power`               | The power of the drone, the battery voltage first; read from the ESC today, from something else later.                                                        |
-| `esc`                 | The ESC: the motor commands sent to it, and what it reports.                                                                                                  |
-| `attitude`            | The state of the drone, from the measurements, and the motor commands, from a setpoint and that state, under the motor cap.                                   |
-| `flight`              | The phases of a flight, arming, the flight modes and the failsafes; the setpoint, from the pilot commands or `plan`.                                          |
-| `plan`                | The flight plan, turned into setpoints.                                                                                                                       |
-| `estop`               | The emergency stop: the motor cut ordered by the pilot, whatever `flight` does.                                                                               |
-| `telemetry`           | What the drone measures, estimates and decides, sent to the ground live.                                                                                      |
-| `datalink`            | The data link: what the drone and the ground exchange, over the Wi-Fi network.                                                                                |
-| `wifi`                | The connection of a node to the Wi-Fi network: joined, kept, and its state told.                                                                              |
-| `time`                | The two clocks, as the timer managers the components read the time from and arm their countdowns and periodic calls on, and the display time.                 |
-| `params`              | The parameters: their values, their tuning, and their keeping from one power-up to the next.                                                                  |
-| `diag`                | The system errors and the logs.                                                                                                                               |
-| `fleet`               | The drones that are powered up, the version of their software, and whether each is still heard.                                                               |
-| `recorder`            | The recording of every flight on the ground, and its reading back.                                                                                            |
-| `pilot-input`         | The pilot commands from a radio plugged into the laptop, for a simulated drone.                                                                               |
-| `ui`                  | What the pilot sees and does on the web page.                                                                                                                 |
-| `sim`                 | What exists on the simulation platform only: the hardware and the time played by Gazebo, the radio of each simulated drone, and the exact state of the drone. |
+| Component   | Responsibility                                                                                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `imu`       | Angular rates, accelerations and magnetic field, from the IMU and the compass, calibrated, in the axes of the drone.                                                            |
+| `baro`      | Pressure, from the barometer.                                                                                                                                                   |
+| `gps`       | Position and velocity, from the GPS.                                                                                                                                            |
+| `rc`        | The pilot commands and the switches of the radio, whatever the path of the radio link.                                                                                          |
+| `motor`     | The motors: the thrust wanted of each, by its place on the drone, turned into a motor command, and the motor cut.                                                               |
+| `power`     | The power of the drone, the battery voltage first; read from the ESC today, from something else later.                                                                          |
+| `esc`       | The ESC: the motor commands sent to it, and what it reports.                                                                                                                    |
+| `attitude`  | The state of the drone, from the measurements, and the thrust of each motor, from a setpoint and that state, under the motor cap.                                               |
+| `flight`    | Arming, the motor cut that ends it, and the setpoint of acro, from the pilot commands. The other flight modes and the fallback modes are its [debt](components/flight.md#debt). |
+| `plan`      | The flight plan, turned into setpoints.                                                                                                                                         |
+| `estop`     | The emergency stop: the motor cut ordered by the pilot, whatever `flight` does.                                                                                                 |
+| `telemetry` | What the drone measures, estimates and decides, sent to the ground live.                                                                                                        |
+| `datalink`  | The data link: what the drone and the ground exchange, over the Wi-Fi network.                                                                                                  |
+| `wifi`      | The connection of a node to the Wi-Fi network: joined, kept, and its state told.                                                                                                |
+| `time`      | The two clocks, as the timer managers the components read the time from and arm their countdowns and periodic calls on, and the display time.                                   |
+| `params`    | The parameters: their values, their tuning, and their keeping from one power-up to the next.                                                                                    |
+| `diag`      | The system errors and the logs.                                                                                                                                                 |
+| `fleet`     | The drones that are powered up, the version of their software, and whether each is still heard.                                                                                 |
+| `recorder`  | The recording of every flight on the ground, and its reading back.                                                                                                              |
+| `ui`        | What the pilot sees and does on the web page.                                                                                                                                   |
+| `sim`       | What exists on the simulation platform only: the hardware and the time played by Gazebo, and the exact state of the drone.                                                      |
 
 The calibration of the IMU is computed on the laptop, by a script
 ([setup](../process/setup.md#calibrate-the-imu)), and applied by `imu`.

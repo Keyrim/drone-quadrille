@@ -1,0 +1,503 @@
+#include "capture_log_sink.hpp"
+#include "fake_usb_radio_port.hpp"
+#include "recording_rc_listener.hpp"
+#include "silent_telemetry.hpp"
+
+#include "diag/services/diag_manager.hpp"
+#include "rc/constants/rc_constants.hpp"
+#include "rc/linux/usb_radio_backend.hpp"
+#include "rc/linux/usb_radio_channels.hpp"
+#include "rc/linux/usb_radio_map.hpp"
+#include "rc/linux/usb_radio_state.hpp"
+#include "rc/models/rc_channels.hpp"
+#include "rc/models/rc_commands.hpp"
+#include "rc/services/abs_rc_backend.hpp"
+#include "rc/services/abs_rc_backend_listener.hpp"
+#include "rc/services/abs_rc_listener.hpp"
+#include "rc/services/rc_manager.hpp"
+#include "rc/types/rc_event.hpp"
+#include "rc/types/rc_state.hpp"
+#include "time/types/clocks.hpp"
+
+#include <act_ao/manual_active_object.hpp>
+#include <act_os/clock.hpp>
+#include <act_timer/manual_timer_manager.hpp>
+#include <act_timer/timer_manager.hpp>
+
+#include <linux/input-event-codes.h>
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <thread>
+#include <vector>
+
+namespace quadrille::rc
+{
+namespace
+{
+
+    using std::chrono::milliseconds;
+
+    constexpr milliseconds ONE_MS{1};
+    constexpr milliseconds A_WHILE{100};
+    constexpr milliseconds HUNDRED_BEATS{700};
+    constexpr milliseconds ONE_SECOND{1000};
+    constexpr milliseconds FIVE_SECONDS{5000};
+    constexpr milliseconds TEN_SECONDS{10000};
+    /** @brief The loss timeout of the spec: pinned here, not read from the constant */
+    constexpr milliseconds LOSS{200};
+
+    /** @brief The high end of the range of each axis of the radio of the tests */
+    constexpr std::int32_t MOST{254};
+
+    /**
+     * @brief The six axes of a radio of 0 to 254, each at a value of its own, all within the travel
+     *        of the FS-i6S, its arm switch off
+     */
+    UsbRadioState radioState()
+    {
+        constexpr std::int32_t FIRST{20};
+        constexpr std::int32_t STEP{30};
+        UsbRadioState state;
+        std::int32_t value{FIRST};
+        for (const std::size_t code : {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ})
+        {
+            value += STEP;
+            state.axes.at(code) = {.value = value, .min = 0, .max = MOST};
+        }
+        state.axes.at(ABS_RY) = {.value = FS_I6S_TRAVEL.min, .min = 0, .max = MOST};
+        return state;
+    }
+
+    /** @brief The same radio, its arm switch on */
+    UsbRadioState armedState()
+    {
+        UsbRadioState state = radioState();
+        state.axes.at(ABS_RY) = {.value = FS_I6S_TRAVEL.max, .min = 0, .max = MOST};
+        return state;
+    }
+
+    /** @brief A listener that counts what it is told, and keeps each frame */
+    class RecordingBackendListener final : public AbsRcBackendListener
+    {
+      public:
+        void onReceivedFromInterrupt() override
+        {
+            ++told;
+        }
+
+        void onFrame(const RcChannels &channels) override
+        {
+            frames.push_back(channels);
+        }
+
+        void onFrameDropped() override
+        {
+            ++dropped;
+        }
+
+        std::size_t told{0};            ///< How many times it was told there is something to take
+        std::vector<RcChannels> frames; ///< The frames, in order
+        std::size_t dropped{0};         ///< The frames dropped
+    };
+
+    /** @brief A listener that takes its time at each beat, in the thread of real timers */
+    class SlowBackendListener final : public AbsRcBackendListener
+    {
+      public:
+        void onReceivedFromInterrupt() override
+        {
+            constexpr milliseconds SLOWNESS{30};
+            ++started;
+            started.notify_all();
+            std::this_thread::sleep_for(SLOWNESS);
+            ++ended;
+        }
+
+        void onFrame(const RcChannels & /*channels*/) override
+        {
+        }
+
+        void onFrameDropped() override
+        {
+        }
+
+        std::atomic<int> started{0}; ///< The calls started
+        std::atomic<int> ended{0};   ///< The calls ended
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class UsbRadioBackendTest : public ::testing::Test
+    {
+      protected:
+        void SetUp() override
+        {
+            ASSERT_TRUE(m_diag.init());
+        }
+
+        /** @return How many lines the backend logged */
+        [[nodiscard]] std::size_t lines() const
+        {
+            return m_sink.linesWith({" rc: "});
+        }
+
+        act::timer::ManualTimerManager m_timers;
+        time::Clocks m_clocks{.system = m_timers, .logical = m_timers};
+        diag::CaptureLogSink m_sink;
+        diag::DiagManager m_diag{m_clocks, m_sink};
+        FakeUsbRadioPort m_port;
+    };
+
+    /** @brief The backend alone: the test takes each time the listener is told, as rc does */
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class UsbRadioBackendAloneTest : public UsbRadioBackendTest
+    {
+      protected:
+        /** @brief Let the time run, and take at each beat */
+        void run(milliseconds duration)
+        {
+            for (milliseconds passed{0}; passed < duration; passed += ONE_MS)
+            {
+                const std::size_t told = m_listener.told;
+                m_timers.advance(ONE_MS);
+                if (m_listener.told != told)
+                {
+                    m_backend.take();
+                }
+            }
+        }
+
+        /** @brief Start the backend */
+        void start()
+        {
+            ASSERT_EQ(m_backend.start(m_listener), AbsRcBackend::StartResult::OK);
+        }
+
+        RecordingBackendListener m_listener;
+        UsbRadioBackend m_backend{m_clocks, m_diag, m_port};
+    };
+
+    TEST_F(UsbRadioBackendAloneTest, BeatsWithNothingThatMoves)
+    {
+        m_port.plug(radioState());
+        start();
+
+        run(HUNDRED_BEATS);
+
+        EXPECT_EQ(m_listener.told, 100U);
+        // One frame a take, the same all along.
+        const std::vector<RcChannels> expected(100U, channelsOf(radioState(), FS_I6S_MAP));
+        EXPECT_EQ(m_listener.frames, expected);
+        EXPECT_EQ(m_listener.dropped, 0U);
+        EXPECT_EQ(m_port.opens, 1U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, TheFrameFollowsTheRadio)
+    {
+        m_port.plug(radioState());
+        start();
+        run(A_WHILE);
+
+        m_port.plug(armedState());
+        run(A_WHILE);
+
+        ASSERT_FALSE(m_listener.frames.empty());
+        EXPECT_EQ(m_listener.frames.front(), channelsOf(radioState(), FS_I6S_MAP));
+        EXPECT_EQ(m_listener.frames.back(), channelsOf(armedState(), FS_I6S_MAP));
+        // The arm switch went from off to on, and nothing else moved.
+        EXPECT_EQ(m_listener.frames.front().at(ARM_CHANNEL - 1), CHANNEL_MIN_US);
+        EXPECT_EQ(m_listener.frames.back().at(ARM_CHANNEL - 1), CHANNEL_MAX_US);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, StartsWithNoRadio)
+    {
+        start();
+
+        run(TEN_SECONDS);
+
+        EXPECT_TRUE(m_listener.frames.empty());
+        EXPECT_GE(m_port.opens, 10U);
+        EXPECT_LE(m_port.opens, 11U);
+        // A radio plugged in that the user may not open is not told apart: the line says it too.
+        EXPECT_EQ(m_sink.linesWith({"no radio", "no joystick that this user may open"}), 1U);
+        EXPECT_EQ(lines(), 1U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, ATakenRadioIsLoggedOnce)
+    {
+        m_port.plugTaken(radioState());
+        start();
+
+        run(FIVE_SECONDS);
+
+        EXPECT_TRUE(m_listener.frames.empty());
+        EXPECT_EQ(m_sink.linesWith({"taken by another program"}), 1U);
+        EXPECT_EQ(lines(), 1U);
+
+        // The other program ends.
+        m_port.plug(radioState());
+        run(ONE_SECOND);
+
+        EXPECT_FALSE(m_listener.frames.empty());
+        EXPECT_EQ(m_sink.linesWith({"Radio of the test"}), 1U);
+        EXPECT_EQ(lines(), 2U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, AnUnpluggedRadio)
+    {
+        m_port.plug(radioState());
+        start();
+        run(A_WHILE);
+        const std::size_t before = m_listener.frames.size();
+        ASSERT_GT(before, 0U);
+        ASSERT_EQ(lines(), 1U);
+
+        m_port.unplug();
+        run(FIVE_SECONDS);
+
+        EXPECT_EQ(m_listener.frames.size(), before);
+        // The absence that follows is not told apart from it.
+        EXPECT_EQ(m_sink.linesWith({"gone"}), 1U);
+        EXPECT_EQ(lines(), 2U);
+
+        m_port.plug(radioState());
+        run(ONE_SECOND);
+
+        EXPECT_GT(m_listener.frames.size(), before);
+        EXPECT_EQ(m_sink.linesWith({"Radio of the test"}), 2U);
+        EXPECT_EQ(lines(), 3U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, NoFrameBeforeTheFirstReport)
+    {
+        m_port.plugSilent();
+        start();
+
+        run(ONE_SECOND);
+
+        EXPECT_GT(m_listener.told, 0U);
+        EXPECT_TRUE(m_listener.frames.empty());
+        // Held, and not looked for again.
+        EXPECT_EQ(m_port.opens, 1U);
+        EXPECT_EQ(m_sink.linesWith({"Radio of the test", "move a stick"}), 1U);
+        EXPECT_EQ(lines(), 1U);
+
+        m_port.plug(armedState());
+        run(A_WHILE);
+
+        // The arm switch is on from the first frame: no frame tells it off, then on.
+        ASSERT_FALSE(m_listener.frames.empty());
+        EXPECT_EQ(m_listener.frames.front().at(ARM_CHANNEL - 1), CHANNEL_MAX_US);
+        EXPECT_EQ(m_port.opens, 1U);
+        EXPECT_EQ(lines(), 1U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, GoneBeforeTheFirstReport)
+    {
+        m_port.plugSilent();
+        start();
+        run(A_WHILE);
+        ASSERT_EQ(m_port.opens, 1U);
+
+        m_port.unplug();
+        run(FIVE_SECONDS);
+
+        EXPECT_TRUE(m_listener.frames.empty());
+        EXPECT_EQ(m_sink.linesWith({"gone"}), 1U);
+        EXPECT_EQ(lines(), 2U);
+        EXPECT_GE(m_port.opens, 5U);
+
+        m_port.plug(radioState());
+        run(ONE_SECOND);
+
+        EXPECT_FALSE(m_listener.frames.empty());
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, TheChannelsFollowTheMapGiven)
+    {
+        UsbRadioMap map{};
+        map.at(ROLL_CHANNEL - 1) = {.kind = UsbRadioInput::Kind::AXIS, .code = ABS_RZ};
+        UsbRadioBackend backend{m_clocks, m_diag, m_port, map};
+        m_port.plug(radioState());
+        ASSERT_EQ(backend.start(m_listener), AbsRcBackend::StartResult::OK);
+
+        backend.take();
+
+        // The port looks for a radio that has the inputs of that map.
+        EXPECT_EQ(channelsOf(radioState(), m_port.lastMap), channelsOf(radioState(), map));
+        ASSERT_EQ(m_listener.frames.size(), 1U);
+        EXPECT_EQ(m_listener.frames.front(), channelsOf(radioState(), map));
+        EXPECT_NE(m_listener.frames.front(), channelsOf(radioState(), FS_I6S_MAP));
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, StopEndsTheBeat)
+    {
+        m_port.plug(radioState());
+        start();
+        run(A_WHILE);
+        const std::size_t told = m_listener.told;
+        const std::size_t frames = m_listener.frames.size();
+        ASSERT_GT(told, 0U);
+
+        m_backend.stop();
+        run(ONE_SECOND);
+
+        EXPECT_EQ(m_listener.told, told);
+        EXPECT_EQ(m_listener.frames.size(), frames);
+        EXPECT_EQ(m_listener.dropped, 0U);
+    }
+
+    TEST_F(UsbRadioBackendTest, StopWaitsForTheBeatInProgress)
+    {
+        act::timer::TimerManager timers;
+        timers.start({.name = "timers"});
+        SlowBackendListener listener;
+        UsbRadioBackend backend{{.system = timers, .logical = timers}, m_diag, m_port};
+        ASSERT_EQ(backend.start(listener), AbsRcBackend::StartResult::OK);
+        listener.started.wait(0);
+
+        backend.stop();
+
+        EXPECT_EQ(listener.ended.load(), listener.started.load());
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, StopIsSafeWithNoBeat)
+    {
+        m_backend.stop();
+        start();
+        m_backend.stop();
+        m_backend.stop();
+
+        run(ONE_SECOND);
+
+        EXPECT_EQ(m_listener.told, 0U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, CountsItsFrames)
+    {
+        start();
+        run(A_WHILE);
+        EXPECT_EQ(m_backend.counters().validFrames, 0U);
+
+        m_port.plug(radioState());
+        run(ONE_SECOND);
+        m_port.unplug();
+        run(ONE_SECOND);
+
+        EXPECT_GT(m_listener.frames.size(), 0U);
+        EXPECT_EQ(m_backend.counters().validFrames, m_listener.frames.size());
+        EXPECT_EQ(m_backend.counters().droppedFrames, 0U);
+    }
+
+    /** @brief The backend under rc: its beat goes through the queue of rc */
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class UsbRadioBackendInRcTest : public UsbRadioBackendTest
+    {
+      protected:
+        /** @brief Let the time run, and handle what is posted */
+        void run(milliseconds duration)
+        {
+            for (milliseconds passed{0}; passed < duration; passed += ONE_MS)
+            {
+                m_timers.advance(ONE_MS);
+                m_events.runUntilIdle();
+            }
+        }
+
+        act::ao::ManualActiveObject<RcEvent> m_events{RcManager::QUEUE_CAPACITY};
+        telemetry::SilentTelemetry m_telemetry{m_diag};
+        RecordingRcListener m_listener;
+        std::array<AbsRcListener *, 1> m_listeners{&m_listener};
+        UsbRadioBackend m_backend{m_clocks, m_diag, m_port};
+        RcManager m_manager{m_clocks, m_diag, m_telemetry.root(), m_events, m_backend, m_listeners};
+    };
+
+    TEST_F(UsbRadioBackendInRcTest, IsLostByRc)
+    {
+        m_port.plug(radioState());
+        ASSERT_TRUE(m_manager.init());
+        m_events.start(m_manager);
+        run(ONE_SECOND);
+        ASSERT_FALSE(m_listener.data.empty());
+        ASSERT_EQ(m_listener.data.back().state, RcState::RECEIVING);
+        ASSERT_TRUE(m_listener.data.back().commands.has_value());
+        const act::os::Clock::time_point lastFrame = m_listener.data.back().time;
+        const std::size_t before = m_listener.data.size();
+
+        m_port.unplug();
+        run(ONE_SECOND);
+
+        // Both clocks are the same here: the time of the data is that of the loss.
+        ASSERT_EQ(m_listener.data.size(), before + 1);
+        EXPECT_EQ(m_listener.data.back().state, RcState::LOST);
+        EXPECT_FALSE(m_listener.data.back().commands.has_value());
+        EXPECT_EQ(m_listener.data.back().time - lastFrame, LOSS);
+
+        m_port.plug(radioState());
+        run(ONE_SECOND);
+
+        ASSERT_GT(m_listener.data.size(), before + 2);
+        EXPECT_EQ(m_listener.data.at(before + 1).state, RcState::RECEIVING);
+        EXPECT_FALSE(m_listener.data.at(before + 1).commands.has_value());
+        EXPECT_EQ(m_listener.data.back().state, RcState::RECEIVING);
+        EXPECT_TRUE(m_listener.data.back().commands.has_value());
+    }
+
+    TEST_F(UsbRadioBackendInRcTest, StaysStartingBeforeTheFirstReport)
+    {
+        m_port.plugSilent();
+        ASSERT_TRUE(m_manager.init());
+        m_events.start(m_manager);
+
+        run(ONE_SECOND);
+
+        EXPECT_EQ(m_port.opens, 1U);
+        EXPECT_TRUE(m_listener.data.empty());
+
+        m_port.plug(radioState());
+        run(A_WHILE);
+
+        ASSERT_FALSE(m_listener.data.empty());
+        EXPECT_EQ(m_listener.data.front().state, RcState::RECEIVING);
+    }
+
+    TEST_F(UsbRadioBackendInRcTest, StaysLostBeforeTheFirstReport)
+    {
+        m_port.plug(armedState());
+        ASSERT_TRUE(m_manager.init());
+        m_events.start(m_manager);
+        run(ONE_SECOND);
+        m_port.unplug();
+        run(ONE_SECOND);
+        ASSERT_FALSE(m_listener.data.empty());
+        ASSERT_EQ(m_listener.data.back().state, RcState::LOST);
+        const std::size_t before = m_listener.data.size();
+        const std::size_t opens = m_port.opens;
+
+        // Plugged in again with its arm switch still on, and nothing that moves.
+        m_port.plugSilent();
+        run(FIVE_SECONDS);
+
+        EXPECT_EQ(m_port.opens, opens + 1);
+        EXPECT_EQ(m_listener.data.size(), before);
+
+        m_port.plug(armedState());
+        run(A_WHILE);
+
+        ASSERT_GT(m_listener.data.size(), before + 1);
+        EXPECT_EQ(m_listener.data.at(before).state, RcState::RECEIVING);
+        // No frame of this link has the switch off: it is not the gesture that arms.
+        for (std::size_t index = before + 1; index < m_listener.data.size(); ++index)
+        {
+            ASSERT_TRUE(m_listener.data.at(index).commands.has_value());
+            ASSERT_TRUE(m_listener.data.at(index).commands.value_or(RcCommands{}).armed);
+        }
+    }
+
+} // namespace
+} // namespace quadrille::rc

@@ -1,0 +1,74 @@
+#pragma once
+
+#include "attitude/models/rate_setpoint.hpp"
+#include "imu/models/vector3.hpp"
+#include "motor/models/motor_thrusts.hpp"
+
+#include <act_foundation/services/abs_service.hpp>
+#include <act_os/clock.hpp>
+
+#include <optional>
+
+namespace quadrille::attitude
+{
+
+/**
+ * @brief The control of the angular rates: from the rate wanted and the rate measured, the thrust
+ *        of each motor, by a PID on each axis, then mix()
+ * @note No clock, no log and no thread: it is given each sample with its time. Its settings are in
+ *       control_settings.hpp.
+ */
+class RateController : public act::foundation::AbsService
+{
+  public:
+    /** @brief Nothing special */
+    ~RateController() override = default;
+
+  public:
+    /**
+     * @brief Start on the ground, as reset()
+     * @return true
+     */
+    bool init() override;
+
+    /** @brief Forget the flight: no integral, no derivative, no sample before, on the ground */
+    void reset();
+
+    /**
+     * @brief Take a sample, and get the thrusts that bring the drone to the rate wanted
+     *
+     * The derivative is that of the rate measured, so that a jump of the setpoint adds none. The
+     * integral starts at the first sample whose throttle is above TAKE_OFF_THROTTLE, and goes on
+     * until reset(), whatever the throttle is; it is held while the demand before did not fit in
+     * the thrusts (MixResult::isReduced).
+     *
+     * @pre The rate measured is finite: AttitudeEstimator refuses the samples that are not.
+     * @param setpoint What is asked; one that is not finite is taken as RateSetpoint{}
+     * @param rate The angular rate measured, in rad/s, in the axes of the drone
+     * @param time The time of the sample. The span since the one before is counted for
+     *        MOST_CONTROL_SPAN at most, and for nothing when it is not later: the integral and the
+     *        derivative then stay as they are
+     * @return The thrusts, each from IDLE_THRUST to MOTOR_CAP
+     */
+    [[nodiscard]] motor::MotorThrusts update(const RateSetpoint &setpoint,
+                                             const imu::Vector3 &rate,
+                                             act::os::Clock::time_point time);
+
+  private:
+    /** @brief What is kept from a sample to the next; by default, on the ground, before the first
+     */
+    struct Memory
+    {
+        imu::Vector3 integral;   ///< Of the gap to the rate wanted, as a demand
+        imu::Vector3 derivative; ///< Of the rate measured, filtered, in rad/s^2
+        imu::Vector3 rate;       ///< The rate of the sample before
+        /** @brief The time of the sample before, none before the first */
+        std::optional<act::os::Clock::time_point> time;
+        bool hasTakenOff{false}; ///< The throttle was above TAKE_OFF_THROTTLE once
+        bool wasReduced{false};  ///< The demand before did not fit
+    };
+
+    Memory m_memory;
+};
+
+} // namespace quadrille::attitude

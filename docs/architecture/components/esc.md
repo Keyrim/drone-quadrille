@@ -1,0 +1,178 @@
+# esc <!-- omit from toc -->
+
+Read by: anyone who sends commands to the motors, who writes the backend of
+another ESC, or who ports `esc` to a node.
+Changed: when the realisation of `esc` changes, after the owner's
+approval.
+
+## Table of contents <!-- omit from toc -->
+
+- [Code](#code)
+- [Variants](#variants)
+- [Inside](#inside)
+  - [The frame](#the-frame)
+  - [The rate of the frames](#the-rate-of-the-frames)
+  - [The hold](#the-hold)
+  - [The logs](#the-logs)
+- [Debt](#debt)
+- [Rules not followed](#rules-not-followed)
+- [Risks](#risks)
+
+## Code
+
+[`cpp/lib/esc`](../../../cpp/lib/esc): the commands of the four motors, sent
+to the ESC. A component uses it through `EscManager`
+([esc_manager.hpp](../../../cpp/lib/esc/include/esc/services/esc_manager.hpp)).
+
+`send()` takes `EscCommands`
+([esc_commands.hpp](../../../cpp/lib/esc/include/esc/models/esc_commands.hpp)),
+one command for each output of the ESC:
+
+| Command                                   | The motor                                                   |
+| ----------------------------------------- | ----------------------------------------------------------- |
+| 0, or under                               | Is stopped.                                                 |
+| Above 0, however small, up to 1           | Is told to turn, at full speed at 1. Above 1 is taken as 1. |
+| One of the four not a number, or infinite | The four are stopped.                                       |
+
+`send()` never waits: `esc` has no thread, and keeps the commands going by
+itself until the next ones, for [a time](#the-hold) at most. The motors are
+stopped until the first one.
+
+`init()` returns `false` when the backend does not start.
+
+## Variants
+
+`esc` is made of two layers, so that the ESC can change with nothing above it
+changing:
+
+- `EscManager`, generic, built on every node: it knows no ESC and no protocol.
+- A backend, behind `AbsEscBackend`
+  ([abs_esc_backend.hpp](../../../cpp/lib/esc/include/esc/services/abs_esc_backend.hpp)):
+  what carries the commands.
+
+| Backend            | What it is                                                                                                                        |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `Tim3DshotBackend` | The [outputs](../../hardware/hardware.md#esc) of the flight controller board, in DShot300. Its target: `quadrille-esc-stm32f405`. |
+| `SimEscBackend`    | The ESC of a simulated drone, in [sim](sim.md#the-simulated-esc).                                                                 |
+
+Only the backend of the board knows DShot: no frame is seen in simulation.
+What needs no register, the [frame](#the-frame) and
+[which one leaves](#the-rate-of-the-frames), builds on every node and is
+tested on the laptop.
+
+The test programs of `esc` are `esc-board-check`, which turns the
+[motors on the bench](../../process/tests.md#motors-on-the-bench), and
+`motor-sim-check`, in [simulation](../../process/setup.md#simulation).
+
+## Inside
+
+### The frame
+
+The frame is the one of the [contract](../../specs/context.md#outside-elements)
+of the ESC, without the request of its telemetry. A command of 0 is the value 0;
+one above 0 is a value from 48 to 2047, in proportion. The values from 1 to 47 are
+orders to the ESC, as to turn the other way: `dshotValueOf()`
+([dshot_frame.hpp](../../../cpp/lib/esc/include/esc/utilities/dshot_frame.hpp))
+never gives one.
+
+TIM3 makes the bits of the four outputs. At each bit, one request to the DMA
+writes its four compare registers: the four frames leave together, with one
+stream. The other way, a stream for each output, needs that of CH4, which
+[uart](uart.md#variants) has.
+
+The DMA is never circular: each frame is started by the program, so that one that
+is stuck sends nothing.
+
+### The rate of the frames
+
+The frames have a rate of their own, whatever the rate of the commands.
+`DshotPacer`
+([dshot_pacer.hpp](../../../cpp/lib/esc/include/esc/services/dshot_pacer.hpp))
+says which one leaves:
+
+- a new command leaves at once, or at the end of the frame on the lines: only the
+  last one sent waits for it;
+- without a new command, the same frame leaves again `FRAME_PERIOD` after its
+  last start, by an interrupt of TIM6.
+
+A frame still on the lines when the next one is due is cut, and an error of the DMA
+cuts the one it falls on: the next `send()` fails, and does not say which of the two
+happened. `Tim3DshotBackend`
+([tim3_dshot_backend.hpp](../../../cpp/lib/esc/include/esc/stm32f405/tim3_dshot_backend.hpp))
+gives a count of each, `lateFrames()` and `dmaErrors()`, which a program that sends no
+command can read. `AbsEscBackend` has neither: another ESC may have no DMA.
+
+The two times of `esc` are constants of
+[esc_timings.hpp](../../../cpp/lib/esc/include/esc/constants/esc_timings.hpp):
+
+| Constant       | Value  | Why                                                                                                                                                                                                                                                                     |
+| -------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FRAME_PERIOD` | 220 µs | About 4.5 kHz, over the 1 kHz that the manual of BLHeli_32 asks for at 48 MHz. This minimum rises with the clock of the ESC, not known for ours. With a command each millisecond, no frame is on the lines when the next one comes: at 200 µs, one would start with it. |
+| `COMMAND_HOLD` | 30 ms  | Three turns of the [control loop](../../decisions/0007-the-control-loop-in-a-thread-of-its-own.md#decision) at its slowest, 100 Hz, and well under the 100 ms of [QG-1](../../specs/context.md#quality-goals).                                                          |
+
+### The hold
+
+A command holds until the next one, for `COMMAND_HOLD` at most. Then the four
+motors are stopped, and a new command is taken as before. On the board, the hold is
+counted in frames sent, not in time: it stands still while none leaves.
+
+| What happens                                       | What the ESC gets                                                                                     | The motors stop                                                                                      |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The thread that sends the commands is stuck        | Stops, from the interrupt                                                                             | After `COMMAND_HOLD`.                                                                                |
+| The interrupts, or the whole processor, are stuck  | Nothing                                                                                               | TBD, in [hardware](../../hardware/hardware.md#esc).                                                  |
+| A debugger halts the processor, then lets it go on | Nothing, then the same command again                                                                  | As above during the halt. Then they turn again: the hold and the program go on from where they were. |
+| The board is reset, or flashed                     | Nothing, until `init()`: the four pins are floating inputs, and the board does not hold the lines low | TBD: what the ESC makes of lines that float; blocked by a measurement on the bench.                  |
+
+### The logs
+
+A failure that repeats is logged when it starts and when it ends, never at each
+`send()`. As built, in
+[esc_manager.cpp](../../../cpp/lib/esc/src/services/esc_manager.cpp):
+
+| What                                                          | Logged                                                                          |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `init()` fails                                                | One error: the backend is busy, or has no output.                               |
+| A hold ended                                                  | One warning, at the next `send()`.                                              |
+| A command is not finite                                       | One error for the first one of a run, then one info at its end, with its count. |
+| Frames were lost, before the commands of a `send()` or theirs | The same.                                                                       |
+
+## Debt
+
+- What the ESC reports, its telemetry and the battery voltage, is not read. TBD;
+  blocked by `power`, which does not exist yet. USART2 and DMA 1 stream 5, which
+  it needs, are left free.
+- The motor that each output turns, and which way: TBD, in
+  [hardware](../../hardware/hardware.md#esc).
+- The backend of the board is written from documents, and was not tried on the
+  board. TBD: that its frames are those of this page, that the ESC follows them,
+  and the share of the processor they take; blocked by the
+  [bench](../../process/tests.md#manual-tests).
+
+## Rules not followed
+
+- [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
+  the backends log nothing. They return their failure, or count it in an
+  interrupt, where nothing can be logged; the manager logs it.
+
+## Risks
+
+- **A stuck processor** sends no frame. The reset that the
+  [failsafe](../../specs/scenarios/failsafe.md#other-triggers) asks for then does not
+  exist yet: no watchdog of the chip is started. Until it does, only the ESC can stop
+  the motors, and after how long is not known ([the hold](#the-hold)).
+- **The other streams of the DMA** may delay the write of the four registers,
+  which must be done within a bit: the stream works in direct mode, without the
+  FIFO. The one that [receives the radio](uart.md#variants) has the same priority,
+  and wins a tie, as its number is lower. TBD: the frames under that load; blocked by
+  a measurement on the bench of `flight-controller`, which runs `esc` with the sensors and
+  the radio, and logs the frames lost. If they suffer from it, the radio gives its stream up
+  and is read by interrupts: decided by the owner.
+- **The high part of a bit** is not the same in the two codes of the
+  [contract](../../specs/context.md#outside-elements), and neither gives a tolerance.
+  `esc` has the default one of ArduPilot, 3/8 of the bit for a 0 and 6/8 for a 1;
+  Betaflight has 7/20 and 14/20.
+- **The cut of a late frame**, or an error of the DMA, sets TIM3 up again from its
+  reset. No check makes either happen.
+- `quadrille-esc-stm32f405` defines the handlers of DMA 1 stream 7 and of TIM6 in
+  every program that makes the backend. A later user of one of them, in such a
+  program, gets a link error.

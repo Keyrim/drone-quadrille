@@ -1,10 +1,11 @@
 // attitude-sim-check: the attitude of the simulated drone, estimated from its sensors with the code
-// of the board, against the exact one, which only this program reads from Gazebo. sim, imu, baro
-// and attitude are put together as in the flight controller; the steps of the simulation run them
-// all. Every 100 samples, it logs the roll, the pitch and the heading, estimated then exact, and
-// the gaps of the tilt and of the heading; every 1000, the counts since the last such lines and
-// the largest gaps. It runs until SIGINT or SIGTERM, Gazebo started before it with
-// scripts/gazebo.sh (docs/process/tests.md).
+// of the board, against the exact one, which only this program reads from Gazebo. sim, esc, motor,
+// imu, baro and attitude are put together as in the flight controller; the steps of the simulation
+// run them all. Nothing releases the motors: only stops are sent. Every 100 samples, it logs the
+// roll, the pitch and the heading, estimated then exact, and the gaps of the tilt and of the
+// heading; every 1000, the counts since the last such lines and the largest gaps. It runs until
+// SIGINT or SIGTERM, Gazebo started before it with scripts/gazebo.sh (docs/process/tests.md). Not
+// beside a program that flies the drone: its stops would reach the same rotors.
 //
 // Usage: attitude-sim-check
 
@@ -23,16 +24,20 @@
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
+#include "esc/services/esc_manager.hpp"
 #include "imu/models/compass_data.hpp"
 #include "imu/models/imu_config.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/services/abs_imu_listener.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/types/imu_event.hpp"
+#include "motor/models/motor_config.hpp"
+#include "motor/services/motor_manager.hpp"
 #include "silent_telemetry.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/services/step_active_object.hpp"
 #include "sim/utilities/sensor_topics_of.hpp"
+#include "sim/utilities/sim_motors_of.hpp"
 #include "sim/utilities/time_of.hpp"
 #include "time/types/clocks.hpp"
 
@@ -340,12 +345,13 @@ int main()
         std::cerr << "attitude-sim-check: the thread of the timers did not start\n";
         return EXIT_FAILURE;
     }
-    SimManager sim{{.sensors = quadrille::sim::sensorTopicsOf(WORLD, DRONE)}};
+    SimManager sim{{.sensors = quadrille::sim::sensorTopicsOf(WORLD, DRONE),
+                    .motors = quadrille::sim::simMotorsOf(DRONE)}};
     if (!sim.init())
     {
         // No logs yet: they read the time of sim.
-        std::cerr << "attitude-sim-check: the clock of Gazebo was not read; start it first, with "
-                     "scripts/gazebo.sh\n";
+        std::cerr << "attitude-sim-check: no time came from Gazebo, or gz-transport refused a "
+                     "topic; start Gazebo first, with scripts/gazebo.sh\n";
         return EXIT_FAILURE;
     }
     const quadrille::time::Clocks clocks{.system = timers, .logical = sim.logicalTimers()};
@@ -368,9 +374,23 @@ int main()
                                      AttitudeManager::QUEUE_CAPACITY>
         attitudeEvents;
     AttitudeCheck check{diag, sim};
+    quadrille::esc::EscManager esc{diag, sim.escBackend()};
+    if (!esc.init())
+    {
+        logger.error() << "esc did not start";
+        return EXIT_FAILURE;
+    }
+    // The settings by default are those of the drone of Gazebo. The motors stay cut, as from their
+    // start.
+    quadrille::motor::MotorManager motor{diag, esc, quadrille::motor::MotorConfig{}};
+    if (!motor.init())
+    {
+        logger.error() << "motor did not start";
+        return EXIT_FAILURE;
+    }
     // The managers are given their node; nothing is sent.
     quadrille::telemetry::SilentTelemetry telemetry{diag};
-    AttitudeManager attitude{clocks, diag, telemetry.root(), attitudeEvents, check};
+    AttitudeManager attitude{clocks, diag, telemetry.root(), motor, attitudeEvents, check};
     if (!attitude.init())
     {
         logger.error() << "attitude did not start";

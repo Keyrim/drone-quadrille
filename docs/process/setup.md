@@ -13,6 +13,7 @@ the owner's approval.
 - [Build, test, flash, debug](#build-test-flash-debug)
 - [Logs](#logs)
 - [Simulation](#simulation)
+  - [Fly with the radio](#fly-with-the-radio)
 - [Calibrate the IMU](#calibrate-the-imu)
 - [Before a push](#before-a-push)
 - [Hardware](#hardware)
@@ -89,6 +90,10 @@ to pick from when no target is given. Each script says in
 its header how it does the rest. The Wi-Fi module is not debugged
 step by step: the gateway does not need it today.
 
+**Remove the propellers** before a flash or a debug of the flight controller board, and
+before `scripts/logs.sh stm32f405`, which resets it, when the ESC is plugged on it:
+[the manual tests](tests.md#manual-tests) say why.
+
 In VS Code, the same commands are tasks
 ([tasks.json](../../.vscode/tasks.json)), and the debug of the laptop and
 of the flight controller board is two launch configurations
@@ -103,11 +108,11 @@ environment of ESP-IDF, which its tasks load.
 Each program writes its logs to the link of its node to the PC
 ([diag](../architecture/components/diag.md)), where they are read with:
 
-| Node                    | Read with                                                                                                                                                                                                                                                      |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Laptop                  | The console; in simulation, the logs of every program reach `backend-<Unix seconds>.log`, in the folder given as the first argument of the `backend`, relative to its working directory, `logs` by default. Its telemetry files are in that folder too, below. |
-| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, its logs show from the first line.                                                                                                                                                   |
-| Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too.                                                                                                                   |
+| Node                    | Read with                                                                                                                                                                                                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Laptop                  | The console; in simulation, the logs of every program reach `backend-<Unix seconds>.log`, in the folder given as the first argument of the `backend`, relative to its working directory, `logs` by default. Its telemetry files are in that folder too, below.                  |
+| Flight controller board | `scripts/logs.sh stm32f405`: RTT, through the J-Link; the board is reset, [propellers removed](#build-test-flash-debug), its logs show from the first line. The keys typed go to its program, each at once, with no Enter; the header of the script says which it sends itself. |
+| Wi-Fi module            | `scripts/logs.sh esp32c3`: its USB serial port, in picocom; reset the module to see the first lines. The messages of ESP-IDF come there too.                                                                                                                                    |
 
 When the `backend` runs on the network of the Wi-Fi module, the lines of
 the flight controller board and of the Wi-Fi module reach the log of the
@@ -126,7 +131,7 @@ tool; a file is written as the rows come, so it may be opened while the
 `backend` runs. Which groups are sent, and at what rate, is the YAML file,
 `telemetry.yaml` in the working directory of the `backend`, or the path given as
 its second argument: `cpp/config/telemetry.yaml` is the example, which turns on the
-groups of the sensors, of the radio and of the attitude.
+groups of the sensors, of the radio, of `flight` and of the attitude.
 Save the file, and the `backend` sends the new rates to every drone within a
 second; its log of the ground says if the file is refused
 ([telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file)).
@@ -147,22 +152,17 @@ cpp/build/linux/app/flight-controller/sim/flight-controller-sim
 
 `scripts/gazebo.sh` opens the window of Gazebo on the
 [simulated drone](../architecture/components/sim.md#the-drone-and-the-world), or
-runs without it, with `--headless`. In the window:
+runs without it, with `--headless`: the onboard view is still drawn, with no display. In
+the window:
 
-- **Push the drone**: hold Ctrl and drag it, with the right button to move it, with
-  the left one to turn it.
-- **Fly it**: the arrows of the panel "Fly the drone" set a speed, up first, and the
-  drone holds it until "Stop". The keyboard and the sliders of the panel do the same.
-- **Keep it in view**: right click on it, then "Track".
+- **See from the drone**: the large view on the left is that of its camera. It grows with
+  the window.
+- **Push the drone**: in the 3D view, at the bottom right, hold Ctrl and drag it, with the
+  right button to move it, with the left one to turn it. This view follows the drone, so
+  the drone keeps moving as long as the mouse pulls it.
 - **Start again**: the round arrow at the bottom left puts the world back at its start,
   paused. Not while a `flight-controller-sim` runs: its
   [time](../architecture/components/sim.md#time) would stand still.
-
-From a terminal, this stops the motors, and `true` allows them again:
-
-```sh
-gz topic -t /quad/enable -m gz.msgs.Boolean -p 'data: false'
-```
 
 To see the attitude that the code of the drone estimates, next to the exact one, start
 Gazebo, then this, and move the drone:
@@ -171,7 +171,16 @@ Gazebo, then this, and move the drone:
 cpp/build/linux/check/linux/attitude-sim-check
 ```
 
-[The manual tests](tests.md#manual-tests) say what it logs, and the gaps expected.
+To cut the motors and turn each one by the code of the drone, and check the speeds of the
+rotors, start Gazebo, then this:
+
+```sh
+cpp/build/linux/check/linux/motor-sim-check
+```
+
+Both send commands to the motors, `attitude-sim-check` nothing but stops: run one at a
+time, with nothing else that flies the drone.
+[The manual tests](tests.md#manual-tests) say what each logs, and what is expected.
 
 SIGINT or SIGTERM stops a program cleanly. The drone and the `backend`
 find each other by the beacons each broadcasts to the port of the
@@ -182,6 +191,33 @@ simulated drone logs `heartbeat <n>` every second, so that its lines keep
 reaching the file while the `backend` is away. TBD: whether this line
 stays; blocked by the owner's choice.
 
+### Fly with the radio
+
+Switch the [FPV radio](#hardware) on, plug it into the laptop over USB, then run,
+each in a terminal of its own:
+
+```sh
+scripts/gazebo.sh
+scripts/fly.sh
+```
+
+`scripts/fly.sh` runs `flight-controller-sim`, once it is built
+(`scripts/build.sh linux flight-controller-sim`). It refuses to start while another
+program commands the motors of the drone, and names it if it can. The `backend` is needed
+only to record the telemetry.
+
+- **Arm**: move a stick, as the radio says nothing until something moves. With the
+  throttle down, put the arm switch, the switch A, off, then on
+  ([the arming](../architecture/components/flight.md#the-arming)).
+- **Fly**: the [sticks](../architecture/components/flight.md#the-sticks) are those of
+  acro: the drone does not level itself. It hovers at about 14 % of the throttle. The
+  switch off cuts the motors.
+- **If nothing moves**: Gazebo may be paused, and no log says so. A program started then logs
+  `attitude: starting`, and no `ready` until Gazebo goes on.
+- **After a crash**: press Enter. The program stops, the drone is put back at its
+  start once it rests, and a new program starts: arm it again.
+- **End**: Ctrl-C stops the program, and the motors with it.
+
 ## Calibrate the IMU
 
 `scripts/calibrate-imu.sh` finds the values of `DRONE_IMU_CONFIG`
@@ -190,9 +226,10 @@ stays; blocked by the owner's choice.
 from anything made of iron: the compass sees them. Do it when the GY-86 board is
 changed or moved on the drone, or when something magnetic is added near it.
 
-1. Fix the GY-86 on the drone, the battery and the motors in place: the compass
-   sees them, and the level is that of the GY-86 on the drone. Done on the GY-86
-   alone, it is done again once it is fixed.
+1. **Remove the propellers**: the script flashes the board
+   ([why](tests.md#manual-tests)). Fix the GY-86 on the drone, the battery and the
+   motors in place: the compass sees them, and the level is that of the GY-86 on the
+   drone. Done on the GY-86 alone, it is done again once it is fixed.
 2. Put the drone on level ground, as it lands, and run the script. It flashes
    `imu-calibration-record`, then follows the measures live: it says each gesture
    once it has seen the one before, with a beep, and says when a face is not a new
@@ -239,6 +276,21 @@ udev rules of the host, are in
 The input devices of the host belong to its `input` group, which the
 container does not have: the FPV radio is opened through the access the
 host gives to the user of its session, uid 1000, as `dev`.
+
+To see what the FPV radio gives over USB, switch it on, plug it into the
+laptop, then run:
+
+```sh
+cpp/build/linux/check/linux/rc-usb-check
+```
+
+It writes a line ten times a second: each axis, the buttons pressed, the
+channels and the commands that [rc](../architecture/components/rc.md#the-usb-radio)
+makes of them. The lines start once the radio has reported something: move a
+stick if none comes. With no radio, it says so, and shows another joystick if there
+is one. With none, or while another program holds the radio, it says so and waits.
+Ctrl-C ends it. The [manual test](tests.md#manual-tests) says what to move, and what
+is expected.
 
 ## AI assistants
 

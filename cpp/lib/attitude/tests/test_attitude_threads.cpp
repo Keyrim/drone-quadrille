@@ -1,6 +1,7 @@
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/models/quaternion.hpp"
+#include "attitude/models/rate_setpoint.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_estimator.hpp"
 #include "attitude/services/attitude_manager.hpp"
@@ -9,10 +10,14 @@
 #include "attitude/utilities/angles_of.hpp"
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
+#include "esc/services/esc_manager.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_state.hpp"
 #include "made_up_imu.hpp"
+#include "motor/models/motor_config.hpp"
+#include "motor/services/motor_manager.hpp"
+#include "null_esc_backend.hpp"
 #include "recording_telemetry.hpp"
 
 #include <gtest/gtest.h>
@@ -27,6 +32,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <stop_token>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -65,6 +71,52 @@ namespace
     constexpr float ANGLE_SCALE = 0.01F;
     constexpr std::string_view RATES = "attitude.rate";
     constexpr float RATE_SCALE = 0.0011F;
+    constexpr std::string_view SETPOINTS = "attitude.setpoint";
+
+    /** @brief The setpoints given in turn, whose four values tell each which one it is */
+    constexpr std::uint32_t SETPOINT_KINDS = 10;
+
+    /** @brief The rate around each axis of a setpoint, in rad/s, for a throttle of 1 */
+    constexpr float RATE_OF_FULL_THROTTLE = 10.0F;
+
+    /** @brief The setpoint of a number: its throttle, never zero, and a rate around each axis that
+     *         goes with it */
+    RateSetpoint setpointOf(std::uint32_t number)
+    {
+        const float throttle =
+            static_cast<float>(1 + (number % SETPOINT_KINDS)) / static_cast<float>(SETPOINT_KINDS);
+        const float rate = throttle * RATE_OF_FULL_THROTTLE;
+        return {.rate = {.x = rate, .y = rate, .z = rate}, .throttle = throttle};
+    }
+
+    /** @brief Whether the four values published are those of one setpoint, but for the rounding of
+     *         the rate and that of the throttle */
+    bool isOneSetpoint(const telemetry::PublishedSample &sample)
+    {
+        constexpr std::size_t VALUES = 4;
+        constexpr float ROUNDING = 2.0F * RATE_SCALE;
+        if (sample.values.size() != VALUES)
+        {
+            return false;
+        }
+        const float rate = sample.values[3] * RATE_OF_FULL_THROTTLE;
+        return std::abs(sample.values[0] - rate) <= ROUNDING &&
+               std::abs(sample.values[1] - rate) <= ROUNDING &&
+               std::abs(sample.values[2] - rate) <= ROUNDING;
+    }
+
+    /** @brief Whether the values of an attitude belong together: a READY one has the rate of its
+     *         time, another has none */
+    bool isWhole(const AttitudeData &data)
+    {
+        const bool isReady = data.state == AttitudeState::READY;
+        if (data.angularRate.has_value() != isReady || data.orientation.has_value() != isReady)
+        {
+            return false;
+        }
+        // The offset learnt, taken off the rate, is too small to change its sign.
+        return !isReady || data.angularRate->z * rateAt(data.time) > 0.0F;
+    }
 
     /** @brief Whether a sample published is that of an attitude: its time, and its values within
      *         one count */
@@ -107,8 +159,7 @@ namespace
             {
                 ++notLater;
             }
-            // The offset learnt, taken off the rate, is too small to change its sign.
-            if (!data.angularRate.has_value() || data.angularRate->z * rateAt(data.time) <= 0.0F)
+            if (!isWhole(data))
             {
                 ++torn;
             }
@@ -132,6 +183,8 @@ namespace
         void SetUp() override
         {
             ASSERT_TRUE(m_diag.init());
+            ASSERT_TRUE(m_esc.init());
+            ASSERT_TRUE(m_motor.init());
             ASSERT_TRUE(m_manager.init());
         }
 
@@ -198,9 +251,13 @@ namespace
         CheckingListener m_listener;
         act::ao::ActiveObject<AttitudeEvent, AttitudeManager::QUEUE_CAPACITY> m_events;
         telemetry::RecordingTelemetry m_telemetry{m_diag};
+        esc::NullEscBackend m_backend;
+        esc::EscManager m_esc{m_diag, m_backend};
+        motor::MotorManager m_motor{m_diag, m_esc, motor::MotorConfig{}};
         AttitudeManager m_manager{{.system = m_clock, .logical = m_clock},
                                   m_diag,
                                   m_telemetry.root(),
+                                  m_motor,
                                   m_events,
                                   m_listener};
         MadeUpImu m_imu;
@@ -267,6 +324,49 @@ namespace
             }
             ASSERT_TRUE(waitForLastSample()) << "burst " << burst;
         }
+    }
+
+    TEST_F(AttitudeThreadsTest, NoSetpointNorLastAttitudeIsTorn)
+    {
+        m_telemetry.turnOn();
+        ASSERT_TRUE(start());
+        m_motor.release();
+        // As flight, in a thread of its own: it gives setpoints and reads the attitude without a
+        // pause, while the loop takes the former and writes the latter.
+        std::atomic<bool> hasGiven{false};
+        std::uint32_t torn = 0; // Of the thread, read once it is joined
+        std::jthread flight([&](const std::stop_token &stop) {
+            for (std::uint32_t number = 0; !stop.stop_requested(); ++number)
+            {
+                m_manager.setSetpoint(setpointOf(number));
+                torn += isWhole(m_manager.lastAttitude()) ? 0U : 1U;
+                hasGiven.store(true);
+            }
+        });
+        while (!hasGiven.load())
+        {
+            std::this_thread::yield();
+        }
+        for (std::uint32_t k = 0; k < SAMPLES; ++k)
+        {
+            tellSample();
+            // Each sample gets its turn, however loaded the machine is.
+            ASSERT_TRUE(waitForLastSample()) << "sample " << k;
+        }
+        flight.request_stop();
+        flight.join();
+        m_events.stop();
+
+        EXPECT_EQ(torn, 0U);
+        std::uint32_t tornSetpoints = 0;
+        std::uint32_t taken = 0;
+        for (const telemetry::PublishedSample &sample : m_telemetry.samplesOf(SETPOINTS))
+        {
+            tornSetpoints += isOneSetpoint(sample) ? 0U : 1U;
+            taken += sample.values.back() > 0.0F ? 1U : 0U;
+        }
+        EXPECT_EQ(tornSetpoints, 0U);
+        EXPECT_GE(taken, SAMPLES);
     }
 
 } // namespace

@@ -12,9 +12,12 @@ root: 0
 imu: 250
 # The node baro: the groups pressure and temperature (50 Hz at most).
 baro: 50
-# The node rc, on the board only: the group commands (143 Hz at most).
+# The node rc: the group commands, the sticks and the arm switch (143 Hz at most).
 rc: 50
-# The node attitude: the groups angles and rate (1000 Hz at most).
+# The node flight: the group state, whether the drone is armed (143 Hz at most). In simulation only:
+# the board logs that it names no node, and ignores it.
+flight: 50
+# The node attitude: the groups angles, rate, setpoint and thrusts (1000 Hz at most).
 attitude: 50
 # The counters of datalink, at most 10 Hz, its natural rate; 10 gives about 10 rows a second.
 datalink: 0

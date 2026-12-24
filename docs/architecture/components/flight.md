@@ -1,0 +1,217 @@
+# flight <!-- omit from toc -->
+
+Read by: anyone who changes what arms the drone, what cuts its motors or what the sticks ask
+for, or who gives `flight` to a program.
+Changed: when the realisation of `flight` changes, after the owner's
+approval.
+
+## Table of contents <!-- omit from toc -->
+
+- [Code](#code)
+  - [What goes in, what goes out](#what-goes-in-what-goes-out)
+- [Variants](#variants)
+- [Inside](#inside)
+  - [The arming](#the-arming)
+  - [The cuts](#the-cuts)
+  - [The sticks](#the-sticks)
+  - [The telemetry](#the-telemetry)
+  - [The logs](#the-logs)
+- [Debt](#debt)
+- [Rules not followed](#rules-not-followed)
+- [Risks](#risks)
+
+## Code
+
+[`cpp/lib/flight`](../../../cpp/lib/flight): what lets the motors turn. It
+[arms](#the-arming) the drone on a gesture of the pilot, [cuts](#the-cuts) its motors, and
+while the drone is armed, turns [the sticks](#the-sticks) into what
+[attitude](attitude.md) is asked. It flies in one [mode](../../specs/scenarios/flight.md#modes),
+acro. A program uses it through `FlightManager`
+([flight_manager.hpp](../../../cpp/lib/flight/include/flight/services/flight_manager.hpp)).
+
+### What goes in, what goes out
+
+`FlightManager` is a listener of [rc](rc.md#what-it-gives). It has no thread, no queue and no
+timer: everything is decided in the call of `rc`, in its thread, at each frame of the radio and at
+each change of the state of its link.
+
+| State    | What it does at each frame                                                                      |
+| -------- | ----------------------------------------------------------------------------------------------- |
+| Disarmed | Keeps the motors cut, or [arms](#the-arming).                                                   |
+| Armed    | Gives `attitude` the rates and the throttle of [the sticks](#the-sticks), or [cuts](#the-cuts). |
+
+It takes the frames and the state of the link from `rc`, and reads the last attitude from
+[attitude](attitude.md#the-setpoint-and-the-last-attitude), for its state and its tilt. It
+gives `attitude` a setpoint, and calls `release()` and `cut()` of
+[motor](motor.md#the-motor-cut). These four calls are made from the thread of `rc`: `attitude`
+and `motor` allow them from any thread, and none waits for the loop of `attitude`.
+
+In a program that flies, nothing else calls `release()`: what `flight` refuses does not turn.
+
+`init()` cuts the motors, and returns `true`: nothing in it can fail. Before it, nothing arms.
+The program calls it once `motor` and `attitude` are started, and before it starts the object
+of `rc`.
+
+## Variants
+
+None: the same code runs on every node, and is tested on the laptop, over the true `attitude`
+and `motor`. It does not know whether the drone is simulated.
+
+In simulation, the program `flight-controller` runs `flight` in [the steps](sim.md#the-step), as
+the listener of `rc`, which reads the [USB radio](rc.md#the-usb-radio). On the board, it has no
+`flight`, so it never releases the motors ([debt](#debt)).
+
+## Inside
+
+### The arming
+
+The drone arms on a **fresh gesture**: a frame with the arm switch on, just after one with it
+off, with no change of the state of the link between the two. So a switch that is already on
+must go off first, at the start as after a cut, a refusal or a loss of the radio. An off seen
+before a loss does not count: the switch may have moved while no frame came.
+
+At the frame that ends the gesture, three conditions hold, looked at in this order:
+
+| Condition                | Limit                         | Why                                                              |
+| ------------------------ | ----------------------------- | ---------------------------------------------------------------- |
+| The attitude is `READY`  |                               | With no angular rate, `attitude` cannot control the drone.       |
+| The throttle is low      | Under `ARMING_THROTTLE_LIMIT` | The drone must not jump as it arms.                              |
+| The drone is about level | Under `ARMING_TILT_LIMIT`     | On its side or on its back, its propellers would hit the ground. |
+
+The two limits are strict, and in
+[arming_limits.hpp](../../../cpp/lib/flight/include/flight/constants/arming_limits.hpp). When a
+condition is missing, nothing changes, and the first one missing is [logged](#the-logs). The
+gesture is used up: a condition met later does not arm, the switch still on.
+
+To arm, `flight` gives the setpoint of the frame first, then releases the motors. In this order,
+the first thrusts are those of this frame, and never those of the flight before
+([attitude](attitude.md#the-setpoint-and-the-last-attitude)).
+
+### The cuts
+
+Once armed, three things disarm the drone, and nothing else does:
+
+| What                         | Seen                                                                                     |
+| ---------------------------- | ---------------------------------------------------------------------------------------- |
+| The arm switch is off        | At the first frame that says so.                                                         |
+| The radio is not `RECEIVING` | When `rc` tells it, after its [loss timeout](rc.md#the-link-and-its-loss).               |
+| The attitude is not `READY`  | At the next frame. `attitude` stops the motors by itself [before](attitude.md#the-loop). |
+
+The last two are the [motor cut](../../specs/scenarios/failsafe.md#prerequisite-lost) of acro.
+Neither the tilt nor the throttle cuts: upside down with the throttle at 0 is a normal move of
+acro.
+
+`flight` is the one that cuts when the pilot is lost: a setpoint holds in `attitude` until the
+next one, however old it is.
+
+While the drone is disarmed, `cut()` is called again at each frame. It costs a write in memory,
+logs nothing, and ends within a frame a release that `flight` did not make. A call of `rc` never
+both cuts the motors and releases them ([risks](#risks)).
+
+### The sticks
+
+`setpointOf()`
+([setpoint_of.hpp](../../../cpp/lib/flight/include/flight/utilities/setpoint_of.hpp)) makes the
+setpoint of a frame. The rate of an axis, for a stick `s` from -1 to 1, is on the curve that
+Betaflight calls "actual rates":
+
+```text
+rate = centre * s + (most - centre) * s * |s|
+```
+
+It is soft near the center, to aim, and fast at the end, to flip. Each axis has its two
+constants, in
+[stick_rates.hpp](../../../cpp/lib/flight/include/flight/constants/stick_rates.hpp): those that
+Betaflight gives by default, the same for the three.
+
+| Stick | 10 %   | 50 %    | 100 %   |
+| ----- | ------ | ------- | ------- |
+| Rate  | 13 °/s | 185 °/s | 670 °/s |
+
+The signs, in the [axes](imu.md#the-axes) of the drone:
+
+| Stick          | What the drone does | The rate          |
+| -------------- | ------------------- | ----------------- |
+| Roll, right    | Right side down     | Positive around X |
+| Pitch, forward | Nose down           | Positive around Y |
+| Yaw, right     | Nose to the right   | Negative around Z |
+
+There is no dead band. The throttle has no curve: it is the thrust wanted, as `attitude` takes
+it.
+
+### The telemetry
+
+`FlightManager` is given a node of [telemetry](telemetry.md#the-tree-and-its-paths), under which
+it makes its own, `flight`. It publishes at each frame, and at each change of the state of the
+link, at its time, once it is taken.
+
+| Group          | Channels                             | Unit | Natural rate | Scale | Offset |
+| -------------- | ------------------------------------ | ---- | ------------ | ----- | ------ |
+| `flight.state` | `armed`, 1 when the drone is, else 0 | None | 143 Hz       | 1     | 0      |
+
+The natural rate is that of the frames: the few changes of the link come on top of it. They are
+published because a loss of the radio brings no frame: without them, `armed` would stay at 1 on
+the ground while the motors are cut. Asked at less than 5 Hz, the group may still miss a loss: its
+sample comes 200 ms after the last frame, and `telemetry` keeps one a period.
+
+### The logs
+
+As built, in
+[flight_manager.cpp](../../../cpp/lib/flight/src/services/flight_manager.cpp), one line at each
+change and none at each frame:
+
+| What                                    | Logged                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------- |
+| The drone arms                          | One info: `armed`.                                                              |
+| A fresh gesture is refused              | One warning: `not armed`, the first condition missing, its value and its limit. |
+| The drone disarms                       | One info: `disarmed`, and why.                                                  |
+| The switch is on, with no fresh gesture | Nothing.                                                                        |
+
+Why the radio or the IMU is lost is in the logs of [rc](rc.md#the-logs) and of
+[imu](imu.md#the-logs).
+
+## Debt
+
+What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
+
+- The other [modes](../../specs/scenarios/flight.md#modes), their choice, and the
+  [fallback modes](../../specs/scenarios/failsafe.md#fallback-modes). TBD; blocked by the first
+  flights in acro.
+- Two conditions of the [arming](../../specs/scenarios/arming.md#what-the-drone-does). TBD: the
+  battery above its warning threshold; blocked by `power`. No error that forbids flight; blocked
+  by the system errors of [diag](diag.md).
+- The emergency stop. The arm switch cuts in the same code that arms: a failure of one is a
+  failure of the other. TBD: a cut whatever `flight` does; blocked by `estop`.
+- Disarming by itself: 10 s after an [arming](../../specs/scenarios/arming.md#what-ends-the-phase)
+  with no take-off, 2 s after a [landing](../../specs/scenarios/flight.md#what-ends-the-phase).
+  TBD; blocked by what sees the drone take off and land.
+- The limits and the curves are constants. TBD: tuned from the ground; blocked by `params`.
+- `flight` in the program of the board, whose motors stay cut until then. TBD; blocked by the
+  first of the [risks](#risks), and by the [debt of motor](motor.md#debt).
+
+## Rules not followed
+
+None.
+
+## Risks
+
+- **A silence of the thrusts turns the motors again with no gesture.** When `attitude` gives
+  `motor` nothing for longer than [the hold](esc.md#the-hold) of `esc`, the motors stop. `flight`
+  does not see it: the drone stays armed, and the motors turn again with the next thrusts. It is
+  an exception to the fresh gesture. TBD: whether such a silence is to cut for good; blocked
+  by the owner's choice, before the first arming of the drone
+  ([motor](motor.md#risks)).
+- **A cut, then a release, within one turn of the loop** of `attitude` is not seen: the motors
+  do not stop, and the control keeps the integral of the flight before. A turn lasts 1 ms, and
+  10 ms while the IMU is silent. A release comes a frame after the cut at least, 7 ms later, so
+  the case needs a silent IMU, or two frames taken at once after a thread was late. A
+  [paused](sim.md#the-step) Gazebo makes it too: the frames go on, and the loop makes no turn.
+- **One frame is enough**, to arm as to cut. A wrong frame that passes the
+  [checksum](rc.md#risks) may flip the switch once: in flight, it cuts, and the drone falls; on
+  the ground with the switch off, it arms until the next frame.
+- **A loss of the attitude that ends between two frames** would not be seen, and the motors would
+  turn again with no gesture. It lasts 200 ms at least, the retry of [imu](imu.md#the-state-machine)
+  and the samples of [a start](attitude.md#the-state), and `rc` loses the link after 200 ms with no
+  frame. Shorter times there would open the case.
+- **The tilt is the one that `attitude` estimates**: a drone
+  [powered on in the hand](attitude.md#risks) may be refused while level, or arm while tilted.

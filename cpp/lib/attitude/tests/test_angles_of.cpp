@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -105,6 +106,55 @@ namespace
                 ASSERT_NEAR(angles.pitch, up, 0.1F) << k;
                 ASSERT_TRUE(std::isfinite(angles.roll) && std::isfinite(angles.heading)) << k;
             }
+        }
+    }
+
+    /** @brief The tilt once turned around an axis of the drone, from level with a heading; both in
+     *         degrees */
+    float tiltOnceTurned(const imu::Vector3 &degrees, float heading)
+    {
+        const Quaternion level = fromRotation({.x = 0.0F, .y = 0.0F, .z = heading * RADIANS});
+        return tiltOf(product(
+            level,
+            fromRotation(
+                {.x = degrees.x * RADIANS, .y = degrees.y * RADIANS, .z = degrees.z * RADIANS})));
+    }
+
+    /** @brief A turn from level, and the tilt it gives, in degrees */
+    struct TiltCase
+    {
+        imu::Vector3 turn; ///< The turn, around an axis of the drone
+        float tilt{0.0F};  ///< The tilt expected
+    };
+
+    TEST(TiltOfTest, IsTheAngleFromUpWhateverTheHeading)
+    {
+        constexpr std::array<TiltCase, 7> CASES{
+            {{.turn = {}, .tilt = 0.0F},
+             {.turn = {.x = 30.0F, .y = 0.0F, .z = 0.0F}, .tilt = 30.0F},
+             {.turn = {.x = -30.0F, .y = 0.0F, .z = 0.0F}, .tilt = 30.0F},
+             {.turn = {.x = 0.0F, .y = 30.0F, .z = 0.0F}, .tilt = 30.0F},
+             {.turn = {.x = 0.0F, .y = -30.0F, .z = 0.0F}, .tilt = 30.0F},
+             {.turn = {.x = 180.0F, .y = 0.0F, .z = 0.0F}, .tilt = 180.0F},
+             {.turn = {.x = 0.0F, .y = 180.0F, .z = 0.0F}, .tilt = 180.0F}}};
+        for (int heading = 0; heading < 360; ++heading)
+        {
+            for (const TiltCase &tried : CASES)
+            {
+                EXPECT_NEAR(tiltOnceTurned(tried.turn, static_cast<float>(heading)),
+                            tried.tilt,
+                            NEAR)
+                    << heading << ", " << tried.turn.x << ", " << tried.turn.y;
+            }
+        }
+    }
+
+    TEST(TiltOfTest, IsRightNearLevelToo)
+    {
+        // Where a cosine says little.
+        for (const float tilt : {0.01F, 0.1F, 1.0F})
+        {
+            EXPECT_NEAR(tiltOnceTurned({.x = tilt, .y = 0.0F, .z = 0.0F}, 0.0F), tilt, tilt * NEAR);
         }
     }
 

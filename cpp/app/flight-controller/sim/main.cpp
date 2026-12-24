@@ -1,16 +1,14 @@
 // flight-controller, sim variant: the flight software on the laptop, the hardware played by
-// Gazebo. Its logs go to its console, and to the backend through the reliable delivery, and so does
-// its telemetry. imu, baro and attitude run in the steps of the simulation: imu reads the simulated
-// IMU and compass, baro the simulated barometer, attitude takes the samples of imu; each publishes
-// to telemetry. It runs until SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing
-// in the first second of simulated time.
+// Gazebo, but for the radio of the pilot, plugged into the laptop by USB. Its logs go to its
+// console, and to the backend through the reliable delivery, and so does its telemetry. rc, imu,
+// baro and attitude run in the steps of the simulation: rc reads the radio, imu the simulated IMU
+// and compass, baro the simulated barometer, attitude takes the samples of imu. flight, called by
+// rc, arms the drone and gives the sticks to attitude, which gives four thrusts to motor at each
+// sample. With no radio, or one that another program holds, it runs all the same, and no motor
+// turns. It runs until SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing in the
+// first second of simulated time.
 
-#include "attitude/services/attitude_manager.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
-#include "attitude/types/attitude_event.hpp"
-#include "baro/services/baro_manager.hpp"
-#include "baro/services/null_baro_listener.hpp"
-#include "baro/types/baro_event.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
 #include "datalink/linux/udp_link.hpp"
@@ -26,17 +24,16 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/ground_log_sink.hpp"
 #include "diag/services/logger.hpp"
-#include "imu/models/imu_config.hpp"
-#include "imu/services/imu_manager.hpp"
-#include "imu/types/imu_event.hpp"
+#include "flight_components.hpp"
+#include "rc/linux/evdev_radio_port.hpp"
+#include "rc/linux/usb_radio_backend.hpp"
 #include "sim/services/sim_manager.hpp"
-#include "sim/services/step_active_object.hpp"
 #include "sim/utilities/sensor_topics_of.hpp"
+#include "sim/utilities/sim_motors_of.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
-#include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/types/telemetry_event.hpp"
 #include "time/linux/display_offset_from_os.hpp"
 #include "time/services/time_manager.hpp"
@@ -55,7 +52,6 @@
 #include <cstdlib>
 #include <ctime>
 #include <iostream>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -106,127 +102,6 @@ sigset_t blockStopSignals()
     return signals;
 }
 
-/**
- * @brief The components that take the sensors of the simulated drone, imu, baro and attitude, with
- *        their objects, which the steps of the simulation run
- * @note It must be destroyed before the tree of telemetry, where its managers hold groups, and only
- *       once SimManager::stop() returned.
- */
-class FlightComponents
-{
-  public:
-    /** @brief What start() answers */
-    enum class StartResult : std::uint8_t
-    {
-        OK,          ///< The three managers and their objects are started
-        NO_ATTITUDE, ///< attitude did not start: neither did imu and baro
-        NO_IMU,      ///< imu did not start: neither did baro
-        NO_BARO,     ///< baro did not start
-    };
-
-    /**
-     * @brief Constructor
-     * @param clocks The timer managers; must outlive the components
-     * @param diag The logs; must outlive the components
-     * @param sim The simulated sensors and the steps; must outlive the components
-     */
-    FlightComponents(quadrille::time::Clocks clocks,
-                     quadrille::diag::DiagManager &diag,
-                     quadrille::sim::SimManager &sim)
-        : m_clocks(clocks),
-          m_diag(diag),
-          m_sim(sim)
-    {
-    }
-
-    /**
-     * @brief Start attitude, then its object, then imu and baro the same way, each once the one
-     *        before succeeded (CPP-21): the order of the board, so that the columns of the CSV
-     *        files come in the same one
-     * @note Called once. A sensor that gives nothing is no failure: SimManager::silentTopics()
-     *       tells it.
-     * @param parent The node of telemetry each manager makes its node under, before the first
-     *        configuration of telemetry is applied
-     * @return OK, or the first step that failed, its reason logged
-     */
-    [[nodiscard]] StartResult start(quadrille::telemetry::TelemetryNode &parent)
-    {
-        const quadrille::diag::Logger &logger = m_diag.rootLogger();
-
-        // attitude before imu, whose listener it is.
-        quadrille::attitude::AttitudeManager &attitude =
-            m_attitude.emplace(m_clocks, m_diag, parent, m_attitudeEvents, m_attitudeListener);
-        if (!attitude.init())
-        {
-            logger.error() << "attitude did not start";
-            return StartResult::NO_ATTITUDE;
-        }
-        m_attitudeEvents.start(attitude);
-
-        // Neutral: Gazebo gives the measures in the axes of the drone, and their bias is what a
-        // calibration leaves.
-        quadrille::imu::ImuManager &imu = m_imu.emplace(m_clocks,
-                                                        m_diag,
-                                                        parent,
-                                                        m_imuEvents,
-                                                        m_sim.imuBackend(),
-                                                        attitude,
-                                                        quadrille::imu::ImuConfig{});
-        if (!imu.init())
-        {
-            logger.error() << "imu did not start";
-            return StartResult::NO_IMU;
-        }
-        m_imuEvents.start(imu);
-
-        quadrille::baro::BaroManager &baro = m_baro.emplace(m_clocks,
-                                                            m_diag,
-                                                            parent,
-                                                            m_baroEvents,
-                                                            m_sim.baroBackend(),
-                                                            m_baroListener);
-        if (!baro.init())
-        {
-            logger.error() << "baro did not start";
-            return StartResult::NO_BARO;
-        }
-        m_baroEvents.start(baro);
-        return StartResult::OK;
-    }
-
-    /** @brief Start the steps of the simulation, which run the three objects from now on; called
-     *         once, when start() answered OK */
-    void startSteps()
-    {
-        m_sim.startSteps({m_imuEvents, m_baroEvents, m_attitudeEvents});
-    }
-
-  private:
-    quadrille::time::Clocks m_clocks;
-    quadrille::diag::DiagManager &m_diag;
-    quadrille::sim::SimManager &m_sim;
-
-    // The queues before the managers, which post to them until they are destroyed.
-    quadrille::sim::StepActiveObject<quadrille::imu::ImuEvent,
-                                     quadrille::imu::ImuManager::QUEUE_CAPACITY>
-        m_imuEvents;
-    quadrille::sim::StepActiveObject<quadrille::baro::BaroEvent,
-                                     quadrille::baro::BaroManager::QUEUE_CAPACITY>
-        m_baroEvents;
-    quadrille::sim::StepActiveObject<quadrille::attitude::AttitudeEvent,
-                                     quadrille::attitude::AttitudeManager::QUEUE_CAPACITY>
-        m_attitudeEvents;
-
-    // Nothing takes the attitude nor the pressure yet: they are published only.
-    quadrille::attitude::NullAttitudeListener m_attitudeListener;
-    quadrille::baro::NullBaroListener m_baroListener;
-
-    // Made by start(), each once what it is given started.
-    std::optional<quadrille::attitude::AttitudeManager> m_attitude;
-    std::optional<quadrille::imu::ImuManager> m_imu;
-    std::optional<quadrille::baro::BaroManager> m_baro;
-};
-
 } // namespace
 
 int main()
@@ -249,11 +124,13 @@ int main()
         std::cerr << "flight-controller-sim: the thread of the timers did not start\n";
         return EXIT_FAILURE;
     }
-    quadrille::sim::SimManager sim{{.sensors = quadrille::sim::sensorTopicsOf(WORLD, DRONE)}};
+    quadrille::sim::SimManager sim{{.sensors = quadrille::sim::sensorTopicsOf(WORLD, DRONE),
+                                    .motors = quadrille::sim::simMotorsOf(DRONE)}};
     if (!sim.init())
     {
         // sim logs nothing: it is made before the logs, which read its time.
-        std::cerr << "flight-controller-sim: the clock of Gazebo was not read\n";
+        std::cerr << "flight-controller-sim: no time came from Gazebo, or gz-transport refused a "
+                     "topic; start Gazebo first, with scripts/gazebo.sh\n";
         return EXIT_FAILURE;
     }
 
@@ -361,15 +238,22 @@ int main()
         diag.rootLogger().error() << "the thread of telemetry did not start";
         return EXIT_FAILURE;
     }
+    // The radio of the pilot, plugged in or not. Before the components, whose rc starts its beat:
+    // it outlives them, so stopProgram() ends the beat, which would call what they own.
+    quadrille::rc::EvdevRadioPort radioPort;
+    quadrille::rc::UsbRadioBackend radio{clocks, diag, radioPort};
+
     // The way out from here on. The time of Gazebo first: no step runs once sim.stop() returned,
     // so no timer of the logical clock is called, no sensor gives anything and the managers of the
-    // components handle no more event. A step deadline or a retry of imu or baro, on the system
-    // clock, may still post to their queues, which nothing empties any more. Nothing publishes
-    // then: telemetry, then its thread, which handles what it accepted, before the groups it holds
-    // go, and before datalink, which its passes send through. Then datalink, then its thread: a
-    // turn asked runs, on links stopped.
+    // components handle no more event. Then the beat of the radio, on the system clock: nothing
+    // calls rc once radio.stop() returned. A step deadline or a retry of imu or baro, or the loss
+    // of the radio, on that clock too, may still post to their queues, which nothing empties any
+    // more. Nothing publishes then: telemetry, then its thread, which handles what it accepted,
+    // before the groups it holds go, and before datalink, which its passes send through. Then
+    // datalink, then its thread: a turn asked runs, on links stopped.
     const auto stopProgram = [&]() {
         sim.stop();
+        radio.stop();
         telemetry.stop();
         telemetryThread.stop();
         datalink.stop();
@@ -379,8 +263,10 @@ int main()
     // The groups are made before the configuration can come, which refuses a group made after.
     // What holds them is declared after telemetry: they go before its tree.
     quadrille::telemetry::DatalinkTelemetry datalinkTelemetry{telemetry.root(), links.size()};
-    FlightComponents components{clocks, diag, sim};
-    if (components.start(telemetry.root()) != FlightComponents::StartResult::OK)
+    // Nothing listens to the attitude: flight asks for the last one, and telemetry publishes it.
+    quadrille::attitude::NullAttitudeListener attitudeListener;
+    quadrille::FlightComponents components{clocks, diag, sim, radio, attitudeListener};
+    if (components.start(telemetry.root()) != quadrille::FlightComponents::StartResult::OK)
     {
         stopProgram();
         return EXIT_FAILURE;
@@ -397,9 +283,9 @@ int main()
                              << quadrille::datalink::NodeIdText{id}.text();
 
     // The threads of the timers, of the data link and of telemetry do the work, and that of
-    // gz-transport runs the steps, imu, baro and attitude in them; this one publishes the counters,
-    // until SIGINT or SIGTERM, or until a sensor is found to have given nothing in the first second
-    // of simulated time; one that stops later does not end the program.
+    // gz-transport runs the steps, rc, imu, baro and attitude in them; this one publishes the
+    // counters, until SIGINT or SIGTERM, or until a sensor is found to have given nothing in the
+    // first second of simulated time; one that stops later does not end the program.
     const timespec period{.tv_sec = COUNTERS_PERIOD_MS / MS_PER_SECOND,
                           .tv_nsec = (COUNTERS_PERIOD_MS % MS_PER_SECOND) * NS_PER_MS};
     std::uint32_t beats = 0;

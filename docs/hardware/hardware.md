@@ -147,10 +147,31 @@ Driven with DShot. It reports its telemetry, the battery voltage included,
 on one line.
 
 Sources: the
-[product page](https://www.getfpv.com/t-motor-velox-v45a-3-6s-blheli-32-4-in-1-esc-v2.html).
+[product page](https://www.getfpv.com/t-motor-velox-v45a-3-6s-blheli-32-4-in-1-esc-v2.html),
+and the manual of its firmware, in its
+[contract](../specs/context.md#outside-elements).
 
-TBD: whether the ESC stops the motors by itself when its signal stops;
-blocked by a measurement on the bench.
+Its four outputs are the channels of TIM3:
+
+| Output | Channel  | Pin of the chip | Pin of `esc` |
+| ------ | -------- | --------------- | ------------ |
+| 1      | TIM3 CH1 | PA6 (AF2)       | 6            |
+| 2      | TIM3 CH2 | PA7 (AF2)       | 5            |
+| 3      | TIM3 CH3 | PB0 (AF2)       | 4            |
+| 4      | TIM3 CH4 | PB1 (AF2)       | 3            |
+
+DMA 1 stream 7, by its channel 5, takes the request of TIM3 CH3: table 1 of
+[AN4031](https://www.st.com/resource/en/application_note/dm00046011-using-the-stm32f2-stm32f4-and-stm32f7-series-dma-controller-stmicroelectronics.pdf)
+of ST, which gives it for the STM32F427 and the STM32F429.
+
+TBD, all blocked by a measurement on the bench:
+
+- the motor that each output turns, and which way, seen from above: the right one is in
+  [motor](../architecture/components/motor.md#the-place-of-each-motor);
+- the lowest command at which each motor starts, and holds;
+- whether the ESC stops the motors by itself when no frame comes, and how long
+  after. Its manual gives 320 ms, but 30 ms in the first 5 s of running since the
+  revision 32.10 of the firmware: that of the ESC is not known.
 
 ## RC receiver and FPV radio
 
@@ -159,7 +180,22 @@ It is wired to `uart4` ([wiring](#wiring)), and read by
 [rc](../architecture/components/rc.md), which only listens to it. Sources:
 its [datasheet](https://evelta.com/content/datasheets/450-FS-A8S.pdf).
 
-The radio, over USB, is a standard HID joystick with 6 axes and 10 buttons.
+The radio, over USB, is a standard HID joystick with 6 axes and 10 buttons,
+named `Flysky BG-i6S emulator`. Each axis is declared from 0 to 254, and goes
+from 21 to 232 only: seen on the throttle and on switch A, and close to it at
+the high end of the other sticks. Their low end was not measured, and is taken
+to be 21 too. Measured with `rc-usb-check`
+([tests](../process/tests.md#manual-tests)):
+
+| Moved         | Input    | Raw values                                  |
+| ------------- | -------- | ------------------------------------------- |
+| Roll stick    | `ABS_X`  | About 127 at rest, more to the right.       |
+| Pitch stick   | `ABS_Y`  | About 127 at rest, more forward.            |
+| Throttle      | `ABS_Z`  | 21 stick down, 232 stick up.                |
+| Yaw stick     | `ABS_RX` | 127 at rest, more to the right.             |
+| Switch A      | `ABS_RY` | 21 off, 232 on; button `0x120` pressed off. |
+| Nothing       | `ABS_RZ` | 21. Channel 6, not moved yet.               |
+
 Sources: its
 [manual](https://www.rccorner.ae/media/descriptions/20151222032156FS-i6S-User-Manual.pdf).
 
@@ -188,7 +224,7 @@ each connector are in the description of its schematic.
 
 | Hardware           | Connector                                                |
 | ------------------ | -------------------------------------------------------- |
-| ESC, motor signals | `esc`, the four timer outputs                            |
+| ESC, motor signals | `esc`, the four [outputs](#esc) of TIM3                  |
 | ESC, telemetry     | `esc`, the UART input                                    |
 | GY-86 board        | `sensor_board`, its I2C pins                             |
 | GY-86 board, INTA  | `sensor_board`, pin 2, `MPU_CS`, PA15                    |
@@ -208,4 +244,12 @@ joined.
 | RX         | PB7 (AF7)               | GPIO3        |
 
 The 5 V of the board comes from a buck converter fed by the battery. It is
-on no PCB: it is wired loose between the ESC and the board.
+on no PCB: it is wired loose between the ESC and the board. The battery that
+feeds the board powers the ESC too.
+
+On the bench, with no battery, a USB port feeds the board alone: its 5 V comes in
+by the `+5` pin of a UART connector. The board then runs while the ESC is not powered.
+
+TBD: whether the USB may go on feeding the board once the battery powers the ESC,
+and the buck converter with it; blocked by the pin of the board that the buck
+converter is wired to.

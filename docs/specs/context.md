@@ -116,13 +116,28 @@ flowchart LR
 | Compass       | I2C                                      | Datasheet of the part                                                                                                                                                                                                                                                                            |
 | Barometer     | I2C                                      | Datasheet of the part                                                                                                                                                                                                                                                                            |
 | GPS           | UART                                     | Interface description of the part                                                                                                                                                                                                                                                                |
-| ESC           | DShot, and the telemetry line of the ESC | TBD: DShot has no official specification                                                                                                                                                                                                                                                         |
+| ESC           | DShot, and the telemetry line of the ESC | The references below for DShot; TBD for the telemetry line                                                                                                                                                                                                                                       |
 | Wi-Fi network | Wi-Fi                                    | None: it carries what the drone and the ground exchange, both in the system                                                                                                                                                                                                                      |
 | Browser       | The web page                             | Web standards                                                                                                                                                                                                                                                                                    |
 | Gazebo        | gz-transport, simulation platform only   | Message definitions of Gazebo                                                                                                                                                                                                                                                                    |
 
-The TBD contract of the ESC is blocked by the choice of a reference to
-follow.
+DShot has no official specification. The contract of the ESC is that of these
+references:
+
+- the code of Betaflight 4.3.0,
+  [dshot.c](https://github.com/betaflight/betaflight/blob/4.3.0/src/main/drivers/dshot.c)
+  and the `dshot` files next to it: the frame, its values, and the order and the
+  rate of its bits;
+- the code of ArduPilot,
+  [RCOutput.h](https://github.com/ArduPilot/ardupilot/blob/Copter-4.5.7/libraries/AP_HAL/RCOutput.h):
+  how long the line is high for a 0 and for a 1;
+- the
+  [manual](https://github.com/bitdump/BLHeli/blob/master/BLHeli_32%20ARM/BLHeli_32%20manual%20ARM%20Rev32.x.pdf)
+  of BLHeli_32, the firmware of the ESC: how it arms, the lowest rate of the
+  frames, and how long it waits for one.
+
+TBD: the contract of the telemetry line; blocked by the choice of a reference to
+follow: the manual says what the line holds, not its bytes.
 
 ## Quality goals
 
@@ -147,13 +162,13 @@ By priority: when two conflict, the higher one wins.
 
 ## Platforms and environments
 
-| Platform    | Where        | What differs from the product                                                                                                                                                                                                                                                                                                                                                              |
-| ----------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Free flight | On the drone | Nothing: the product.                                                                                                                                                                                                                                                                                                                                                                      |
-| Bench       | On the drone | Propellers removed.                                                                                                                                                                                                                                                                                                                                                                        |
-| Simulation  | On a PC      | Gazebo replaces the hardware and the physics. The simulation plays the radio of each simulated drone; a real radio plugged into the laptop takes the place of one of them, chosen by the pilot. Time can be accelerated or paused. The exact state of the simulated drone, known to Gazebo, is recorded with the flight. The simulated sensors are noisy and biased, as the real ones are. |
+| Platform    | Where        | What differs from the product                                                                                                                                                                                                                                                                                                                        |
+| ----------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Free flight | On the drone | Nothing: the product.                                                                                                                                                                                                                                                                                                                                |
+| Bench       | On the drone | Propellers removed.                                                                                                                                                                                                                                                                                                                                  |
+| Simulation  | On a PC      | Gazebo replaces the hardware and the physics. The pilot flies a simulated drone with the radio plugged into the laptop; one with no radio stays disarmed. Time can be accelerated or paused. The exact state of the simulated drone, known to Gazebo, is recorded with the flight. The simulated sensors are noisy and biased, as the real ones are. |
 
-Every drone has its radio link. On the drone, the radio is the one paired
-with its receiver.
+One radio flies one drone. On the drone, the radio is the one paired with its
+receiver.
 
 Environments: none. The system reaches no backend outside itself.

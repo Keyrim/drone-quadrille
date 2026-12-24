@@ -4,6 +4,7 @@
 #include "sim/models/sim_config.hpp"
 #include "sim/services/abs_step_queue.hpp"
 #include "sim/services/sim_baro_backend.hpp"
+#include "sim/services/sim_esc_backend.hpp"
 #include "sim/services/sim_imu_backend.hpp"
 
 #include <act_foundation/services/abs_manager.hpp>
@@ -32,12 +33,17 @@ namespace quadrille::baro
 class AbsBaroBackend;
 } // namespace quadrille::baro
 
+namespace quadrille::esc
+{
+class AbsEscBackend;
+} // namespace quadrille::esc
+
 namespace quadrille::sim
 {
 
 /**
  * @brief What exists on the simulation platform only (docs/architecture/logical-components.md):
- *        today, the time played by Gazebo, and the sensors of a drone
+ *        today, the time played by Gazebo, and the sensors and the motors of a drone
  * @note Reads the topics of Gazebo with gz-transport, whose one thread runs the step of the
  *       simulation, a message at a time: the logical timers are moved to the time of the message,
  *       its measure is given to its backend, then the queues of the program are emptied. Everything
@@ -48,7 +54,7 @@ class SimManager : public act::foundation::AbsManager
   public:
     /**
      * @brief Constructor
-     * @param config What is read from Gazebo: by default, its clock only
+     * @param config What is read from Gazebo and sent to it: by default, its clock only
      */
     explicit SimManager(SimConfig config = {});
 
@@ -75,6 +81,13 @@ class SimManager : public act::foundation::AbsManager
 
     /** @return The backend of the barometer, which lives as long as this one */
     [[nodiscard]] baro::AbsBaroBackend &baroBackend();
+
+    /**
+     * @brief Get the backend of the ESC, which turns the rotors of the drone
+     * @note Its send() is called from a step only.
+     * @return The backend, which lives as long as this one
+     */
+    [[nodiscard]] esc::AbsEscBackend &escBackend();
 
     /**
      * @brief Start the steps: from now on, each message gives its measure to its backend, then
@@ -104,7 +117,8 @@ class SimManager : public act::foundation::AbsManager
     [[nodiscard]] std::vector<std::string> silentTopics() const;
 
     /**
-     * @brief Take nothing more from Gazebo; returns once a step that runs is done
+     * @brief Take nothing more from Gazebo, and stop the rotors if a command was sent; returns
+     *        once a step that runs is done
      * @note The program calls it first when it stops, so nothing of a step is called while the
      *       components are stopped and destroyed.
      * @warning Never from a step, a call of a timer of logicalTimers() included: the mutex it takes
@@ -160,6 +174,7 @@ class SimManager : public act::foundation::AbsManager
     act::timer::ManualTimerManager m_logicalTimers;
     SimImuBackend m_imuBackend;
     SimBaroBackend m_baroBackend;
+    SimEscBackend m_escBackend{m_logicalTimers}; ///< Its timer is one of the logical clock
 
     /** @brief Held during a step: the steps never overlap, and stop() waits for the one that runs
      */

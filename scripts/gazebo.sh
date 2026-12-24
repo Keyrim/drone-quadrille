@@ -5,33 +5,32 @@
 # One Gazebo at a time: two would send two clocks to the same drone.
 #
 # Usage, in the devcontainer, from anywhere in the repository:
-#   scripts/gazebo.sh               with its window, on the display of the host
-#   scripts/gazebo.sh --headless    without
+#   scripts/gazebo.sh                 with its window, on the display of the host
+#   scripts/gazebo.sh --headless      without: the onboard view is still drawn, with no display
 set -euo pipefail
 
 usage="usage: scripts/gazebo.sh [--headless]"
 options=(-r)
+headless=
 
-[ $# -le 1 ] || {
-    echo "$usage" >&2
+for option; do
+    case $option in
+        --headless)
+            [ -z "$headless" ] || { echo "$usage" >&2; exit 1; }
+            headless=1
+            options+=(-s --headless-rendering)
+            ;;
+        *)
+            echo "$usage" >&2
+            exit 1
+            ;;
+    esac
+done
+
+[ -n "$headless" ] || [ -n "${DISPLAY-}" ] || {
+    echo "ERROR: no display for the window of Gazebo; start it with --headless" >&2
     exit 1
 }
-
-case ${1-} in
-    "")
-        [ -n "${DISPLAY-}" ] || {
-            echo "ERROR: no display for the window of Gazebo; start it with --headless" >&2
-            exit 1
-        }
-        ;;
-    --headless)
-        options+=(-s)
-        ;;
-    *)
-        echo "$usage" >&2
-        exit 1
-        ;;
-esac
 
 if running=$(pgrep '^gz-sim-'); then
     echo "ERROR: Gazebo already runs, process" $running >&2

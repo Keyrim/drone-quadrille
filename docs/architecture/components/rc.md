@@ -16,6 +16,7 @@ approval.
   - [The beat](#the-beat)
   - [The frames](#the-frames)
   - [The link and its loss](#the-link-and-its-loss)
+  - [The USB radio](#the-usb-radio)
   - [The active object](#the-active-object)
   - [The telemetry](#the-telemetry)
   - [The logs](#the-logs)
@@ -26,8 +27,9 @@ approval.
 ## Code
 
 [`cpp/lib/rc`](../../../cpp/lib/rc): the commands of the pilot and the
-switches of the radio, from the RC receiver. It is laid out as [imu](imu.md)
-and [baro](baro.md).
+switches of the radio, from the RC receiver, or on the laptop from the
+radio itself, plugged in by USB. It is laid out as [imu](imu.md) and
+[baro](baro.md).
 
 ### What it gives
 
@@ -111,10 +113,10 @@ can change with nothing above it changing:
 - An [active object](#the-active-object) and the timer managers of
   [time](time.md), given by the program.
 
-| Backend       | What it is                                                                                                                 |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `IbusBackend` | The [FS-A8S](../../hardware/hardware.md#rc-receiver-and-fpv-radio) in iBUS, over a port of [uart](uart.md). Portable code. |
-| TBD           | The simulated radio, which plays the radio of a simulated drone; blocked by its design, not done yet.                      |
+| Backend           | What it is                                                                                                                                                                                      |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IbusBackend`     | The [FS-A8S](../../hardware/hardware.md#rc-receiver-and-fpv-radio) in iBUS, over a port of [uart](uart.md). Portable code.                                                                      |
+| `UsbRadioBackend` | The [USB radio](#the-usb-radio): the radio of the pilot, plugged into the laptop, for a simulated drone. Linux only: the library `quadrille-rc-linux`, in the `linux/` folders of `cpp/lib/rc`. |
 
 On the flight controller board, the program `flight-controller` makes a
 `UsartPort` of UART4, at `IbusBackend::BAUD`, with a receive ring of
@@ -122,20 +124,29 @@ On the flight controller board, the program `flight-controller` makes a
 receiver. It gives that port to `IbusBackend`, and the manager an active
 object, whose priority and stack the program sets
 ([the active object](#the-active-object)). `rc` has no code of its own for
-the board: it builds on every node and is tested on the laptop, over
+the board: what is not in a `linux/` folder builds on every node, and is
+tested on the laptop, over
 `FakeUartPort` of [uart](uart.md#variants), `ManualActiveObject` of
 `act_ao` and `ManualTimerManager` of `act_timer`.
 
-The program gives `rc` no listener: the commands are only published. TBD: what
-takes them; blocked by `flight`. In simulation, `flight-controller` runs without
-`rc`, as nothing plays the radio ([debt](#debt)).
+In simulation, `flight-controller` makes a `UsbRadioBackend` over an `EvdevRadioPort`,
+and gives the manager an object that [the steps](sim.md#the-step) run. It makes the
+backend before the manager, and calls its `stop()` before it destroys the manager.
 
-The test program of `rc` is `rc-board-check`, described in
+[flight](flight.md) is the listener that takes the commands, in simulation. On the board,
+`flight-controller` runs without it, and gives `rc` no listener: the commands are only
+published.
+
+The test programs of `rc` are `rc-board-check`, on the board, and
+`rc-usb-check`, on the laptop with the USB radio. Both are described in
 [tests](../../process/tests.md#manual-tests).
 
 ## Inside
 
 ### The beat
+
+The steps below are those of the receiver. With the
+[USB radio](#the-usb-radio), a timer gives the beat instead.
 
 1. The DMA writes the bytes of the receiver into the receive ring of the
    port.
@@ -229,6 +240,87 @@ the failsafe of the radio off on every channel
 FS-A8S is expected to fall silent when the radio is off too
 ([risks](#risks)).
 
+### The USB radio
+
+The radio of the pilot, plugged into the laptop by USB, is a joystick for
+Linux, an event device of `/dev/input`. It takes the place of the receiver
+([ADR-0009](../../decisions/0009-the-radio-read-by-the-simulated-drone.md)):
+`UsbRadioBackend`
+([usb_radio_backend.hpp](../../../cpp/lib/rc/include/rc/linux/usb_radio_backend.hpp))
+gives its frames to the same `RcManager`, over a port, `AbsUsbRadioPort`
+([abs_usb_radio_port.hpp](../../../cpp/lib/rc/include/rc/linux/abs_usb_radio_port.hpp)),
+which the tests replace. The real port is `EvdevRadioPort`.
+
+**The beat.** A joystick sends an event only when something moves, and a
+stick held still must not lose the link. So the backend waits for no event: a
+timer of the system clock tells the manager, every 7 ms as iBUS does, that
+there is something to take. `take()`, in the thread of `rc`, does the rest:
+it reads where each axis and each button is, and gives one frame, once the
+radio has made its first report, below. No thread is added. `stop()` ends the
+beat, and waits for the call in progress: after it, the manager may be
+destroyed. Of the counters, only `validFrames` counts: the kernel gives
+neither bytes nor a checksum.
+
+**The radio taken.** While none is held, `take()` looks for one each second,
+in the order of the numbers of the devices. It takes the first one that:
+
+- the user of the program may open
+  ([setup](../../process/setup.md#hardware)): the others are skipped in
+  silence;
+- looks like a joystick: 5 axes or more, a button of a joystick or of a
+  gamepad, nothing that is touched;
+- has each input that the map below gives to the sticks and to the arm
+  switch: another joystick is refused, rather than flown with a stick that is
+  missing;
+- declares, for each of its axes to which the map gives a travel, the range on
+  which that travel was measured, 0 to 254 for the FS-i6S. This tells the radio
+  from a gamepad, which has the same axes, of another range: read with the travel
+  of the radio, a tremor of its right stick would be the gesture that arms. An axis
+  with no travel in the map may have any range;
+- no other program holds.
+
+One radio flies one drone: the port holds it alone, by `EVIOCGRAB` of the
+kernel. A second drone takes a second radio, or waits for this one. The kernel
+frees the radio when the program ends, even by a crash: there is no file to
+clean.
+
+**The channels.** `channelsOf()`
+([usb_radio_channels.hpp](../../../cpp/lib/rc/include/rc/linux/usb_radio_channels.hpp))
+brings each input to 1000 to 2000 µs, on the channel that a map gives it. The
+rest of `rc`, the [scaling](#the-scaling) first, does not know where a frame
+comes from. An axis is brought from its travel, the raw values at 1000 µs and at
+2000 µs that the map gives it, and held at these ends past them; with no travel
+in the map, from the range that its device declares. An input that is missing
+reads 1000 µs: the arm switch off, the throttle down. A button is the
+exception: one that the device does not have reads as not pressed, so 2000 µs
+when the map reverses it.
+
+The map of the FS-i6S is `FS_I6S_MAP`
+([usb_radio_map.hpp](../../../cpp/lib/rc/include/rc/linux/usb_radio_map.hpp)):
+its inputs, their directions and their travel are measured
+([hardware](../../hardware/hardware.md#rc-receiver-and-fpv-radio)), but for
+channel 6, whose input was not moved, and for the low end of the roll, of the
+pitch and of the yaw. The radio gives 211 steps from one end of a stick to the
+other.
+
+**The loss.** Once the radio is unplugged, a read fails and no frame is given:
+`rc` is `LOST` after `LOSS_TIMEOUT`, as with the receiver. A radio plugged in
+again, or freed by another program, is taken at the next look. A program that
+starts with no radio, or with one that is taken, runs: `rc` stays `STARTING`.
+TBD: what comes of a radio switched off while its cable stays plugged in; blocked by
+the [flight with the radio](../../process/tests.md#manual-tests). If Linux keeps its
+device, each beat gives its last state again, for ever: `rc` never loses the link,
+and an armed drone stays armed.
+
+**The first report.** Linux keeps the state of a device from its reports, and
+starts with each axis at 0. Read at once, a radio plugged in with its arm
+switch on would give a frame with the switch off, then one with it on: the
+gesture that arms, which the pilot did not make. So what Linux kept is never
+given as a frame: until the radio held has reported something, `take()` gives
+nothing, and waits for nothing. `rc` stays `STARTING` meanwhile, or `LOST`. A
+radio whose inputs are all where Linux knew them reports nothing: its first
+frame comes once something moves, a stick or the arm switch, and is true.
+
 ### The active object
 
 `rc` runs in the thread of an active object of `act_ao`, which the program
@@ -285,6 +377,16 @@ failure would flood the link of the logs. As built, in
 | A frame dropped                | A warning for the first one of a run, nothing for the next ones: the backend counts them. |
 | `init()` fails                 | One error: no line.                                                                       |
 
+`UsbRadioBackend` logs under the name of `rc` too, one line at each change and
+none at each look for a radio:
+
+| What                                                             | Logged                                                                                   |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| No radio is there, or none that the user of the program may open | One warning: `no radio: no joystick that this user may open is one`.                     |
+| Another program holds the radio                                  | One warning: `taken by another program`.                                                 |
+| A radio is held                                                  | One info: `radio found`, with its name, and what to do if it stays silent: move a stick. |
+| The radio held is unplugged                                      | One warning: `radio gone`.                                                               |
+
 A run of dropped frames starts each time `rc` enters `RECEIVING`: at its
 first valid frame, and at the first one after a loss. While `LOST`, the run
 that began at `RECEIVING` goes on: nothing more is logged if a frame
@@ -298,15 +400,16 @@ once too, as a noisy line at power-up is a failure. The state is named by
   of [diag](diag.md), which has none yet.
 - The channels, their ends and the arm threshold as parameters: constants
   until `params` exists, TBD; blocked by `params`.
-- The simulated radio, another backend ([variants](#variants)). TBD;
-  blocked by its design, not done yet.
 
 ## Rules not followed
 
 - [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
   `IbusBackend` detects a frame dropped, but does not log it. It tells the
   manager, `onFrameDropped()`, which logs the first one of a run: only the
-  manager knows the state of the link that the rule of a run needs.
+  manager knows the state of the link that the rule of a run needs. In the
+  same way, `EvdevRadioPort` finds no radio, or one that is taken, at each
+  look, and logs nothing: `UsbRadioBackend` logs what it returns when it
+  changes.
 
 ## Risks
 
@@ -325,3 +428,6 @@ once too, as a noisy line at power-up is a failure. The state is named by
   counted in `laps`, but for a lap by less than half the ring
   ([uart](uart.md#risks)), which shows only as frames dropped or missing.
 - The object of `rc` adds its stack to the RAM of the board.
+- The kernel sleeps for 50 ms when a USB joystick is opened, in the thread of
+  `rc`, which runs the steps in simulation: once when the radio is found, and at
+  each look, each second, for another joystick that `rc` refuses.

@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<!--
+  A post to fly around (docs/architecture/components/sim.md), 0.2 m wide, which can be hit. Its
+  origin is its top, so the Z of its pose is its height, up to 8 m: the rest is under the ground.
+-->
+<sdf version="1.12">
+  <model name="post">
+    <static>true</static>
+    <link name="post">
+      <collision name="post_collision">
+        <pose>0 0 -4 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.2 0.2 8</size>
+          </box>
+        </geometry>
+      </collision>
+      <visual name="post">
+        <pose>0 0 -4 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.2 0.2 8</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.1 0.3 0.9 1</ambient>
+          <diffuse>0.1 0.3 0.9 1</diffuse>
+          <emissive>0 0.1 0.4 1</emissive>
+        </material>
+      </visual>
+    </link>
+  </model>
+</sdf>

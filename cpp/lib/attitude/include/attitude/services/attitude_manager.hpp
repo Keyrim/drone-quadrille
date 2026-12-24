@@ -1,13 +1,17 @@
 #pragma once
 
+#include "attitude/constants/loop_timings.hpp"
 #include "attitude/models/attitude_data.hpp"
+#include "attitude/models/rate_setpoint.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_estimator.hpp"
+#include "attitude/services/rate_controller.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_listener.hpp"
+#include "motor/models/motor_thrusts.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "time/types/clocks.hpp"
@@ -28,21 +32,32 @@ namespace quadrille::diag
 class DiagManager;
 } // namespace quadrille::diag
 
+namespace quadrille::motor
+{
+class MotorManager;
+} // namespace quadrille::motor
+
 namespace quadrille::attitude
 {
 
 /**
- * @brief The attitude of the drone, and the loop that calculates it: a turn at each sample of the
- *        IMU, or at each BACKUP_PERIOD without one, made by AttitudeEstimator, told to one
- *        listener and published
+ * @brief The attitude of the drone, and the loop that calculates it and controls the rates: a turn
+ *        at each sample of the IMU, or at each BACKUP_PERIOD without one. In a turn,
+ *        AttitudeEstimator makes the attitude, RateController the thrusts, given to motor; then
+ *        the attitude is told to one listener, and both are published
  * @note The listener of imu, and the handler of an active object it is given. The calls of imu only
  *       deposit their data, the last of each kind, and wake the object; its thread runs the turns,
- *       one at a time, and is the only one that calls the estimator and the listener, and that
- *       publishes.
- * @note Under the node `attitude` of telemetry, the groups `angles` (`roll`, `pitch` and
- *       `heading`, deg, those of anglesOf()) and `rate` (`x`, `y` and `z`, rad/s), 1000 Hz, carry
- *       the attitude told to the listener, at its time, published just after it is told. A state
- *       other than READY publishes nothing.
+ *       one at a time, and is the only one that calls the estimator, the control, the motors and
+ *       the listener, and that publishes.
+ * @note Each turn gives motor four thrusts, once: those of the control at a sample, while READY;
+ *       those of the turn before when it has no sample, while still READY; four 0 in any other
+ *       state, or while the motors are cut, the control then held at its start.
+ * @note Under the node `attitude` of telemetry, four groups at 1000 Hz, all at the time of the
+ *       attitude told to the listener, published just after it is told: `angles` (`roll`, `pitch`
+ *       and `heading`, deg, those of anglesOf()), `rate` (`x`, `y` and `z`, rad/s), `setpoint`
+ *       (`x`, `y` and `z`, rad/s, and `throttle`), the one that the turn took, and `thrusts`
+ *       (`front_right`, `rear_left`, `front_left` and `rear_right`), those that it gave motor. A
+ *       state other than READY publishes nothing.
  */
 class AttitudeManager : public act::foundation::AbsManager,
                         public act::ao::AbsActiveObjectHandler<AttitudeEvent>,
@@ -67,6 +82,8 @@ class AttitudeManager : public act::foundation::AbsManager,
      * @param parent The node of telemetry the node `attitude` is made under, before the first
      *        configuration of telemetry is applied, else its groups are refused; its tree must
      *        outlive the manager
+     * @param motor What takes the thrusts, started before the object, whose thread is the only one
+     *        that calls its apply(); must outlive the manager
      * @param events The active object whose handler is the manager, started by the program once
      *        init() succeeded; must outlive the manager
      * @param listener Told the attitude, at the end of a turn; must outlive the manager
@@ -74,6 +91,7 @@ class AttitudeManager : public act::foundation::AbsManager,
     AttitudeManager(time::Clocks clocks,
                     diag::DiagManager &diag,
                     telemetry::TelemetryNode &parent,
+                    motor::MotorManager &motor,
                     act::ao::AbsActiveObject<AttitudeEvent> &events,
                     AbsAttitudeListener &listener);
 
@@ -82,15 +100,25 @@ class AttitudeManager : public act::foundation::AbsManager,
 
   public:
     /**
-     * @brief Start the estimator; the loop starts with the object
+     * @brief Start the estimator and the control; the loop starts with the object
      * @note Called once, before the object starts.
-     * @return What the init() of the estimator returns
+     * @return Whether both started
      */
     bool init() override;
 
-    /** @brief Start the backup, in the thread of the object: the loop beats even if the IMU never
-     *         tells anything */
-    void onStart() override;
+    /**
+     * @brief Start the backup, in the thread of the object: the loop beats even if the IMU never
+     *        tells anything
+     * @note Defined here, through the one of the base, so that each file that includes this
+     *       header instantiates the base's: a virtual function of a template left uninstantiated
+     *       differs between compilers (portability-template-virtual-member-function), as in
+     *       datalink.
+     */
+    void onStart() override
+    {
+        act::ao::AbsActiveObjectHandler<AttitudeEvent>::onStart();
+        m_backup.startOnce(BACKUP_PERIOD);
+    }
 
     /**
      * @brief Make a turn of the loop, in the thread of the object
@@ -114,6 +142,23 @@ class AttitudeManager : public act::foundation::AbsManager,
      * @param data The data of the compass
      */
     void onCompassData(const imu::CompassData &data) override;
+
+    /**
+     * @brief Deposit what is asked of the control, for the turns from now on; the last one wins
+     * @note From any thread, but not from an interrupt, as the deposits of imu. It wakes nothing:
+     *       the next turn takes it. A setpoint given before the release of the motors is the one
+     *       of the first thrusts after it.
+     * @param setpoint The rates and the throttle; kept until the next one, whatever the state is
+     */
+    void setSetpoint(const RateSetpoint &setpoint);
+
+    /**
+     * @brief Get the last attitude told to the listener
+     * @note From any thread, but not from an interrupt, as the deposits of imu. In a call of the
+     *       listener, it is the one that this call tells.
+     * @return A copy; before the first one told, STARTING, with no orientation and no rate
+     */
+    [[nodiscard]] AttitudeData lastAttitude() const;
 
     /**
      * @brief Get how many samples with values were written over before a turn took them: many say
@@ -166,34 +211,55 @@ class AttitudeManager : public act::foundation::AbsManager,
     void take(const AttitudeBackup &backup);
 
     /**
-     * @brief Make a turn: give the estimator what is new, then tell the listener, then publish
+     * @brief Make a turn: give the estimator what is new, then control, then tell the listener,
+     *        then publish
      * @param isBackup Whether the backup asks for it: then counted when the IMU told nothing
      */
     void turn(bool isBackup);
 
     /**
-     * @brief Publish the angles and the rate of an attitude, those it has
-     * @param data The attitude
+     * @brief Give motor the thrusts of the turn, once the estimator told its attitude, if any
+     * @return The setpoint that the turn took
      */
-    void publish(const AttitudeData &data);
+    RateSetpoint control();
+
+    /**
+     * @brief Publish the angles and the rate of an attitude, those it has, and the control if it
+     *        is READY
+     * @param data The attitude
+     * @param setpoint The setpoint of its turn
+     */
+    void publish(const AttitudeData &data, const RateSetpoint &setpoint);
 
     /** @return The deposits since the last call, which are not given again */
     [[nodiscard]] Deposits takeDeposits();
 
+    /** @return A copy of the last setpoint, which stays for the next turns */
+    [[nodiscard]] RateSetpoint lastSetpoint() const;
+
   private:
+    motor::MotorManager &m_motor;
     act::ao::AbsActiveObject<AttitudeEvent> &m_events;
     AbsAttitudeListener &m_listener;
     AttitudeEstimator m_estimator;
+    RateController m_controller;
     /** @brief What the estimator told in the turn that runs, if anything */
     std::optional<AttitudeData> m_told;
+    motor::MotorThrusts m_thrusts; ///< Those of the last turn; stops before the first
 
-    telemetry::TelemetryNode m_node;    ///< `attitude`, above the groups
-    telemetry::TelemetryGroup m_angles; ///< The orientation, as angles
-    telemetry::TelemetryGroup m_rate;   ///< The angular rate
+    telemetry::TelemetryNode m_node;           ///< `attitude`, above the groups
+    telemetry::TelemetryGroup m_angles;        ///< The orientation, as angles
+    telemetry::TelemetryGroup m_rate;          ///< The angular rate
+    telemetry::TelemetryGroup m_setpointGroup; ///< What is asked of the control
+    telemetry::TelemetryGroup m_thrustsGroup;  ///< What motor is given
 
-    /** @brief Held to write or take the deposits, for a copy only */
-    act::os::CriticalSection m_section;
+    /** @brief Held to write or take the deposits, the setpoint and the last attitude, for a copy
+     *         only */
+    mutable act::os::CriticalSection m_section;
     Deposits m_deposits;
+    RateSetpoint m_setpoint;
+    /** @brief The last one told; written by the loop only, which reads it without the section */
+    AttitudeData m_lastAttitude;
     /** @brief Whether a wake-up of imu waits in the queue: set by the call of imu, cleared when it
      *         is handled or refused */
     std::atomic<bool> m_wakeUpWaits{false};
