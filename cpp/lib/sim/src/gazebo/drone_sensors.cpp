@@ -23,6 +23,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <memory>
 #include <optional>
@@ -88,42 +89,61 @@ namespace
      * @brief Make a sensor of Gazebo; the reason of a refusal is logged
      * @tparam TSensor The class of the sensor
      * @param model The model of the sensor, its name and its topic set
-     * @return The sensor, null when it is refused
+     * @param sensor Set to the sensor, null when it is refused
+     * @return OK when the sensor is made, REFUSED otherwise
      */
     template <typename TSensor>
-    std::unique_ptr<TSensor> makeSensor(const sdf::Sensor &model)
+    [[nodiscard]] DroneSensors::MakeResult makeSensor(const sdf::Sensor &model,
+                                                      std::unique_ptr<TSensor> &sensor)
     {
+        sensor.reset();
         // A sensor makes a node of gz-transport, which may throw (CPP-5): turned into a refusal.
         try
         {
-            return gz::sensors::SensorFactory{}.CreateSensor<TSensor>(model);
+            sensor = gz::sensors::SensorFactory{}.CreateSensor<TSensor>(model);
         }
         catch (const std::exception &error)
         {
             gzerr << "Sensor [" << model.Name() << "]: " << error.what() << '\n';
-            return nullptr;
         }
+        return sensor ? DroneSensors::MakeResult::OK : DroneSensors::MakeResult::REFUSED;
     }
 
+    /** @brief What became of an update() */
+    enum class UpdateResult : std::uint8_t
+    {
+        OK,        ///< The sensor measured
+        NO_MEASURE ///< It is not time yet, or the sensor failed
+    };
+
     /**
-     * @brief Make a sensor of Gazebo measure and publish; the reason of an exception is logged
+     * @brief Make a sensor of Gazebo measure and publish; a failure is logged
      * @param sensor The sensor, what surrounds it set
      * @param time The simulated time
      * @param forced Whether it measures at any time, or at the rate of its model
-     * @return Whether it measured
+     * @return OK when it measured
      */
-    bool update(gz::sensors::Sensor &sensor, std::chrono::steady_clock::duration time, bool forced)
+    [[nodiscard]] UpdateResult update(gz::sensors::Sensor &sensor,
+                                      std::chrono::steady_clock::duration time,
+                                      bool forced)
     {
         // A sensor publishes by gz-transport, which may throw (CPP-5): turned into no measure.
         try
         {
-            return sensor.Update(time, forced);
+            if (sensor.Update(time, forced))
+            {
+                return UpdateResult::OK;
+            }
+            if (forced)
+            {
+                gzerr << "Sensor [" << sensor.Name() << "]: no measure at this step" << '\n';
+            }
         }
         catch (const std::exception &error)
         {
             gzerr << "Sensor [" << sensor.Name() << "]: " << error.what() << '\n';
-            return false;
         }
+        return UpdateResult::NO_MEASURE;
     }
 
     /** @brief A vector of Gazebo as one of a frame */
@@ -147,12 +167,14 @@ DroneSensors::MakeResult DroneSensors::make(Entity model, const EntityComponentM
         return MakeResult::MISSING;
     }
 
-    m_imu = makeSensor<gz::sensors::ImuSensor>(modelOf<components::Imu>(m_imuEntity, ecm, "/imu"));
-    m_compass = makeSensor<gz::sensors::MagnetometerSensor>(
-        modelOf<components::Magnetometer>(m_compassEntity, ecm, "/magnetometer"));
-    const Barometer::LoadResult loaded = m_barometer.emplace().load(
+    const MakeResult imu = makeSensor(modelOf<components::Imu>(m_imuEntity, ecm, "/imu"), m_imu);
+    const MakeResult compass =
+        makeSensor(modelOf<components::Magnetometer>(m_compassEntity, ecm, "/magnetometer"),
+                   m_compass);
+    const Barometer::LoadResult barometer = m_barometer.emplace().load(
         modelOf<components::AirPressureSensor>(m_barometerEntity, ecm, "/air_pressure"));
-    if (!m_imu || !m_compass || loaded != Barometer::LoadResult::OK)
+    if (imu != MakeResult::OK || compass != MakeResult::OK ||
+        barometer != Barometer::LoadResult::OK)
     {
         gzerr << "Lockstep of [" << gz::sim::Model{model}.Name(ecm)
               << "]: a sensor is refused, so no program can join" << '\n';
@@ -166,9 +188,9 @@ DroneSensors::MakeResult DroneSensors::make(Entity model, const EntityComponentM
     return MakeResult::OK;
 }
 
-bool DroneSensors::read(std::chrono::steady_clock::duration time,
-                        const EntityComponentManager &ecm,
-                        StepFrame &frame)
+DroneSensors::ReadResult DroneSensors::read(std::chrono::steady_clock::duration time,
+                                            const EntityComponentManager &ecm,
+                                            StepFrame &frame)
 {
     m_imu->SetWorldPose(worldPose(m_imuEntity, ecm));
     m_imu->SetAngularVelocity(
@@ -176,16 +198,15 @@ bool DroneSensors::read(std::chrono::steady_clock::duration time,
     m_imu->SetLinearAcceleration(
         ecm.ComponentData<components::LinearAcceleration>(m_imuEntity).value_or(Vector3d::Zero));
     // Forced: each step gives a sample, whatever the rate of the model.
-    if (!update(*m_imu, time, true))
+    if (update(*m_imu, time, true) != UpdateResult::OK)
     {
-        gzerr << "Sensor [" << m_imu->Name() << "]: no sample at this step" << '\n';
-        return false;
+        return ReadResult::NO_SAMPLE;
     }
     frame.angularRate = vectorOf(m_imu->AngularVelocity());
     frame.acceleration = vectorOf(m_imu->LinearAcceleration());
 
     m_compass->SetWorldPose(worldPose(m_compassEntity, ecm));
-    frame.hasField = update(*m_compass, time, false);
+    frame.hasField = update(*m_compass, time, false) == UpdateResult::OK;
     if (frame.hasField)
     {
         frame.field = vectorOf(m_compass->MagneticField() * MICROTESLA_PER_TESLA);
@@ -199,7 +220,7 @@ bool DroneSensors::read(std::chrono::steady_clock::duration time,
     {
         frame.pressure = static_cast<float>(*pressure);
     }
-    return true;
+    return ReadResult::OK;
 }
 
 } // namespace quadrille::sim

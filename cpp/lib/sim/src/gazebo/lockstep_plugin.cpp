@@ -152,7 +152,7 @@ void LockstepPlugin::PostUpdate(const gz::sim::UpdateInfo &info,
     }
     StepFrame frame{.timeNs = info.simTime.count()};
     // With no sample, no frame: the program sees in the times that one is missing.
-    if (m_sensors.read(info.simTime, ecm, frame))
+    if (m_sensors.read(info.simTime, ecm, frame) == DroneSensors::ReadResult::OK)
     {
         m_server->sendStep(frame);
     }

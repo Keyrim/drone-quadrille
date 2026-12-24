@@ -29,6 +29,13 @@ class DroneSensors final
         REFUSED  ///< Gazebo refused a sensor of the model
     };
 
+    /** @brief What became of a read() */
+    enum class ReadResult : std::uint8_t
+    {
+        OK,       ///< The IMU gave its sample
+        NO_SAMPLE ///< The IMU failed: the frame is not to be used
+    };
+
     /**
      * @brief Make the three sensors, in place of those made before; the reason of a failure is
      *        logged
@@ -47,12 +54,12 @@ class DroneSensors final
      * gives no new field.
      * @param time The simulated time, later than at the call before
      * @param ecm The entities of the world
-     * @param frame Set to what the sensors measured; not to be used when there is no sample
-     * @return Whether the IMU gave its sample
+     * @param frame Set to what the sensors measured when the result is OK
+     * @return OK when the IMU gave its sample
      */
-    [[nodiscard]] bool read(std::chrono::steady_clock::duration time,
-                            const gz::sim::EntityComponentManager &ecm,
-                            StepFrame &frame);
+    [[nodiscard]] ReadResult read(std::chrono::steady_clock::duration time,
+                                  const gz::sim::EntityComponentManager &ecm,
+                                  StepFrame &frame);
 
   private:
     gz::sim::Entity m_imuEntity{gz::sim::kNullEntity};       ///< Of the IMU, in the world
