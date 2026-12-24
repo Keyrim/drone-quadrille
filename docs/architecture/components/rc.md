@@ -110,10 +110,10 @@ can change with nothing above it changing:
 - An [active object](#the-active-object) and the timer managers of
   [time](time.md), given by the program.
 
-| Backend       | What it is                                                                                                                             |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `IbusBackend` | The [FS-A8S](../../hardware/hardware.md#rc-receiver-and-fpv-radio) in iBUS, over a port of [uart](uart.md). Portable code.             |
-| TBD           | The simulated radio, which plays the radio of a simulated drone; blocked by the model of a drone for Gazebo, which does not exist yet. |
+| Backend       | What it is                                                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `IbusBackend` | The [FS-A8S](../../hardware/hardware.md#rc-receiver-and-fpv-radio) in iBUS, over a port of [uart](uart.md). Portable code. |
+| TBD           | The simulated radio, which plays the radio of a simulated drone; blocked by its design, not done yet.                      |
 
 On the flight controller board, the program makes a `UsartPort` of UART4,
 at `IbusBackend::BAUD`, with a receive ring of
@@ -282,8 +282,8 @@ once too, as a noisy line at power-up is a failure. The state is named by
   of [diag](diag.md), which has none yet.
 - The channels, their ends and the arm threshold as parameters: constants
   until `params` exists, TBD; blocked by `params`.
-- The simulated radio, another backend ([variants](#variants)). TBD, as
-  for [imu](imu.md#variants); blocked by the model of a drone for Gazebo.
+- The simulated radio, another backend ([variants](#variants)). TBD;
+  blocked by its design, not done yet.
 
 ## Rules not followed
 

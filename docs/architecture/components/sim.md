@@ -9,12 +9,14 @@ approval.
 
 - [Code](#code)
 - [Time](#time)
+- [The drone and the world](#the-drone-and-the-world)
 - [Rules not followed](#rules-not-followed)
 - [Risks](#risks)
 
 ## Code
 
-[`cpp/lib/sim`](../../../cpp/lib/sim).
+[`cpp/lib/sim`](../../../cpp/lib/sim). The files that Gazebo loads are in its
+`gazebo/`; [setup](../../process/setup.md#simulation) says how to start it.
 
 ## Time
 
@@ -51,6 +53,22 @@ logical clock never goes back: a reset during a flight stops the
 detected; until then, the logical clock stands still after a reset, until
 the time of Gazebo passes the time it had.
 
+## The drone and the world
+
+The [model](../../../cpp/lib/sim/gazebo/quad/model.sdf) `quad` has the three sensors
+of the drone: the IMU, a sample per step of the physics, the compass and the
+barometer. Their noise and their bias are in the model, so the drone does not know
+them, and the exact attitude is left out of the message of the IMU. Their topics hold
+the name of the drone; those of the autopilot are fixed, for one drone.
+
+Debt: the masses and the motors are those of the example quadcopter of Gazebo, the X3,
+for which the autopilot of Gazebo that flies the model is set. Both go when the drone
+gives its own motor commands, for the figures of the 5-inch.
+
+The [world](../../../cpp/lib/sim/gazebo/flight.sdf) `flight` gives its magnetic field by
+hand, so that the magnetic north is exactly its Y axis. Its window has no panel that
+sets the pose of the drone: the gyroscope does not see such a move.
+
 ## Rules not followed
 
 - [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
@@ -60,6 +78,9 @@ the time of Gazebo passes the time it had.
 
 ## Risks
 
+- A push of the mouse that spins the drone above about 50 rad/s, faster than the
+  gyroscope measures, can make the physics diverge at a step of 1 ms: Gazebo then stops
+  with an error of ODE, and its window stays. Close it, and start Gazebo again.
 - Without lockstep, a laptop that cannot keep up lets the physics run
   ahead of the control loop, and the flight in simulation differs from
   the flight on the drone.

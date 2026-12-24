@@ -95,10 +95,10 @@ What differs between the nodes is given by the program: the thread of
 `imu`, an [active object](#the-active-object), and the timer managers of
 its two clocks, `time::Clocks` ([time](time.md)).
 
-| Backend       | What it is                                                                                                                                          |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Gy86Backend` | The [GY-86 board](../../hardware/hardware.md#gy-86-board): its MPU-6050 and its HMC5883L over [i2c](i2c.md), and its data ready pin. Portable code. |
-| TBD           | The virtual backend, which plays the errors of the real one in simulation; blocked by the model of a drone for Gazebo, which does not exist yet.    |
+| Backend       | What it is                                                                                                                                            |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Gy86Backend` | The [GY-86 board](../../hardware/hardware.md#gy-86-board): its MPU-6050 and its HMC5883L over [i2c](i2c.md), and its data ready pin. Portable code.   |
+| TBD           | The virtual backend, which plays the errors of the real one in simulation; blocked by the step of [sim](sim.md) that gives it the measures of Gazebo. |
 
 On the flight controller board, the program gives `Gy86Backend` an
 `I2c1Bus` and a `Pa15DataReady`, and the manager an `act::ao::ActiveObject`,
