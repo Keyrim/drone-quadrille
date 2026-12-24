@@ -71,7 +71,8 @@ of the drone. The program gives it its thread, an
 `time::Clocks` ([time](time.md)).
 
 `attitude` is not in the program `flight-controller` yet: it joins it with `imu`. It
-runs in its test program, `attitude-board-check`, described in
+runs in its test programs, `attitude-board-check` on the board and
+`attitude-sim-check` in simulation, against the exact attitude, described in
 [tests](../../process/tests.md#manual-tests).
 
 ## Inside

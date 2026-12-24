@@ -27,3 +27,9 @@ quadrille_linux_executable(telemetry-sim-check telemetry_sim_check_main.cpp)
 target_link_libraries(telemetry-sim-check PRIVATE telemetry-linux-check)
 target_compile_definitions(telemetry-sim-check
     PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})
+
+# The attitude of the drone of Gazebo, estimated from its sensors, against the exact one.
+quadrille_linux_executable(attitude-sim-check attitude_sim_check_main.cpp)
+target_link_libraries(attitude-sim-check PRIVATE
+    attitude-check quadrille-sim quadrille-imu quadrille-baro quadrille-attitude
+    quadrille-time-linux quadrille-diag-linux)
