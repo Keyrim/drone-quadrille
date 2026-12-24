@@ -86,10 +86,10 @@ of the drone. The program gives it its thread, an
 [active object](#the-active-object), and the timer managers of its clocks,
 `time::Clocks` ([time](time.md)).
 
-The program `flight-controller` runs `attitude` on the board and in simulation, over
-`motor`, which [nothing releases](motor.md#variants), and gives it a
-`NullAttitudeListener`: the attitude is only published. TBD: what takes it, and what
-gives the setpoint; blocked by `flight`.
+[flight](flight.md) gives the setpoint, and reads the last attitude. No program runs it
+yet: `flight-controller` runs `attitude` on the board and in simulation, over `motor`,
+which [nothing releases](motor.md#variants), and gives it a `NullAttitudeListener`: the
+attitude is only published.
 
 The test programs of `attitude` are `attitude-board-check` on the board and
 `attitude-sim-check` in simulation, against the exact attitude, described in

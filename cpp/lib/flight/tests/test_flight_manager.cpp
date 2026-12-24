@@ -239,6 +239,16 @@ namespace
             EXPECT_EQ(linesOfFlight(), 1U);
         }
 
+        /** @brief Check how many samples flight.state has, and that the last one is of the last
+         * call of rc: its time, and whether the drone is armed */
+        void expectPublished(std::size_t count, float armed)
+        {
+            const std::vector<telemetry::PublishedSample> published = m_telemetry.samplesOf(STATE);
+            ASSERT_EQ(published.size(), count);
+            EXPECT_EQ(published.back().time, m_time);
+            EXPECT_EQ(published.back().values, std::vector<float>{armed});
+        }
+
         /** @brief The lines of flight, at every level */
         [[nodiscard]] std::size_t linesOfFlight() const
         {
@@ -614,23 +624,43 @@ namespace
         m_telemetry.turnOn();
         readyAt(0.0F);
 
-        // A change of the link publishes nothing.
         linkIs(RcState::RECEIVING);
-        std::vector<act::os::Clock::time_point> times;
-        for (const rc::RcCommands &commands : {OFF, ON, ON, OFF})
-        {
-            frame(commands);
-            times.push_back(m_time);
-        }
+        expectPublished(1, 0.0F);
+        frame(OFF);
+        expectPublished(2, 0.0F);
+        frame(ON);
+        expectPublished(3, 1.0F);
+        frame(ON);
+        expectPublished(4, 1.0F);
+        frame(OFF);
+        expectPublished(5, 0.0F);
+    }
 
-        constexpr std::array<float, 4> ARMED{0.0F, 1.0F, 1.0F, 0.0F};
-        const std::vector<telemetry::PublishedSample> samples = m_telemetry.samplesOf(STATE);
-        ASSERT_EQ(samples.size(), ARMED.size());
-        for (std::size_t i = 0; i < ARMED.size(); ++i)
-        {
-            EXPECT_EQ(samples[i].time, times[i]) << i;
-            EXPECT_EQ(samples[i].values, std::vector<float>{ARMED.at(i)}) << i;
-        }
+    TEST_F(FlightManagerTest, PublishesTheCutOfALossOfTheRadio)
+    {
+        armed();
+        m_telemetry.turnOn();
+
+        frame(ON);
+        expectPublished(1, 1.0F);
+        linkIs(RcState::LOST);
+
+        // No frame comes to tell it.
+        expectPublished(2, 0.0F);
+    }
+
+    TEST_F(FlightManagerTest, PublishesTheStateAsItIsAtAChangeOfTheLink)
+    {
+        armed();
+        m_telemetry.turnOn();
+
+        // rc never tells it while the drone is armed: it cuts nothing.
+        linkIs(RcState::RECEIVING);
+        expectPublished(1, 1.0F);
+        linkIs(RcState::STARTING);
+        expectPublished(2, 0.0F);
+        linkIs(RcState::RECEIVING);
+        expectPublished(3, 0.0F);
     }
 
     TEST_F(FlightManagerNotStartedTest, NothingArmsBeforeInit)

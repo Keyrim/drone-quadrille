@@ -32,7 +32,8 @@ acro. A program uses it through `FlightManager`
 ### What goes in, what goes out
 
 `FlightManager` is a listener of [rc](rc.md#what-it-gives). It has no thread, no queue and no
-timer: everything is decided in the call of `rc`, in its thread, at each frame of the radio.
+timer: everything is decided in the call of `rc`, in its thread, at each frame of the radio and at
+each change of the state of its link.
 
 | State    | What it does at each frame                                                                      |
 | -------- | ----------------------------------------------------------------------------------------------- |
@@ -140,16 +141,17 @@ it.
 ### The telemetry
 
 `FlightManager` is given a node of [telemetry](telemetry.md#the-tree-and-its-paths), under which
-it makes its own, `flight`. It publishes at each frame, at the time of the frame, once the frame
-is taken.
+it makes its own, `flight`. It publishes at each frame, and at each change of the state of the
+link, at its time, once it is taken.
 
 | Group          | Channels                             | Unit | Natural rate | Scale | Offset |
 | -------------- | ------------------------------------ | ---- | ------------ | ----- | ------ |
 | `flight.state` | `armed`, 1 when the drone is, else 0 | None | 143 Hz       | 1     | 0      |
 
-A loss of the radio brings no frame, so it publishes nothing: `armed` stays at 1 on the ground
-until the radio is back, the motors cut all the same. The four 0 of
-[`attitude.thrusts`](attitude.md#the-telemetry) show the cut.
+The natural rate is that of the frames: the few changes of the link come on top of it. They are
+published because a loss of the radio brings no frame: without them, `armed` would stay at 1 on
+the ground while the motors are cut. Asked at less than 5 Hz, the group may still miss a loss: its
+sample comes 200 ms after the last frame, and `telemetry` keeps one a period.
 
 ### The logs
 

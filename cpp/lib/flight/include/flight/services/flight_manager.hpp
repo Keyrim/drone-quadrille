@@ -45,8 +45,8 @@ namespace quadrille::flight
  *       What it calls there may be called from any thread: setSetpoint() and lastAttitude() of
  *       attitude, cut() and release() of motor. None of them waits for the loop.
  * @note Under the node `flight` of telemetry, the group `state` (143 Hz), channel `armed` (1 or 0),
- *       tells at the time of each frame whether the drone is armed once the frame is taken. A
- *       change of the state of the link publishes nothing.
+ *       tells whether the drone is armed, at each frame and at each change of the state of the
+ *       link, at its time, once it is taken.
  */
 class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListener
 {

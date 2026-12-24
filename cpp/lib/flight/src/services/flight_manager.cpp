@@ -63,9 +63,12 @@ void FlightManager::onRcData(const rc::RcData &data)
     if (data.state != rc::RcState::RECEIVING || !data.commands.has_value())
     {
         takeState(data.state);
-        return;
     }
-    takeFrame(*data.commands);
+    else
+    {
+        takeFrame(*data.commands);
+    }
+    // At a change of the link too: no frame comes to tell the ground that a loss has cut.
     m_stateGroup.publish(data.time, {m_isArmed ? 1.0F : 0.0F});
 }
 
