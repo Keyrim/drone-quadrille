@@ -243,7 +243,8 @@ FS-A8S is expected to fall silent when the radio is off too
 ### The USB radio
 
 The radio of the pilot, plugged into the laptop by USB, is a joystick for
-Linux, an event device of `/dev/input`. It takes the place of the receiver:
+Linux, an event device of `/dev/input`. It takes the place of the receiver
+([ADR-0009](../../decisions/0009-the-radio-read-by-the-simulated-drone.md)):
 `UsbRadioBackend`
 ([usb_radio_backend.hpp](../../../cpp/lib/rc/include/rc/linux/usb_radio_backend.hpp))
 gives its frames to the same `RcManager`, over a port, `AbsUsbRadioPort`

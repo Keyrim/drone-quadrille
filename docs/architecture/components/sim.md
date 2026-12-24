@@ -36,8 +36,7 @@ before it is known.
 
 The drone follows the clock of Gazebo, and Gazebo does not wait for it. TBD:
 a lockstep, where Gazebo waits at each step for the motor commands of each
-drone; blocked by the control, whose motor commands are the answer of the
-drone.
+drone; blocked by the choice of how Gazebo waits.
 
 The first time of Gazebo sets the time of the timers; a later one moves
 it by the difference, with one call per deadline in the way, at its time,

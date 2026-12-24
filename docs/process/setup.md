@@ -178,6 +178,8 @@ rotors, start Gazebo, then this:
 cpp/build/linux/check/linux/motor-sim-check
 ```
 
+Both send commands to the motors, `attitude-sim-check` nothing but stops: run one at a
+time, with nothing else that flies the drone.
 [The manual tests](tests.md#manual-tests) say what each logs, and what is expected.
 
 SIGINT or SIGTERM stops a program cleanly. The drone and the `backend`

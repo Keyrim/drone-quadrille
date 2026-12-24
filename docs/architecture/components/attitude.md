@@ -385,6 +385,13 @@ None.
   of the air makes it less. Every filter of this kind has it; the speed of a GPS
   corrects it. In the first 10 s after a start, at the fast speed, it is worse: 9°
   after 1 s, and 13° after 2 s. Nothing here keeps the drone on the ground meanwhile.
+- **A turn at the throttle of a hover.** The thrust then has the norm of the gravity
+  whatever the tilt, and is taken for it: during the rolls of the
+  [scripted flight](../../process/tests.md#levels), in simulation, the vertical goes up to
+  27° off. The field then looks too vertical and is refused, and the logs may say that the
+  heading drifts. [The control](#the-control) does not use the orientation, but the ground is
+  shown one that is wrong by as much. A mode that levels the drone would need a better
+  estimator first.
 - **A turn at speed** goes further than asked, by the drag of the rotors: in simulation, from 8.4 m/s,
   28 % past, then 0.29 s to stop once released ([tests](../../process/tests.md#manual-tests)).
 - **A drone powered on in the hand**, then put down and armed at once, may be several
