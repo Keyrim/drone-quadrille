@@ -60,6 +60,7 @@
 #include <string_view>
 #include <system_error>
 #include <tuple>
+#include <utility>
 
 namespace
 {
@@ -602,12 +603,16 @@ int main()
     // The steps do the work, in the thread of sim; this one waits for the end of the sequence, for
     // a signal, or for Gazebo to be gone.
     bool isInterrupted = false;
+    bool isSilent = false;
     bool isGone = false;
     LinkState link = LinkState::JOINED;
     while (!isInterrupted && !isGone && link == LinkState::JOINED && !check.isOver())
     {
         isInterrupted = sigtimedwait(&stopSignals, nullptr, &LOOK_PERIOD) >= 0;
-        isGone = rotors->isSilent();
+        // At two looks in a row: after a breakpoint, the first one finds the silence of this
+        // program, before sim tells why the link ended.
+        const bool wasSilent = std::exchange(isSilent, rotors->isSilent());
+        isGone = wasSilent && isSilent;
         link = sim.linkState();
     }
 
