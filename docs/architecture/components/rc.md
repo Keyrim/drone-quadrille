@@ -129,9 +129,13 @@ tested on the laptop, over
 `FakeUartPort` of [uart](uart.md#variants), `ManualActiveObject` of
 `act_ao` and `ManualTimerManager` of `act_timer`.
 
-[flight](flight.md) is the listener that takes the commands. A program without it
-gives `rc` no listener: the commands are only published. In simulation,
-`flight-controller` runs without `rc` yet ([debt](#debt)).
+In simulation, `flight-controller` makes a `UsbRadioBackend` over an `EvdevRadioPort`,
+and gives the manager an object that [the steps](sim.md#the-step) run. It makes the
+backend before the manager, and calls its `stop()` before it destroys the manager.
+
+[flight](flight.md) is the listener that takes the commands, in simulation. On the board,
+`flight-controller` runs without it, and gives `rc` no listener: the commands are only
+published.
 
 The test programs of `rc` are `rc-board-check`, on the board, and
 `rc-usb-check`, on the laptop with the USB radio. Both are described in
@@ -386,9 +390,6 @@ once too, as a noisy line at power-up is a failure. The state is named by
   of [diag](diag.md), which has none yet.
 - The channels, their ends and the arm threshold as parameters: constants
   until `params` exists, TBD; blocked by `params`.
-- The [USB radio](#the-usb-radio) in the `flight-controller` of a simulated
-  drone. TBD; blocked by the program, which does not run
-  [flight](flight.md) yet.
 
 ## Rules not followed
 

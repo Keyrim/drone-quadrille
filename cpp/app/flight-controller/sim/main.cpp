@@ -1,12 +1,14 @@
 // flight-controller, sim variant: the flight software on the laptop, the hardware played by
-// Gazebo. Its logs go to its console, and to the backend through the reliable delivery, and so does
-// its telemetry. imu, baro and attitude run in the steps of the simulation: imu reads the simulated
-// IMU and compass, baro the simulated barometer, attitude takes the samples of imu; each publishes
-// to telemetry. At each sample, attitude gives four thrusts to motor, which keeps the motors cut,
-// as nothing releases them yet: esc sends Gazebo stops only, and no motor turns. It runs until
-// SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing in the first second of
-// simulated time.
+// Gazebo, but for the radio of the pilot, plugged into the laptop by USB. Its logs go to its
+// console, and to the backend through the reliable delivery, and so does its telemetry. rc, imu,
+// baro and attitude run in the steps of the simulation: rc reads the radio, imu the simulated IMU
+// and compass, baro the simulated barometer, attitude takes the samples of imu. flight, called by
+// rc, arms the drone and gives the sticks to attitude, which gives four thrusts to motor at each
+// sample. With no radio, or one that another program holds, it runs all the same, and no motor
+// turns. It runs until SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing in the
+// first second of simulated time.
 
+#include "attitude/services/null_attitude_listener.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
 #include "datalink/linux/udp_link.hpp"
@@ -23,6 +25,8 @@
 #include "diag/services/ground_log_sink.hpp"
 #include "diag/services/logger.hpp"
 #include "flight_components.hpp"
+#include "rc/linux/evdev_radio_port.hpp"
+#include "rc/linux/usb_radio_backend.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/utilities/sensor_topics_of.hpp"
 #include "sim/utilities/sim_motors_of.hpp"
@@ -234,15 +238,22 @@ int main()
         diag.rootLogger().error() << "the thread of telemetry did not start";
         return EXIT_FAILURE;
     }
+    // The radio of the pilot, plugged in or not. Before the components, whose rc starts its beat:
+    // it outlives them, so stopProgram() ends the beat, which would call what they own.
+    quadrille::rc::EvdevRadioPort radioPort;
+    quadrille::rc::UsbRadioBackend radio{clocks, diag, radioPort};
+
     // The way out from here on. The time of Gazebo first: no step runs once sim.stop() returned,
     // so no timer of the logical clock is called, no sensor gives anything and the managers of the
-    // components handle no more event. A step deadline or a retry of imu or baro, on the system
-    // clock, may still post to their queues, which nothing empties any more. Nothing publishes
-    // then: telemetry, then its thread, which handles what it accepted, before the groups it holds
-    // go, and before datalink, which its passes send through. Then datalink, then its thread: a
-    // turn asked runs, on links stopped.
+    // components handle no more event. Then the beat of the radio, on the system clock: nothing
+    // calls rc once radio.stop() returned. A step deadline or a retry of imu or baro, or the loss
+    // of the radio, on that clock too, may still post to their queues, which nothing empties any
+    // more. Nothing publishes then: telemetry, then its thread, which handles what it accepted,
+    // before the groups it holds go, and before datalink, which its passes send through. Then
+    // datalink, then its thread: a turn asked runs, on links stopped.
     const auto stopProgram = [&]() {
         sim.stop();
+        radio.stop();
         telemetry.stop();
         telemetryThread.stop();
         datalink.stop();
@@ -252,7 +263,9 @@ int main()
     // The groups are made before the configuration can come, which refuses a group made after.
     // What holds them is declared after telemetry: they go before its tree.
     quadrille::telemetry::DatalinkTelemetry datalinkTelemetry{telemetry.root(), links.size()};
-    quadrille::FlightComponents components{clocks, diag, sim};
+    // Nothing listens to the attitude: flight asks for the last one, and telemetry publishes it.
+    quadrille::attitude::NullAttitudeListener attitudeListener;
+    quadrille::FlightComponents components{clocks, diag, sim, radio, attitudeListener};
     if (components.start(telemetry.root()) != quadrille::FlightComponents::StartResult::OK)
     {
         stopProgram();
@@ -270,9 +283,9 @@ int main()
                              << quadrille::datalink::NodeIdText{id}.text();
 
     // The threads of the timers, of the data link and of telemetry do the work, and that of
-    // gz-transport runs the steps, imu, baro and attitude in them; this one publishes the counters,
-    // until SIGINT or SIGTERM, or until a sensor is found to have given nothing in the first second
-    // of simulated time; one that stops later does not end the program.
+    // gz-transport runs the steps, rc, imu, baro and attitude in them; this one publishes the
+    // counters, until SIGINT or SIGTERM, or until a sensor is found to have given nothing in the
+    // first second of simulated time; one that stops later does not end the program.
     const timespec period{.tv_sec = COUNTERS_PERIOD_MS / MS_PER_SECOND,
                           .tv_nsec = (COUNTERS_PERIOD_MS % MS_PER_SECOND) * NS_PER_MS};
     std::uint32_t beats = 0;

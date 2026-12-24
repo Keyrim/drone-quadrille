@@ -57,8 +57,9 @@ of `rc`.
 None: the same code runs on every node, and is tested on the laptop, over the true `attitude`
 and `motor`. It does not know whether the drone is simulated.
 
-On the board, the program `flight-controller` has no `flight`, so it never releases the motors
-([debt](#debt)).
+In simulation, the program `flight-controller` runs `flight` in [the steps](sim.md#the-step), as
+the listener of `rc`, which reads the [USB radio](rc.md#the-usb-radio). On the board, it has no
+`flight`, so it never releases the motors ([debt](#debt)).
 
 ## Inside
 
@@ -203,7 +204,8 @@ None.
 - **A cut, then a release, within one turn of the loop** of `attitude` is not seen: the motors
   do not stop, and the control keeps the integral of the flight before. A turn lasts 1 ms, and
   10 ms while the IMU is silent. A release comes a frame after the cut at least, 7 ms later, so
-  the case needs a silent IMU, or two frames taken at once after a thread was late.
+  the case needs a silent IMU, or two frames taken at once after a thread was late. A
+  [paused](sim.md#the-step) Gazebo makes it too: the frames go on, and the loop makes no turn.
 - **One frame is enough**, to arm as to cut. A wrong frame that passes the
   [checksum](rc.md#risks) may flip the switch once: in flight, it cuts, and the drone falls; on
   the ground with the switch off, it arms until the next frame.

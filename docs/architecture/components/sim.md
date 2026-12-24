@@ -73,14 +73,23 @@ A queue is a `StepActiveObject`
 ([step_active_object.hpp](../../../cpp/lib/sim/include/sim/services/step_active_object.hpp)),
 which the program gives to a manager in place of an `act::ao::ActiveObject`: the
 manager sees no difference. A post from another thread, that of a timer of the
-system clock, waits for the next step. `flight-controller-sim` runs
-[imu](imu.md), [baro](baro.md) and [attitude](attitude.md) in the steps, their
-queues emptied in that order.
+system clock, waits for the next step. `flight-controller-sim` runs [rc](rc.md),
+[imu](imu.md), [baro](baro.md) and [attitude](attitude.md) in the steps, their queues
+emptied in that order: the sticks before the measures that they control.
+[flight](flight.md) has no queue: `rc` calls it, in the same steps.
+
+While Gazebo is paused, each time it publishes still empties the queues: `rc` goes on
+taking the radio, so an armed drone stays armed through a pause of any length, and the
+arm switch or a lost radio still disarms it meanwhile. When Gazebo stalls instead, and
+sends nothing, `rc` tells no loss at the return, however long it lasted, unless the radio
+is gone: it takes a frame before it looks at [its timer](rc.md#the-beat).
 
 The program makes its managers once `init()` returned, then calls `startSteps()`:
 until then, the time moves on and no measure is given. It calls `stop()` first when it
 stops: a mutex is held during a step, so `stop()` returns once the one that runs is
-done, and nothing is called after it, while the components stop and are destroyed.
+done, and no step runs after it, while the components stop and are destroyed. The system
+clock goes on: the program then ends [the beat of the radio](rc.md#the-usb-radio), which
+calls `rc`, before it destroys `rc`.
 
 ## The simulated sensors
 
