@@ -80,7 +80,7 @@ class UsbRadioBackend final : public AbsRcBackend
     [[nodiscard]] RcBackendCounters counters() const override;
 
     /**
-     * @brief End the beat: once it returned, the listener is told nothing more
+     * @brief End the beat: once it returned, the timer tells the listener nothing more
      * @note Not from the thread of the timers, as it waits for the call in progress; nor while
      *       start() runs. It does nothing when there is no beat. A take() that the thread of rc
      *       still makes gives its frame: that thread is stopped before the listener is destroyed.

@@ -11,6 +11,16 @@
 namespace quadrille::rc
 {
 
+/**
+ * @brief The raw values of an axis at the ends of its channel, when it does not go over the whole
+ *        of the range that its device declares
+ */
+struct UsbAxisTravel
+{
+    std::int32_t min{}; ///< The raw value at CHANNEL_MIN_US
+    std::int32_t max{}; ///< The raw value at CHANNEL_MAX_US; above min
+};
+
 /** @brief An input of a radio plugged in by USB, as Linux numbers those of a joystick */
 struct UsbRadioInput
 {
@@ -24,22 +34,31 @@ struct UsbRadioInput
     Kind kind{Kind::AXIS};  ///< What it is
     std::uint16_t code{0};  ///< Its code in linux/input-event-codes.h: an ABS_, or a BTN_
     bool isReversed{false}; ///< Whether it goes the other way than its channel
+    /** Of an axis: empty for the range that its device declares. Ignored for a button. */
+    std::optional<UsbAxisTravel> travel{std::nullopt};
 };
 
 /** @brief The input of each channel, channel 1 first (index 0); empty for a channel with none */
 using UsbRadioMap = std::array<std::optional<UsbRadioInput>, CHANNEL_COUNT>;
 
 /**
- * @brief The inputs of the FlySky FS-i6S; the channels 7 to 14 have none
- * @note Expected, not measured: the axes in the order of the channels, the arm switch on the fifth.
- *       TBD: which input each stick and the arm switch move, and which way; blocked by the radio
- *       plugged into the laptop, and read with rc-usb-check.
+ * @brief The travel of each axis of the FlySky FS-i6S, which declares 0 to 254
+ * @note Measured on 24 December 2026, the radio plugged into the laptop, read with rc-usb-check.
  */
-inline constexpr UsbRadioMap FS_I6S_MAP{{UsbRadioInput{.code = ABS_X},
-                                         UsbRadioInput{.code = ABS_Y},
-                                         UsbRadioInput{.code = ABS_Z},
-                                         UsbRadioInput{.code = ABS_RX},
-                                         UsbRadioInput{.code = ABS_RY},
-                                         UsbRadioInput{.code = ABS_RZ}}};
+inline constexpr UsbAxisTravel FS_I6S_TRAVEL{.min = 21, .max = 232};
+
+/**
+ * @brief The inputs of the FlySky FS-i6S; the channels 7 to 14 have none
+ * @note Measured on 24 December 2026, the radio plugged into the laptop, read with rc-usb-check:
+ *       the input and the direction of each stick and of switch A, and the travel. Not measured:
+ *       channel 6, whose input did not move; the low end of the roll, of the pitch and of the yaw,
+ *       taken to be that of the throttle.
+ */
+inline constexpr UsbRadioMap FS_I6S_MAP{{UsbRadioInput{.code = ABS_X, .travel = FS_I6S_TRAVEL},
+                                         UsbRadioInput{.code = ABS_Y, .travel = FS_I6S_TRAVEL},
+                                         UsbRadioInput{.code = ABS_Z, .travel = FS_I6S_TRAVEL},
+                                         UsbRadioInput{.code = ABS_RX, .travel = FS_I6S_TRAVEL},
+                                         UsbRadioInput{.code = ABS_RY, .travel = FS_I6S_TRAVEL},
+                                         UsbRadioInput{.code = ABS_RZ, .travel = FS_I6S_TRAVEL}}};
 
 } // namespace quadrille::rc

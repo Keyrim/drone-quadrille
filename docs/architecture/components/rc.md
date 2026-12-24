@@ -141,7 +141,8 @@ The test programs of `rc` are `rc-board-check`, on the board, and
 
 ### The beat
 
-With the receiver, whereas a timer beats for the [USB radio](#the-usb-radio):
+The steps below are those of the receiver. With the
+[USB radio](#the-usb-radio), a timer gives the beat instead.
 
 1. The DMA writes the bytes of the receiver into the receive ring of the
    port.
@@ -275,14 +276,22 @@ clean.
 
 **The channels.** `channelsOf()`
 ([usb_radio_channels.hpp](../../../cpp/lib/rc/include/rc/linux/usb_radio_channels.hpp))
-brings each input from its own range to 1000 to 2000 µs, on the channel that a
-map gives it. The rest of `rc`, the [scaling](#the-scaling) first, does not
-know where a frame comes from. An input that is missing reads 1000 µs: the arm
-switch off, the throttle down. The map of the FS-i6S is `FS_I6S_MAP`
-([usb_radio_map.hpp](../../../cpp/lib/rc/include/rc/linux/usb_radio_map.hpp)).
-TBD: its inputs, and which way each goes. Those written are expected, not
-measured: the axes in the order of the channels, the arm switch on the fifth;
-blocked by the radio plugged into the laptop and read with `rc-usb-check`.
+brings each input to 1000 to 2000 µs, on the channel that a map gives it. The
+rest of `rc`, the [scaling](#the-scaling) first, does not know where a frame
+comes from. An axis is brought from its travel, the raw values at 1000 µs and at
+2000 µs that the map gives it, and held at these ends past them; with no travel
+in the map, from the range that its device declares. An input that is missing
+reads 1000 µs: the arm switch off, the throttle down. A button is the
+exception: one that the device does not have reads as not pressed, so 2000 µs
+when the map reverses it.
+
+The map of the FS-i6S is `FS_I6S_MAP`
+([usb_radio_map.hpp](../../../cpp/lib/rc/include/rc/linux/usb_radio_map.hpp)):
+its inputs, their directions and their travel are measured
+([hardware](../../hardware/hardware.md#rc-receiver-and-fpv-radio)), but for
+channel 6, whose input was not moved, and for the low end of the roll, of the
+pitch and of the yaw. The radio gives 211 steps from one end of a stick to the
+other.
 
 **The loss.** Once the radio is unplugged, a read fails and no frame is given:
 `rc` is `LOST` after `LOSS_TIMEOUT`, as with the receiver. A radio plugged in

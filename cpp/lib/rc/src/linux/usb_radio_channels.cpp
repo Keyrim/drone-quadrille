@@ -26,14 +26,14 @@ namespace
     constexpr std::array<std::size_t, 5> USED_CHANNELS{
         ROLL_CHANNEL, PITCH_CHANNEL, THROTTLE_CHANNEL, YAW_CHANNEL, ARM_CHANNEL};
 
-    /** @brief The width of an axis, not reversed; the range is not empty */
-    std::uint16_t widthOf(const UsbAxis &axis)
+    /** @brief The width of a value of an axis, not reversed; the travel is not empty */
+    std::uint16_t widthOf(std::int32_t raw, const UsbAxisTravel &travel)
     {
         // On 64 bits: the range of an axis may be the whole of 32 bits.
         constexpr std::int64_t WIDTHS{CHANNEL_MAX_US - CHANNEL_MIN_US};
-        const std::int64_t range = std::int64_t{axis.max} - axis.min;
+        const std::int64_t range = std::int64_t{travel.max} - travel.min;
         const std::int64_t value =
-            std::int64_t{std::clamp(axis.value, axis.min, axis.max)} - axis.min;
+            std::int64_t{std::clamp(raw, travel.min, travel.max)} - travel.min;
         // To the nearest microsecond.
         return static_cast<std::uint16_t>(CHANNEL_MIN_US + ((value * WIDTHS + range / 2) / range));
     }
@@ -54,11 +54,17 @@ namespace
             return std::nullopt;
         }
         const std::optional<UsbAxis> &axis = state.axes.at(input.code);
-        if (!axis.has_value() || axis->min >= axis->max)
+        if (!axis.has_value())
         {
             return std::nullopt;
         }
-        return widthOf(*axis);
+        const UsbAxisTravel travel =
+            input.travel.value_or(UsbAxisTravel{.min = axis->min, .max = axis->max});
+        if (travel.min >= travel.max)
+        {
+            return std::nullopt;
+        }
+        return widthOf(axis->value, travel);
     }
 
     /** @brief Whether a device has an input */

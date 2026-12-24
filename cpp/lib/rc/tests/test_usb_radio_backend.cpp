@@ -52,13 +52,19 @@ namespace
     /** @brief The loss timeout of the spec: pinned here, not read from the constant */
     constexpr milliseconds LOSS{200};
 
-    /** @brief The six axes of a radio of 0 to 2047, each at a value of its own */
+    /** @brief The high end of the range of each axis of the radio of the tests */
+    constexpr std::int32_t MOST{254};
+
+    /**
+     * @brief The six axes of a radio of 0 to 254, each at a value of its own, all within the travel
+     *        of the FS-i6S
+     */
     UsbRadioState radioState()
     {
-        constexpr std::int32_t MOST{2047};
-        constexpr std::int32_t STEP{300};
+        constexpr std::int32_t FIRST{20};
+        constexpr std::int32_t STEP{30};
         UsbRadioState state;
-        std::int32_t value{0};
+        std::int32_t value{FIRST};
         for (const std::size_t code : {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ})
         {
             value += STEP;
@@ -70,8 +76,9 @@ namespace
     /** @brief The same radio, its arm switch on */
     UsbRadioState armedState()
     {
+        constexpr std::int32_t ON{232};
         UsbRadioState state = radioState();
-        state.axes.at(ABS_RY) = {.value = 1, .min = 0, .max = 1};
+        state.axes.at(ABS_RY) = {.value = ON, .min = 0, .max = MOST};
         return state;
     }
 

@@ -13,11 +13,13 @@ namespace quadrille::rc
  *       isRadio() refuses a device without the inputs that rc uses.
  * @param state Where the inputs of the radio are
  * @param map The input of each channel
- * @return The channels, in microseconds. An axis is brought from its range to CHANNEL_MIN_US to
- *         CHANNEL_MAX_US, held at the nearest end when it is out of it; a button is at the high end
- *         when it is pressed, else at the low one; a reversed input goes the other way. A channel
- *         with no input, or whose axis the state does not have or gives with no range, is at
- *         CHANNEL_MIN_US, reversed or not
+ * @return The channels, in microseconds. An axis is brought from its travel, or from its range
+ *         when the map gives none, to CHANNEL_MIN_US to CHANNEL_MAX_US, held at the nearest end
+ *         when it is out of it; a button is at the high end when it is pressed, else at the low
+ *         one; a reversed input goes the other way. A channel with no input, whose axis the state
+ *         does not have, or whose travel or range is empty or upside down, is at CHANNEL_MIN_US,
+ *         reversed or not. A button that the device does not have reads as not pressed: at
+ *         CHANNEL_MAX_US when the map reverses it
  */
 [[nodiscard]] RcChannels channelsOf(const UsbRadioState &state, const UsbRadioMap &map);
 

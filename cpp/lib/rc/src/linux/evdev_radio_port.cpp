@@ -159,8 +159,12 @@ namespace
     {
         constexpr int NO_WAIT = 0;
         pollfd events{.fd = device, .events = POLLIN, .revents = 0};
-        if (::poll(&events, 1, NO_WAIT) < 0 ||
-            (events.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0)
+        if (::poll(&events, 1, NO_WAIT) < 0)
+        {
+            // A signal cut the call short: the radio is still there, and is asked again.
+            return errno == EINTR ? ReadResult::WAITING : ReadResult::GONE;
+        }
+        if ((events.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0)
         {
             return ReadResult::GONE;
         }

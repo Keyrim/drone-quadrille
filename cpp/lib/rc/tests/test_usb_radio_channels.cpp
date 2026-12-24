@@ -2,11 +2,14 @@
 #include "rc/linux/usb_radio_map.hpp"
 #include "rc/linux/usb_radio_state.hpp"
 #include "rc/models/rc_channels.hpp"
+#include "rc/models/rc_commands.hpp"
+#include "rc/utilities/rc_scaling.hpp"
 
 #include <linux/input-event-codes.h>
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -28,6 +31,16 @@ namespace
         map.at(0) = {.kind = Kind::AXIS, .code = ABS_X, .isReversed = isReversed};
         UsbRadioState state;
         state.axes.at(ABS_X) = axis;
+        return channelsOf(state, map).at(0);
+    }
+
+    /** @brief The width of channel 1 on ABS_X of a range of 0 to 254, with a travel */
+    std::uint16_t widthOf(std::int32_t value, const UsbAxisTravel &travel, bool isReversed = false)
+    {
+        UsbRadioMap map{};
+        map.at(0) = {.kind = Kind::AXIS, .code = ABS_X, .isReversed = isReversed, .travel = travel};
+        UsbRadioState state;
+        state.axes.at(ABS_X) = {.value = value, .min = 0, .max = 254};
         return channelsOf(state, map).at(0);
     }
 
@@ -61,6 +74,40 @@ namespace
     UsbDeviceInputs radioInputs()
     {
         return inputsOf({ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ}, {BTN_JOYSTICK});
+    }
+
+    /** @brief The commands of the FS-i6S, its axes X, Y, Z, RX, RY and RZ at values of 0 to 254 */
+    RcCommands commandsOfFsI6s(const std::array<std::int32_t, 6> &values)
+    {
+        constexpr std::array<std::size_t, 6> AXES{ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ};
+        UsbRadioState state;
+        for (std::size_t index = 0; index < AXES.size(); ++index)
+        {
+            state.axes.at(AXES.at(index)) = {.value = values.at(index), .min = 0, .max = 254};
+        }
+        return scaling::commandsOf(channelsOf(state, FS_I6S_MAP));
+    }
+
+    TEST(UsbRadioChannels, TheFsI6sAtRestGivesNoCommand)
+    {
+        const RcCommands commands = commandsOfFsI6s({126, 127, 21, 127, 21, 21});
+
+        EXPECT_FLOAT_EQ(commands.throttle, 0.0F);
+        EXPECT_FALSE(commands.armed);
+        EXPECT_NEAR(commands.roll, 0.0F, 0.01F);
+        EXPECT_NEAR(commands.pitch, 0.0F, 0.01F);
+        EXPECT_NEAR(commands.yaw, 0.0F, 0.01F);
+    }
+
+    TEST(UsbRadioChannels, TheFsI6sAtTheEndsReachedGivesFullCommands)
+    {
+        const RcCommands commands = commandsOfFsI6s({229, 230, 232, 231, 232, 21});
+
+        EXPECT_FLOAT_EQ(commands.throttle, 1.0F);
+        EXPECT_TRUE(commands.armed);
+        EXPECT_GT(commands.roll, 0.95F);
+        EXPECT_GT(commands.pitch, 0.95F);
+        EXPECT_GT(commands.yaw, 0.95F);
     }
 
     TEST(UsbRadioChannels, AnAxisGoesFromItsRangeToTheOneOfAChannel)
@@ -99,6 +146,44 @@ namespace
         EXPECT_EQ(widthOf({.value = 7, .min = 7, .max = 7}), 1000);
         // Reversed too: an axis that tells nothing never arms.
         EXPECT_EQ(widthOf({.value = 7, .min = 7, .max = 7}, true), 1000);
+    }
+
+    TEST(UsbRadioChannels, ATravelTakesThePlaceOfTheRange)
+    {
+        constexpr UsbAxisTravel TRAVEL{.min = 21, .max = 232};
+        EXPECT_EQ(widthOf(21, TRAVEL), 1000);
+        EXPECT_EQ(widthOf(232, TRAVEL), 2000);
+        EXPECT_EQ(widthOf(126, TRAVEL), 1498);
+        EXPECT_EQ(widthOf(127, TRAVEL), 1502);
+        EXPECT_EQ(widthOf(21, TRAVEL, true), 2000);
+    }
+
+    TEST(UsbRadioChannels, AValuePastItsTravelIsHeldAtItsEnd)
+    {
+        constexpr UsbAxisTravel TRAVEL{.min = 21, .max = 232};
+        EXPECT_EQ(widthOf(0, TRAVEL), 1000);
+        EXPECT_EQ(widthOf(254, TRAVEL), 2000);
+        EXPECT_EQ(widthOf(0, TRAVEL, true), 2000);
+    }
+
+    TEST(UsbRadioChannels, ATravelEmptyOrUpsideDownIsAtTheLowEnd)
+    {
+        EXPECT_EQ(widthOf(126, {.min = 232, .max = 21}), 1000);
+        EXPECT_EQ(widthOf(126, {.min = 232, .max = 21}, true), 1000);
+        EXPECT_EQ(widthOf(126, {.min = 126, .max = 126}), 1000);
+        EXPECT_EQ(widthOf(126, {.min = 126, .max = 126}, true), 1000);
+    }
+
+    TEST(UsbRadioChannels, AButtonHasNoTravel)
+    {
+        UsbRadioMap map{};
+        map.at(0) = {.kind = Kind::BUTTON,
+                     .code = BTN_TRIGGER,
+                     .travel = UsbAxisTravel{.min = 1, .max = 0}};
+        UsbRadioState state;
+        state.pressed.set(BTN_TRIGGER);
+
+        EXPECT_EQ(channelsOf(state, map).at(0), 2000);
     }
 
     TEST(UsbRadioChannels, AButtonIsAtOneEndOrTheOther)
