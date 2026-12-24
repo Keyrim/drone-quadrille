@@ -272,6 +272,11 @@ in the order of the numbers of the devices. It takes the first one that:
 - has each input that the map below gives to the sticks and to the arm
   switch: another joystick is refused, rather than flown with a stick that is
   missing;
+- declares, for each of its axes to which the map gives a travel, the range on
+  which that travel was measured, 0 to 254 for the FS-i6S. This tells the radio
+  from a gamepad, which has the same axes, of another range: read with the travel
+  of the radio, a tremor of its right stick would be the gesture that arms. An axis
+  with no travel in the map may have any range;
 - no other program holds.
 
 One radio flies one drone: the port holds it alone, by `EVIOCGRAB` of the
@@ -371,12 +376,12 @@ failure would flood the link of the logs. As built, in
 `UsbRadioBackend` logs under the name of `rc` too, one line at each change and
 none at each look for a radio:
 
-| What                            | Logged                                                                                   |
-| ------------------------------- | ---------------------------------------------------------------------------------------- |
-| No radio is there               | One warning: `no radio`.                                                                 |
-| Another program holds the radio | One warning: `taken by another program`.                                                 |
-| A radio is held                 | One info: `radio found`, with its name, and what to do if it stays silent: move a stick. |
-| The radio held is unplugged     | One warning: `radio gone`.                                                               |
+| What                                                             | Logged                                                                                   |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| No radio is there, or none that the user of the program may open | One warning: `no radio: no joystick that this user may open is one`.                     |
+| Another program holds the radio                                  | One warning: `taken by another program`.                                                 |
+| A radio is held                                                  | One info: `radio found`, with its name, and what to do if it stays silent: move a stick. |
+| The radio held is unplugged                                      | One warning: `radio gone`.                                                               |
 
 A run of dropped frames starts each time `rc` enters `RECEIVING`: at its
 first valid frame, and at the first one after a loss. While `LOST`, the run

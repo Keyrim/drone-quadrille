@@ -121,7 +121,21 @@ namespace
         {
             return {};
         }
-        return {.axes = bitsOf<ABS_CNT>(axes), .buttons = bitsOf<KEY_CNT>(buttons)};
+        UsbDeviceInputs inputs{.axes = bitsOf<ABS_CNT>(axes), .buttons = bitsOf<KEY_CNT>(buttons)};
+        for (std::size_t code = 0; code < inputs.axes.size(); ++code)
+        {
+            if (!inputs.axes.test(code))
+            {
+                continue;
+            }
+            input_absinfo axis{};
+            if (ask(device, EVIOCGABS(code), &axis) < 0)
+            {
+                return {};
+            }
+            inputs.ranges.at(code) = {.min = axis.minimum, .max = axis.maximum};
+        }
+        return inputs;
     }
 
     /** @brief The name of a device */

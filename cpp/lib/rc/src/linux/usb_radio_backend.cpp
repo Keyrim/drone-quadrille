@@ -98,7 +98,8 @@ void UsbRadioBackend::look()
             m_radio = Radio::NONE;
             if (before != m_radio)
             {
-                m_logger.warning() << "no radio: looked for again each second";
+                m_logger.warning() << "no radio: no joystick that this user may open is one; "
+                                      "looked for again each second";
             }
             break;
         case AbsUsbRadioPort::OpenResult::TAKEN:

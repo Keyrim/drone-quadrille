@@ -1,5 +1,6 @@
 #pragma once
 
+#include "rc/linux/usb_radio_state.hpp"
 #include "rc/models/rc_channels.hpp"
 
 #include <linux/input-event-codes.h>
@@ -19,6 +20,9 @@ struct UsbAxisTravel
 {
     std::int32_t min{}; ///< The raw value at CHANNEL_MIN_US
     std::int32_t max{}; ///< The raw value at CHANNEL_MAX_US; above min
+    /** The range that the device declared when min and max were measured: they say nothing of a
+     *  device that declares another one */
+    UsbAxisRange range{};
 };
 
 /** @brief An input of a radio plugged in by USB, as Linux numbers those of a joystick */
@@ -45,7 +49,8 @@ using UsbRadioMap = std::array<std::optional<UsbRadioInput>, CHANNEL_COUNT>;
  * @brief The travel of each axis of the FlySky FS-i6S, which declares 0 to 254
  * @note Measured on 24 December 2026, the radio plugged into the laptop, read with rc-usb-check.
  */
-inline constexpr UsbAxisTravel FS_I6S_TRAVEL{.min = 21, .max = 232};
+inline constexpr UsbAxisTravel FS_I6S_TRAVEL{
+    .min = 21, .max = 232, .range = {.min = 0, .max = 254}};
 
 /**
  * @brief The inputs of the FlySky FS-i6S; the channels 7 to 14 have none

@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 
 namespace quadrille::rc
 {
@@ -70,20 +71,62 @@ namespace
         return inputs;
     }
 
-    /** @brief A joystick with the six axes of the radio, and one button */
+    /** @brief The six axes of the FS-i6S, which gamepads have too */
+    constexpr std::array<std::size_t, 6> SIX_AXES{ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ};
+
+    /** @brief A joystick with the six axes of the radio, of the range that it declares, and one
+     *         button */
     UsbDeviceInputs radioInputs()
     {
-        return inputsOf({ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ}, {BTN_JOYSTICK});
+        UsbDeviceInputs inputs =
+            inputsOf({ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ}, {BTN_JOYSTICK});
+        for (const std::size_t axis : SIX_AXES)
+        {
+            inputs.ranges.at(axis) = {.min = 0, .max = 254};
+        }
+        return inputs;
+    }
+
+    /** @brief A gamepad: the six axes of the radio, of the ranges given, and a cross */
+    UsbDeviceInputs gamepadInputs(const UsbAxisRange &sticks, const UsbAxisRange &triggers)
+    {
+        UsbDeviceInputs inputs =
+            inputsOf({ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y},
+                     {BTN_SOUTH, BTN_EAST, BTN_TL, BTN_TR, BTN_THUMBL, BTN_THUMBR});
+        for (const std::size_t axis : {ABS_X, ABS_Y, ABS_RX, ABS_RY})
+        {
+            inputs.ranges.at(axis) = sticks;
+        }
+        for (const std::size_t axis : {ABS_Z, ABS_RZ})
+        {
+            inputs.ranges.at(axis) = triggers;
+        }
+        for (const std::size_t axis : {ABS_HAT0X, ABS_HAT0Y})
+        {
+            inputs.ranges.at(axis) = {.min = -1, .max = 1};
+        }
+        return inputs;
+    }
+
+    /** @brief A gamepad as those of Xbox */
+    UsbDeviceInputs xboxInputs()
+    {
+        return gamepadInputs({.min = -32768, .max = 32767}, {.min = 0, .max = 255});
+    }
+
+    /** @brief A gamepad as those of PlayStation: one count off the range of the radio */
+    UsbDeviceInputs playStationInputs()
+    {
+        return gamepadInputs({.min = 0, .max = 255}, {.min = 0, .max = 255});
     }
 
     /** @brief The commands of the FS-i6S, its axes X, Y, Z, RX, RY and RZ at values of 0 to 254 */
     RcCommands commandsOfFsI6s(const std::array<std::int32_t, 6> &values)
     {
-        constexpr std::array<std::size_t, 6> AXES{ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ};
         UsbRadioState state;
-        for (std::size_t index = 0; index < AXES.size(); ++index)
+        for (std::size_t index = 0; index < SIX_AXES.size(); ++index)
         {
-            state.axes.at(AXES.at(index)) = {.value = values.at(index), .min = 0, .max = 254};
+            state.axes.at(SIX_AXES.at(index)) = {.value = values.at(index), .min = 0, .max = 254};
         }
         return scaling::commandsOf(channelsOf(state, FS_I6S_MAP));
     }
@@ -254,6 +297,53 @@ namespace
     TEST(UsbRadioChannels, AJoystickWithTheInputsOfTheMapIsARadio)
     {
         EXPECT_TRUE(isRadio(radioInputs(), FS_I6S_MAP));
+    }
+
+    TEST(UsbRadioChannels, AGamepadIsNotTheFsI6s)
+    {
+        // They have each input of the radio, but their axes declare other ranges.
+        EXPECT_FALSE(isRadio(xboxInputs(), FS_I6S_MAP));
+        EXPECT_FALSE(isRadio(playStationInputs(), FS_I6S_MAP));
+    }
+
+    TEST(UsbRadioChannels, OneAxisOfAnotherRangeIsNotTheFsI6s)
+    {
+        for (const std::size_t axis : SIX_AXES)
+        {
+            SCOPED_TRACE(axis);
+            UsbDeviceInputs inputs = radioInputs();
+            inputs.ranges.at(axis) = {.min = 0, .max = 255};
+            EXPECT_FALSE(isRadio(inputs, FS_I6S_MAP));
+            inputs.ranges.at(axis) = {.min = 1, .max = 254};
+            EXPECT_FALSE(isRadio(inputs, FS_I6S_MAP));
+        }
+
+        // An axis that is not in the map has the range that it wants.
+        UsbDeviceInputs inputs = radioInputs();
+        inputs.axes.set(ABS_THROTTLE);
+        inputs.ranges.at(ABS_THROTTLE) = {.min = 0, .max = 255};
+        EXPECT_TRUE(isRadio(inputs, FS_I6S_MAP));
+    }
+
+    TEST(UsbRadioChannels, AMapWithNoTravelTakesAnyRange)
+    {
+        UsbRadioMap map = FS_I6S_MAP;
+        for (std::optional<UsbRadioInput> &input : map)
+        {
+            if (input.has_value())
+            {
+                input->travel.reset();
+            }
+        }
+
+        EXPECT_TRUE(isRadio(radioInputs(), map));
+        EXPECT_TRUE(isRadio(xboxInputs(), map));
+        EXPECT_TRUE(isRadio(playStationInputs(), map));
+        EXPECT_TRUE(isRadio(xboxInputs(), {}));
+
+        // The travel of a button is ignored.
+        map.at(4) = {.kind = Kind::BUTTON, .code = BTN_SOUTH, .travel = FS_I6S_TRAVEL};
+        EXPECT_TRUE(isRadio(xboxInputs(), map));
     }
 
     TEST(UsbRadioChannels, ARadioHasFiveAxes)

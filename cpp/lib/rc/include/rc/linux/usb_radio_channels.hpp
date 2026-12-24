@@ -28,8 +28,10 @@ namespace quadrille::rc
  * @param inputs What the device has
  * @param map The input of each channel; empty to take any joystick
  * @return Whether it looks like a joystick, with five axes or more, a button of a joystick or of a
- *         gamepad, and nothing that is touched; and has each input that the map gives to the
- *         channels that rc uses, the sticks and the arm switch
+ *         gamepad, and nothing that is touched; has each input that the map gives to the channels
+ *         that rc uses, the sticks and the arm switch; and declares, for each of its axes to which
+ *         the map gives a travel, the range on which that travel was measured: a gamepad has the
+ *         axes of the FS-i6S, not their range
  */
 [[nodiscard]] bool isRadio(const UsbDeviceInputs &inputs, const UsbRadioMap &map);
 

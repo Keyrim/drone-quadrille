@@ -10,6 +10,16 @@
 namespace quadrille::rc
 {
 
+/** @brief The range of the raw values of an axis, as its device declares it */
+struct UsbAxisRange
+{
+    std::int32_t min{}; ///< The low end
+    std::int32_t max{}; ///< The high end
+
+    /** @brief Whether two ranges are the same */
+    bool operator==(const UsbAxisRange &) const = default;
+};
+
 /** @brief An axis of a joystick: where it is, in the range that its device gives */
 struct UsbAxis
 {
@@ -28,8 +38,9 @@ struct UsbRadioState
 /** @brief The inputs that a device has, by their code in linux/input-event-codes.h */
 struct UsbDeviceInputs
 {
-    std::bitset<ABS_CNT> axes;    ///< Its axes
-    std::bitset<KEY_CNT> buttons; ///< Its buttons, or its keys
+    std::bitset<ABS_CNT> axes;                  ///< Its axes
+    std::bitset<KEY_CNT> buttons;               ///< Its buttons, or its keys
+    std::array<UsbAxisRange, ABS_CNT> ranges{}; ///< The range of each of its axes
 };
 
 } // namespace quadrille::rc

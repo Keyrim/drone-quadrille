@@ -1,11 +1,12 @@
 // rc-usb-check: the radio plugged into the laptop by USB, as the backend of rc reads it, to tell
-// which input each stick and each switch moves. It holds the first joystick that is free, whatever
-// its inputs, then writes a line ten times a second: each axis with its code, its value and its
-// range, the codes of the buttons pressed, the 14 channels that FS_I6S_MAP makes of them, in
-// microseconds, and the commands that rc makes of the channels. The codes are those of
-// linux/input-event-codes.h. The lines start once the radio has reported something. It says when it
-// waits for that, when there is no radio, when another program holds it and when it is gone; it
-// runs until SIGINT or SIGTERM (docs/process/tests.md).
+// which input each stick and each switch moves. It holds the radio that rc would take, or with none
+// the first joystick that is free, whatever its inputs, and says that it is not the radio. It then
+// writes a line ten times a second: each axis with its code, its value and its range, the codes of
+// the buttons pressed, the 14 channels that FS_I6S_MAP makes of them, in microseconds, and the
+// commands that rc makes of the channels. The codes are those of linux/input-event-codes.h. The
+// lines start once the radio has reported something. It says when it waits for that, when there is
+// no radio, when another program holds it and when it is gone; it runs until SIGINT or SIGTERM
+// (docs/process/tests.md).
 //
 // Usage: rc-usb-check
 
@@ -129,12 +130,13 @@ class RadioReader
                 if (!m_isWaitTold)
                 {
                     m_isWaitTold = true;
-                    m_logger.info() << "waiting for the first report of the radio: move a stick";
+                    m_logger.info() << "waiting for the first report: move a stick";
                 }
                 break;
             case ReadResult::GONE:
-                m_logger.warning() << "radio gone";
+                m_logger.warning() << (m_isRadio ? "radio gone" : "joystick gone");
                 m_last = OpenResult::NONE;
+                m_isRadio = false;
                 break;
         }
     }
@@ -149,24 +151,38 @@ class RadioReader
         {
             return;
         }
-        // An empty map: any joystick is shown, also one that FS_I6S_MAP would refuse.
-        const OpenResult result = m_port.open(UsbRadioMap{});
-        if (m_last == result)
+        // The radio first, as rc looks for it. With none, an empty map: any joystick is shown, also
+        // one that FS_I6S_MAP refuses.
+        const OpenResult radio = m_port.open(quadrille::rc::FS_I6S_MAP);
+        const bool isRadio = radio != OpenResult::NONE;
+        const OpenResult result = isRadio ? radio : m_port.open(UsbRadioMap{});
+        if (m_last == result && m_isRadio == isRadio)
         {
             return;
         }
         m_last = result;
+        m_isRadio = isRadio;
         switch (result)
         {
             case OpenResult::OK:
                 m_isWaitTold = false;
-                m_logger.info() << "radio found: " << m_port.name();
+                if (isRadio)
+                {
+                    m_logger.info() << "radio found: " << m_port.name();
+                }
+                else
+                {
+                    m_logger.warning()
+                        << "no radio, but a joystick that rc does not take: " << m_port.name();
+                }
                 break;
             case OpenResult::NONE:
                 m_logger.warning() << "no radio: no joystick that this user may open; waiting";
                 break;
             case OpenResult::TAKEN:
-                m_logger.warning() << "radio taken by another program; waiting";
+                m_logger.warning() << (isRadio ? "radio taken by another program; waiting"
+                                               : "no radio, but a joystick taken by another "
+                                                 "program; waiting");
                 break;
         }
     }
@@ -175,6 +191,7 @@ class RadioReader
     quadrille::diag::StdoutLogSink &m_console;
     EvdevRadioPort m_port;
     std::optional<OpenResult> m_last; ///< What was last told; empty before the first look
+    bool m_isRadio{false};            ///< Whether it was told of the radio, not of a joystick
     unsigned m_periods{0};            ///< The periods spent with no radio held
     bool m_isWaitTold{false};         ///< Whether the wait of the radio held was told
 };

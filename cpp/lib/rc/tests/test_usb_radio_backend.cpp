@@ -57,7 +57,7 @@ namespace
 
     /**
      * @brief The six axes of a radio of 0 to 254, each at a value of its own, all within the travel
-     *        of the FS-i6S
+     *        of the FS-i6S, its arm switch off
      */
     UsbRadioState radioState()
     {
@@ -70,15 +70,15 @@ namespace
             value += STEP;
             state.axes.at(code) = {.value = value, .min = 0, .max = MOST};
         }
+        state.axes.at(ABS_RY) = {.value = FS_I6S_TRAVEL.min, .min = 0, .max = MOST};
         return state;
     }
 
     /** @brief The same radio, its arm switch on */
     UsbRadioState armedState()
     {
-        constexpr std::int32_t ON{232};
         UsbRadioState state = radioState();
-        state.axes.at(ABS_RY) = {.value = ON, .min = 0, .max = MOST};
+        state.axes.at(ABS_RY) = {.value = FS_I6S_TRAVEL.max, .min = 0, .max = MOST};
         return state;
     }
 
@@ -203,15 +203,15 @@ namespace
         start();
         run(A_WHILE);
 
-        UsbRadioState moved = radioState();
-        moved.axes.at(ABS_X) = {.value = 0, .min = 0, .max = 1};
-        m_port.plug(moved);
+        m_port.plug(armedState());
         run(A_WHILE);
 
         ASSERT_FALSE(m_listener.frames.empty());
         EXPECT_EQ(m_listener.frames.front(), channelsOf(radioState(), FS_I6S_MAP));
-        EXPECT_EQ(m_listener.frames.back(), channelsOf(moved, FS_I6S_MAP));
-        EXPECT_NE(m_listener.frames.front(), m_listener.frames.back());
+        EXPECT_EQ(m_listener.frames.back(), channelsOf(armedState(), FS_I6S_MAP));
+        // The arm switch went from off to on, and nothing else moved.
+        EXPECT_EQ(m_listener.frames.front().at(ARM_CHANNEL - 1), CHANNEL_MIN_US);
+        EXPECT_EQ(m_listener.frames.back().at(ARM_CHANNEL - 1), CHANNEL_MAX_US);
     }
 
     TEST_F(UsbRadioBackendAloneTest, StartsWithNoRadio)
@@ -223,7 +223,8 @@ namespace
         EXPECT_TRUE(m_listener.frames.empty());
         EXPECT_GE(m_port.opens, 10U);
         EXPECT_LE(m_port.opens, 11U);
-        EXPECT_EQ(m_sink.linesWith({"no radio"}), 1U);
+        // A radio plugged in that the user may not open is not told apart: the line says it too.
+        EXPECT_EQ(m_sink.linesWith({"no radio", "no joystick that this user may open"}), 1U);
         EXPECT_EQ(lines(), 1U);
     }
 

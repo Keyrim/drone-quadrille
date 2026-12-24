@@ -77,6 +77,13 @@ namespace
         return input.code < inputs.axes.size() && inputs.axes.test(input.code);
     }
 
+    /** @brief Whether the map gives an axis of a device a travel measured on another range */
+    bool isOfAnotherRange(const UsbDeviceInputs &inputs, const UsbRadioInput &input)
+    {
+        return input.kind == UsbRadioInput::Kind::AXIS && input.travel.has_value() &&
+               hasInput(inputs, input) && inputs.ranges.at(input.code) != input.travel->range;
+    }
+
     /** @brief Whether a device has a button of a joystick or of a gamepad */
     bool hasJoystickButton(const UsbDeviceInputs &inputs)
     {
@@ -121,6 +128,14 @@ bool isRadio(const UsbDeviceInputs &inputs, const UsbRadioMap &map)
     // A touchpad and a touch screen have axes and buttons too.
     if (inputs.axes.count() < FEWEST_AXES || !hasJoystickButton(inputs) ||
         inputs.buttons.test(BTN_TOUCH) || inputs.axes.test(ABS_MT_POSITION_X))
+    {
+        return false;
+    }
+    // Read with the travel of the radio, a gamepad would arm by itself: a tremor of its right stick
+    // would be the arm switch off, then on.
+    if (std::ranges::any_of(map, [&inputs](const std::optional<UsbRadioInput> &input) {
+            return input.has_value() && isOfAnotherRange(inputs, *input);
+        }))
     {
         return false;
     }

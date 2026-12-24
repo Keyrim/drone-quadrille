@@ -147,7 +147,8 @@ bench reads its logs, as the [manual test](#manual-tests) says.
 
 `rc-usb-check` is the check of the
 [USB radio](../architecture/components/rc.md#the-usb-radio) of `rc`, on the laptop. It holds
-the first joystick that is free, whatever its inputs, and writes a line ten times a second:
+the radio that `rc` would take, or with none the first joystick that is free, whatever its
+inputs, and says that `rc` does not take that one. It writes a line ten times a second:
 each axis with its code, its value and its range, the codes of the buttons pressed, the 14
 channels that the map of the FS-i6S makes of them, and the commands. As `rc`, it gives nothing
 before the [first report](../architecture/components/rc.md#the-usb-radio) of the radio, and says
