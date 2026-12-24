@@ -217,24 +217,22 @@ why it ends.
 ### What the lockstep costs
 
 Measured with `lockstep-sim-check` on 2026-12-24, on the laptop, on commit
-`214c386`, one Gazebo without its window and nothing else heavy running. Each
-figure with a drone is an average: of three runs without the camera, of two with
-it. The wait is what the lockstep adds to Gazebo: the time that it stays stopped
-at a step, before the physics, until the answer is there, not a round trip. The
-camera, 1280 x 720 at 60 images a second, its images read by a program, is not in
-the world of this repository.
+`e31e0f3`, one Gazebo without its window and nothing else heavy running. Each
+figure is an average of two runs, 8 s a phase. The wait is what the lockstep adds to
+Gazebo: the time that it stays stopped at a step, before the physics, until the answer
+is there, not a round trip. The camera is that of
+[the onboard view](#the-drone-and-the-world), its images read by a program.
 
 | World      | Drone | Real-time factor at 1 | Factor flat out | Mean wait at 1 | Mean wait flat out |
 | ---------- | ----- | --------------------- | --------------- | -------------- | ------------------ |
-| No camera  | None  | -                     | 14              | -              | -                  |
-| No camera  | One   | 1.000                 | 11.2            | 1.8 µs         | 5.4 µs             |
-| The camera | None  | 1.000                 | 3.3             | -              | -                  |
-| The camera | One   | 1.000                 | 2.7             | 2.6 µs         | 38 µs              |
+| No camera  | None  | 1.000                 | 10.3            | -              | -                  |
+| No camera  | One   | 1.000                 | 8.0             | 2.3 µs         | 6.8 µs             |
+| The camera | None  | 1.000                 | 2.9             | -              | -                  |
+| The camera | One   | 1.000                 | 2.5             | 4.1 µs         | 32 µs              |
 
-At real time, the mean wait is under 3 µs out of the 1000 of a step. Over all the
-runs with a drone, 99 % of the waits of each stayed under 10 µs at real time and
-under 0.5 ms flat out, and the longest wait was 2.3 ms. No sample was missing or
-written over.
+At real time, the mean wait of each run is under 6 µs out of the 1000 of a step. Over
+all the runs, 99 % of the waits of each stayed under 32 µs at real time and under 0.5 ms
+flat out, and the longest wait was 2.9 ms. No sample was missing or written over.
 
 ## The drone and the world
 
