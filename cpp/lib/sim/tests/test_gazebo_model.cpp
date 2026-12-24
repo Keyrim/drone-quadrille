@@ -4,14 +4,18 @@
 
 #include <gtest/gtest.h>
 
+#include <gz/math/Angle.hh>
 #include <gz/math/Inertial.hh>
+#include <gz/math/Pose3.hh>
 #include <gz/math/Vector3.hh>
+#include <sdf/Camera.hh>
 #include <sdf/Element.hh>
 #include <sdf/Joint.hh>
 #include <sdf/JointAxis.hh>
 #include <sdf/Link.hh>
 #include <sdf/Model.hh>
 #include <sdf/Root.hh>
+#include <sdf/Sensor.hh>
 #include <sdf/Types.hh>
 
 #include <algorithm>
@@ -36,6 +40,10 @@ namespace
     constexpr double INERTIA_TOLERANCE = 0.02;                       ///< Of each, as a share of it
     constexpr double ARM = 0.0795;       ///< From the centre to a motor, along X and along Y, in m
     constexpr double MOST_THRUST = 12.0; ///< Of a motor, in N
+
+    constexpr double CAMERA_VIEW = 115.0;   ///< Of the onboard camera, across, in degrees
+    constexpr double CAMERA_PITCH = -25.0;  ///< Of the onboard camera, in degrees: it looks up
+    constexpr double ANGLE_TOLERANCE = 0.1; ///< Of the two above, in degrees
 
     /** @brief The figures of each motor, by the name of their element in its plugin */
     constexpr std::array<std::pair<const char *, double>, 5> MOTOR_FIGURES{{
@@ -226,6 +234,28 @@ namespace
                 EXPECT_DOUBLE_EQ(motor->Get<double>(figure), value) << figure;
             }
         }
+    }
+
+    TEST_F(GazeboModelTest, TheOnboardCameraIsThatOfTheDesign)
+    {
+        const sdf::Link *body = m_root.Model()->LinkByName("body");
+        ASSERT_NE(body, nullptr);
+        const sdf::Sensor *sensor = body->SensorByName("fpv");
+        ASSERT_NE(sensor, nullptr);
+        ASSERT_EQ(sensor->Type(), sdf::SensorType::CAMERA);
+        const sdf::Camera *camera = sensor->CameraSensor();
+        ASSERT_NE(camera, nullptr);
+
+        EXPECT_EQ(sensor->Topic(), "/quad/fpv");
+        EXPECT_DOUBLE_EQ(sensor->UpdateRate(), 60.0);
+        EXPECT_EQ(camera->ImageWidth(), 1280U);
+        EXPECT_EQ(camera->ImageHeight(), 720U);
+        EXPECT_NEAR(camera->HorizontalFov().Degree(), CAMERA_VIEW, ANGLE_TOLERANCE);
+        // At the front of the body, and tilted up.
+        EXPECT_GT(sensor->RawPose().X(), 0.0);
+        EXPECT_NEAR(gz::math::Angle(sensor->RawPose().Pitch()).Degree(),
+                    CAMERA_PITCH,
+                    ANGLE_TOLERANCE);
     }
 
 } // namespace

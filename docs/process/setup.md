@@ -151,11 +151,14 @@ cpp/build/linux/app/flight-controller/sim/flight-controller-sim
 
 `scripts/gazebo.sh` opens the window of Gazebo on the
 [simulated drone](../architecture/components/sim.md#the-drone-and-the-world), or
-runs without it, with `--headless`. In the window:
+runs without it, with `--headless`: the onboard view is still drawn, with no display. In
+the window:
 
-- **Push the drone**: hold Ctrl and drag it, with the right button to move it, with
-  the left one to turn it.
-- **Keep it in view**: right click on it, then "Track".
+- **See from the drone**: the large view on the left is that of its camera. It grows with
+  the window.
+- **Push the drone**: in the 3D view, at the bottom right, hold Ctrl and drag it, with the
+  right button to move it, with the left one to turn it. This view follows the drone, so
+  the drone keeps moving as long as the mouse pulls it.
 - **Start again**: the round arrow at the bottom left puts the world back at its start,
   paused. Not while a `flight-controller-sim` runs: its
   [time](../architecture/components/sim.md#time) would stand still.

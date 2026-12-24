@@ -245,6 +245,28 @@
           </pressure>
         </air_pressure>
       </sensor>
+
+      <!--
+        The onboard view, for the pilot: ahead of the frame and tilted up by 25 degrees, so that
+        no part of the drone is seen. 115 degrees across. Drawn only while something listens.
+      -->
+      <sensor name="fpv" type="camera">
+        <pose>0.115 0 0.03 0 -0.4363 0</pose>
+        <always_on>true</always_on>
+        <update_rate>60</update_rate>
+        <topic>/quad/fpv</topic>
+        <camera>
+          <horizontal_fov>2.0071</horizontal_fov>
+          <image>
+            <width>1280</width>
+            <height>720</height>
+          </image>
+          <clip>
+            <near>0.02</near>
+            <far>300</far>
+          </clip>
+        </camera>
+      </sensor>
     </link>
 
     <!-- The rotors, in the order of the motor commands; they touch nothing: the body does. -->

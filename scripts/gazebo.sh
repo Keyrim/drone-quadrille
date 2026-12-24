@@ -6,7 +6,7 @@
 #
 # Usage, in the devcontainer, from anywhere in the repository:
 #   scripts/gazebo.sh                 with its window, on the display of the host
-#   scripts/gazebo.sh --headless      without
+#   scripts/gazebo.sh --headless      without: the onboard view is still drawn, with no display
 set -euo pipefail
 
 usage="usage: scripts/gazebo.sh [--headless]"
@@ -18,7 +18,7 @@ for option; do
         --headless)
             [ -z "$headless" ] || { echo "$usage" >&2; exit 1; }
             headless=1
-            options+=(-s)
+            options+=(-s --headless-rendering)
             ;;
         *)
             echo "$usage" >&2

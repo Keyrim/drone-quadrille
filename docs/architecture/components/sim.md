@@ -153,9 +153,29 @@ barometer. Their noise and their bias are in the model, so the drone does not kn
 them, and the exact attitude is left out of the message of the IMU. Their topics hold
 the name of the drone; those of the motors are fixed, for one drone.
 
+The onboard view, for the pilot, is a camera at the front of the drone, on the topic
+`/quad/fpv`: 1280 × 720 at 60 images a second, 115° across, tilted up by 25° as on an FPV
+drone, which leans forward to fly. No part of the drone is in its view. Nothing in the
+flight software reads it, and Gazebo draws it only while something listens to it.
+
 The [world](../../../cpp/lib/sim/gazebo/flight.sdf) `flight` gives its magnetic field by
-hand, so that the magnetic north is exactly its Y axis. Its window has no panel that
-sets the pose of the drone: the gyroscope does not see such a move.
+hand, so that the magnetic north is exactly its Y axis. Its models, in the
+[same folder](../../../cpp/lib/sim/gazebo), are there to be seen from the drone:
+
+- lines on the ground, one every 5 m, tell the speed and the height;
+- five gates, open on 2.5 m, make a loop of about 100 m to the left, the first one 15 m in
+  front of the drone;
+- three posts, of 2, 4 and 8 m, tell the height too.
+
+The gates and the posts can be hit, and none is within 5 m of the start. They are simple
+shapes, and the sky is a texture installed with Gazebo: nothing is downloaded.
+
+The window shows the onboard view, and in a column on its right the panel that pushes the
+drone and the 3D view. Its first docked panel takes the width that the column leaves, and
+the last one of the column the height that the others leave: their order in the world is
+the layout. The 3D view follows the drone because the world asks for it, on the topic
+`/gui/track`: with gz-gui 10.2, the target set in the panel `CameraTracking` is read, but
+not followed. No panel sets the pose of the drone: the gyroscope does not see such a move.
 
 ## Rules not followed
 
