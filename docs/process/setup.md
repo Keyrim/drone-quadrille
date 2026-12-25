@@ -170,19 +170,8 @@ the window:
   paused. It ends a `flight-controller-sim` that runs
   ([time](../architecture/components/sim.md#time)): start it again.
 
-To fly the drone with nobody at the radio, start this in the place of `flight-controller-sim`,
-with a [sequence](sequences.md#the-file), a file of stick moves. Those of the repository are in
-[`cpp/sequences/`](../../cpp/sequences):
-
-```sh
-cpp/build/linux/app/flight-controller/scripted/flight-controller-scripted <sequence file>
-```
-
-It logs each step as it starts, then `over`, and ends 1 s later, with 0 whatever became of the
-drone. It ends with 1 when it refuses the file, when no `backend` configures its telemetry within
-10 s, when the link with Gazebo ends, or at a signal before the end. It logs `ready` once its
-telemetry is configured, and the sequence does not wait for that: to record all of it, start the
-program on a paused Gazebo, and let Gazebo go on once it is ready.
+To fly the drone with nobody at the radio, from a file of stick moves, and record the flight:
+`scripts/play.sh`, which starts the three programs itself ([sequences](sequences.md#play)).
 
 To see the attitude that the code of the drone estimates, next to the exact one, start
 Gazebo, then this, and move the drone:

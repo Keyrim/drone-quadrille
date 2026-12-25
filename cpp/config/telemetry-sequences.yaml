@@ -1,0 +1,9 @@
+# The rates of telemetry, in Hz, of a flight that is recorded to be judged: all that the drone
+# tells of it. telemetry.yaml, beside this file, says how such a file is read.
+
+# The root: every group of the drone, at its natural rate, as none is above 1000 Hz. The groups at
+# 1000 Hz, those of attitude and of sim among them, have a sample at each step of Gazebo: the
+# estimate and the exact state are on the same rows.
+root: 1000
+# The counters of datalink: off. They tell of the link, not of the flight.
+datalink: 0

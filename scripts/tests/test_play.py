@@ -1,0 +1,429 @@
+"""Tests of what scripts/play.sh starts, of what it leaves in the folder of a run, and of how it ends.
+
+Gazebo, its tools, the build, the backend and the simulated drone are fakes: nothing flies.
+Run in the devcontainer: python3 -m unittest discover -s scripts/tests
+"""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+import play_sequences  # noqa: E402 (found by the line above)
+
+BACKEND = "cpp/build/linux/app/backend/backend"
+PROGRAM = "cpp/build/linux/app/flight-controller/scripted/flight-controller-scripted"
+IDENTITY = "ae065bfadafcf9d0"
+
+FAKE_BUILD = textwrap.dedent(
+    """\
+    #!/bin/sh
+    echo "build $*" >> "$FAKE/events"
+    """
+)
+
+# The pattern is applied, as the real one does, to the one program that a test says is running.
+FAKE_PGREP = textwrap.dedent(
+    """\
+    #!/bin/sh
+    [ "$1" = -l ] && [ -n "$FAKE_RUNNING" ] && echo "$FAKE_RUNNING" | grep -qE -- "$2" && echo "4321 $FAKE_RUNNING"
+    """
+)
+
+# FAKE_CHILD gives Gazebo a child that ignores SIGINT.
+FAKE_GZ = textwrap.dedent(
+    """\
+    #!/bin/sh
+    case "$*" in
+        "sim "*)
+            rm -f "$FAKE/let-go"
+            echo $$ > "$FAKE/gazebo"
+            echo "gazebo starts $$ $*" >> "$FAKE/events"
+            echo "partition $GZ_PARTITION, display ${DISPLAY-none}"
+            trap 'echo "gazebo ends" >> "$FAKE/events"; exit 0' INT
+            [ -z "$FAKE_CHILD" ] || (trap '' INT; exec sleep 60) &
+            while :; do sleep 0.02; done
+            ;;
+        "service -l") [ -n "$FAKE_NO_WORLD" ] || echo /world/flight/control ;;
+        "service -s /world/flight/control --reqtype gz.msgs.WorldControl --reptype gz.msgs.Boolean"\\
+    " --timeout 2000 --req pause: false")
+            echo "let go" >> "$FAKE/events"
+            touch "$FAKE/let-go"
+            echo "data: true"
+            ;;
+        *) exit 1 ;;
+    esac
+    """
+)
+
+# FAKE_OTHER_DRONE makes it hear another drone, whose file is the last one written.
+FAKE_BACKEND = textwrap.dedent(
+    f"""\
+    #!/bin/sh
+    folder=$1
+    rm -f "$FAKE/rows"
+    stop() {{
+        [ ! -e "$FAKE/rows" ] || cp "$FAKE/rows" "$folder/telemetry-10-{IDENTITY}-bb397366.csv"
+        [ -z "$FAKE_OTHER_DRONE" ] || echo other > "$folder/telemetry-20-0123456789abcdef-53ece059.csv"
+        echo "backend ends" >> "$FAKE/events"
+        exit 0
+    }}
+    trap stop INT
+    echo "the log of every node" > "$folder/backend-10.log"
+    echo "backend starts $$ $*" >> "$FAKE/events"
+    while :; do sleep 0.02; done
+    """
+)
+
+# The sequence file of a test is a script that it runs: the length, the rows recorded, and what the
+# program does once they are.
+FAKE_PROGRAM = textwrap.dedent(
+    f"""\
+    #!/bin/sh
+    trap 'echo "program ends" >> "$FAKE/events"' EXIT
+    trap 'exit 1' INT
+    echo "program starts $$ $*" >> "$FAKE/events"
+    . "$1"
+    echo "0.001267 0.000000 INFO flight-controller-scripted started, identity {IDENTITY}"
+    get_ready
+    echo "0.101374 0.000000 INFO sequence: ready: 6 steps, $length ms"
+    until [ -e "$FAKE/let-go" ]; do sleep 0.02; done
+    echo "0.371683 0.007000 INFO sequence: step 1/6: ready: 1 steps, 1 ms"
+    [ -z "$rows" ] || printf '%s\\n' time,config,lost,imu.gyro.x $rows > "$FAKE/rows"
+    fly
+    """
+)
+
+
+def sequence(fly=":", get_ready=":", length=2000, rows="0.001000,1,,0.1 1.000000,1,3,0.1 1.5,1,2,0.1 2.007000,1,,0.1"):
+    return f'length={length}\nrows="{rows}"\nget_ready() {{ {get_ready}; }}\nfly() {{ {fly}; }}\n'
+
+
+class PlayTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.fake = self.root / "fake"
+        self.fake.mkdir()
+        self.events_file = self.fake / "events"
+        for script in ("play.sh", "play_sequences.py"):
+            self.write(f"scripts/{script}", (SCRIPTS / script).read_text())
+        self.write("scripts/build.sh", FAKE_BUILD)
+        self.write("bin/gz", FAKE_GZ)
+        self.write("bin/pgrep", FAKE_PGREP)
+        self.write(BACKEND, FAKE_BACKEND)
+        self.write(PROGRAM, FAKE_PROGRAM)
+        self.write("cpp/config/telemetry-sequences.yaml", "root: 1000\n")
+        self.write_sequence("arming")
+        self.write_sequence("hover")
+        self.git("init", "--quiet")
+        self.git("add", ".")
+        self.git("-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "-m", "test")
+        self.commit = self.git("rev-parse", "HEAD").strip()
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def write_sequence(self, name, **flight):
+        self.write(f"cpp/sequences/{name}.yaml", sequence(**flight))
+
+    def git(self, *arguments):
+        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null")
+        command = ["git", "-C", str(self.root), *arguments]
+        return subprocess.run(command, env=env, check=True, capture_output=True, text=True).stdout
+
+    def start(self, *arguments, **environment):
+        """Starts play.sh in a process group of its own, as a terminal does, its limits shortened."""
+        limits = ("--start-limit", "5", "--flight-margin", "5", "--stop-limit", "0.5")
+        env = dict(os.environ, PATH=f"{self.root}/bin:{os.environ['PATH']}", DISPLAY=":0", FAKE=str(self.fake))
+        for name in ("QUADRILLE_BRANCH_COMMIT", "QUADRILLE_BASE_COMMIT"):
+            env.pop(name, None)
+        return subprocess.Popen(
+            [str(self.root / "scripts/play.sh"), *limits, *arguments],
+            env=dict(env, **environment),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+
+    def end(self, process):
+        """Waits for play.sh to end, and checks that it leaves nothing behind."""
+        with process:
+            output, errors = process.communicate(timeout=30)
+        self.assert_nothing_is_left()
+        return process.returncode, output, errors
+
+    def play(self, *arguments, **environment):
+        return self.end(self.start(*arguments, **environment))
+
+    def events(self):
+        """What the fakes wrote, but the builds."""
+        lines = self.events_file.read_text().splitlines()
+        return [line for line in lines if not line.startswith("build ")]
+
+    def wait_for(self, event, count=1):
+        deadline = time.monotonic() + 20
+        while not self.events_file.exists() or self.events().count(event) < count:
+            self.assertLess(time.monotonic(), deadline, f"no {event}")
+            time.sleep(0.01)
+
+    def assert_nothing_is_left(self):
+        """Each fake leads a session, which holds what it started."""
+        sessions = [event.split()[2] for event in self.events() if event.split()[1] == "starts"]
+        if sessions:
+            command = ["ps", "-o", "stat=,args=", "-s", ",".join(sessions)]
+            left = subprocess.run(command, capture_output=True, text=True).stdout.splitlines()
+            self.assertEqual([line for line in left if not line.startswith("Z")], [])
+
+    def run_folder(self):
+        (folder,) = (self.root / "logs/sequences").iterdir()
+        return folder
+
+    def read_run(self):
+        return json.loads((self.run_folder() / "run.json").read_text())
+
+    def reason(self, name):
+        """Why a sequence was not played."""
+        entry = self.read_run()["sequences"][name]
+        self.assertIs(entry["is_played"], False)
+        return entry["reason"]
+
+    def test_plays_each_sequence_in_order(self):
+        status, output, errors = self.play("hover", "arming")
+        self.assertEqual(status, 0, errors)
+        folder = self.run_folder()
+        self.assertEqual(output.splitlines()[-1], str(folder))
+        self.assertRegex(folder.name, rf"^\d{{4}}-\d\d-\d\d-\d{{6}}-{self.commit[:7]}$")
+
+        targets = ("quadrille-sim-plugin", "backend", "flight-controller-scripted")
+        builds = [line for line in self.events_file.read_text().splitlines() if line.startswith("build ")]
+        self.assertEqual(builds, [f"build linux {target}" for target in targets])
+
+        events = self.events()
+        self.assertEqual(len(events), 14, events)
+        for name, flight in (("hover", events[:7]), ("arming", events[7:])):
+            self.assertRegex(flight[0], "^gazebo starts ")
+            # Started one right after the other, they write in any order: their pids tell it.
+            backend, program = sorted(flight[1:3], key=lambda event: int(event.split()[2]))
+            rates = self.root / "cpp/config/telemetry-sequences.yaml"
+            self.assertRegex(backend, rf"^backend starts \d+ {folder / name}/ground {rates}$")
+            self.assertRegex(program, rf"^program starts \d+ {folder / name}/sequence.yaml$")
+            self.assertEqual(flight[3:], ["let go", "program ends", "backend ends", "gazebo ends"])
+
+            files = {path.name: path.read_text() for path in (folder / name).iterdir()}
+            self.assertEqual(
+                sorted(files), ["backend.log", "drone.log", "gazebo.log", "sequence.yaml", "telemetry.csv"]
+            )
+            self.assertEqual(files["sequence.yaml"], sequence())
+            self.assertEqual(files["backend.log"], "the log of every node\n")
+            self.assertIn("ready: 6 steps, 2000 ms", files["drone.log"])
+            self.assertIn("partition ", files["gazebo.log"])
+            self.assertIn("2.007000,1,,0.1", files["telemetry.csv"])
+
+        run = self.read_run()
+        self.assertRegex(run.pop("date"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(list(run["sequences"]), ["hover", "arming"])
+        for entry in run["sequences"].values():
+            self.assertGreater(entry.pop("real_time_factor"), 0)
+        played = {"is_played": True, "reason": "", "length_s": 2.0, "samples_lost": 5}
+        self.assertEqual(
+            run,
+            {
+                "commit": self.commit,
+                "branch_commit": self.commit,
+                "base_commit": self.commit,
+                "is_modified": False,
+                "seed": 1,
+                "sequences": {"hover": played, "arming": played},
+            },
+        )
+
+    def test_plays_all_of_them_without_a_name(self):
+        status, _, errors = self.play()
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(list(self.read_run()["sequences"]), ["arming", "hover"])
+
+    def test_tells_the_commits_and_the_changes(self):
+        self.write("cpp/config/telemetry-sequences.yaml", "root: 500\n")
+        commits = {"QUADRILLE_BRANCH_COMMIT": "b" * 40, "QUADRILLE_BASE_COMMIT": "a" * 40}
+        status, _, errors = self.play("hover", **commits)
+        self.assertEqual(status, 0, errors)
+        run = self.read_run()
+        self.assertEqual(run["commit"], self.commit)
+        self.assertEqual(run["branch_commit"], "b" * 40)
+        self.assertEqual(run["base_commit"], "a" * 40)
+        self.assertIs(run["is_modified"], True)
+
+    def test_gazebo_starts_paused_with_the_seed(self):
+        process = self.start("hover")
+        status, _, errors = self.end(process)
+        self.assertEqual(status, 0, errors)
+        arguments = self.events()[0].split()[3:]
+        self.assertEqual(arguments[:4], ["sim", "-s", "--seed", "1"])
+        self.assertEqual(arguments[-1], str(self.root / "cpp/lib/sim/gazebo/flight.sdf"))
+        self.assertNotIn("-r", arguments)
+        console = (self.run_folder() / "hover/gazebo.log").read_text()
+        self.assertEqual(console, f"partition quadrille-play-{process.pid}, display none\n")
+
+    def test_refuses_beside_a_running_program(self):
+        for name in ("gz-sim-server", "backend", "flight-controll"):
+            with self.subTest(name):
+                status, _, errors = self.play("hover", FAKE_RUNNING=name)
+                self.assertEqual(status, 1)
+                self.assertIn(f"ERROR: {name} already runs, process 4321", errors)
+                self.assertEqual(self.events(), [])
+                self.assertFalse((self.root / "logs").exists())
+
+    def test_refuses_an_unknown_sequence(self):
+        status, _, errors = self.play("hover", "hovr")
+        self.assertEqual(status, 1)
+        self.assertIn("ERROR: no sequence hovr", errors)
+        self.assertIn("arming, hover", errors)
+        self.assertEqual(self.events(), [])
+        self.assertFalse((self.root / "logs").exists())
+
+    def test_refuses_an_unknown_option(self):
+        status, _, errors = self.play("--headless")
+        self.assertEqual(status, 1)
+        self.assertIn("--headless", errors)
+        self.assertEqual(self.events(), [])
+
+    def test_a_sequence_not_played_does_not_stop_the_next(self):
+        self.write_sequence("arming", get_ready="exit 1")
+        status, output, errors = self.play("arming", "hover")
+        self.assertEqual(status, 1)
+        self.assertIn("the program ended with status 1", errors)
+        self.assertEqual(output.splitlines()[-1], str(self.run_folder()))
+        self.assertEqual(self.reason("arming"), "the program ended with status 1")
+        self.assertIsNone(self.read_run()["sequences"]["arming"]["length_s"])
+        self.assertIs(self.read_run()["sequences"]["hover"]["is_played"], True)
+
+    def test_gazebo_that_stops_is_a_sequence_not_played(self):
+        # The drone is seen to end before Gazebo, or is still there: the reason is the same.
+        kill = 'kill -KILL "$(cat "$FAKE/gazebo")"'
+        for name, fly in (("before", f"(sleep 0.2; {kill}) & exit 1"), ("after", f"{kill}; sleep 60")):
+            with self.subTest(name):
+                self.write_sequence("hover", fly=fly)
+                status, output, _ = self.play("hover")
+                self.assertEqual(status, 1)
+                folder = Path(output.splitlines()[-1])
+                entry = json.loads((folder / "run.json").read_text())["sequences"]["hover"]
+                self.assertEqual((entry["is_played"], entry["reason"]), (False, "Gazebo stopped"))
+                self.assertIn("2.007000,1,,0.1", (folder / "hover/telemetry.csv").read_text())
+                folder.rename(self.root / name)
+
+    def test_gazebo_that_does_not_start(self):
+        status, _, _ = self.play("--start-limit", "0.5", "hover", FAKE_NO_WORLD="1")
+        self.assertEqual(status, 1)
+        self.assertEqual(self.reason("hover"), "Gazebo did not start")
+
+    def test_a_program_that_is_never_ready(self):
+        self.write_sequence("hover", get_ready="sleep 60")
+        status, _, _ = self.play("--start-limit", "0.5", "hover")
+        self.assertEqual(status, 1)
+        self.assertEqual(self.reason("hover"), "not ready after 0.5 s")
+
+    def test_a_flight_without_telemetry_is_not_played(self):
+        self.write_sequence("hover", rows="")
+        status, _, _ = self.play("hover")
+        self.assertEqual(status, 1)
+        self.assertEqual(self.reason("hover"), "no telemetry")
+
+    def test_a_telemetry_cut_short_is_not_played(self):
+        # Its last line is cut too: a backend that is killed leaves such a file.
+        self.write_sequence("hover", fly=r'printf 1.99 >> "$FAKE/rows"', rows="0.001000,1,,0.1 1.000000,1,3,0.1")
+        status, _, _ = self.play("hover")
+        self.assertEqual(status, 1)
+        self.assertEqual(self.reason("hover"), "the telemetry ends at 1.0 s of 2.0 s")
+        self.assertEqual(self.read_run()["sequences"]["hover"]["samples_lost"], 3)
+
+    def test_takes_the_file_of_its_own_drone(self):
+        status, _, errors = self.play("hover", FAKE_OTHER_DRONE="1")
+        self.assertEqual(status, 0, errors)
+        folder = self.run_folder() / "hover"
+        self.assertIn("2.007000,1,,0.1", (folder / "telemetry.csv").read_text())
+        self.assertFalse((folder / "ground").exists())
+
+    def test_ctrl_c_leaves_nothing_behind(self):
+        # A terminal signals the whole group of play.sh, another program play.sh alone.
+        ways = (
+            (os.killpg, signal.SIGINT),
+            (os.kill, signal.SIGINT),
+            (os.kill, signal.SIGTERM),
+            (os.kill, signal.SIGHUP),
+        )
+        slow_to_stop = """trap 'echo "program stops" >> "$FAKE/events"; sleep 0.2; exit 1' INT; sleep 60"""
+        self.write_sequence("stays", fly=slow_to_stop)
+        self.write_sequence("last")
+        for send, number in ways:
+            with self.subTest(f"{send.__name__} {number.name}"):
+                process = self.start("arming", "hover", "stays", "last")
+                self.wait_for("let go", 3)
+                send(process.pid, number)
+                # Once more while it stops them.
+                self.wait_for("program stops")
+                send(process.pid, number)
+                status, output, _ = self.end(process)
+                self.assertEqual(status, 1)
+                folder = Path(output.splitlines()[-1])
+                sequences = json.loads((folder / "run.json").read_text())["sequences"]
+                self.assertEqual(
+                    {name: (entry["is_played"], entry["reason"]) for name, entry in sequences.items()},
+                    {"arming": (True, ""), "hover": (True, ""), "stays": (False, "interrupted")},
+                )
+                self.assertEqual(self.events()[-3:], ["program ends", "backend ends", "gazebo ends"])
+                self.assertTrue((folder / "stays/telemetry.csv").exists())
+                folder.rename(self.root / f"{send.__name__}-{number.name}")
+                self.events_file.unlink()
+
+    def test_a_program_that_never_ends_is_stopped(self):
+        # Not even by SIGINT.
+        self.write_sequence("hover", fly="trap '' INT; sleep 60", length=100)
+        status, _, _ = self.play("--flight-margin", "0.5", "hover")
+        self.assertEqual(status, 1)
+        self.assertEqual(self.reason("hover"), "not over after 1 s")
+
+    def test_an_error_of_the_script_leaves_nothing_behind(self):
+        # The backend of the second sequence cannot be started: its Gazebo runs by then.
+        self.write_sequence("arming", fly=f"rm '{self.root / BACKEND}'")
+        status, _, errors = self.play("arming", "hover")
+        self.assertEqual(status, 1)
+        self.assertIn("FileNotFoundError", errors)
+        self.assertEqual(self.events()[-1], "gazebo ends")
+        self.assertIs(self.read_run()["sequences"]["arming"]["is_played"], True)
+
+    def test_stops_what_a_program_leaves_behind(self):
+        # Gazebo ends at SIGINT, and its child does not.
+        status, _, errors = self.play("hover", FAKE_CHILD="1")
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(self.events()[-1], "gazebo ends")
+
+
+class ProgramTest(unittest.TestCase):
+    def test_stops_a_program_that_ended_before_it_led_a_group(self):
+        # A Ctrl-C does it, when it comes as a program starts.
+        start = subprocess.Popen
+        with mock.patch.object(subprocess, "Popen", lambda *a, **k: start(*a, **{**k, "start_new_session": False})):
+            program = play_sequences.Program(["false"], subprocess.DEVNULL, None)
+        program.stop(limit=5)
+        self.assertEqual(program._process.returncode, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
