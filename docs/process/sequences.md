@@ -2,14 +2,16 @@
 
 Read by: anyone who writes or plays a flight sequence, a file of stick moves that a simulated drone
 flies with nobody at the radio, or who reads what was recorded of it.
-Changed: when the format of the file changes, how it is played or what is kept of it, after the
-owner's approval.
+Changed: when the format of the file changes, how it is played or what is kept of it, or when a
+sequence is added or removed, after the owner's approval.
 
 ## Table of contents <!-- omit from toc -->
 
 - [The file](#the-file)
+- [The sequences](#the-sequences)
 - [Play](#play)
 - [What a run holds](#what-a-run-holds)
+- [Two runs of one sequence](#two-runs-of-one-sequence)
 - [In the CI](#in-the-ci)
 
 ## The file
@@ -61,11 +63,35 @@ over the step, from those of the step before. The switch still moves at the star
 `ramp` holds for its step only.
 
 **Short steps.** A step shorter than a beat of the
-[scripted radio](../architecture/components/rc.md#the-scripted-radio) may never be sent.
+[scripted radio](../architecture/components/rc.md#the-scripted-radio) may never be sent. One whose
+length is not a whole number of beats may last up to a beat more or less: a turn and the one back
+have lengths in whole beats, or the drone may stay leaning.
 
 **Refusals.** A file is refused as a whole, with its line and the reason: not YAML, a second
 document, an unknown key or a key written twice, a required key missing, a value of the wrong
 kind or out of its range, no step.
+
+## The sequences
+
+They are in [`cpp/sequences/`](../../cpp/sequences). Each file says what the pilot does, `about`,
+and what to expect of the drone, `expect`; what each one is for:
+
+| Sequence        | What it is there to judge                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `arming`        | Which moves of the arm switch arm the drone on the ground, and which are refused.          |
+| `cut-and-rearm` | The same switch in the air, and what the shock with the ground leaves.                     |
+| `hover`         | How far the estimate drifts with no stick moved, and the drone with it.                    |
+| `rate-steps`    | How fast each axis reaches a rate from a hover, how far past it goes, and how it stops.    |
+| `rate-ramps`    | Whether the rate follows a stick that moves slowly, with no jump and no lag.               |
+| `flips`         | What turns at the largest rate leave on the estimated tilt, and for how long.              |
+| `fast-forward`  | Turns at about 10 m/s, against those from a hover.                                         |
+
+The flight is in acro: nothing holds the height, the place or the tilt. The lengths and the
+throttles were found by trying, for the drone to stay short of the
+[gates](../architecture/components/sim.md#the-drone-and-the-world) in front of its start, and, but
+for `arming` and `cut-and-rearm`, above the ground until it is cut. They hold for the model of the
+drone and the settings of the control that they were tried with: a change of either flies the same
+file elsewhere.
 
 ## Play
 
@@ -138,6 +164,24 @@ run, `seed`, and `sequences`, with these values for each sequence begun, `null` 
 | `line <n> of the telemetry cannot be read` | The CSV file is damaged at this line.                                                                                                                                                       |
 | `<program> does not stop`                  | A part of it survived even SIGKILL. Written after the reason before it, if there is one. The next sequences are played only if no Gazebo, `backend` or simulated flight controller is left. |
 | `interrupted`                              | A signal ended the script, Ctrl-C for instance. The sequences after it are not in `run.json`.                                                                                               |
+
+## Two runs of one sequence
+
+On one machine, two runs of the same commit record the same flight, to the last digit, from the
+first row to the end of the last step. The noise has one seed, Gazebo and the drone wait for each
+other at [each step](../architecture/components/sim.md#the-step), and the beat of the scripted radio
+is on the logical clock.
+
+Measured on the laptop on 2026-12-25, on commit `e6e4072`: every sequence played, then all of them
+again, each at 0.97 to 0.99 of the real time. Until the end of the last step of each, the two runs
+have the same 117 054 rows, with the same text in every column: 100 % of the samples of `sim`, of
+`attitude` and of `imu` are equal, and the largest gap of each of their groups is 0. Until then, the
+logs of the drone give the same steps and the same changes, at the same simulated times.
+
+After the last step, the two files may not end at the same row. The program goes on for 1 s of real
+time, in which Gazebo does not always make as many steps: the ends were up to 0.1 s apart, and the
+last row may hold a part of its groups only. Two runs are so compared up to the line `over` of
+`drone.log`.
 
 ## In the CI
 
