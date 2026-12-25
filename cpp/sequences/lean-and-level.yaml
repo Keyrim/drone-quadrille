@@ -1,0 +1,25 @@
+# The turns last a whole number of beats of the radio, 7 ms: a turn and the one back are as long.
+about: >
+  Waits for 15 s, as a real drone does. Turns a quarter to the right, away from the gates, leans
+  forward by 30 deg for 5 s, levels and rests for 5 s, leans by 15 deg for 3 s, levels and rests
+  for 3 s.
+expect: >
+  The estimated tilt stays that of the drone while it leans, and is level when the drone is: what
+  an angle mode asks of it. The sticks are centered while it leans: the drone keeps its tilt.
+steps:
+  - {name: waits, ms: 15000}
+  - {name: arms, ms: 500, arm: true}
+  - {name: climbs, ms: 1400, throttle: 0.30}
+  - {name: slows down, ms: 1660, throttle: 0}
+  - {name: hovers, ms: 504, throttle: 0.143}
+  - {name: turns a quarter right, ms: 476, yaw: 0.52}
+  - {name: stops, ms: 399, yaw: 0}
+  - {name: leans forward by 30 deg, ms: 154, pitch: 0.52, throttle: 0.143}
+  - {name: holds 30 deg, ms: 5000, pitch: 0}
+  - {name: levels from 30 deg, ms: 154, pitch: -0.52}
+  - {name: rests after 30 deg, ms: 5000, pitch: 0}
+  - {name: leans forward by 15 deg, ms: 77, pitch: 0.52, throttle: 0.142}
+  - {name: holds 15 deg, ms: 3000, pitch: 0}
+  - {name: levels from 15 deg, ms: 77, pitch: -0.52, throttle: 0.143}
+  - {name: rests after 15 deg, ms: 3010, pitch: 0}
+  - {name: disarms, ms: 1000, arm: false}

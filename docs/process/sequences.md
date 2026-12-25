@@ -81,15 +81,17 @@ kind or out of its range, no step.
 They are in [`cpp/sequences/`](../../cpp/sequences). Each file says what the pilot does, `about`,
 and what to expect of the drone, `expect`; what each one is for:
 
-| Sequence        | What it is there to judge                                                                  |
-| --------------- | ------------------------------------------------------------------------------------------ |
-| `arming`        | Which moves of the arm switch arm the drone on the ground, and which are refused.          |
-| `cut-and-rearm` | The same switch in the air, and what the shock with the ground leaves.                     |
-| `hover`         | How far the estimate drifts with no stick moved, and the drone with it.                    |
-| `rate-steps`    | How fast each axis reaches a rate from a hover, how far past it goes, and how it stops.    |
-| `rate-ramps`    | Whether the rate follows a stick that moves slowly, with no jump and no lag.               |
-| `flips`         | What turns at the largest rate leave on the estimated tilt, and for how long.              |
-| `fast-forward`  | Turns at about 10 m/s, against those from a hover.                                         |
+| Sequence         | What it is there to judge                                                               |
+| ---------------- | --------------------------------------------------------------------------------------- |
+| `arming`         | Which moves of the arm switch arm the drone on the ground, and which are refused.       |
+| `cut-and-rearm`  | The same switch in the air, and what the shock with the ground leaves.                  |
+| `hover`          | How far the estimate drifts with no stick moved, and the drone with it.                 |
+| `rate-steps`     | How fast each axis reaches a rate from a hover, how far past it goes, and how it stops. |
+| `rate-ramps`     | Whether the rate follows a stick that moves slowly, with no jump and no lag.            |
+| `flips`          | What turns at the largest rate leave on the estimated tilt, and for how long.           |
+| `fast-forward`   | Turns at about 10 m/s, against those from a hover.                                      |
+| `lean-and-level` | The estimated tilt when the drone levels after a long lean.                             |
+| `zigzag`         | The same after quick changes of side, where the thrust averages to the gravity.         |
 
 The flight is in acro: nothing holds the height, the place or the tilt. The lengths and the
 throttles were found by trying, for the drone to stay short of the
@@ -97,6 +99,9 @@ throttles were found by trying, for the drone to stay short of the
 for `arming` and `cut-and-rearm`, above the ground until it is cut. They hold for the model of the
 drone and the settings of the control that they were tried with: a change of either flies the same
 file elsewhere.
+
+`lean-and-level` and `zigzag` wait for 15 s on the ground before they arm, as a real drone does: the
+estimate has the time to learn the offset of the gyroscope. The others arm after 1 s.
 
 ## Play
 
