@@ -111,7 +111,7 @@ namespace
 
         EXPECT_EQ(filter.learntOffset().x, 0.0F);
         EXPECT_FALSE(filter.hasNorth());
-        // With the first gains again.
+        // With the fast gains of the ground again.
         flight.run(6.0F, turns::still);
         EXPECT_LT(flight.tilt(), 2.0);
     }
