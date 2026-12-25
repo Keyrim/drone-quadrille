@@ -12,11 +12,11 @@ namespace quadrille::attitude
 {
 
 /** @brief The demand of each axis for a rate off by 1 rad/s */
-inline constexpr imu::Vector3 PROPORTIONAL_GAINS{.x = 0.0236F, .y = 0.0288F, .z = 0.0692F};
+inline constexpr imu::Vector3 PROPORTIONAL_GAINS{.x = 0.0236F, .y = 0.0288F, .z = 0.12F};
 
 /** @brief What the demand of each axis takes in a second, for a rate off by 1 rad/s and a setpoint
  *         that does not move */
-inline constexpr imu::Vector3 INTEGRAL_GAINS{.x = 0.141F, .y = 0.174F, .z = 0.207F};
+inline constexpr imu::Vector3 INTEGRAL_GAINS{.x = 0.141F, .y = 0.174F, .z = 0.069F};
 
 /** @brief The frequency above which the moves of the setpoint are filtered out, in Hz, to tell a
  *         fast one: the setpoint is then away from what is filtered */

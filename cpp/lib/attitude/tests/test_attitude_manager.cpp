@@ -1008,7 +1008,7 @@ namespace
 
     TEST_F(AttitudeManagerTest, PublishesTheControl)
     {
-        constexpr RateSetpoint EVERY_AXIS{.rate = {.x = 1.0F, .y = -2.0F, .z = 0.5F},
+        constexpr RateSetpoint EVERY_AXIS{.rate = {.x = 1.0F, .y = -2.0F, .z = 0.25F},
                                           .throttle = 0.4F};
         ready();
         m_manager.setSetpoint(EVERY_AXIS);

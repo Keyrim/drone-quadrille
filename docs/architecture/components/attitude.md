@@ -273,7 +273,10 @@ A demand is what each motor adds or takes off, as a share of the most that it gi
 The settings, with what each one is for, are in
 [control_settings.hpp](../../../cpp/lib/attitude/include/attitude/constants/control_settings.hpp).
 They are those of a typical 5-inch, chosen on a calculated drone, and one set serves the
-board and the simulation ([debt](#debt)).
+board and the simulation ([debt](#debt)). The yaw leans on its proportional, and little on its
+integral: the friction that it holds against does not keep its direction in the room, it turns
+with the drone. In a yaw and a roll together, what the integral holds against it is carried
+onto the pitch ([risks](#risks)).
 
 `RateController` has no clock and no log: the tests fly it on a made-up drone, with its
 mass, its motors and their delay.
@@ -414,6 +417,10 @@ None.
   whatever the tilt, and is taken for it, by up to 6° in a second. In simulation, two rolls
   then two flips in a row leave the vertical within 2.3°, and the largest gap of the
   [flights played](../../process/sequences.md) is 2.9°.
+- **A yaw and a roll together** drift on the pitch. A yaw rubs, by a torque fixed to the drone,
+  and the integral that holds against it turns as if it were fixed to the room: at 200 °/s
+  around both, the pitch drifts by 6 °/s on the calculated drone. The torque of the friction
+  could be asked from the rate wanted, as that of the spin, once it is measured on the drone.
 - **A turn at speed** goes further than asked, by the drag of the rotors: in simulation, from 8.4 m/s,
   28 % past, then 0.29 s to stop once released ([tests](../../process/tests.md#manual-tests)).
 - **A drone powered on in the hand**, then put down and armed at once, may be several

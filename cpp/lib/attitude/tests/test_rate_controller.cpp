@@ -40,7 +40,7 @@ namespace
 
     /** @brief What the integral takes in a sample of a rate off by 1 rad/s on each axis, that was
      *         not asked in the sample before */
-    constexpr Vector3 A_SAMPLE_LATER{.x = 0.000137F, .y = 0.000169F, .z = 0.000202F};
+    constexpr Vector3 A_SAMPLE_LATER{.x = 0.000137F, .y = 0.000169F, .z = 0.000067F};
 
     /** @brief A second, in samples */
     constexpr int SECOND = 1000;
@@ -141,7 +141,7 @@ namespace
                    NEAR);
         m_controller.reset();
         expectNear(sample({.rate = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .throttle = HALF}),
-                   {.x = 0.0F, .y = 0.0F, .z = 0.0692F},
+                   {.x = 0.0F, .y = 0.0F, .z = 0.12F},
                    NEAR);
     }
 
@@ -161,7 +161,7 @@ namespace
         const Vector3 last = samples(SECOND, setpoint);
 
         expectNear({.x = last.x - first.x, .y = last.y - first.y, .z = last.z - first.z},
-                   {.x = 0.03525F, .y = 0.0435F, .z = 0.05175F},
+                   {.x = 0.03525F, .y = 0.0435F, .z = 0.01725F},
                    NEAR_SUM);
     }
 
@@ -219,18 +219,18 @@ namespace
 
     TEST_F(RateControllerTest, TheIntegralIsHeldBackInAFastMove)
     {
-        // The drone still for 100 ms, while the setpoint filtered is far behind: the proportional
+        // The drone still for 80 ms, while the setpoint filtered is far behind: the proportional
         // alone.
         constexpr std::array<std::pair<Vector3, Vector3>, 3> MOVES{
             {{{.x = 10.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.236F, .y = 0.0F, .z = 0.0F}},
              {{.x = 0.0F, .y = 10.0F, .z = 0.0F}, {.x = 0.0F, .y = 0.288F, .z = 0.0F}},
-             {{.x = 0.0F, .y = 0.0F, .z = 5.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.346F}}}};
+             {{.x = 0.0F, .y = 0.0F, .z = 4.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.48F}}}};
         for (const auto &[rate, expected] : MOVES)
         {
             m_controller.reset();
             static_cast<void>(samples(10, {.rate = {}, .throttle = HALF}));
 
-            expectNear(samples(100, {.rate = rate, .throttle = HALF}), expected, NEAR);
+            expectNear(samples(80, {.rate = rate, .throttle = HALF}), expected, NEAR);
         }
     }
 
@@ -447,7 +447,7 @@ namespace
 
     TEST(RateLoopTest, TheYawReachesItsRate)
     {
-        expectReached(&Vector3::z, 200.0F * DEG, 250, 0.05F);
+        expectReached(&Vector3::z, 200.0F * DEG, 200, 0.05F);
     }
 
     TEST(RateLoopTest, TurnsAroundTwoAxesAtOnce)
@@ -456,6 +456,7 @@ namespace
         RateController controller;
         ASSERT_TRUE(controller.init());
         MadeUpDrone drone(controller, 10);
+        drone.yawFriction = 0.0F; // The torque of the spin alone.
         drone.run(SECOND / 5, {.rate = {}, .throttle = 0.14F});
 
         drone.run(SECOND, {.rate = {.x = RATE, .y = 0.0F, .z = RATE}, .throttle = 0.14F});
@@ -463,6 +464,23 @@ namespace
         EXPECT_NEAR(drone.rate().x, RATE, 0.03F * RATE);
         EXPECT_NEAR(drone.rate().y, 0.0F, 5.0F * DEG);
         EXPECT_NEAR(drone.rate().z, RATE, 0.03F * RATE);
+    }
+
+    TEST(RateLoopTest, AYawInARollDriftsLittle)
+    {
+        // What the integral holds against the friction of the yaw turns with the drone too, onto
+        // the pitch.
+        constexpr float RATE = 200.0F * DEG;
+        RateController controller;
+        ASSERT_TRUE(controller.init());
+        MadeUpDrone drone(controller, 10);
+        drone.run(SECOND / 5, {.rate = {}, .throttle = 0.14F});
+
+        drone.run(SECOND, {.rate = {.x = RATE, .y = 0.0F, .z = RATE}, .throttle = 0.14F});
+
+        EXPECT_NEAR(drone.rate().x, RATE, 8.0F * DEG);
+        EXPECT_NEAR(drone.rate().y, 0.0F, 8.0F * DEG);
+        EXPECT_NEAR(drone.rate().z, RATE, 0.1F * RATE);
     }
 
     /** @brief Hold the three sticks at their ends and the throttle at 1, for 2 s */
