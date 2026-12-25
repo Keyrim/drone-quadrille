@@ -22,6 +22,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace quadrille::rc
 {
@@ -366,7 +367,18 @@ SequenceResult parseRcSequence(std::string_view text, RcSequence &sequence, std:
     // yaml-cpp throws on a text that is not YAML, and on a node read as another type (CPP-5).
     try
     {
-        const SequenceResult result = readSequence(YAML::Load(std::string{text}), parsed, error);
+        // All of them, as Load() reads the first and drops the others without a word.
+        const std::vector<YAML::Node> documents = YAML::LoadAll(std::string{text});
+        if (documents.size() > 1)
+        {
+            return refuse(SequenceResult::NOT_YAML,
+                          documents.at(1).Mark(),
+                          "a second document, and a sequence is one only",
+                          error);
+        }
+        // None at all in a text with nothing but comments.
+        const SequenceResult result =
+            readSequence(documents.empty() ? YAML::Node{} : documents.front(), parsed, error);
         if (result != SequenceResult::OK)
         {
             return result;

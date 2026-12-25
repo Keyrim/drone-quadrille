@@ -61,6 +61,6 @@ over the step, from those of the step before. The switch still moves at the star
 that may never be sent. The values it sets are still kept by the steps after it, and its length
 still counts.
 
-**Refusals.** A file is refused as a whole, with its line and the reason: not YAML, an unknown
-key or a key written twice, a required key missing, a value of the wrong kind or out of its
-range, no step.
+**Refusals.** A file is refused as a whole, with its line and the reason: not YAML, a second
+document, an unknown key or a key written twice, a required key missing, a value of the wrong
+kind or out of its range, no step.

@@ -13,7 +13,7 @@ namespace quadrille::rc
 enum class SequenceResult : std::uint8_t
 {
     OK,        ///< A sequence
-    NOT_YAML,  ///< Not YAML
+    NOT_YAML,  ///< Not YAML, or more than one document
     BAD_KEY,   ///< A key is unknown, or written twice
     MISSING,   ///< A required key is missing
     BAD_VALUE, ///< A value is not of its kind, or out of its range

@@ -102,6 +102,14 @@ namespace
         EXPECT_EQ(m_sequence.steps.at(0).length, std::chrono::milliseconds{4294967295});
     }
 
+    TEST_F(RcSequenceYaml, ADocumentMarkedAtItsStartIsRead)
+    {
+        ASSERT_EQ(parse("---\nabout: a\nsteps:\n  - {name: waits, ms: 1}\n"), SequenceResult::OK)
+            << m_error;
+
+        EXPECT_EQ(m_sequence.steps.size(), 1U);
+    }
+
     TEST_F(RcSequenceYaml, AStepKeepsTheValuesOfTheOneBefore)
     {
         ASSERT_EQ(parse(FOUR_STEPS), SequenceResult::OK) << m_error;
@@ -196,6 +204,10 @@ namespace
     {
         using enum SequenceResult;
         return {
+            {.text = "about: a\nsteps:\n  - {name: a, ms: 1}\n---\n  - {name: b, ms: 1}\n",
+             .result = NOT_YAML,
+             .line = 5,
+             .named = "second document"},
             {.text = "about: a\nsteps: [1\n", .result = NOT_YAML, .line = 3, .named = "not YAML"},
             {.text = withEntry("rol: 0"), .result = BAD_KEY, .line = 4, .named = "'rol'"},
             {.text = "about: a\nspeed: 2\nsteps:\n  - {name: a, ms: 1}\n",

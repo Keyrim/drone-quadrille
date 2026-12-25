@@ -334,6 +334,10 @@ same `RcManager`. A script is a list of steps, `RcScriptStep`
 its channels at its start and at its end. In between, each channel goes in a straight line,
 to the nearest µs. After the last step, its end goes on.
 
+The steps may be read from a YAML file, by `parseRcSequence()`
+([rc_sequence_yaml.hpp](../../../cpp/lib/rc/include/rc/linux/rc_sequence_yaml.hpp)); the format
+of the file is in [flight sequences](../../process/sequences.md#the-file).
+
 **The beat.** A timer of the logical clock beats every 7 ms, as iBUS does. The place in the
 script is the number of beats since the first one, times 7 ms: no time is read
 ([CPP-22](../../../rules/coding-rules/cpp.md#cpp-22-the-logical-time-is-never-compared-by-hand)).
