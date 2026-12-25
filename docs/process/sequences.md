@@ -167,20 +167,21 @@ run, `seed`, and `sequences`, with these values for each sequence begun, `null` 
 
 ## Two runs of one sequence
 
-On one machine, two runs of the same commit record the same flight, to the last digit, from the
-first row to the end of the last step. The noise has one seed, Gazebo and the drone wait for each
-other at [each step](../architecture/components/sim.md#the-step), and the beat of the scripted radio
-is on the logical clock.
+Three things are there for two runs of the same code to be the same flight: the noise has one seed,
+Gazebo and the drone wait for each other at
+[each step](../architecture/components/sim.md#the-step), and the beat of the scripted radio is on
+the logical clock.
 
-Measured on the laptop on 2026-12-25, on commit `e6e4072`: every sequence played, then all of them
-again, each at 0.97 to 0.99 of the real time. Until the end of the last step of each, the two runs
-have the same 117 054 rows, with the same text in every column: 100 % of the samples of `sim`, of
-`attitude` and of `imu` are equal, and the largest gap of each of their groups is 0. Until then, the
-logs of the drone give the same steps and the same changes, at the same simulated times.
+Measured on 2026-12-25, on commit `e6e4072`, on one laptop that was not loaded: the seven sequences
+were played, then played again, each at 0.97 to 0.99 of the real time. From the first row to the end
+of the last step of each, the two runs had the same 117 054 rows, with the same text in every
+column: 100 % of the samples of `sim`, of `attitude` and of `imu` were equal, and the largest gap of
+each of their groups was 0. The logs of the drone gave the same steps and the same changes, at the
+same simulated times. A loaded machine was not tried.
 
-After the last step, the two files may not end at the same row. The program goes on for 1 s of real
-time, in which Gazebo does not always make as many steps: the ends were up to 0.1 s apart, and the
-last row may hold a part of its groups only. Two runs are so compared up to the line `over` of
+After the last step, the two files did not always end at the same row, up to 0.1 s apart, and the
+last row could hold a part of its groups only: the program goes on for 1 s of real time, in which
+Gazebo does not always make as many steps. Two runs are so compared up to the line `over` of
 `drone.log`.
 
 ## In the CI
