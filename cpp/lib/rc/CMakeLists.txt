@@ -43,6 +43,9 @@ if(QUADRILLE_NODE STREQUAL "linux")
         LIBS quadrille-rc-linux quadrille-diag-linux telemetry-test-support
     )
     target_include_directories(rc-tests PRIVATE tests ../diag/tests ../uart/tests)
+    # The flight sequences of the repository, which a test reads.
+    target_compile_definitions(rc-tests
+        PRIVATE QUADRILLE_SEQUENCES_DIR="${PROJECT_SOURCE_DIR}/sequences")
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")

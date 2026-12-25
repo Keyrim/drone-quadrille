@@ -140,6 +140,7 @@ endif()
 
 if(QUADRILLE_NODE STREQUAL "linux")
     add_subdirectory(app/flight-controller/sim)
+    add_subdirectory(app/flight-controller/scripted)
     add_subdirectory(app/backend)
     # The test programs of the laptop, built with every target: the CI compiles them.
     add_subdirectory(check/linux)

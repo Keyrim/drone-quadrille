@@ -1,0 +1,15 @@
+about: >
+  Climbs, then holds a hover for 20 s, the sticks centered: how far the estimate drifts, and the
+  drone with it.
+expect: >
+  Arms as the step "arms" starts, and stays armed until "disarms", which cuts the motors in the air:
+  the drone then falls. Between the climb and the cut, it does not come down to the ground. The
+  angular rate stays about 0 around the three axes. The estimated tilt follows the exact one.
+  Nothing holds the height, the place or the tilt in acro: a slow drift of the three is no fault.
+steps:
+  - {name: waits, ms: 1000}
+  - {name: arms, ms: 500, arm: true}
+  - {name: climbs, ms: 1400, throttle: 0.30}
+  - {name: slows down, ms: 1600, throttle: 0}
+  - {name: hovers, ms: 20000, throttle: 0.143}
+  - {name: disarms, ms: 1000, arm: false}

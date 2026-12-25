@@ -8,9 +8,17 @@ target_link_libraries(flight-controller-sim-components
     PRIVATE quadrille-warnings
 )
 
+# The simulated drone, whole but for its pilot, which each program gives.
+add_library(flight-controller-sim-body STATIC simulated_drone.cpp)
+target_include_directories(flight-controller-sim-body PUBLIC .)
+target_link_libraries(flight-controller-sim-body
+    PUBLIC quadrille-rc quadrille-time quadrille-diag
+    PRIVATE
+        flight-controller-sim-components
+        quadrille-sim quadrille-attitude quadrille-time-linux quadrille-diag-linux
+        quadrille-diag-ground quadrille-datalink-linux quadrille-telemetry quadrille-warnings
+)
+target_compile_definitions(flight-controller-sim-body PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})
+
 quadrille_linux_executable(flight-controller-sim main.cpp)
-target_link_libraries(flight-controller-sim PRIVATE
-    flight-controller-sim-components
-    quadrille-sim quadrille-attitude quadrille-rc-linux quadrille-time-linux quadrille-diag-linux
-    quadrille-diag-ground quadrille-datalink-linux quadrille-telemetry)
-target_compile_definitions(flight-controller-sim PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})
+target_link_libraries(flight-controller-sim PRIVATE flight-controller-sim-body quadrille-rc-linux)

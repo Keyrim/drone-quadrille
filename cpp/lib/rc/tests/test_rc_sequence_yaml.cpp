@@ -6,12 +6,18 @@
 #include "rc/models/rc_commands.hpp"
 #include "rc/utilities/rc_scaling.hpp"
 
+#include <act_os/clock.hpp>
+
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace quadrille::rc
@@ -23,6 +29,7 @@ namespace
     // the widths they give are the cases themselves
 
     using std::chrono_literals::operator""ms;
+    using std::chrono_literals::operator""s;
 
     constexpr std::string_view FOUR_STEPS =
         "about: Arms, rolls, then climbs.\n"
@@ -349,6 +356,56 @@ namespace
             expectError(m_error, refusal);
             expectOld(m_sequence);
         }
+    }
+
+    /** @brief The sequences of the repository */
+    std::vector<std::filesystem::path> sequenceFiles()
+    {
+        std::vector<std::filesystem::path> files;
+        std::error_code error;
+        for (const auto &entry :
+             std::filesystem::directory_iterator{QUADRILLE_SEQUENCES_DIR, error})
+        {
+            if (entry.path().extension() == ".yaml")
+            {
+                files.push_back(entry.path());
+            }
+        }
+        return files;
+    }
+
+    /** @brief The length of a whole script */
+    act::os::Clock::duration lengthOf(const std::vector<RcScriptStep> &steps)
+    {
+        act::os::Clock::duration length{};
+        for (const RcScriptStep &step : steps)
+        {
+            length += step.length;
+        }
+        return length;
+    }
+
+    TEST_F(RcSequenceYaml, TheSequencesOfTheRepositoryAreRead)
+    {
+        const std::vector<std::filesystem::path> files = sequenceFiles();
+        ASSERT_FALSE(files.empty()) << "no .yaml in " << QUADRILLE_SEQUENCES_DIR;
+
+        act::os::Clock::duration together{};
+        for (const std::filesystem::path &path : files)
+        {
+            SCOPED_TRACE(path.string());
+            std::ifstream file{path};
+            ASSERT_TRUE(file.is_open());
+            const std::string text{std::istreambuf_iterator<char>{file}, {}};
+
+            ASSERT_EQ(parse(text), SequenceResult::OK) << m_error;
+
+            EXPECT_FALSE(m_sequence.expect.empty());
+            const act::os::Clock::duration length = lengthOf(m_sequence.steps);
+            EXPECT_LT(length, 40s);
+            together += length;
+        }
+        EXPECT_LT(together, 300s);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

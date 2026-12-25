@@ -63,18 +63,18 @@ drone side, an [active object](#the-active-object), and the timer managers
 of its two clocks, `time::Clocks` ([time](time.md)). Its lock is an
 `act::os::Mutex`, which `act_os` makes for each node.
 
-| Program                   | The object of `telemetry` and its clocks                                                                                                                |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `flight-controller-board` | A task of FreeRTOS at `configMAX_PRIORITIES - 5`, below the object of `datalink`, with a stack of 3 KB; the timer manager of the board for both clocks. |
-| `flight-controller`       | A thread of the laptop; the timers of the laptop for the system clock, those of [sim](sim.md) for the logical clock.                                    |
+| Program                                               | The object of `telemetry` and its clocks                                                                                                                |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `flight-controller-board`                             | A task of FreeRTOS at `configMAX_PRIORITIES - 5`, below the object of `datalink`, with a stack of 3 KB; the timer manager of the board for both clocks. |
+| `flight-controller-sim`, `flight-controller-scripted` | A thread of the laptop; the timers of the laptop for the system clock, those of [sim](sim.md) for the logical clock.                                    |
 
 The program also gives the two [queues](#publishing-and-the-queues) their
 size, with a `SampleQueueBuffers`, and the uplink its slots of samples:
 
-| Program                   | Each queue | Slots of samples |
-| ------------------------- | ---------- | ---------------- |
-| `flight-controller-board` | 1 152 B    | 64               |
-| `flight-controller`       | 16 384 B   | 1 024            |
+| Program                                               | Each queue | Slots of samples |
+| ----------------------------------------------------- | ---------- | ---------------- |
+| `flight-controller-board`                             | 1 152 B    | 64               |
+| `flight-controller-sim`, `flight-controller-scripted` | 16 384 B   | 1 024            |
 
 The board keeps them to its RAM; the simulation has no such limit, and
 takes groups published at 1000 Hz.

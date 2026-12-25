@@ -111,12 +111,18 @@ its variants, is one CMake target, which exists only in the preset of its
 node. Nothing else selects what is built: no preset and no CMake option
 chooses a container or a variant.
 
-| Target                    | Preset      |
-| ------------------------- | ----------- |
-| `flight-controller-board` | `stm32f405` |
-| `flight-controller-sim`   | `linux`     |
-| `gateway`                 | `esp32c3`   |
-| `backend`                 | `linux`     |
+| Target                       | Preset      |
+| ---------------------------- | ----------- |
+| `flight-controller-board`    | `stm32f405` |
+| `flight-controller-sim`      | `linux`     |
+| `flight-controller-scripted` | `linux`     |
+| `gateway`                    | `esp32c3`   |
+| `backend`                    | `linux`     |
+
+One variant has two targets, `sim` of the flight controller, which differ by who flies the drone:
+the pilot, with the radio, for `flight-controller-sim`, a [file of stick moves](sequences.md) for
+`flight-controller-scripted`. The rest is one library, `flight-controller-sim-body`
+([simulated_drone.hpp](../../cpp/app/flight-controller/sim/simulated_drone.hpp)).
 
 The test programs of the boards are targets of their preset too, beside
 the containers: the board checks of [Commands](#commands). The laptop has

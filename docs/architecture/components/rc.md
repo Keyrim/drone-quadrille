@@ -131,9 +131,10 @@ tested on the laptop, over
 `FakeUartPort` of [uart](uart.md#variants), `ManualActiveObject` of
 `act_ao` and `ManualTimerManager` of `act_timer`.
 
-In simulation, `flight-controller` makes a `UsbRadioBackend` over an `EvdevRadioPort`,
-and gives the manager an object that [the steps](sim.md#the-step) run. It makes the
-backend before the manager, and calls its `stop()` before it destroys the manager.
+In simulation, `flight-controller` makes a `UsbRadioBackend` over an `EvdevRadioPort`, or a
+`ScriptedRcBackend` in the program that a [file](../../process/sequences.md) flies, and gives the
+manager an object that [the steps](sim.md#the-step) run. It makes the backend before the manager,
+and calls its `stop()` before it destroys the manager.
 
 [flight](flight.md) is the listener that takes the commands, in simulation. On the board,
 `flight-controller` runs without it, and gives `rc` no listener: the commands are only
