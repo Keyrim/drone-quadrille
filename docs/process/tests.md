@@ -20,7 +20,7 @@ owner's approval.
 | ----------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
 | Unit        | A library alone, its code for a board replaced by its code for the laptop or by a test double. | The laptop alone, in the devcontainer or the CI. | `ctest --preset linux`, from `cpp/`.                                                                                        |
 | Board check | The code of a library for one board, on that board.                                            | The board, on the bench, through its probe.      | `<library>-board-check`, run as its `check.gdb` says; the test program of each board, as [manual tests](#manual-tests) say. |
-| Simulation  | A phase of the [story](../specs/scenarios/scenarios.md), through the containers.               | The simulation platform.                         | TBD.                                                                                                                        |
+| Simulation  | A phase of the [story](../specs/scenarios/scenarios.md), through the containers.               | The simulation platform.                         | `scripts/play.sh`: the [flight sequences](sequences.md).                                                                    |
 | Bench       | A phase of the story, on the real hardware, propellers removed.                                | The bench platform.                              | By hand: [manual tests](#manual-tests).                                                                                     |
 | Free flight | A phase of the story, flown.                                                                   | The free flight platform.                        | By hand: [manual tests](#manual-tests).                                                                                     |
 
@@ -223,8 +223,11 @@ memory for another. Each test, or the relay, prints the heap free before
 its links start, then, at its end, the least heap ever free and the stack
 each of its tasks left free.
 
-TBD: how the simulation level runs, and what it reads to pass or fail;
-blocked by the design of the simulation, not done yet.
+The simulation level plays the [flight sequences](sequences.md): the drone arms, flies in acro
+and is disarmed, through Gazebo, its own program and the `backend`. It proves nothing by itself:
+`scripts/play.sh` tells only whether each sequence was played to its end, and how the drone flew
+is judged by [an analysis](sequences.md#the-analysis), asked for by hand. TBD: the checks that
+pass or fail on a flight; blocked by the history of the runs, which is to tell what is normal.
 
 ## Test doubles
 
@@ -260,12 +263,12 @@ that library, by hand, on the board. A fixed bug gets its test
 
 How each [quality goal](../specs/context.md#quality-goals) is verified.
 
-| Goal                | Verified by                                                                                                                                                                                                    |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| QG-1. Safety        | The stop delay, measured on the bench with a logic analyser, from the gesture on the radio link to the motor cut on the DShot lines. Each failsafe trigger, provoked on the bench.                             |
-| QG-2. Testability   | The timeouts under accelerated and paused time: the unit tests of `sim` and of the components on `ManualTimerManager`. TBD: each phase played in simulation; blocked by the design of the simulation.          |
-| QG-3. Observability | The delay from power-up to the drone seen on the ground, read in the logs of the ground. TBD: the recording after a loss of the data link, and an error raised then cleared; blocked by `recorder` and `diag`. |
-| QG-4. Multi-drone   | Not verified: nothing yet exchanges with several drones. TBD; blocked by a launcher of several simulated drones.                                                                                               |
+| Goal                | Verified by                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| QG-1. Safety        | The stop delay, measured on the bench with a logic analyser, from the gesture on the radio link to the motor cut on the DShot lines. Each failsafe trigger, provoked on the bench.                                                                                                                                                                                                                                             |
+| QG-2. Testability   | The timeouts under accelerated and paused time: the unit tests of `sim` and of the components on `ManualTimerManager`. The arming and the flight in acro, played in simulation: the [flight sequences](sequences.md), judged by [an analysis](sequences.md#the-analysis). TBD: the checks of them that pass or fail, blocked by the history of the runs; the other phases and modes, blocked by the components that play them. |
+| QG-3. Observability | The delay from power-up to the drone seen on the ground, read in the logs of the ground. TBD: the recording after a loss of the data link, and an error raised then cleared; blocked by `recorder` and `diag`.                                                                                                                                                                                                                 |
+| QG-4. Multi-drone   | Not verified: nothing yet exchanges with several drones. TBD; blocked by a launcher of several simulated drones.                                                                                                                                                                                                                                                                                                               |
 
 ## Motors on the bench
 

@@ -20,12 +20,13 @@ committed.
 
 Load what the task needs, on top of `rules/global.md`:
 
-| Task                               | Load                                                                                                                                         |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Documentation                      | `rules/`, `rules/coding-rules/markdown.md`, and [Documentation work](#documentation-work).                                                   |
-| Code of a component or a program   | `rules/contributing.md`, the coding rules of each language touched, `docs/process/setup.md`, the doc of each component touched and its ADRs. |
-| Build, toolchain, devcontainer, CI | `rules/contributing.md`, `docs/process/build.md`, `docs/process/setup.md`, `.devcontainer/README.md`.                                        |
-| Flash, debug or wire a board       | `docs/hardware/hardware.md`, `docs/process/setup.md`.                                                                                        |
+| Task                                       | Load                                                                                                                                         |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Documentation                              | `rules/`, `rules/coding-rules/markdown.md`, and [Documentation work](#documentation-work).                                                   |
+| Code of a component or a program           | `rules/contributing.md`, the coding rules of each language touched, `docs/process/setup.md`, the doc of each component touched and its ADRs. |
+| Build, toolchain, devcontainer, CI         | `rules/contributing.md`, `docs/process/build.md`, `docs/process/setup.md`, `.devcontainer/README.md`.                                        |
+| Flash, debug or wire a board               | `docs/hardware/hardware.md`, `docs/process/setup.md`.                                                                                        |
+| Analysis of the flights played from a file | `docs/process/sequences.md`, the docs of `flight`, `attitude`, `sim` and `telemetry`.                                                        |
 
 The doc of a component is in `docs/architecture/components/`; the
 components and what they pass are in
