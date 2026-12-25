@@ -30,14 +30,16 @@ FlightComponents::FlightComponents(time::Clocks clocks,
                                    esc::AbsEscBackend &motors,
                                    rc::AbsRcBackend &radio,
                                    attitude::AbsAttitudeFilter &filter,
-                                   attitude::AbsAttitudeListener &listener)
+                                   attitude::AbsAttitudeListener &listener,
+                                   attitude::AbsAttitudeFilter *observed)
     : m_clocks(clocks),
       m_diag(diag),
       m_sim(sim),
       m_motors(motors),
       m_radio(radio),
       m_filter(filter),
-      m_attitudeListener(listener)
+      m_attitudeListener(listener),
+      m_observed(observed)
 {
 }
 
@@ -68,7 +70,8 @@ FlightComponents::StartResult FlightComponents::start(telemetry::TelemetryNode &
                                                              motor,
                                                              m_filter,
                                                              m_attitudeEvents,
-                                                             m_attitudeListener);
+                                                             m_attitudeListener,
+                                                             m_observed);
     if (!attitude.init())
     {
         logger.error() << "attitude did not start: no attitude, no sensor, no flight, no rc";

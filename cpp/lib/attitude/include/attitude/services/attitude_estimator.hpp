@@ -1,5 +1,6 @@
 #pragma once
 
+#include "attitude/models/quaternion.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/types/field_result.hpp"
 #include "attitude/types/heading_state.hpp"
@@ -55,10 +56,14 @@ class AttitudeEstimator : public act::foundation::AbsService
      * @param filter What makes the orientation, given nothing by anyone else; must outlive the
      *        service
      * @param listener Told the attitude; must outlive the service
+     * @param observed A second filter, given each call that the first one is, just after it, and
+     *        whose answers change nothing of the attitude told; nullptr for none, else it must
+     *        outlive the service
      */
     AttitudeEstimator(diag::DiagManager &diag,
                       AbsAttitudeFilter &filter,
-                      AbsAttitudeListener &listener);
+                      AbsAttitudeListener &listener,
+                      AbsAttitudeFilter *observed = nullptr);
 
     /** @brief Nothing special */
     ~AttitudeEstimator() override = default;
@@ -94,6 +99,14 @@ class AttitudeEstimator : public act::foundation::AbsService
      */
     [[nodiscard]] imu::Vector3 learntOffset() const;
 
+    /**
+     * @brief Get the orientation that the observed filter makes, at the last sample
+     * @note As learntOffset().
+     * @return None without an observed filter, unless READY, or when one of its numbers is not
+     *         finite
+     */
+    [[nodiscard]] std::optional<Quaternion> observedOrientation() const;
+
   private:
     /**
      * @brief Follow a new state of the IMU: lost, or a start from nothing
@@ -124,6 +137,10 @@ class AttitudeEstimator : public act::foundation::AbsService
                 const imu::Vector3 &acceleration,
                 act::os::Clock::time_point time);
 
+    /** @brief Keep the orientation of the observed filter, if there is one; logs the first one
+     *         since a start that is not finite */
+    void lookAtObserved();
+
     /** @brief Count a sample without an accepted field; at the last one, the heading is DRIFTING */
     void countWithoutField();
 
@@ -145,6 +162,8 @@ class AttitudeEstimator : public act::foundation::AbsService
     diag::Logger m_logger;
     AbsAttitudeFilter &m_filter;
     AbsAttitudeListener &m_listener;
+    AbsAttitudeFilter *m_observed;                   ///< nullptr for none
+    std::optional<Quaternion> m_observedOrientation; ///< At the last sample
     /** @brief The state last told, none before the first call of imu */
     std::optional<AttitudeState> m_state;
     HeadingState m_heading{HeadingState::DRIFTING};
@@ -158,6 +177,8 @@ class AttitudeEstimator : public act::foundation::AbsService
     /** @brief What was logged since the IMU is MEASURING: the next ones are not (CPP-18) */
     bool m_isNotFiniteLogged{false};
     bool m_isNoGravityLogged{false};
+    /** @brief The same, since the last start */
+    bool m_isNoNumberLogged{false};
     std::uint32_t m_gathered{0};         ///< The samples gathered for the start
     imu::Vector3 m_accelerations;        ///< Their sum, in m/s^2
     std::optional<imu::Vector3> m_field; ///< The last field since the start began

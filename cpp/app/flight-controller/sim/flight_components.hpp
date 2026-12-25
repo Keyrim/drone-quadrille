@@ -88,6 +88,8 @@ class FlightComponents
      * @param radio Where rc takes its frames; must outlive the components
      * @param filter What makes the orientation of the drone; must outlive the components
      * @param listener Told each attitude, in a step; must outlive the components
+     * @param observed A second filter, whose angles are published only; nullptr for none, else it
+     *        must outlive the components
      */
     FlightComponents(time::Clocks clocks,
                      diag::DiagManager &diag,
@@ -95,7 +97,8 @@ class FlightComponents
                      esc::AbsEscBackend &motors,
                      rc::AbsRcBackend &radio,
                      attitude::AbsAttitudeFilter &filter,
-                     attitude::AbsAttitudeListener &listener);
+                     attitude::AbsAttitudeListener &listener,
+                     attitude::AbsAttitudeFilter *observed = nullptr);
 
     /**
      * @brief Start esc, then motor, which have no object, then attitude, then its object, then
@@ -129,6 +132,7 @@ class FlightComponents
     rc::AbsRcBackend &m_radio;
     attitude::AbsAttitudeFilter &m_filter;
     attitude::AbsAttitudeListener &m_attitudeListener;
+    attitude::AbsAttitudeFilter *m_observed; ///< nullptr for none
 
     // The queues before the managers, which post to them until they are destroyed.
     sim::StepActiveObject<rc::RcEvent, rc::RcManager::QUEUE_CAPACITY> m_rcEvents;

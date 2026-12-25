@@ -9,6 +9,7 @@ add_library(quadrille-attitude STATIC
     src/services/complementary_filter.cpp
     src/services/error_covariance.cpp
     src/services/kalman_filter.cpp
+    src/services/observed_angles.cpp
     src/services/rate_controller.cpp
     src/services/tracked_orientation.cpp
     src/types/attitude_state.cpp

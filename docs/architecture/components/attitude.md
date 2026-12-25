@@ -231,6 +231,11 @@ After a silence of the compass, its first field corrects the heading for
 own pace, and not all at once. Only a drone that had no north yet takes it at once
 ([the state of the heading](#the-state-of-the-heading)).
 
+**A second filter may be observed**: the program gives the manager a filter that flies and,
+if it wants, another one. The second is given each call that the first is, just after it, with
+the same values. Its [angles are published](#the-telemetry), and nothing else reads them: one
+that goes wrong, up to values that are not numbers, changes nothing of the flight.
+
 The settings, with what each one is for, are in
 [filter_settings.hpp](../../../cpp/lib/attitude/include/attitude/constants/filter_settings.hpp).
 
@@ -396,6 +401,10 @@ turn come with it, at that time too.
 | `attitude.setpoint` | `throttle`                                             | None    | 1000 Hz      | 0.0001 | 0      |
 | `attitude.thrusts`  | `front_right`, `rear_left`, `front_left`, `rear_right` | None    | 1000 Hz      | 0.0001 | 0      |
 
+With an [observed filter](#the-filter) only, the group `attitude.observed.angles` has its
+angles, with the channels and at the time of `attitude.angles`. A turn where it gives no number
+publishes none.
+
 The offset of the heading puts 0 to 360° on 16 bits. The angles are calculated only
 when their group is on. The thrusts are those given to `motor`: four 0 while the motors
 are cut. Those of a turn that tells no attitude, and the stops of a loss, are not
@@ -412,7 +421,7 @@ the [logs of imu](imu.md#the-logs).
 
 Two failures are logged at their first occurrence since the IMU is `MEASURING`, and
 not at the next ones, at warning: samples that are not finite, and a start that finds
-no gravity.
+no gravity. So is an observed filter that gives no number, once for each start.
 
 ## Debt
 

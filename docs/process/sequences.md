@@ -247,11 +247,11 @@ away.
 
 ### What to compare
 
-| To judge       | The columns                                                                                                                                                                                                       |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The logic      | `flight.state` and `rc.commands`, with the lines of `flight` in `drone.log`.                                                                                                                                      |
-| The estimation | `attitude.angles` against `sim.angles`, by [the gaps below](#the-gaps-of-the-estimate); `attitude.rate` less `sim.rate`, axis by axis.                                                                            |
-| The control    | `sim.rate` against `attitude.setpoint`; `attitude.thrusts` against `IDLE_THRUST` and `MOTOR_CAP`, their limits in [control_settings.hpp](../../cpp/lib/attitude/include/attitude/constants/control_settings.hpp). |
+| To judge       | The columns                                                                                                                                                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The logic      | `flight.state` and `rc.commands`, with the lines of `flight` in `drone.log`.                                                                                                                                                                                            |
+| The estimation | `attitude.angles` against `sim.angles`, by [the gaps below](#the-gaps-of-the-estimate), and `attitude.observed.angles`, those of the [filter observed](../architecture/components/attitude.md#the-filter), the same way; `attitude.rate` less `sim.rate`, axis by axis. |
+| The control    | `sim.rate` against `attitude.setpoint`; `attitude.thrusts` against `IDLE_THRUST` and `MOTOR_CAP`, their limits in [control_settings.hpp](../../cpp/lib/attitude/include/attitude/constants/control_settings.hpp).                                                       |
 
 The angles are in degrees, but the rates and the setpoint in rad/s. The rate that a stick asks for
 is on [its curve](../architecture/components/flight.md#the-sticks).
