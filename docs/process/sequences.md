@@ -227,10 +227,9 @@ empty. Measured on 2026-12-25, on a pull request, `branch_commit` `f5a4752`:
 
 ## The analysis
 
-Nothing grades how the drone flew. An agent given the [folder of a run](#what-a-run-holds), just
-played or [downloaded from the CI](#in-the-ci), judges by itself, and writes `report.md` there, with
-its curves as image files beside it, linked from it. No limit is written here: `expect` and the docs
-of [flight](../architecture/components/flight.md),
+Nothing grades how the drone flew. An agent given the [folder of a run](#what-a-run-holds) judges by
+itself, and writes `report.md` there, its curves beside it as image files. No limit is written here:
+`expect` and the docs of [flight](../architecture/components/flight.md),
 [attitude](../architecture/components/attitude.md) and [sim](../architecture/components/sim.md) say
 what the drone should do, and the risks of these docs what is already known to go wrong.
 
@@ -238,7 +237,7 @@ what the drone should do, and the risks of these docs what is already known to g
 python3 -m venv logs/venv && logs/venv/bin/pip install numpy matplotlib
 ```
 
-Git ignores all of `logs/`. An analysis changes no file that git tracks: its scripts are thrown
+Git ignores all of `logs/`. An analysis changes no file of the repository: its scripts are thrown
 away.
 
 ### What to compare
@@ -255,13 +254,13 @@ is on [its curve](../architecture/components/flight.md#the-sticks).
 ### What to know of the files
 
 - **The steps.** A step starts at its line `sequence: step` of `drone.log`, whose second time is the
-  `time` of the rows, and not at the sum of the lengths: it waits for a
-  [beat](../architecture/components/rc.md#the-scripted-radio) of the radio. The row of that time
-  already has the new setpoint.
+  `time` of the rows, not at the sum of the lengths: it waits for a
+  [beat](../architecture/components/rc.md#the-scripted-radio) of the radio. The row of that time has
+  the new setpoint if the drone is armed. Disarmed, the last one stays: the control is not judged.
 - **The empty cells.** `attitude`, `sim`, `imu.gyro` and `imu.accel` have a value in each row, 1 ms
   apart. The other groups are slower, at the rates of the lines `telemetry: config` of `drone.log`.
-- **The two ends.** Gazebo first lets the drone fall a few mm to the ground, and `attitude` has no
-  value before its line `ready`, at 0.1 s. After the line `over`, there is nothing to judge.
+- **The two ends.** The drone first falls a few mm to the ground, and `attitude` has no value before
+  its line `ready`, at 0.1 s. After the line `over`, there is nothing to judge.
 - **The first 10 s of the estimate.** The gravity corrects it faster in the first `FIRST_STEPS`
   samples after `ready` ([the filter](../architecture/components/attitude.md#the-filter)). Two
   errors, or two times to come back, do not compare across that moment.
@@ -269,7 +268,7 @@ is on [its curve](../architecture/components/flight.md#the-sticks).
   are only in its own lines `telemetry` of `backend.log`. None is missing when the columns at
   1000 Hz have a value at each ms from `ready` to `over`.
 - **Two warnings that mean nothing.** `udp: a block was not sent` and `udp: a broadcast was not
-  sent`, after `over`, in some runs only: the program closes its link as it ends.
+  sent`, after `over`: the program closes its link as it ends.
 
 ### The gaps of the estimate
 
@@ -289,40 +288,41 @@ def orientation(roll, pitch, heading):
 
 
 def gaps(estimated, exact):
-    """The gap of the tilt and that of the heading, in degrees: the angle between the two
-    verticals, then the turn left around them once brought together, positive clockwise."""
+    """The gap of the tilt, between the two verticals, then that of the heading, once these are
+    brought together: positive when the estimate is clockwise of the exact one. In degrees."""
     turn = estimated @ exact.T
     tilt = np.arccos(np.clip(turn[2, 2], -1, 1))
     heading = np.arctan2(turn[0, 1] - turn[1, 0], turn[0, 0] + turn[1, 1])
     return np.degrees(tilt), np.degrees(heading)
 ```
 
-To check a script, start from the exact orientation of one row, and turn it by the `sim.rate` of
-each row after it, for 1 ms, in the axes of the drone. From `ready` to the cut of `flips`, on commit
-`e6e4072`, it stays within 0.03° of the one of `sim.angles`. Compare the whole matrix: the vertical
-alone does not show a wrong heading.
+To check a script, turn the exact orientation of one row by the `sim.rate` of each row after it, for
+1 ms, in the axes of the drone. From `ready` to the cut of `flips`, on commit `e6e4072`, it stays
+within 0.03° of the one of `sim.angles`. The vertical alone does not show a wrong heading.
 
 ### The report
 
 It starts with what was played: `commit`, `is_modified`, `date`, the samples lost, the sequences not
-played and why. Then, for each sequence, five parts in this order:
+played and why. Then a short table of what looks wrong: what, in which sequence and time window, and
+whether the docs already say it. Then, for each sequence, five parts in this order:
 
 | Part                     | What it holds                                                                                                                                                          |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The logic                | What happened at each step, with the times: armed, refused and why, disarmed and why. Against `expect` and the doc of `flight`.                                        |
-| The estimation           | The gap of the tilt and that of the heading: typical, largest, when, and how long it takes to come back. The gap of the rate.                                          |
+| The estimation           | The gaps of the tilt and of the heading: typical, by which statistic; largest, and when; how long to come back, under which threshold. The gap of the rate.            |
 | The control              | For each move of the sticks: the time to reach the rate, how far past it, what is left at the end, how much the other axes turn, and whether a thrust is at its limit. |
-| What looks wrong         | Each with its time window, its figures and a curve.                                                                                                                    |
+| What looks wrong         | Each with its figures and a curve.                                                                                                                                     |
 | What could not be judged | And why.                                                                                                                                                               |
 
-Each figure comes with its time window and its column. What is measured is told apart from what is
-supposed: a cause is supposed until the recording or the code shows it. For two reports to compare,
-the time to reach a rate and how far past it are taken as `flight-sim-check` takes them
-([levels](tests.md#levels)): until 90 % of the way for good, and as a share of the way, which goes
-from the rate asked before to the one asked.
+Each figure comes with its time window and its column. A cause is told as supposed until the
+recording or the code shows it. For two reports to compare, the time to reach a rate is to 90 % of
+the way for good, and how far past it is a share of the way, from the rate asked before to the one
+asked, as in [`flight-sim-check`](tests.md#levels). Both are taken on `sim.rate`; that check reads
+the rate that `attitude` gives, which differs a little.
 
-**Two folders.** The report compares them, in the folder of the later one. It starts with the
-commits of both, and with whether each `sequence.yaml` is the same: another file is another flight.
-Two runs of the same code were [the same flight](#two-runs-of-one-sequence), to the last digit,
-until `over`, on the two machines tried: a difference then comes from the code. `git diff` between
-the two commits shows it, unless `is_modified` says that a commit does not hold all of it.
+**Two folders.** The report, in the folder of the later one, compares them. It starts with their
+commits, and with whether each `sequence.yaml` is the same: another file is another flight. Two runs
+of the same code were [the same flight](#two-runs-of-one-sequence) on the two machines tried: a
+difference is then supposed to come from the code. For `git diff`, take their `branch_commit` and
+`base_commit`: the `commit` of a pull request is a merge that a clone does not hold. None of them
+holds all of the code when `is_modified` is true.
