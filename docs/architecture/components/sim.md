@@ -60,7 +60,8 @@ k+1 uses.
 ```text
 Gazebo, plugin of the drone                  program of the drone
 PostUpdate k   physics k done
-               sensors read, frame k  ──►    logical clock moved to t_k
+               sensors and exact state
+               read, frame k          ──►    logical clock moved to t_k
                                              field, pressure, sample given
                                              queues emptied: imu, baro, attitude
 PreUpdate k+1  waits for answer k     ◄──    answer k: rotor speeds, or none
@@ -176,12 +177,20 @@ machine and one compiler
 | ------------- | --------------- | ------------------------------------------------------------------- |
 | `StepHello`   | Drone to Gazebo | A program asks to join.                                             |
 | `StepWelcome` | Gazebo to drone | Whether it is welcome, the time and the length of a step.           |
-| `StepFrame`   | Gazebo to drone | A step, with the measures of its sensors, or why the link ends.     |
+| `StepFrame`   | Gazebo to drone | A step, with its sensors and the exact state, or why the link ends. |
 | `StepAnswer`  | Drone to Gazebo | The frame it answers, and the speeds of the rotors when there are.  |
 
 A change of one of them raises the version of the protocol
 ([step_link.hpp](../../../cpp/lib/sim/include/sim/constants/step_link.hpp)). A
 message of another size, or an answer to another frame, ends the link.
+
+The exact state
+([exact_state.hpp](../../../cpp/lib/sim/include/sim/models/exact_state.hpp)) is what
+Gazebo knows of the drone: the orientation, the angular rate, the position and the
+speed of the link that holds the IMU, with no noise. The plugin reads it after the
+physics, with the sensors, so it is at the same instant as the sample of the IMU in
+the frame. No component of the flight reads it. A model whose IMU no link holds lets no
+program join.
 
 The messages go over a Unix socket
 ([ADR-0008](../../decisions/0008-gazebo-waits-for-the-drone.md)), behind
@@ -300,6 +309,11 @@ not followed. No panel sets the pose of the drone: the gyroscope does not see su
 - A push of the mouse that spins the drone above about 50 rad/s, faster than the
   gyroscope measures, can make the physics diverge at a step of 1 ms: Gazebo then stops
   with an error of ODE, and its window stays. Close it, and start Gazebo again.
+- The exact speed can be wrong as the drone lands: while a step moves the link by less
+  than about 1 µm, Gazebo gives again the speed of the last step that moved it more. In
+  110 landings on the flat, at 0.3 to 0.4 m/s, the speed before the ground stayed for one
+  frame most of the time, and for 38 at worst. The position, the orientation and the
+  angular rate are right.
 - One thread hides the races between two components, which each have a thread on the
   board: [the tests of attitude](../../process/tests.md) look for one.
 - A breakpoint that holds a program for more than 1 s ends its flight

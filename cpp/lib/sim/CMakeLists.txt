@@ -47,6 +47,7 @@ target_link_libraries(quadrille-sim
 add_library(quadrille-sim-plugin SHARED
     src/gazebo/barometer.cpp
     src/gazebo/drone_sensors.cpp
+    src/gazebo/drone_state.cpp
     src/gazebo/lockstep_plugin.cpp
     src/gazebo/pressure_at.cpp
 )
