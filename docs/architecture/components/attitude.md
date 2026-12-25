@@ -243,16 +243,28 @@ measured:
 
 ```text
 demand = Kp * e + integral of (Ki * e) - Kd * (derivative of the rate measured)
+         + the torque of the spin
 ```
 
 A demand is what each motor adds or takes off, as a share of the most that it gives.
 
 - **The derivative** is that of the rate measured, and not of `e`: a setpoint that
   jumps adds none. It is filtered, as it is mostly noise.
-- **The integral** is held within a bound. It does not grow while the demand
-  [does not fit](#the-mix) in the thrusts, nor before the throttle has gone once above
-  `TAKE_OFF_THROTTLE`: on the ground the drone cannot turn, and would jump at the
-  take-off.
+- **The integral** is what holds the drone against a torque that lasts, such as that of the
+  drag of the rotors at speed. It is held within a bound, and follows three rules:
+  - *It turns with the drone.* Such a torque keeps its direction in the room while the drone
+    turns: an integral fixed to the axes of the drone would push around the wrong ones after a
+    yaw, and the lean would be lost.
+  - *It waits for the setpoint.* It takes the less, axis by axis, the farther the setpoint is
+    from what a slow filter makes of it, and nothing from `FAST_MOVE` on. Without this, it
+    takes the delay of the motors at each move of a stick for a torque, and gives it back as a
+    turn past the setpoint once the stick stops.
+  - *It does not grow* while the demand [does not fit](#the-mix) in the thrusts, nor before the
+    throttle has gone once above `TAKE_OFF_THROTTLE`: on the ground the drone cannot turn, and
+    would jump at the take-off.
+- **The torque of the spin** is that which a drone that turns around two axes at once needs not
+  to turn around the third too: the product of the two rates, by the difference of their
+  inertias. It is asked from the rate measured, with no wait for an error.
 - **The span** between two samples is measured on their times, as in the filter, and
   counted for `MOST_CONTROL_SPAN` at most: after a silence, nothing says how the rate
   went.
@@ -369,9 +381,10 @@ no gravity.
   wake-up.
 - The settings of the filter and of the control are constants. TBD: tuned from the
   ground; blocked by `params`, which does not exist yet.
-- The settings of the filter were chosen on made-up motions and on records of the board
-  turned by hand, and those of the control on a calculated drone. TBD: those of a
-  flight; blocked by a drone that flies.
+- The settings of the filter were chosen on made-up motions, on records of the board
+  turned by hand and on flights in simulation, and those of the control on a calculated drone
+  and on these flights. The torque of the spin, `SPIN_GAINS`, is that of the inertias and of
+  the motors of the simulated drone. TBD: those of a flight; blocked by a drone that flies.
 - The longest turn of the loop and the stack left in its thread were not measured on
   the board with the control. TBD: both; blocked by the
   [bench](../../process/tests.md#manual-tests). `attitude-board-check` logs them, but

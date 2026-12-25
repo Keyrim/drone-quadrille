@@ -2,6 +2,7 @@
 #include "attitude/models/rate_setpoint.hpp"
 #include "attitude/services/rate_controller.hpp"
 #include "imu/models/vector3.hpp"
+#include "imu/utilities/vector3_math.hpp"
 #include "made_up_drone.hpp"
 #include "motor/models/motor_thrusts.hpp"
 
@@ -33,6 +34,13 @@ namespace
 
     /** @brief The same, after a sum of many samples */
     constexpr float NEAR_SUM = 1e-4F;
+
+    /** @brief The same, of the integral of a sample */
+    constexpr float NEAR_SAMPLE = 5e-6F;
+
+    /** @brief What the integral takes in a sample of a rate off by 1 rad/s on each axis, that was
+     *         not asked in the sample before */
+    constexpr Vector3 A_SAMPLE_LATER{.x = 0.000137F, .y = 0.000169F, .z = 0.000202F};
 
     /** @brief A second, in samples */
     constexpr int SECOND = 1000;
@@ -110,8 +118,8 @@ namespace
             EXPECT_FLOAT_EQ(thrusts.rearLeft, IDLE_THRUST);
             EXPECT_FLOAT_EQ(thrusts.frontLeft, IDLE_THRUST);
             EXPECT_FLOAT_EQ(thrusts.rearRight, IDLE_THRUST);
-            // But the integral of the sample.
-            expectNear(sample(good), before, NEAR_SUM);
+            // And the integral of the sample, a little held back: the setpoint asked was 0.
+            expectNear(sample(good), addScaled(before, 1.0F, A_SAMPLE_LATER), NEAR_SAMPLE);
         }
 
         RateController m_controller;
@@ -142,18 +150,18 @@ namespace
         const RateSetpoint setpoint{.rate = aroundX(1.0F), .throttle = HALF};
         static_cast<void>(sample(setpoint));
 
-        EXPECT_NEAR(samples(100, setpoint).x, 0.0236F + 0.0047F, NEAR_SUM);
+        EXPECT_NEAR(samples(100, setpoint).x, 0.0236F + 0.0141F, NEAR_SUM);
     }
 
     TEST_F(RateControllerTest, IntegralGrowsOnEachAxis)
     {
-        const RateSetpoint setpoint{.rate = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .throttle = HALF};
+        const RateSetpoint setpoint{.rate = {.x = 0.25F, .y = 0.25F, .z = 0.25F}, .throttle = HALF};
         const Vector3 first = sample(setpoint);
 
         const Vector3 last = samples(SECOND, setpoint);
 
         expectNear({.x = last.x - first.x, .y = last.y - first.y, .z = last.z - first.z},
-                   {.x = 0.047F, .y = 0.058F, .z = 0.069F},
+                   {.x = 0.03525F, .y = 0.0435F, .z = 0.05175F},
                    NEAR_SUM);
     }
 
@@ -169,16 +177,24 @@ namespace
 
     TEST_F(RateControllerTest, DerivativeIsOnTheMeasure)
     {
-        // 100 rad/s^2 on the three axes, the rate measured being the one wanted: neither the
-        // proportional nor the integral.
-        Vector3 demand;
-        for (int k = 0; k <= 20; ++k)
+        // 100 rad/s^2 on each axis alone, the rate measured being the one wanted: neither the
+        // proportional nor the integral, nor the torque of a turn around several axes.
+        constexpr std::array<std::pair<float Vector3::*, float>, 3> AXES{
+            {{&Vector3::x, -0.033F}, {&Vector3::y, -0.040F}, {&Vector3::z, 0.0F}}};
+        for (const auto &[axis, against] : AXES)
         {
-            const float rate = 0.1F * static_cast<float>(k);
-            const Vector3 rates{.x = rate, .y = rate, .z = rate};
-            demand = sample({.rate = rates, .throttle = HALF}, rates);
+            m_controller.reset();
+            Vector3 demand;
+            for (int k = 0; k <= 20; ++k)
+            {
+                Vector3 rates;
+                rates.*axis = 0.1F * static_cast<float>(k);
+                demand = sample({.rate = rates, .throttle = HALF}, rates);
+            }
+            Vector3 expected;
+            expected.*axis = against;
+            expectNear(demand, expected, 0.001F);
         }
-        expectNear(demand, {.x = -0.033F, .y = -0.040F, .z = 0.0F}, 0.001F);
     }
 
     TEST_F(RateControllerTest, AJumpOfTheSetpointAddsItsProportionalOnly)
@@ -187,8 +203,69 @@ namespace
 
         const Vector3 demand = sample({.rate = aroundX(1.0F), .throttle = HALF});
 
-        // And the integral of one sample.
-        EXPECT_NEAR(demand.x, 0.0236F + 0.000047F, NEAR);
+        EXPECT_NEAR(demand.x, 0.0236F, 1e-6F);
+    }
+
+    TEST_F(RateControllerTest, TheIntegralTurnsWithTheDrone)
+    {
+        static_cast<void>(samples(501, {.rate = aroundX(1.0F), .throttle = HALF}));
+
+        // A quarter turn to the left, as asked: what was in front is now on the right.
+        const Vector3 left{.x = 0.0F, .y = 0.0F, .z = std::numbers::pi_v<float> / 2.0F};
+        expectNear(samples(SECOND, {.rate = left, .throttle = HALF}, left),
+                   {.x = 0.0F, .y = -0.0705F, .z = 0.0F},
+                   5e-4F);
+    }
+
+    TEST_F(RateControllerTest, TheIntegralIsHeldBackInAFastMove)
+    {
+        // The drone still for 100 ms, while the setpoint filtered is far behind: the proportional
+        // alone.
+        constexpr std::array<std::pair<Vector3, Vector3>, 3> MOVES{
+            {{{.x = 10.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.236F, .y = 0.0F, .z = 0.0F}},
+             {{.x = 0.0F, .y = 10.0F, .z = 0.0F}, {.x = 0.0F, .y = 0.288F, .z = 0.0F}},
+             {{.x = 0.0F, .y = 0.0F, .z = 5.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.346F}}}};
+        for (const auto &[rate, expected] : MOVES)
+        {
+            m_controller.reset();
+            static_cast<void>(samples(10, {.rate = {}, .throttle = HALF}));
+
+            expectNear(samples(100, {.rate = rate, .throttle = HALF}), expected, NEAR);
+        }
+    }
+
+    TEST_F(RateControllerTest, AStickThatMovesHalfAsFastGivesHalf)
+    {
+        // The setpoint filtered is 0.35 rad/s behind a setpoint that climbs so: half of FAST_MOVE.
+        constexpr float CLIMB = 6.597F; // rad/s^2
+        constexpr float ERROR = 0.1F;   // rad/s
+        const auto climb = [this](int from, int to) {
+            Vector3 demand;
+            for (int k = from; k < to; ++k)
+            {
+                const float rate = CLIMB * static_cast<float>(k) / static_cast<float>(SECOND);
+                demand = sample({.rate = aroundX(rate + ERROR), .throttle = HALF}, aroundX(rate));
+            }
+            return demand.x;
+        };
+
+        const float before = climb(0, SECOND);
+
+        EXPECT_NEAR(climb(SECOND, 2 * SECOND) - before, 0.00705F, 0.0005F);
+    }
+
+    TEST_F(RateControllerTest, ASpinAsksForItsOwnTorque)
+    {
+        constexpr std::array<std::pair<Vector3, Vector3>, 3> SPINS{
+            {{{.x = 10.0F, .y = 0.0F, .z = 10.0F}, {.x = 0.0F, .y = -0.0472F, .z = 0.0F}},
+             {{.x = 0.0F, .y = 10.0F, .z = 10.0F}, {.x = 0.0367F, .y = 0.0F, .z = 0.0F}},
+             {{.x = 10.0F, .y = 10.0F, .z = 0.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.0641F}}}};
+        for (const auto &[rate, expected] : SPINS)
+        {
+            m_controller.reset();
+
+            expectNear(sample({.rate = rate, .throttle = HALF}, rate), expected, NEAR);
+        }
     }
 
     TEST_F(RateControllerTest, IntegralWaitsForTheTakeOff)
@@ -197,11 +274,11 @@ namespace
         EXPECT_NEAR(samples(SECOND, {.rate = wanted, .throttle = 0.05F}).x, 0.0236F, NEAR);
 
         EXPECT_NEAR(samples(100, {.rate = wanted, .throttle = 0.2F}).x,
-                    0.0236F + 0.0047F,
+                    0.0236F + 0.0141F,
                     NEAR_SUM);
 
         EXPECT_NEAR(samples(100, {.rate = wanted, .throttle = 0.0F}).x,
-                    0.0236F + 0.0094F,
+                    0.0236F + 0.0282F,
                     NEAR_SUM);
     }
 
@@ -220,7 +297,7 @@ namespace
 
         const float second = sample(setpoint, {}, std::chrono::seconds{1}).x;
 
-        EXPECT_NEAR(second - first, 0.00047F, 1e-6F);
+        EXPECT_NEAR(second - first, 0.00141F, 1e-6F);
     }
 
     TEST_F(RateControllerTest, ASampleNotLaterCountsForNoTime)
@@ -244,10 +321,12 @@ namespace
             EXPECT_NEAR(demand.x, before, NEAR) << span.count() << " ms";
         }
 
-        // The time goes on from there: the integral of the next sample is that of its span.
+        // The time goes on from there: once the setpoint has settled, the integral of a sample is
+        // that of its span.
         const RateSetpoint still{.rate = aroundX(rate + 1.0F), .throttle = HALF};
+        static_cast<void>(samples(500, still, aroundX(rate)));
         const float next = samples(100, still, aroundX(rate)).x;
-        EXPECT_NEAR(samples(100, still, aroundX(rate)).x - next, 0.0047F, NEAR_SUM);
+        EXPECT_NEAR(samples(100, still, aroundX(rate)).x - next, 0.0141F, NEAR_SUM);
     }
 
     TEST_F(RateControllerTest, ResetForgets)
@@ -275,7 +354,7 @@ namespace
         // The demand before the reset does not hold the integral of the first span.
         m_controller.reset();
         static_cast<void>(sample({.rate = wanted, .throttle = HALF}));
-        EXPECT_NEAR(sample({.rate = wanted, .throttle = HALF}).x, 0.0236F + 0.000047F, 1e-6F);
+        EXPECT_NEAR(sample({.rate = wanted, .throttle = HALF}).x, 0.0236F + 0.000141F, 1e-6F);
     }
 
     TEST_F(RateControllerTest, ASetpointThatIsNotFiniteAsksForNothing)
@@ -369,6 +448,21 @@ namespace
     TEST(RateLoopTest, TheYawReachesItsRate)
     {
         expectReached(&Vector3::z, 200.0F * DEG, 250, 0.05F);
+    }
+
+    TEST(RateLoopTest, TurnsAroundTwoAxesAtOnce)
+    {
+        constexpr float RATE = 440.0F * DEG;
+        RateController controller;
+        ASSERT_TRUE(controller.init());
+        MadeUpDrone drone(controller, 10);
+        drone.run(SECOND / 5, {.rate = {}, .throttle = 0.14F});
+
+        drone.run(SECOND, {.rate = {.x = RATE, .y = 0.0F, .z = RATE}, .throttle = 0.14F});
+
+        EXPECT_NEAR(drone.rate().x, RATE, 0.03F * RATE);
+        EXPECT_NEAR(drone.rate().y, 0.0F, 5.0F * DEG);
+        EXPECT_NEAR(drone.rate().z, RATE, 0.03F * RATE);
     }
 
     /** @brief Hold the three sticks at their ends and the throttle at 1, for 2 s */

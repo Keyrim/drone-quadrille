@@ -14,14 +14,28 @@ namespace quadrille::attitude
 /** @brief The demand of each axis for a rate off by 1 rad/s */
 inline constexpr imu::Vector3 PROPORTIONAL_GAINS{.x = 0.0236F, .y = 0.0288F, .z = 0.0692F};
 
-/** @brief What the demand of each axis takes in a second, for a rate off by 1 rad/s */
-inline constexpr imu::Vector3 INTEGRAL_GAINS{.x = 0.047F, .y = 0.058F, .z = 0.069F};
+/** @brief What the demand of each axis takes in a second, for a rate off by 1 rad/s and a setpoint
+ *         that does not move */
+inline constexpr imu::Vector3 INTEGRAL_GAINS{.x = 0.141F, .y = 0.174F, .z = 0.207F};
+
+/** @brief The frequency above which the moves of the setpoint are filtered out, in Hz, to tell a
+ *         fast one: the setpoint is then away from what is filtered */
+inline constexpr float SETPOINT_CUTOFF = 3.0F;
+
+/** @brief How far from the setpoint filtered it is in a fast move, in rad/s: the integral, which
+ *         takes less the farther it is, takes nothing from there on */
+inline constexpr float FAST_MOVE = 0.7F;
 
 /** @brief The demand of each axis against a rate that climbs by 1 rad/s^2 */
 inline constexpr imu::Vector3 DERIVATIVE_GAINS{.x = 0.00033F, .y = 0.00040F, .z = 0.0F};
 
 /** @brief The frequency above which the derivative is filtered out, in Hz: it is mostly noise */
 inline constexpr float DERIVATIVE_CUTOFF = 80.0F;
+
+/** @brief The demand of each axis for 1 (rad/s)^2 around the two others: the torque that keeps a
+ * drone turning around both at once from turning around it too. The difference of the two other
+ *         inertias over the torque of a demand of 1, those of the simulated drone */
+inline constexpr imu::Vector3 SPIN_GAINS{.x = 3.67e-4F, .y = -4.72e-4F, .z = 6.41e-4F};
 
 /** @brief The most of the integral of each axis, on either side, as a demand */
 inline constexpr float MOST_INTEGRAL = 0.15F;
