@@ -1,11 +1,11 @@
 // attitude-sim-check: the attitude of the simulated drone, estimated from its sensors with the code
-// of the board, against the exact one, which only this program reads from Gazebo. sim, esc, motor,
-// imu, baro and attitude are put together as in the flight controller; the steps of the simulation
-// run them all. Nothing releases the motors: only stops are sent. Every 100 samples, it logs the
-// roll, the pitch and the heading, estimated then exact, and the gaps of the tilt and of the
-// heading; every 1000, the counts since the last such lines and the largest gaps. It runs until
-// SIGINT or SIGTERM, Gazebo started before it with scripts/gazebo.sh (docs/process/tests.md). Not
-// beside a program that flies the drone: Gazebo takes one at a time.
+// of the board, against the exact one, which this program reads from the topic of the poses of
+// Gazebo. sim, esc, motor, imu, baro and attitude are put together as in the flight controller; the
+// steps of the simulation run them all. Nothing releases the motors: only stops are sent. Every 100
+// samples, it logs the roll, the pitch and the heading, estimated then exact, and the gaps of the
+// tilt and of the heading; every 1000, the counts since the last such lines and the largest gaps.
+// It runs until SIGINT or SIGTERM, Gazebo started before it with scripts/gazebo.sh
+// (docs/process/tests.md). Not beside a program that flies the drone: Gazebo takes one at a time.
 //
 // Usage: attitude-sim-check
 

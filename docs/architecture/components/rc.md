@@ -17,6 +17,7 @@ approval.
   - [The frames](#the-frames)
   - [The link and its loss](#the-link-and-its-loss)
   - [The USB radio](#the-usb-radio)
+  - [The scripted radio](#the-scripted-radio)
   - [The active object](#the-active-object)
   - [The telemetry](#the-telemetry)
   - [The logs](#the-logs)
@@ -28,8 +29,8 @@ approval.
 
 [`cpp/lib/rc`](../../../cpp/lib/rc): the commands of the pilot and the
 switches of the radio, from the RC receiver, or on the laptop from the
-radio itself, plugged in by USB. It is laid out as [imu](imu.md) and
-[baro](baro.md).
+radio itself, plugged in by USB, or from a script. It is laid out as
+[imu](imu.md) and [baro](baro.md).
 
 ### What it gives
 
@@ -113,10 +114,11 @@ can change with nothing above it changing:
 - An [active object](#the-active-object) and the timer managers of
   [time](time.md), given by the program.
 
-| Backend           | What it is                                                                                                                                                                                      |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `IbusBackend`     | The [FS-A8S](../../hardware/hardware.md#rc-receiver-and-fpv-radio) in iBUS, over a port of [uart](uart.md). Portable code.                                                                      |
-| `UsbRadioBackend` | The [USB radio](#the-usb-radio): the radio of the pilot, plugged into the laptop, for a simulated drone. Linux only: the library `quadrille-rc-linux`, in the `linux/` folders of `cpp/lib/rc`. |
+| Backend             | What it is                                                                                                                                                                                      |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IbusBackend`       | The [FS-A8S](../../hardware/hardware.md#rc-receiver-and-fpv-radio) in iBUS, over a port of [uart](uart.md). Portable code.                                                                      |
+| `UsbRadioBackend`   | The [USB radio](#the-usb-radio): the radio of the pilot, plugged into the laptop, for a simulated drone. Linux only: the library `quadrille-rc-linux`, in the `linux/` folders of `cpp/lib/rc`. |
+| `ScriptedRcBackend` | The [scripted radio](#the-scripted-radio): a script in the place of the radio, for a simulated drone. Linux only, in the same library.                                                          |
 
 On the flight controller board, the program `flight-controller` makes a
 `UsartPort` of UART4, at `IbusBackend::BAUD`, with a receive ring of
@@ -129,9 +131,10 @@ tested on the laptop, over
 `FakeUartPort` of [uart](uart.md#variants), `ManualActiveObject` of
 `act_ao` and `ManualTimerManager` of `act_timer`.
 
-In simulation, `flight-controller` makes a `UsbRadioBackend` over an `EvdevRadioPort`,
-and gives the manager an object that [the steps](sim.md#the-step) run. It makes the
-backend before the manager, and calls its `stop()` before it destroys the manager.
+In simulation, `flight-controller` makes a `UsbRadioBackend` over an `EvdevRadioPort`, or a
+`ScriptedRcBackend` in the program that a [file](../../process/sequences.md) flies, and gives the
+manager an object that [the steps](sim.md#the-step) run. It makes the backend before the manager,
+and calls its `stop()` before it destroys the manager.
 
 [flight](flight.md) is the listener that takes the commands, in simulation. On the board,
 `flight-controller` runs without it, and gives `rc` no listener: the commands are only
@@ -146,7 +149,8 @@ The test programs of `rc` are `rc-board-check`, on the board, and
 ### The beat
 
 The steps below are those of the receiver. With the
-[USB radio](#the-usb-radio), a timer gives the beat instead.
+[USB radio](#the-usb-radio) and the [scripted radio](#the-scripted-radio), a
+timer gives the beat instead.
 
 1. The DMA writes the bytes of the receiver into the receive ring of the
    port.
@@ -320,6 +324,48 @@ given as a frame: until the radio held has reported something, `take()` gives
 nothing, and waits for nothing. `rc` stays `STARTING` meanwhile, or `LOST`. A
 radio whose inputs are all where Linux knew them reports nothing: its first
 frame comes once something moves, a stick or the arm switch, and is true.
+
+### The scripted radio
+
+`ScriptedRcBackend`
+([scripted_rc_backend.hpp](../../../cpp/lib/rc/include/rc/linux/scripted_rc_backend.hpp))
+flies a simulated drone with nobody at the sticks: it gives the frames of a script to the
+same `RcManager`. A script is a list of steps, `RcScriptStep`
+([rc_script_step.hpp](../../../cpp/lib/rc/include/rc/linux/rc_script_step.hpp)), each with
+its channels at its start and at its end. In between, each channel goes in a straight line,
+to the nearest µs. After the last step, its end goes on.
+
+The steps may be read from a YAML file, by `parseRcSequence()`
+([rc_sequence_yaml.hpp](../../../cpp/lib/rc/include/rc/linux/rc_sequence_yaml.hpp)); the format
+of the file is in [flight sequences](../../process/sequences.md#the-file).
+
+**The beat.** A timer of the logical clock beats every 7 ms, as iBUS does. The place in the
+script is the number of beats since the first one, times 7 ms: no time is read
+([CPP-22](../../../rules/coding-rules/cpp.md#cpp-22-the-logical-time-is-never-compared-by-hand)).
+So the same frames come at the same simulated times, whatever the speed of Gazebo and the
+time at which the drone joined it, and none comes while it is paused. A step starts at the
+first beat that is not before the end of the step before: one shorter than 7 ms may send no
+frame, and does not move the steps after it. The beats count even when `rc` takes no frame,
+as before the steps of the simulation are [started](sim.md#the-step).
+
+**The threads.** In simulation, the timers of the logical clock and `rc` are called in one
+thread, that of [the steps](sim.md#the-step): a beat and its frame are in the same step. The
+backend does not need it: the beat only counts itself and wakes `rc`, and `take()`, in the
+thread of `rc`, does the rest.
+
+**The loss.** The timer of the loss is on the system clock, so it ends when Gazebo is paused,
+or when the laptop is late. `rc` takes a frame before it looks at that timer, and there is
+always one to take, the same as long as no beat came: `rc` is never `LOST`, and the script does
+not move.
+
+**Where the script is.** A listener, `AbsRcScriptListener`
+([abs_rc_script_listener.hpp](../../../cpp/lib/rc/include/rc/linux/abs_rc_script_listener.hpp)),
+is told of each step that starts, and of the end of the last one, in the thread of `rc`, just
+before the frame.
+
+**The end.** `stop()` ends the beat, and waits for the call in progress: after it, the manager
+may be destroyed. In simulation, the program stops the steps first: the logical clock is then an
+`act::timer::ManualTimerManager`, which takes a timer destroyed during its call for a fault.
 
 ### The active object
 

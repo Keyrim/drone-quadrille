@@ -107,16 +107,22 @@ the other lint scripts.
 ## Targets
 
 Each [container](../architecture/containers.md#the-containers), in each of
-its variants, is one CMake target, which exists only in the preset of its
+its variants, is one CMake target or two, which exist only in the preset of its
 node. Nothing else selects what is built: no preset and no CMake option
 chooses a container or a variant.
 
-| Target                    | Preset      |
-| ------------------------- | ----------- |
-| `flight-controller-board` | `stm32f405` |
-| `flight-controller-sim`   | `linux`     |
-| `gateway`                 | `esp32c3`   |
-| `backend`                 | `linux`     |
+| Target                       | Preset      |
+| ---------------------------- | ----------- |
+| `flight-controller-board`    | `stm32f405` |
+| `flight-controller-sim`      | `linux`     |
+| `flight-controller-scripted` | `linux`     |
+| `gateway`                    | `esp32c3`   |
+| `backend`                    | `linux`     |
+
+One variant has two targets, `sim` of the flight controller, which differ by who flies the drone:
+the pilot, with the radio, for `flight-controller-sim`, a [file of stick moves](sequences.md) for
+`flight-controller-scripted`. The rest is one library, `flight-controller-sim-body`
+([simulated_drone.hpp](../../cpp/app/flight-controller/sim/simulated_drone.hpp)).
 
 The test programs of the boards are targets of their preset too, beside
 the containers: the board checks of [Commands](#commands). The laptop has
@@ -251,6 +257,10 @@ it from the environment, `CMAKE_C_COMPILER_LAUNCHER` and
 [ci.yml](../../.github/workflows/ci.yml): no preset sets it, so a build by
 hand compiles without it unless the shell sets them.
 
+The job that [plays the flight sequences](sequences.md#in-the-ci) builds in
+the `linux` preset too: it restores the cache of the `linux` build and saves
+none, so that the cache has one writer.
+
 ## Third-party dependencies
 
 A third-party library is a git submodule under `libs/`, pinned to a
@@ -261,9 +271,9 @@ the toolchains, ESP-IDF, the libraries of Gazebo, and `protoc` with the Python
 `protobuf` module for nanopb.
 
 yaml-cpp, which parses the YAML file of the rates of
-[telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file),
-is one of those submodules too, built in the `linux` preset only, as a library,
-with its own flags.
+[telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file)
+and the [flight sequences](sequences.md), is one of those submodules too, built
+in the `linux` preset only, as a library, with its own flags.
 
 nanopb, the Protocol Buffers of the messages between the drone and the
 ground, is one of those submodules. Its generator runs in the build with

@@ -22,6 +22,9 @@
 #   the Wi-Fi module in the esp32c3 one; runs the unit tests in the linux one
 #   (docs/process/build.md). It compiles through ccache, whose cache is kept from run to run in
 #   the cache of GitHub Actions, one per preset;
+# - sequences (area cpp): plays the flight sequences of cpp/sequences/ in Gazebo, in the image
+#   (scripts/play.sh), and uploads what was recorded of them (docs/process/sequences.md). It reads
+#   the ccache of the linux preset, which only cpp writes;
 # - promote: on a push to main only, moves dev to this image;
 # - result: the one check to require on main, since an area job is skipped when its area did
 #   not change. A job added later joins its `needs`.
@@ -142,7 +145,9 @@ jobs:
               - 'cpp/**/*.proto'
               - 'cpp/**/*.options'
               - 'cpp/config/message-ids.txt'
+              - 'scripts/build.sh'
               - 'scripts/lint-cpp.sh'
+              - 'scripts/play*'
               - 'scripts/clang_tidy_cache.py'
               - 'scripts/tests/**'
               - 'scripts/*message*'
@@ -275,9 +280,53 @@ jobs:
         working-directory: cpp
         run: ctest --preset linux
 
+  sequences:
+    name: Flight sequences
+    needs: [image, changes]
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_MAXSIZE: 200M
+      # For run.json: what is played on a pull request is the merge of the branch in its base.
+      QUADRILLE_BRANCH_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      QUADRILLE_BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      # As in lint-cpp: play.sh asks git for the commit played.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: echo "CCACHE_DIR=$GITHUB_WORKSPACE/cpp/build/ccache" >> "$GITHUB_ENV"
+      # The ccache of the linux preset, restored and never saved: the job cpp stays its only writer.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cpp/build/ccache
+          key: ccache-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-linux-
+      - run: scripts/play.sh
+      # Even when a sequence was not played: its folder is then what tells why.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: sequences-${{ env.QUADRILLE_BRANCH_COMMIT }}-${{ github.run_attempt }}
+          path: logs/sequences/
+          if-no-files-found: error
+          retention-days: 90
+
   promote:
     name: Promote the image to dev
-    needs: [image, markdown, lint-cpp, cpp]
+    needs: [image, markdown, lint-cpp, cpp, sequences]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -297,7 +346,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [image, changes, markdown, lint-cpp, cpp, promote]
+    needs: [image, changes, markdown, lint-cpp, cpp, sequences, promote]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

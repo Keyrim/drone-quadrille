@@ -57,9 +57,6 @@ static_assert(FIRST_TIME_MAX_SIZE + MASK_MAX_SIZE + (CHANNEL_COUNT_SIZE * MAX_CH
                   ROWS_SIZE,
               "a sample of MAX_CHANNELS channels must fit a record alone");
 
-/** @brief The size of each of the two queues of samples of the drone, in bytes */
-constexpr std::size_t SAMPLE_QUEUE_SIZE = 1152;
-
 /** @brief The highest rate of a group, in Hz */
 constexpr std::uint32_t MAX_RATE_HZ = 65'535;
 

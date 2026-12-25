@@ -4,6 +4,7 @@
 #include "esc/services/abs_esc_backend.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/services/abs_imu_backend.hpp"
+#include "services/exact_state_telemetry.hpp"
 #include "sim/constants/sim_timings.hpp"
 #include "sim/models/sim_config.hpp"
 #include "sim/models/step_answer.hpp"
@@ -18,6 +19,7 @@
 #include "sim/types/link_state.hpp"
 #include "sim/types/step_frame_kind.hpp"
 #include "sim/utilities/step_socket_name.hpp"
+#include "telemetry/services/telemetry_node.hpp"
 
 #include <act_os/clock.hpp>
 #include <act_timer/abs_timer_manager.hpp>
@@ -116,6 +118,12 @@ esc::AbsEscBackend &SimManager::escBackend()
     return m_escBackend;
 }
 
+void SimManager::startTelemetry(telemetry::TelemetryNode &parent)
+{
+    const std::scoped_lock guard{m_mutex};
+    m_exactState = std::make_unique<ExactStateTelemetry>(parent);
+}
+
 void SimManager::startSteps(std::initializer_list<std::reference_wrapper<AbsStepQueue>> queues)
 {
     const std::scoped_lock guard{m_mutex};
@@ -147,6 +155,8 @@ void SimManager::stop()
         m_thread.join();
     }
     m_escBackend.stop();
+    // Nothing publishes any more, and the tree of telemetry may go before this.
+    m_exactState.reset();
     m_channel.reset();
     // Why the link ended before stays known.
     LinkState joined = LinkState::JOINED;
@@ -298,6 +308,11 @@ void SimManager::runStep(const StepFrame &frame)
     countMissing(time);
     m_imuBackend.giveSample({.angularRate = toVector3(frame.angularRate),
                              .acceleration = toVector3(frame.acceleration)});
+    if (m_exactState != nullptr)
+    {
+        // At the time of the sample, which is that of the estimate made from it.
+        m_exactState->publish(time, frame.exact);
+    }
     emptyQueues();
 }
 

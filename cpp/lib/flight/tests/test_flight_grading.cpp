@@ -2,6 +2,7 @@
 #include "flight_grading.hpp"
 #include "flight_record.hpp"
 #include "imu/models/vector3.hpp"
+#include "rc/linux/rc_script_step.hpp"
 #include "rc/utilities/rc_scaling.hpp"
 #include "scripted_flight.hpp"
 
@@ -538,6 +539,18 @@ namespace
         }
         // The roll, the pitch, the yaw and the full roll.
         EXPECT_EQ(hovers, 4);
+    }
+
+    TEST(ScriptedFlightTest, ItsScriptHoldsTheChannelsOfEachPhase)
+    {
+        EXPECT_TRUE(std::ranges::equal(scriptOf(SCRIPTED_FLIGHT),
+                                       SCRIPTED_FLIGHT,
+                                       [](const rc::RcScriptStep &step, const FlightPhase &phase) {
+                                           return step.name == phase.name &&
+                                                  step.length == phase.length &&
+                                                  step.start == phase.channels &&
+                                                  step.end == phase.channels;
+                                       }));
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

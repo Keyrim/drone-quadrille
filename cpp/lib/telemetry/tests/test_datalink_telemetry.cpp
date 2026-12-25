@@ -18,6 +18,7 @@
 #include "diag/services/diag_manager.hpp"
 #include "telemetry.pb.h"
 #include "telemetry/models/rate_entry.hpp"
+#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
@@ -54,6 +55,8 @@ namespace
     using SendResult = AbsTelemetryUplink::SendResult;
 
     constexpr std::size_t SLOTS = 4;
+    /** @brief The bytes of each of the two queues of the drone, those of the queues of the board */
+    constexpr std::size_t QUEUE_SIZE = 1152;
     constexpr std::uint32_t BIG_JUMP = 100'000;
     constexpr std::int16_t SATURATED = 32'767;
     constexpr std::int64_t SECOND_US = 1'000'000;
@@ -174,7 +177,8 @@ namespace
     {
         FakeUplink fake;
         act::ao::ManualActiveObject<TelemetryEvent> events{TelemetryManager::QUEUE_CAPACITY};
-        TelemetryManager manager{m_clocks, m_drone.diag, events, fake, 1, SLOTS};
+        SampleQueueBuffers<QUEUE_SIZE> queues;
+        TelemetryManager manager{m_clocks, m_drone.diag, events, fake, queues.storage(), 1, SLOTS};
         ASSERT_TRUE(manager.init());
         events.start(manager);
         events.runUntilIdle();

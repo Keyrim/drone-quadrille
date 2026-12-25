@@ -12,6 +12,7 @@ approval.
 - [The step](#the-step)
 - [The simulated sensors](#the-simulated-sensors)
 - [The simulated ESC](#the-simulated-esc)
+- [The exact state](#the-exact-state)
 - [The link with Gazebo](#the-link-with-gazebo)
   - [Joining and leaving](#joining-and-leaving)
   - [What the lockstep costs](#what-the-lockstep-costs)
@@ -60,8 +61,10 @@ k+1 uses.
 ```text
 Gazebo, plugin of the drone                  program of the drone
 PostUpdate k   physics k done
-               sensors read, frame k  ──►    logical clock moved to t_k
+               sensors and exact state
+               read, frame k          ──►    logical clock moved to t_k
                                              field, pressure, sample given
+                                             exact state published
                                              queues emptied: imu, baro, attitude
 PreUpdate k+1  waits for answer k     ◄──    answer k: rotor speeds, or none
                speeds applied
@@ -82,9 +85,11 @@ a frame before it takes the next one:
 2. The measures of the frame are given to their
    [simulated sensors](#the-simulated-sensors), the sample of the IMU last: its
    read takes the field.
-3. The queues are emptied, in the order that the program gave them, and again
+3. The exact state of the frame is [published](#the-exact-state), when the program has a
+   telemetry.
+4. The queues are emptied, in the order that the program gave them, and again
    until none has a message.
-4. The answer leaves, with [the speeds of the rotors](#the-simulated-esc) when
+5. The answer leaves, with [the speeds of the rotors](#the-simulated-esc) when
    there are some.
 
 So a drone that is slow makes Gazebo slow, and loses no sample, up to
@@ -108,7 +113,8 @@ is gone: `rc` takes a frame before it looks at [its timer](rc.md#the-beat).
 
 The program makes its managers once `init()` returned, then calls `startSteps()`:
 until then, the time moves on, no measure is given, and each frame is answered.
-It calls `stop()` first when it stops: `stop()` returns once a step that runs is
+When it stops, it calls `stop()` before it stops its components, once the thread of its
+telemetry has [ended](#the-exact-state): `stop()` returns once a step that runs is
 done, then ends the link, and no step runs after it, while the components stop and are
 destroyed. The system clock goes on: the program then ends
 [the beat of the radio](rc.md#the-usb-radio), which calls `rc`, before it destroys `rc`.
@@ -164,6 +170,46 @@ Gazebo keeps the last speeds for ever. So the four rotors are stopped:
   answer carries four stops. It stands still while Gazebo is paused;
 - by the plugin, when a program that gave speeds leaves, however it leaves.
 
+## The exact state
+
+The exact state
+([exact_state.hpp](../../../cpp/lib/sim/include/sim/models/exact_state.hpp)) is what
+Gazebo knows of the drone, with no noise: the orientation and the position of the link
+that holds the IMU, the angular rate and the speed of the IMU, which the model of the drone
+puts at the origin of that link, with its axes. The plugin reads it after the physics, with
+the sensors, so it is at the same instant as the sample of the IMU in the frame. A model
+whose IMU no link holds lets no program join.
+
+`SimManager` publishes it in the [telemetry](telemetry.md) of the drone, to be compared
+with what the drone estimates
+([ADR-0010](../../decisions/0010-the-exact-state-through-the-simulated-drone.md)), one
+sample of each group per step:
+
+| Group          | Channels        | Unit    | Natural rate | Scale  | Offset |
+| -------------- | --------------- | ------- | ------------ | ------ | ------ |
+| `sim.angles`   | `roll`, `pitch` | `deg`   | 1000 Hz      | 0.01   | 0      |
+| `sim.angles`   | `heading`       | `deg`   | 1000 Hz      | 0.01   | 180    |
+| `sim.rate`     | `x`, `y`, `z`   | `rad/s` | 1000 Hz      | 0.0011 | 0      |
+| `sim.position` | `x`, `y`, `z`   | `m`     | 1000 Hz      | 0.01   | 0      |
+| `sim.velocity` | `x`, `y`, `z`   | `m/s`   | 1000 Hz      | 0.01   | 0      |
+
+- The angles and the rate read as the groups of the same names of
+  [attitude](attitude.md#the-telemetry), with the same axes and signs. The position and the
+  speed are in the axes of the world: east, north, up.
+- Their time is that of the step, so that of the sample of the IMU and of the estimate made
+  from it: at one rate, the exact state and the estimate are on the same rows of the CSV
+  file.
+
+No component of the flight reads it: `SimManager` gives it to the telemetry only.
+
+The program calls `startTelemetry()` once its components have made their groups, so that
+the columns of `sim` come after theirs. Without that call, the steps are the same, and
+nothing is published. `SimManager` is made before the telemetry and destroyed after it, so
+its groups cannot live as long as it does: `stop()` removes them. The program ends the
+thread of the telemetry before it calls `stop()`, as that thread reads the groups
+[with no lock](telemetry.md#the-tree-and-its-paths). The steps that run meanwhile publish
+to a queue that nothing packs any more.
+
 ## The link with Gazebo
 
 The plugin and `SimManager` exchange messages by `quadrille-sim-link`, a library
@@ -176,7 +222,7 @@ machine and one compiler
 | ------------- | --------------- | ------------------------------------------------------------------- |
 | `StepHello`   | Drone to Gazebo | A program asks to join.                                             |
 | `StepWelcome` | Gazebo to drone | Whether it is welcome, the time and the length of a step.           |
-| `StepFrame`   | Gazebo to drone | A step, with the measures of its sensors, or why the link ends.     |
+| `StepFrame`   | Gazebo to drone | A step, with its sensors and the exact state, or why the link ends. |
 | `StepAnswer`  | Drone to Gazebo | The frame it answers, and the speeds of the rotors when there are.  |
 
 A change of one of them raises the version of the protocol

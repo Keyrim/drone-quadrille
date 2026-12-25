@@ -57,11 +57,10 @@ target_link_libraries(lockstep-sim-check PRIVATE
 # The drone of Gazebo flown by a script, with the components of flight-controller-sim, each phase
 # graded on the rates, the rotors and the height.
 quadrille_linux_executable(flight-sim-check
-    flight_sim_check_main.cpp flight_recorder.cpp recording_esc_backend.cpp rotor_watch.cpp
-    scripted_rc_backend.cpp)
+    flight_sim_check_main.cpp flight_recorder.cpp recording_esc_backend.cpp rotor_watch.cpp)
 target_link_libraries(flight-sim-check PRIVATE
     flight-check flight-controller-sim-components quadrille-sim quadrille-attitude quadrille-esc
-    quadrille-rc quadrille-time-linux quadrille-diag-linux telemetry-test-support
+    quadrille-rc-linux quadrille-time-linux quadrille-diag-linux telemetry-test-support
     gz-msgs::gz-msgs gz-transport::gz-transport)
 
 # The radio plugged in by USB: its raw inputs, its channels and its commands, ten times a second,

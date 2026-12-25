@@ -1,5 +1,5 @@
 // flight-sim-check: the simulated drone flown by a script, with no radio and nobody at the sticks,
-// by the components of flight-controller-sim. A backend of rc plays the flight of
+// by the components of flight-controller-sim. The scripted radio of rc plays the flight of
 // scripted_flight.hpp: the drone arms, climbs, turns each way around each axis, makes a full roll,
 // then is disarmed in the air, about 14 s in all. The rates that attitude told, the commands sent
 // to the rotors, the speeds of the rotors and the position are recorded, at their times in Gazebo;
@@ -21,10 +21,12 @@
 #include "flight_grading.hpp"
 #include "flight_record.hpp"
 #include "flight_recorder.hpp"
+#include "phase_times.hpp"
+#include "rc/linux/rc_script_step.hpp"
+#include "rc/linux/scripted_rc_backend.hpp"
 #include "recording_esc_backend.hpp"
 #include "rotor_watch.hpp"
 #include "scripted_flight.hpp"
-#include "scripted_rc_backend.hpp"
 #include "silent_telemetry.hpp"
 #include "sim/constants/gazebo_model.hpp"
 #include "sim/services/sim_manager.hpp"
@@ -57,21 +59,24 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace
 {
 
 using quadrille::FlightComponents;
 using quadrille::FlightRecorder;
+using quadrille::PhaseTimes;
 using quadrille::RecordingEscBackend;
 using quadrille::ROTORS_TOPIC;
 using quadrille::RotorWatch;
-using quadrille::ScriptedRcBackend;
 using quadrille::diag::Logger;
 using quadrille::flight::FlightPhase;
 using quadrille::flight::FlightRecord;
 using quadrille::flight::PhaseCheck;
 using quadrille::flight::SCRIPTED_FLIGHT;
+using quadrille::rc::RcScriptStep;
+using quadrille::rc::ScriptedRcBackend;
 using quadrille::sim::LinkState;
 using quadrille::sim::SimManager;
 
@@ -392,9 +397,12 @@ int main()
     // The components are given their node; nothing is sent.
     quadrille::telemetry::SilentTelemetry telemetry{diag};
     // Before the components, whose rc starts its beat: it outlives them.
-    ScriptedRcBackend radio{clocks, SCRIPTED_FLIGHT};
+    const std::vector<RcScriptStep> script = quadrille::flight::scriptOf(SCRIPTED_FLIGHT);
+    PhaseTimes phases{clocks.logical};
+    ScriptedRcBackend radio{clocks.logical, script, phases};
     // The way out from here on, as in flight-controller-sim: no step runs once sim.stop() returned,
-    // and nothing calls rc once radio.stop() did. Then the components may go.
+    // and nothing calls rc once radio.stop() did. In this order, as the radio beats in the steps.
+    // Then the components may go.
     const auto stopProgram = [&]() {
         sim.stop();
         radio.stop();
@@ -418,7 +426,7 @@ int main()
     // graded wrong.
     bool isInterrupted = false;
     LinkState link = LinkState::JOINED;
-    while (!radio.isOver() && !isInterrupted && link == LinkState::JOINED)
+    while (!phases.isOver() && !isInterrupted && link == LinkState::JOINED)
     {
         isInterrupted = sigtimedwait(&stopSignals, nullptr, &LOOK_PERIOD) >= 0;
         link = sim.linkState();
@@ -435,7 +443,7 @@ int main()
     }
 
     FlightRecord record = watches.recorder->record();
-    record.phases = radio.phaseTimes();
+    record.phases = phases.times();
     record.commands = motors.commands();
     record.missingSamples = sim.missingSamples();
     record.overwrittenSamples = components.overwrittenSamples();

@@ -1,6 +1,7 @@
 #include "gazebo/lockstep_plugin.hpp"
 
 #include "gazebo/drone_sensors.hpp"
+#include "gazebo/drone_state.hpp"
 #include "sim/constants/step_link.hpp"
 #include "sim/models/step_answer.hpp"
 #include "sim/models/step_frame.hpp"
@@ -105,8 +106,12 @@ void LockstepPlugin::PreUpdate(const gz::sim::UpdateInfo &info,
     if (!m_sensorsMade)
     {
         m_sensorsMade = m_sensors.make(m_drone, ecm);
+        if (m_sensorsMade == DroneSensors::MakeResult::OK)
+        {
+            m_stateMade = m_state.make(m_drone, ecm);
+        }
     }
-    if (!m_server || m_sensorsMade != DroneSensors::MakeResult::OK)
+    if (!m_server || !canRead())
     {
         return;
     }
@@ -136,7 +141,7 @@ void LockstepPlugin::PreUpdate(const gz::sim::UpdateInfo &info,
 void LockstepPlugin::PostUpdate(const gz::sim::UpdateInfo &info,
                                 const gz::sim::EntityComponentManager &ecm)
 {
-    if (info.paused || !m_server || m_sensorsMade != DroneSensors::MakeResult::OK)
+    if (info.paused || !m_server || !canRead())
     {
         return;
     }
@@ -144,6 +149,7 @@ void LockstepPlugin::PostUpdate(const gz::sim::UpdateInfo &info,
     // With no sample, no frame: the program sees in the times that one is missing.
     if (m_sensors.read(info.simTime, ecm, frame) == DroneSensors::ReadResult::OK)
     {
+        frame.exact = m_state.read(ecm);
         m_server->sendStep(frame);
     }
 }
@@ -156,7 +162,14 @@ void LockstepPlugin::Reset(const gz::sim::UpdateInfo & /*info*/,
         m_server->end(StepFrameKind::WORLD_RESET);
     }
     m_sensorsMade.reset();
+    m_stateMade.reset();
     m_turned = false;
+}
+
+bool LockstepPlugin::canRead() const
+{
+    return m_sensorsMade == DroneSensors::MakeResult::OK &&
+           m_stateMade == DroneState::MakeResult::OK;
 }
 
 void LockstepPlugin::leave(const char *how, gz::sim::EntityComponentManager &ecm)

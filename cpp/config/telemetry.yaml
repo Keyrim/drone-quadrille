@@ -19,5 +19,9 @@ rc: 50
 flight: 50
 # The node attitude: the groups angles, rate, setpoint and thrusts (1000 Hz at most).
 attitude: 50
+# The node sim: the groups angles, rate, position and velocity, the exact state of the drone in
+# Gazebo (1000 Hz at most). At the rate of attitude, for both to be on the same rows. In simulation
+# only, as flight.
+sim: 50
 # The counters of datalink, at most 10 Hz, its natural rate; 10 gives about 10 rows a second.
 datalink: 0

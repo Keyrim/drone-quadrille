@@ -65,13 +65,17 @@ parameters, flight plan, logs.
 
 Everything runs on the laptop. Gazebo replaces the hardware and the
 physics: the flight controller runs in its `sim` variant, one process per
-simulated drone, and talks to the backend directly, with no gateway. The
-backend reads the exact state of each simulated drone from Gazebo, to
-record it with the flight.
+simulated drone, and talks to the backend directly, with no gateway. It
+takes the exact state of the drone from Gazebo with its sensors, and sends it
+to the backend in the drone data, to be recorded with the flight: the backend
+reads nothing from Gazebo
+([ADR-0010](../decisions/0010-the-exact-state-through-the-simulated-drone.md)).
 
 The flight controller reads the FPV radio itself, plugged into the laptop: one
 radio flies one drone
-([ADR-0009](../decisions/0009-the-radio-read-by-the-simulated-drone.md)).
+([ADR-0009](../decisions/0009-the-radio-read-by-the-simulated-drone.md)). A
+simulated drone may be flown by a [file of stick moves](../process/sequences.md)
+instead.
 
 The simulated time is the clock of Gazebo: [sim](components/sim.md#time)
 says how each simulated drone follows it.
@@ -86,8 +90,7 @@ flowchart LR
         WP[web page]
     end
     R([FPV radio]) -->|"sticks [USB joystick]"| FC
-    FC <-->|"time, sensors, motor commands [Unix socket]"| GZ([Gazebo])
-    GZ -->|"exact state [gz-transport]"| BE
+    FC <-->|"time, sensors, exact state, motor commands [Unix socket]"| GZ([Gazebo])
     BE <-->|"drone data [UDP, localhost]"| FC
     BE <-->|"page, actions [HTTP, WebSocket]"| WP
 ```

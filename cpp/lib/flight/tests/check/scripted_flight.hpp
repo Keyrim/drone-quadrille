@@ -1,13 +1,17 @@
 #pragma once
 
 #include "imu/models/vector3.hpp"
+#include "rc/linux/rc_script_step.hpp"
 #include "rc/models/rc_channels.hpp"
 
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace quadrille::flight
 {
@@ -193,5 +197,24 @@ inline constexpr std::array<FlightPhase, 29> SCRIPTED_FLIGHT{{
 }};
 
 // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
+
+/**
+ * @brief Get the script of a flight, for the radio that plays it
+ * @param phases The phases
+ * @return A step per phase, in their order, whose channels do not move
+ */
+[[nodiscard]] inline std::vector<rc::RcScriptStep> scriptOf(std::span<const FlightPhase> phases)
+{
+    std::vector<rc::RcScriptStep> steps;
+    steps.reserve(phases.size());
+    for (const FlightPhase &phase : phases)
+    {
+        steps.push_back({.name = std::string{phase.name},
+                         .length = phase.length,
+                         .start = phase.channels,
+                         .end = phase.channels});
+    }
+    return steps;
+}
 
 } // namespace quadrille::flight

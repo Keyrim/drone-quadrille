@@ -19,6 +19,7 @@
 #include "datalink/types/node_type.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
+#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
@@ -56,8 +57,10 @@ namespace
     /** @brief The blocks queued: each beacon of a node of the laptop comes once per interface */
     constexpr std::size_t RECEIVED = 64;
     /** @brief The places of the records of samples kept while the ground is not heard, or has not
-     *         acknowledged them, as the flight controller */
+     *         acknowledged them, as the board */
     constexpr std::size_t TELEMETRY_SLOTS = 64;
+    /** @brief The bytes of each of the two queues of samples, as the board */
+    constexpr std::size_t TELEMETRY_QUEUE_SIZE = 1152;
     /** @brief The places of the records of descriptions kept the same way */
     constexpr std::size_t DESCRIPTION_SLOTS = 4;
     /** @brief The streams of the configuration: one per ground heard, so that a ground of the
@@ -180,7 +183,9 @@ SimCheckResult runTelemetrySimCheck(std::uint16_t discoveryPort)
     datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
     DatalinkTelemetryUplink uplink{datalink, sampleSlots.storage(), descriptionSlots.storage()};
     act::ao::ActiveObject<TelemetryEvent, TelemetryManager::QUEUE_CAPACITY> telemetryThread;
-    TelemetryManager telemetry{clocks, diag, telemetryThread, uplink, start, TELEMETRY_SLOTS};
+    SampleQueueBuffers<TELEMETRY_QUEUE_SIZE> queues;
+    TelemetryManager
+        telemetry{clocks, diag, telemetryThread, uplink, queues.storage(), start, TELEMETRY_SLOTS};
     if (!telemetry.init())
     {
         datalink.stop();

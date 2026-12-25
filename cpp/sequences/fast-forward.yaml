@@ -1,0 +1,30 @@
+# The turns last a whole number of beats of the radio, 7 ms: a turn and the one back are as long.
+about: >
+  Turns a quarter to the right, away from the gates, leans forward and gains speed for 3 s, then
+  rolls and yaws each way at 200 deg/s at that speed, and levels.
+expect: >
+  The drone holds its rates at speed as in a hover, or nearly: the drag of the rotors is known to
+  take a turn at speed further than asked, and to make it slower to stop. While it gains speed,
+  the sticks are centered: it keeps its tilt, and any turn is a rate that the control does not
+  hold.
+steps:
+  - {name: waits, ms: 1000}
+  - {name: arms, ms: 500, arm: true}
+  - {name: climbs, ms: 1700, throttle: 0.30}
+  - {name: slows down, ms: 2010, throttle: 0}
+  - {name: hovers, ms: 500, throttle: 0.143}
+  - {name: turns a quarter right, ms: 476, yaw: 0.52}
+  - {name: stops, ms: 399, yaw: 0}
+  - {name: leans forward, ms: 231, pitch: 0.52, throttle: 0.146}
+  - {name: gains speed, ms: 3000, pitch: 0}
+  - {name: rolls right at speed, ms: 252, roll: 0.52}
+  - {name: stops, ms: 203, roll: 0}
+  - {name: rolls left at speed, ms: 252, roll: -0.52}
+  - {name: stops, ms: 301, roll: 0}
+  - {name: yaws right at speed, ms: 301, yaw: 0.52}
+  - {name: stops, ms: 301, yaw: 0}
+  - {name: yaws left at speed, ms: 301, yaw: -0.52}
+  - {name: stops, ms: 301, yaw: 0}
+  - {name: levels, ms: 126, pitch: -0.52, throttle: 0.143}
+  - {name: glides, ms: 1000, pitch: 0}
+  - {name: disarms, ms: 1000, arm: false}

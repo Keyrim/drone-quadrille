@@ -13,6 +13,7 @@
 #include "telemetry/linux/telemetry_config_store.hpp"
 #include "telemetry/linux/telemetry_receiver.hpp"
 #include "telemetry/models/channel_spec.hpp"
+#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_group.hpp"
@@ -63,6 +64,9 @@ namespace
     constexpr float PRESSURE = 101326.5F;      ///< The pressure, 3 counts over its offset
     constexpr std::int16_t PRESSURE_COUNT = 3; ///< Its count
 
+    /** @brief The bytes of each of the two queues of the drone, those of the queues of the board */
+    constexpr std::size_t QUEUE_SIZE = 1152;
+
     /** @brief A drone's telemetry with one group, `check.g`, of three channels */
     struct DroneTelemetry
     {
@@ -72,7 +76,7 @@ namespace
                        std::uint32_t start,
                        std::size_t slots)
             : events(TelemetryManager::QUEUE_CAPACITY),
-              manager(clocks, diag, events, uplink, start, slots),
+              manager(clocks, diag, events, uplink, queues.storage(), start, slots),
               node(manager.createNode("check")),
               group(node.createGroup("g", 1000, CHANNELS))
         {
@@ -94,6 +98,7 @@ namespace
         /** @brief The thread of telemetry, run by the test; before the manager, which posts to
          *         it */
         act::ao::ManualActiveObject<TelemetryEvent> events;
+        SampleQueueBuffers<QUEUE_SIZE> queues;
         TelemetryManager manager;
         TelemetryNode node;
         TelemetryGroup group;

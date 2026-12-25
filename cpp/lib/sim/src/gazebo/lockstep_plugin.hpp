@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gazebo/drone_sensors.hpp"
+#include "gazebo/drone_state.hpp"
 #include "sim/services/step_server.hpp"
 
 #include <gz/sim/Entity.hh>
@@ -58,8 +59,8 @@ class LockstepPlugin final : public gz::sim::System,
     void PreUpdate(const gz::sim::UpdateInfo &info, gz::sim::EntityComponentManager &ecm) override;
 
     /**
-     * @brief Read the sensors and send them to the program, after the physics; nothing while
-     *        paused
+     * @brief Read the sensors and the exact state, and send them to the program, after the
+     *        physics; nothing while paused
      * @param info The time of the step
      * @param ecm The entities of the world
      */
@@ -74,6 +75,9 @@ class LockstepPlugin final : public gz::sim::System,
     void Reset(const gz::sim::UpdateInfo &info, gz::sim::EntityComponentManager &ecm) override;
 
   private:
+    /** @return Whether the sensors and the exact state are made, to be read at each step */
+    [[nodiscard]] bool canRead() const;
+
     /**
      * @brief Say that the program left, and stop the rotors if it turned them
      * @param how How it left, the end of a sentence
@@ -88,6 +92,10 @@ class LockstepPlugin final : public gz::sim::System,
                                                            ///< made: at the first step, and after
                                                            ///< a reset, across which a sensor
                                                            ///< would measure nothing
+    DroneState m_state;
+    std::optional<DroneState::MakeResult> m_stateMade; ///< Empty until the sensors are made, again
+                                                       ///< after a reset, which takes away what the
+                                                       ///< state asked of Gazebo
     bool m_turned{false}; ///< The motors keep speeds that the program gave
 };
 

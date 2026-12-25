@@ -2,6 +2,7 @@
 #include "sim/constants/gazebo_model.hpp"
 #include "sim/constants/sim_timings.hpp"
 #include "sim/constants/step_link.hpp"
+#include "sim/models/exact_state.hpp"
 #include "sim/models/step_answer.hpp"
 #include "sim/models/step_frame.hpp"
 #include "sim/models/step_hello.hpp"
@@ -16,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <gz/common/Console.hh>
+#include <gz/math/Pose3.hh>
 #include <gz/msgs/actuators.pb.h>
 #include <gz/msgs/fluid_pressure.pb.h>
 #include <gz/msgs/header.pb.h>
@@ -42,6 +44,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -84,8 +87,15 @@ namespace
     /** @brief The steps from a pressure of the barometer to the next, at the rate of the model */
     constexpr std::size_t PRESSURE_STEPS = 20;
 
+    /** @brief The steps after which a reset asked is done: Gazebo may end a step before it */
+    constexpr std::size_t STEPS_TO_RESET = 3;
+
     /** @brief A speed of the rotors at which the drone stays on the ground, in rad/s */
     constexpr double SPEED = 400.0;
+
+    /** @brief A speed of the first rotor that tips the drone over when the others stand still, in
+     *         rad/s: it hovers at about 1060 on the four */
+    constexpr double TILT_SPEED = 1500.0;
 
     /** @brief The name of the drone in the world */
     const std::string DRONE{"quad"};
@@ -153,6 +163,13 @@ namespace
     {
         answer.hasSpeeds = true;
         answer.speeds.fill(SPEED);
+    }
+
+    /** @brief A program that turns the first rotor alone, at TILT_SPEED */
+    void tilt(const StepFrame & /*frame*/, StepAnswer &answer)
+    {
+        answer.hasSpeeds = true;
+        answer.speeds = {TILT_SPEED, 0.0, 0.0, 0.0};
     }
 
     /** @brief The program of a drone, in a thread: it joins, answers some frames, then leaves */
@@ -298,6 +315,7 @@ namespace
         std::int64_t timeNs{0};       ///< The simulated time, in ns
         double rotorSpeed{0.0};       ///< Of the first rotor, in rad/s
         double altitude{0.0};         ///< Of the barometer, in m
+        gz::math::Pose3d pose;        ///< Of the body of the drone, in the world
         std::vector<double> commands; ///< The speeds asked of the motors; empty when none
     };
 
@@ -348,6 +366,39 @@ namespace
         expectSame(frame.angularRate, message.angular_velocity());
         expectSame(frame.acceleration, message.linear_acceleration());
         EXPECT_FALSE(message.has_orientation());
+    }
+
+    /** @brief Expect the exact speed of a drone that only fell since the start of the world: the
+     *         one that the physics gives, not the zeros that come before it */
+    void expectFalling(const StepFrame &frame)
+    {
+        const std::chrono::duration<double> time = std::chrono::nanoseconds{frame.timeNs};
+        EXPECT_NEAR(frame.exact.velocity.at(2), -GRAVITY * time.count(), 1e-5);
+    }
+
+    /** @brief Expect an exact state to be at a pose of the world */
+    void expectAt(const ExactState &exact, const gz::math::Pose3d &pose)
+    {
+        EXPECT_NEAR(exact.orientation.at(0), pose.Rot().W(), 1e-5);
+        EXPECT_NEAR(exact.orientation.at(1), pose.Rot().X(), 1e-5);
+        EXPECT_NEAR(exact.orientation.at(2), pose.Rot().Y(), 1e-5);
+        EXPECT_NEAR(exact.orientation.at(3), pose.Rot().Z(), 1e-5);
+        EXPECT_NEAR(exact.position.at(2), pose.Pos().Z(), 1e-5);
+    }
+
+    /** @brief Expect the exact speed of a frame to be the one that moved the drone from the state
+     *         of the frame before, and its exact rate to be that of its IMU */
+    void expectMoved(const StepFrame &frame, const ExactState &before)
+    {
+        const ExactState &exact = frame.exact;
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            EXPECT_NEAR((exact.position.at(axis) - before.position.at(axis)) / 0.001F,
+                        exact.velocity.at(axis),
+                        0.05);
+            // The noise of the sensor is 0.003 rad/s, its bias 0.0035.
+            EXPECT_NEAR(exact.angularRate.at(axis), frame.angularRate.at(axis), 0.03);
+        }
     }
 
     /** @return The pressures of some frames, by their simulated time in ns */
@@ -420,6 +471,7 @@ namespace
             namespace components = gz::sim::components;
             m_drone = ecm.EntityByComponents(components::Name(DRONE), components::Model());
             m_rotor = gz::sim::Model{m_drone}.JointByName(ecm, "rotor_0_joint");
+            m_body = gz::sim::Model{m_drone}.LinkByName(ecm, "body");
             const auto sensors = ecm.Descendants(m_drone);
             const auto barometer = std::ranges::find_if(sensors, [&ecm](gz::sim::Entity entity) {
                 return ecm.EntityHasComponentType(entity, components::AirPressureSensor::typeId);
@@ -446,6 +498,7 @@ namespace
             Seen seen;
             seen.timeNs = info.simTime.count();
             seen.altitude = worldPose(m_barometer, ecm).Pos().Z();
+            seen.pose = worldPose(m_body, ecm);
             const auto *speed = ecm.Component<components::JointVelocity>(m_rotor);
             if (speed != nullptr && !speed->Data().empty())
             {
@@ -462,6 +515,7 @@ namespace
         gz::sim::Entity m_drone{gz::sim::kNullEntity};
         gz::sim::Entity m_rotor{gz::sim::kNullEntity};
         gz::sim::Entity m_barometer{gz::sim::kNullEntity};
+        gz::sim::Entity m_body{gz::sim::kNullEntity};
         std::vector<double> m_command; ///< Asked by commandAtNextStep(); empty when none
         std::vector<Seen> m_seen;
         std::unique_ptr<gz::sim::TestFixture> m_gazebo; ///< The last: its steps use the others
@@ -607,7 +661,6 @@ namespace
     {
         // Longer than what follows the reset: a sensor kept across it would give nothing.
         constexpr std::size_t STEPS_BEFORE = 300;
-        constexpr std::size_t STEPS_TO_RESET = 3; // Gazebo may end a step before the reset
         Drone first{STEPS_BEFORE + STEPS_TO_RESET, turnTheRotors};
         run(STEPS_BEFORE);
         server().ResetAll();
@@ -624,6 +677,62 @@ namespace
         EXPECT_NE(start.acceleration.at(0), 0.0F); // the noise: a sample is never exactly 0
         expectMeasuresAtRest(second.frames());
         EXPECT_NEAR(seen().back().rotorSpeed, 0.0, 0.1);
+    }
+
+    TEST_F(LockstepPluginTest, TheExactStateIsThatOfTheWorld)
+    {
+        constexpr std::size_t FRAMES = 300;
+        Drone drone{FRAMES, tilt};
+        run(FRAMES);
+        ASSERT_EQ(drone.frames().size(), FRAMES);
+        expectFalling(drone.frames().front());
+        float fastest = 0.0F;
+        for (std::size_t i = 1; i < FRAMES; ++i)
+        {
+            const StepFrame &frame = drone.frames().at(i);
+            expectAt(frame.exact, seen().at(i).pose);
+            expectMoved(frame, drone.frames().at(i - 1).exact);
+            for (const float rate : frame.exact.angularRate)
+            {
+                fastest = std::max(fastest, std::abs(rate));
+            }
+        }
+        EXPECT_GT(fastest, 0.5F); // it did turn: the axes above were compared on something
+    }
+
+    TEST_F(LockstepPluginTest, TheExactSpeedIsRightAsTheDroneLands)
+    {
+        Drone drone{FALL};
+        run(FALL);
+        ASSERT_EQ(drone.frames().size(), FALL);
+        float fastest = 0.0F;
+        for (std::size_t i = 1; i < FALL; ++i)
+        {
+            const StepFrame &frame = drone.frames().at(i);
+            expectMoved(frame, drone.frames().at(i - 1).exact);
+            fastest = std::min(fastest, frame.exact.velocity.at(2));
+        }
+        // It did land, flat: stopped by the ground from the speed of its fall.
+        EXPECT_LT(fastest, -0.7F);
+        EXPECT_NEAR(drone.frames().back().exact.velocity.at(2), 0.0, 0.01);
+    }
+
+    TEST_F(LockstepPluginTest, TheExactStateComesAfterAReset)
+    {
+        constexpr std::size_t FRAMES = 5;
+        Drone first{FRAMES};
+        run(FRAMES);
+        ASSERT_EQ(first.frames().size(), FRAMES);
+        server().ResetAll();
+        run(STEPS_TO_RESET);
+
+        Drone second{FRAMES};
+        run(FRAMES);
+        ASSERT_EQ(second.frames().size(), FRAMES);
+        std::ranges::for_each(second.frames(), expectFalling);
+        EXPECT_NEAR(second.frames().back().exact.position.at(2),
+                    seen().back().pose.Pos().Z(),
+                    1e-5);
     }
 
     /**

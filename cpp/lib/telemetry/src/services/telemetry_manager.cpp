@@ -7,6 +7,7 @@
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/models/queued_sample.hpp"
 #include "telemetry/models/rate_entry.hpp"
+#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/models/telemetry_stats.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/config_assembler.hpp"
@@ -65,6 +66,7 @@ TelemetryManager::TelemetryManager(time::Clocks clocks,
                                    diag::DiagManager &diag,
                                    act::ao::AbsActiveObject<TelemetryEvent> &events,
                                    AbsTelemetryUplink &uplink,
+                                   SampleQueueStorage queues,
                                    std::uint32_t start,
                                    std::size_t sampleSlots)
     : m_clocks(clocks),
@@ -74,6 +76,7 @@ TelemetryManager::TelemetryManager(time::Clocks clocks,
       m_start(start),
       m_sampleSlots(sampleSlots),
       m_tree(m_logger, *this, m_mutex),
+      m_queues{SampleQueue{queues.first}, SampleQueue{queues.second}},
       m_tick(clocks.system, [this](act::timer::Timer::StartId start) { postPassDue(start); })
 {
     m_packer.begin(m_start, 0);
@@ -407,7 +410,7 @@ void TelemetryManager::sendDescriptions()
             {
                 break;
             }
-            m_describeFirst += CHANNELS_PER_PART;
+            m_describeFirst = static_cast<std::uint8_t>(m_describeFirst + CHANNELS_PER_PART);
             if (m_describeFirst < description.channel_count)
             {
                 continue;

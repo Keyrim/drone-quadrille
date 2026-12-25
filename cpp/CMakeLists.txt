@@ -45,8 +45,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
     add_subdirectory(../libs/googletest libs/googletest EXCLUDE_FROM_ALL)
     include(GoogleTest)
 
-    # yaml-cpp: the YAML file of the configuration of telemetry, read on the laptop. Third-party
-    # code built with its own flags (rules/coding-rules/cpp.md, CPP-4), library only.
+    # yaml-cpp: the YAML files read on the laptop, the rates of telemetry and the flight sequences.
+    # Third-party code built with its own flags (rules/coding-rules/cpp.md, CPP-4), library only.
     set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
     set(YAML_CPP_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
@@ -140,6 +140,7 @@ endif()
 
 if(QUADRILLE_NODE STREQUAL "linux")
     add_subdirectory(app/flight-controller/sim)
+    add_subdirectory(app/flight-controller/scripted)
     add_subdirectory(app/backend)
     # The test programs of the laptop, built with every target: the CI compiles them.
     add_subdirectory(check/linux)

@@ -1,6 +1,7 @@
 #include "gazebo/drone_sensors.hpp"
 
 #include "gazebo/barometer.hpp"
+#include "gazebo/vector_of.hpp"
 #include "sim/models/step_frame.hpp"
 
 #include <gz/common/Console.hh>
@@ -21,7 +22,6 @@
 #include <gz/sim/components/Magnetometer.hh>
 #include <sdf/Sensor.hh>
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -144,14 +144,6 @@ namespace
             gzerr << "Sensor [" << sensor.Name() << "]: " << error.what() << '\n';
         }
         return UpdateResult::NO_MEASURE;
-    }
-
-    /** @brief A vector of Gazebo as one of a frame */
-    std::array<float, 3> vectorOf(const Vector3d &vector)
-    {
-        return {static_cast<float>(vector.X()),
-                static_cast<float>(vector.Y()),
-                static_cast<float>(vector.Z())};
     }
 
 } // namespace

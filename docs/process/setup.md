@@ -131,7 +131,8 @@ tool; a file is written as the rows come, so it may be opened while the
 `backend` runs. Which groups are sent, and at what rate, is the YAML file,
 `telemetry.yaml` in the working directory of the `backend`, or the path given as
 its second argument: `cpp/config/telemetry.yaml` is the example, which turns on the
-groups of the sensors, of the radio, of `flight` and of the attitude.
+groups of the sensors, of the radio, of `flight`, of the attitude and, in simulation, of the
+[exact state](../architecture/components/sim.md#the-exact-state).
 Save the file, and the `backend` sends the new rates to every drone within a
 second; its log of the ground says if the file is refused
 ([telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file)).
@@ -168,6 +169,9 @@ the window:
 - **Start again**: the round arrow at the bottom left puts the world back at its start,
   paused. It ends a `flight-controller-sim` that runs
   ([time](../architecture/components/sim.md#time)): start it again.
+
+To fly the drone with nobody at the radio, from a file of stick moves, and record the flight:
+`scripts/play.sh`, which starts the three programs itself ([sequences](sequences.md#play)).
 
 To see the attitude that the code of the drone estimates, next to the exact one, start
 Gazebo, then this, and move the drone:
