@@ -69,7 +69,7 @@ FAKE_GZ = textwrap.dedent(
 )
 
 # FAKE_OTHER_DRONE makes it hear another drone, whose file is the last one written. FAKE_CRASH makes
-# it end once it has started.
+# it end once it has started, with one row written.
 FAKE_BACKEND = textwrap.dedent(
     f"""\
     #!/bin/sh
@@ -84,7 +84,10 @@ FAKE_BACKEND = textwrap.dedent(
     trap stop INT
     echo "the log of every node" > "$folder/backend-10.log"
     echo "backend starts $$ $*" >> "$FAKE/events"
-    [ -z "$FAKE_CRASH" ] || echo "backend: its last words" >&2
+    if [ -n "$FAKE_CRASH" ]; then
+        printf '%s\\n' time,config,lost,imu.gyro.x 0.500000,1,,0.1 > "$folder/telemetry-10-{IDENTITY}-bb397366.csv"
+        echo "backend: its last words" >&2
+    fi
     touch "$FAKE/backend"
     [ -z "$FAKE_CRASH" ] || exit 3
     while :; do sleep 0.02; done
@@ -383,10 +386,12 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(self.reason("hover"), "no telemetry")
 
-    def test_keeps_the_last_words_of_a_backend_that_ends(self):
+    def test_a_backend_that_ends_before_its_stop(self):
         status, _, _ = self.play("hover", FAKE_CRASH="1")
         self.assertEqual(status, 1)
-        self.assertEqual(self.reason("hover"), "no telemetry")
+        self.assertEqual(self.reason("hover"), "the telemetry ends at 0.5 s of 2.0 s")
+        # The drone flew on after the last row.
+        self.assertIsNone(self.read_run()["sequences"]["hover"]["real_time_factor"])
         log = (self.run_folder() / "hover/backend.log").read_text()
         self.assertRegex(log, r"(?s)^the log of every node\n.*backend: its last words\n.*status 3\b")
 

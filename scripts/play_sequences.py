@@ -175,7 +175,8 @@ class Player:
         except NotStopped as why:
             self.is_all_stopped = False
             flight.reason = f"{flight.reason}; {why}" if flight.reason else str(why)
-        name_ground_files(folder, flight.backend and flight.backend.early_status)
+        early_status = flight.backend.early_status if flight.backend else None
+        name_ground_files(folder, early_status)
 
         ends_at = samples_lost = None
         try:
@@ -194,8 +195,9 @@ class Player:
         # real time it took: from just before the first call that lets Gazebo go to the end of the
         # program. It is low by the time that this call takes to reach Gazebo, about 0.3 s, or more
         # when it has to be made again, and by the last records, 0.1 s at most, which are not sent
-        # when the program ends. Without an answer to this call, the real time is not known.
-        is_timed = ends_at is not None and flight.real_time
+        # when the program ends. Without an answer to this call, the real time is not known; nor is the
+        # time flown when the backend ended first: the drone may have flown on after the last row.
+        is_timed = ends_at is not None and flight.real_time and early_status is None
         return {
             "is_played": not flight.reason,
             "reason": flight.reason,

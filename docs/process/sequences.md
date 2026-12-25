@@ -117,13 +117,13 @@ those of `QUADRILLE_BRANCH_COMMIT` and `QUADRILLE_BASE_COMMIT`, for a run that p
 branch in its base; without these variables, they are `commit`. Then come `date`, the start of the
 run, `seed`, and `sequences`, with these values for each sequence begun, `null` when not known:
 
-| Value              | What it is                                                                                                                                          |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `is_played`        | Whether it was played to its end.                                                                                                                   |
-| `reason`           | Why it was not, below; empty when it was.                                                                                                           |
-| `length_s`         | The length of its steps, together.                                                                                                                  |
-| `samples_lost`     | The samples that the drone counted as lost, the sum of the column `lost`.                                                                           |
-| `real_time_factor` | The simulated time flown over the real time it took. Gazebo waits for the drone, so a slow machine gives less than 1, and the same simulated times. |
+| Value              | What it is                                                                                                                                                                                                                                    |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `is_played`        | Whether it was played to its end.                                                                                                                                                                                                             |
+| `reason`           | Why it was not, below; empty when it was.                                                                                                                                                                                                     |
+| `length_s`         | The length of its steps, together.                                                                                                                                                                                                            |
+| `samples_lost`     | The samples that the drone counted as lost, the sum of the column `lost`.                                                                                                                                                                     |
+| `real_time_factor` | The simulated time flown over the real time it took. Gazebo waits for the drone, so a slow machine gives less than 1, and the same simulated times. Not known when the `backend` ended before its stop: the drone flew on after the last row. |
 
 | Reason                                     | What happened                                                                                                                                                                               |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
