@@ -1,7 +1,7 @@
 # rc: the pilot commands and the switches, from the FlySky iBUS receiver, or on the laptop from the
-# radio plugged in by USB (docs/architecture/components/rc.md).
+# radio plugged in by USB or from a script (docs/architecture/components/rc.md).
 #
-# quadrille-rc is the same on every node. The backend of the USB radio is in a target of its own,
+# quadrille-rc is the same on every node. The backends of the laptop are in a target of its own,
 # quadrille-rc-linux, which the program links with it (rules/coding-rules/cpp.md, CPP-10).
 
 add_library(quadrille-rc STATIC
@@ -20,6 +20,7 @@ target_link_libraries(quadrille-rc
 if(QUADRILLE_NODE STREQUAL "linux")
     add_library(quadrille-rc-linux STATIC
         src/linux/evdev_radio_port.cpp
+        src/linux/scripted_rc_backend.cpp
         src/linux/usb_radio_backend.cpp
         src/linux/usb_radio_channels.cpp
     )
@@ -34,6 +35,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_ibus_decoder.cpp
             tests/test_rc_manager.cpp
             tests/test_rc_scaling.cpp
+            tests/test_scripted_rc_backend.cpp
             tests/test_usb_radio_backend.cpp
             tests/test_usb_radio_channels.cpp
         LIBS quadrille-rc-linux quadrille-diag-linux telemetry-test-support
