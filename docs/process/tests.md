@@ -73,8 +73,8 @@ nothing: the bench reads its logs, as the [manual test](#manual-tests) says.
 
 `attitude-sim-check` is the check of `attitude` in simulation: it runs `imu`, `baro` and
 `attitude` on the measures of [Gazebo](../architecture/components/sim.md#the-step), and
-compares each attitude with the exact one of the same time, which only this program
-reads. The motors stay cut: it sends them stops, so it does not run beside a program that
+compares each attitude with the exact one of the same time, which it reads from a topic of
+Gazebo. The motors stay cut: it sends them stops, so it does not run beside a program that
 flies the drone. Every 100 samples, it logs the three angles, estimated then exact, and the
 gaps of the tilt and of the heading, in degrees. Every 1000, it logs the samples missed by
 `imu`, written over in `attitude` and missing in `sim`, the turns of the backup, and the

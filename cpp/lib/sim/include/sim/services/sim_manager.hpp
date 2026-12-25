@@ -33,9 +33,15 @@ namespace quadrille::esc
 class AbsEscBackend;
 } // namespace quadrille::esc
 
+namespace quadrille::telemetry
+{
+class TelemetryNode;
+} // namespace quadrille::telemetry
+
 namespace quadrille::sim
 {
 
+class ExactStateTelemetry;
 class StepChannel;
 struct StepFrame;
 
@@ -91,6 +97,17 @@ class SimManager : public act::foundation::AbsManager
     [[nodiscard]] esc::AbsEscBackend &escBackend();
 
     /**
+     * @brief Make the groups of the exact state of the drone, under the node `sim`: once the steps
+     *        are started, each one publishes that of its frame, at the time of its sample of the
+     *        IMU
+     * @note Called once at most, after init(), and before the first configuration of telemetry is
+     *       applied. Without it, the exact state is not used.
+     * @param parent The node of telemetry that `sim` is made under; its tree must live until stop()
+     *        returns, which removes the groups
+     */
+    void startTelemetry(telemetry::TelemetryNode &parent);
+
+    /**
      * @brief Start the steps: from now on, each frame gives its measures to their backends, then
      *        empties the queues; they are emptied too while no frame comes, each IDLE_PERIOD
      * @note Called once, when the init() of each manager succeeded and each queue has its handler.
@@ -124,10 +141,13 @@ class SimManager : public act::foundation::AbsManager
     [[nodiscard]] std::int64_t lastWaitNs() const;
 
     /**
-     * @brief Take nothing more from Gazebo, once a step that runs is done and answered, then end
-     *        the link: Gazebo stops the rotors that the drone turned, and goes on without it
-     * @note The program calls it first when it stops, so nothing of a step is called while the
-     *       components are stopped and destroyed. Safe without init(), and more than once.
+     * @brief Take nothing more from Gazebo, once a step that runs is done and answered, then
+     *        remove the groups of startTelemetry() and end the link: Gazebo stops the rotors that
+     *        the drone turned, and goes on without it
+     * @note The program calls it before it stops and destroys the components, so nothing of a step
+     *       is called meanwhile. Safe without init(), and more than once.
+     * @warning After startTelemetry(), the thread of telemetry must have ended: it reads the groups
+     *          with no lock.
      * @warning Never from a step, a call of a timer of logicalTimers() included: it would wait for
      *          itself for ever.
      */
@@ -179,7 +199,10 @@ class SimManager : public act::foundation::AbsManager
     SimBaroBackend m_baroBackend;
     SimEscBackend m_escBackend{m_logicalTimers}; ///< Its timer is one of the logical clock
 
-    std::mutex m_mutex; ///< Held during a step, and by startSteps(), which another thread calls
+    /** @brief Held during a step, and by startTelemetry() and startSteps(), which another thread
+     *         calls */
+    std::mutex m_mutex;
+    std::unique_ptr<ExactStateTelemetry> m_exactState; ///< Null without telemetry
     std::vector<std::reference_wrapper<AbsStepQueue>> m_queues;
     bool m_areStepsStarted{false};
     bool m_isFirstMeasureTaken{false}; ///< Whether a measure came since the steps started

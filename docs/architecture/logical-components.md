@@ -72,8 +72,10 @@ drawn. `telemetry` and `diag` take from every component of the drone and
 pass to `recorder` and `ui`. What goes between the drone and the ground is
 carried by `datalink`. On the simulation platform, `sim` takes the place of
 the hardware under `imu`, `baro`, `gps` and `esc`, and passes the exact state
-of the drone to `recorder`; `rc` reads the FPV radio itself, plugged into the
-laptop, in place of the RC receiver
+of the drone to `recorder` through `telemetry`
+([ADR-0010](../decisions/0010-the-exact-state-through-the-simulated-drone.md));
+`rc` reads the FPV radio itself, plugged into the laptop, in place of the RC
+receiver
 ([ADR-0009](../decisions/0009-the-radio-read-by-the-simulated-drone.md)).
 
 ```mermaid

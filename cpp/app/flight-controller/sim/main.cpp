@@ -4,8 +4,9 @@
 // baro and attitude run in the steps of the simulation: rc reads the radio, imu the simulated IMU
 // and compass, baro the simulated barometer, attitude takes the samples of imu. flight, called by
 // rc, arms the drone and gives the sticks to attitude, which gives four thrusts to motor at each
-// sample. With no radio, or one that another program holds, it runs all the same, and no motor
-// turns. It runs until SIGINT or SIGTERM, and ends too when its link with Gazebo ends.
+// sample. sim publishes the exact state of the drone, which no component reads. With no radio, or
+// one that another program holds, it runs all the same, and no motor turns. It runs until SIGINT or
+// SIGTERM, and ends too when its link with Gazebo ends.
 
 #include "attitude/services/null_attitude_listener.hpp"
 #include "datalink/constants/link_timings.hpp"
@@ -172,7 +173,7 @@ int main()
         links,
         {.id = id, .type = quadrille::datalink::NodeType::FLIGHT_CONTROLLER, .start = start},
         buffers.storage()};
-    // From here on, each way out stops the time of Gazebo first, then what started.
+    // Until telemetry runs, each way out stops the time of Gazebo first, then what started.
     if (!datalink.init())
     {
         sim.stop();
@@ -246,19 +247,20 @@ int main()
     quadrille::rc::EvdevRadioPort radioPort;
     quadrille::rc::UsbRadioBackend radio{clocks, diag, radioPort};
 
-    // The way out from here on. The time of Gazebo first: no step runs once sim.stop() returned,
-    // so no timer of the logical clock is called, no sensor gives anything and the managers of the
-    // components handle no more event. Then the beat of the radio, on the system clock: nothing
-    // calls rc once radio.stop() returned. A step deadline or a retry of imu or baro, or the loss
-    // of the radio, on that clock too, may still post to their queues, which nothing empties any
-    // more. Nothing publishes then: telemetry, then its thread, which handles what it accepted,
-    // before the groups it holds go, and before datalink, which its passes send through. Then
-    // datalink, then its thread: a turn asked runs, on links stopped.
+    // The way out from here on. telemetry first, then its thread, which handles what it accepted:
+    // before the groups it reads go, those of sim in sim.stop(), and before datalink, which its
+    // passes send through. The steps that still run publish to queues that nothing packs any more.
+    // Then the time of Gazebo: no step runs once sim.stop() returned, so no timer of the logical
+    // clock is called, no sensor gives anything and the managers of the components handle no more
+    // event. Then the beat of the radio, on the system clock: nothing calls rc once radio.stop()
+    // returned. A step deadline or a retry of imu or baro, or the loss of the radio, on that clock
+    // too, may still post to their queues, which nothing empties any more. Then datalink, then its
+    // thread: a turn asked runs, on links stopped.
     const auto stopProgram = [&]() {
-        sim.stop();
-        radio.stop();
         telemetry.stop();
         telemetryThread.stop();
+        sim.stop();
+        radio.stop();
         datalink.stop();
         thread.stop();
     };
@@ -279,6 +281,8 @@ int main()
         stopProgram();
         return EXIT_FAILURE;
     }
+    // After the components, so that their columns in the CSV files come before those of sim.
+    sim.startTelemetry(telemetry.root());
     quadrille::datalink::ReliableReceiverBuffers<NODES> configStreams;
     const quadrille::telemetry::TelemetryConfigReceiver configReceiver{datalink,
                                                                        telemetry,

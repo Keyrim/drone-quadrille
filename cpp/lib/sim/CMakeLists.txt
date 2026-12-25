@@ -28,18 +28,19 @@ target_link_libraries(quadrille-sim-link PRIVATE quadrille-warnings)
 
 # The end of the drone: nothing of Gazebo in it.
 add_library(quadrille-sim STATIC
+    src/services/exact_state_telemetry.cpp
     src/services/sim_baro_backend.cpp
     src/services/sim_esc_backend.cpp
     src/services/sim_imu_backend.cpp
     src/services/sim_manager.cpp
     src/utilities/describe.cpp
 )
-target_include_directories(quadrille-sim PUBLIC include)
+target_include_directories(quadrille-sim PUBLIC include PRIVATE src)
 target_link_libraries(quadrille-sim
     PUBLIC
-        quadrille-sim-link quadrille-imu quadrille-baro quadrille-esc
+        quadrille-sim-link quadrille-imu quadrille-baro quadrille-esc quadrille-telemetry
         act_ao act_foundation act_timer
-    PRIVATE quadrille-warnings
+    PRIVATE quadrille-attitude quadrille-warnings
 )
 
 # The end of Gazebo of the link: the plugin that the model of the drone names (gazebo/), found by
@@ -62,6 +63,7 @@ quadrille_unit_test(sim-tests
     SOURCES
         src/gazebo/pressure_at.cpp
         tests/test_describe.cpp
+        tests/test_exact_state_telemetry.cpp
         tests/test_gazebo_model.cpp
         tests/test_lockstep_plugin.cpp
         tests/test_pressure_at.cpp

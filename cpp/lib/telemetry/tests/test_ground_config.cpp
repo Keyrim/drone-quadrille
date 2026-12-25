@@ -127,6 +127,7 @@ namespace
                                                                           {"rc", 50},
                                                                           {"flight", 50},
                                                                           {"attitude", 50},
+                                                                          {"sim", 50},
                                                                           {"datalink", 0}};
         ASSERT_EQ(config.entries.size(), expected.size());
         for (std::size_t i = 0; i < expected.size(); ++i)
