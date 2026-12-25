@@ -31,8 +31,13 @@ MixResult mix(float throttle, const imu::Vector3 &demand)
         a *= share;
         b *= share;
     }
+    // What the throttle leaves around Z once it has moved for X and Y: up to the nearer limit.
+    const float most = std::max(a, b);
+    const float level = std::max(std::min(throttle, MOTOR_CAP - most), IDLE_THRUST + most);
+    const float left = std::min(level - IDLE_THRUST - most, MOTOR_CAP - most - level);
     // The rounding may leave a hair under zero.
-    const float mostZ = std::max((RANGE - a - b) / 2.0F, 0.0F);
+    const float fitting = std::max((RANGE - a - b) / 2.0F, 0.0F);
+    const float mostZ = std::min(fitting, std::max(YAW_ROOM, left));
     const float z = std::clamp(demand.z, -mostZ, mostZ);
 
     const motor::MotorThrusts turn{.frontRight = -x - y - z,

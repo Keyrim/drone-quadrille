@@ -305,8 +305,14 @@ Each thrust stays between the **idle**, `IDLE_THRUST`, and the
 [motor cap](../../specs/glossary.md#domain-terms), `MOTOR_CAP`, both in the settings of the
 control: a motor never stops in flight, and the cap is one of the thrust, not of the
 command. When the demands do not fit, the one around Z is reduced first, then the two
-others together. Then the four thrusts move up or down together. So the drone still turns
-as asked with the throttle at 0, or at its most.
+others together. Then the four thrusts move up or down together. So the drone still rolls
+and pitches as asked with the throttle at 0, or at its most.
+
+The demand around Z moves the throttle by `YAW_ROOM` at most. Beyond, it gets what the
+throttle leaves between the idle and the cap. A yaw is a small torque for much thrust: at the
+throttle of a hover, a yaw given all that it asks would push two motors far up while the two
+others are stopped by the idle, and would lift the drone. The price is a slower start of the
+fast yaws ([risks](#risks)).
 
 ### The state
 
@@ -417,6 +423,8 @@ None.
   whatever the tilt, and is taken for it, by up to 6° in a second. In simulation, two rolls
   then two flips in a row leave the vertical within 2.3°, and the largest gap of the
   [flights played](../../process/sequences.md) is 2.9°.
+- **A fast yaw starts slowly** at a low throttle, as [the mix](#the-mix) keeps the drone from
+  climbing: the torque around Z is then held at the one of `YAW_ROOM`.
 - **A yaw and a roll together** drift on the pitch. A yaw rubs, by a torque fixed to the drone,
   and the integral that holds against it turns as if it were fixed to the room: at 200 °/s
   around both, the pitch drifts by 6 °/s on the calculated drone. The torque of the friction

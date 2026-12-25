@@ -110,6 +110,32 @@ namespace
                   true);
     }
 
+    TEST(MixTest, TheYawMovesTheThrottleWithinItsRoom)
+    {
+        // The room alone: none is left by the throttle, at its two ends and in a hover.
+        expectMix(0.0F,
+                  {.x = 0.0F, .y = 0.0F, .z = 0.3F},
+                  {.frontRight = 0.01F, .rearLeft = 0.01F, .frontLeft = 0.31F, .rearRight = 0.31F},
+                  true);
+        expectMix(0.143F,
+                  {.x = 0.0F, .y = 0.0F, .z = -0.3F},
+                  {.frontRight = 0.31F, .rearLeft = 0.31F, .frontLeft = 0.01F, .rearRight = 0.01F},
+                  true);
+        expectMix(0.9F,
+                  {.x = 0.0F, .y = 0.0F, .z = 0.3F},
+                  {.frontRight = 0.7F, .rearLeft = 0.7F, .frontLeft = 1.0F, .rearRight = 1.0F},
+                  true);
+        // More than the room: what the throttle leaves.
+        expectMix(0.3F,
+                  {.x = 0.0F, .y = 0.0F, .z = 0.4F},
+                  {.frontRight = 0.01F, .rearLeft = 0.01F, .frontLeft = 0.59F, .rearRight = 0.59F},
+                  true);
+        expectMix(0.5F,
+                  {.x = 0.0F, .y = 0.0F, .z = 0.3F},
+                  {.frontRight = 0.2F, .rearLeft = 0.2F, .frontLeft = 0.8F, .rearRight = 0.8F},
+                  false);
+    }
+
     TEST(MixTest, NeverOutOfItsLimits)
     {
         constexpr int DRAWS = 10'000;

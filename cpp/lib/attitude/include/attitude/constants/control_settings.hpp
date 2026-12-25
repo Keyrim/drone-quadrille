@@ -48,6 +48,11 @@ inline constexpr act::os::Clock::duration MOST_CONTROL_SPAN{std::chrono::millise
  *         integral would make it jump */
 inline constexpr float TAKE_OFF_THROTTLE = 0.10F;
 
+/** @brief The demand around Z that is always given, when the thrusts can: it may move the throttle.
+ *         More is given only when the throttle leaves the room for it, as a yaw takes much thrust
+ *         for a small torque: it would lift the drone */
+inline constexpr float YAW_ROOM = 0.15F;
+
 /** @brief The least thrust of a motor: it never stops in flight */
 inline constexpr float IDLE_THRUST = 0.01F;
 
