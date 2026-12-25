@@ -65,6 +65,12 @@ namespace
         expectOthersAtRest(channels);
     }
 
+    /** @brief A whole file of one step, then this from line 4 */
+    std::string followedBy(const std::string &rest)
+    {
+        return "about: a\nsteps:\n  - {name: a, ms: 1}\n" + rest;
+    }
+
     class RcSequenceYaml : public ::testing::Test
     {
       protected:
@@ -102,12 +108,16 @@ namespace
         EXPECT_EQ(m_sequence.steps.at(0).length, std::chrono::milliseconds{4294967295});
     }
 
-    TEST_F(RcSequenceYaml, ADocumentMarkedAtItsStartIsRead)
+    TEST_F(RcSequenceYaml, ADocumentMarkedAtItsStartOrItsEndIsRead)
     {
-        ASSERT_EQ(parse("---\nabout: a\nsteps:\n  - {name: waits, ms: 1}\n"), SequenceResult::OK)
-            << m_error;
+        for (const std::string &text : {"---\n" + followedBy(""), followedBy("...\n")})
+        {
+            SCOPED_TRACE(text);
 
-        EXPECT_EQ(m_sequence.steps.size(), 1U);
+            ASSERT_EQ(parse(text), SequenceResult::OK) << m_error;
+
+            EXPECT_EQ(m_sequence.steps.size(), 1U);
+        }
     }
 
     TEST_F(RcSequenceYaml, AStepKeepsTheValuesOfTheOneBefore)
@@ -204,9 +214,37 @@ namespace
     {
         using enum SequenceResult;
         return {
-            {.text = "about: a\nsteps:\n  - {name: a, ms: 1}\n---\n  - {name: b, ms: 1}\n",
+            {.text = followedBy("---\n  - {name: b, ms: 1}\n"),
              .result = NOT_YAML,
-             .line = 5,
+             .line = 4,
+             .named = "second document"},
+            {.text = followedBy("---\n---\n  - x\n"),
+             .result = NOT_YAML,
+             .line = 4,
+             .named = "second document"},
+            {.text = followedBy("---\n---\nfoo: 1\n"),
+             .result = NOT_YAML,
+             .line = 4,
+             .named = "second document"},
+            {.text = followedBy("---\n~\n---\nfoo: 1\n"),
+             .result = NOT_YAML,
+             .line = 4,
+             .named = "second document"},
+            {.text = followedBy("--- ~\n"),
+             .result = NOT_YAML,
+             .line = 4,
+             .named = "second document"},
+            {.text = followedBy("---\n# - {name: b, ms: 1}\n---\n  - {name: c, ms: 1}\n"),
+             .result = NOT_YAML,
+             .line = 4,
+             .named = "second document"},
+            {.text = followedBy("---\n"),
+             .result = NOT_YAML,
+             .line = 4,
+             .named = "second document"},
+            {.text = "---\n---\nabout: a\n",
+             .result = NOT_YAML,
+             .line = 2,
              .named = "second document"},
             {.text = "about: a\nsteps: [1\n", .result = NOT_YAML, .line = 3, .named = "not YAML"},
             {.text = withEntry("rol: 0"), .result = BAD_KEY, .line = 4, .named = "'rol'"},

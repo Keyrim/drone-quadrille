@@ -56,10 +56,8 @@ step before. Before the first step: sticks at the center, throttle at 0, switch 
 over the step, from those of the step before. The switch still moves at the start of the step.
 `ramp` holds for its step only.
 
-**Short steps.** The radio gives a frame every 7 ms
-([scripted radio](../architecture/components/rc.md#the-scripted-radio)): a step shorter than
-that may never be sent. The values it sets are still kept by the steps after it, and its length
-still counts.
+**Short steps.** A step shorter than a beat of the
+[scripted radio](../architecture/components/rc.md#the-scripted-radio) may never be sent.
 
 **Refusals.** A file is refused as a whole, with its line and the reason: not YAML, a second
 document, an unknown key or a key written twice, a required key missing, a value of the wrong

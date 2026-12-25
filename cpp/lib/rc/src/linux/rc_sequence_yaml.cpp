@@ -4,7 +4,11 @@
 #include "rc/linux/rc_sequence.hpp"
 #include "rc/models/rc_channels.hpp"
 
+#include <yaml-cpp/anchor.h>
+#include <yaml-cpp/emitterstyle.h>
+#include <yaml-cpp/eventhandler.h>
 #include <yaml-cpp/mark.h>
+#include <yaml-cpp/parser.h>
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
@@ -18,11 +22,11 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
-#include <vector>
 
 namespace quadrille::rc
 {
@@ -89,6 +93,76 @@ namespace
         // Counted from 0 by yaml-cpp, and -1 for a text with nothing in it.
         error = "line " + std::to_string(std::max(mark.line, 0) + 1) + ": " + what;
         return result;
+    }
+
+    /** @brief Keeps where a document starts, and nothing of what it holds */
+    class DocumentStart final : public YAML::EventHandler
+    {
+      public:
+        /** @return Where the last document handled starts */
+        [[nodiscard]] const YAML::Mark &mark() const
+        {
+            return m_mark;
+        }
+
+        void OnDocumentStart(const YAML::Mark &mark) override
+        {
+            m_mark = mark;
+        }
+
+        void OnDocumentEnd() override
+        {
+        }
+        void OnNull(const YAML::Mark & /*mark*/, YAML::anchor_t /*anchor*/) override
+        {
+        }
+        void OnAlias(const YAML::Mark & /*mark*/, YAML::anchor_t /*anchor*/) override
+        {
+        }
+        void OnScalar(const YAML::Mark & /*mark*/,
+                      const std::string & /*tag*/,
+                      YAML::anchor_t /*anchor*/,
+                      const std::string & /*value*/) override
+        {
+        }
+        void OnSequenceStart(const YAML::Mark & /*mark*/,
+                             const std::string & /*tag*/,
+                             YAML::anchor_t /*anchor*/,
+                             YAML::EmitterStyle::value /*style*/) override
+        {
+        }
+        void OnSequenceEnd() override
+        {
+        }
+        void OnMapStart(const YAML::Mark & /*mark*/,
+                        const std::string & /*tag*/,
+                        YAML::anchor_t /*anchor*/,
+                        YAML::EmitterStyle::value /*style*/) override
+        {
+        }
+        void OnMapEnd() override
+        {
+        }
+
+      private:
+        YAML::Mark m_mark;
+    };
+
+    /**
+     * @brief Where the second document of a text starts, empty or not; empty for a text of one or
+     *        none. The calls to yaml-cpp throw.
+     * @note Not counted by YAML::LoadAll(), which stops at the first empty document.
+     */
+    std::optional<YAML::Mark> secondDocumentOf(const std::string &text)
+    {
+        std::istringstream stream{text};
+        YAML::Parser parser{stream};
+        DocumentStart start;
+        if (parser.HandleNextDocument(start) && parser.HandleNextDocument(start))
+        {
+            return start.mark();
+        }
+        return std::nullopt;
     }
 
     /** @brief Read a number that is the whole of a scalar, within a range */
@@ -367,18 +441,16 @@ SequenceResult parseRcSequence(std::string_view text, RcSequence &sequence, std:
     // yaml-cpp throws on a text that is not YAML, and on a node read as another type (CPP-5).
     try
     {
-        // All of them, as Load() reads the first and drops the others without a word.
-        const std::vector<YAML::Node> documents = YAML::LoadAll(std::string{text});
-        if (documents.size() > 1)
+        // Looked for first: Load() reads the first document, and drops the others without a word.
+        const std::string whole{text};
+        if (const std::optional<YAML::Mark> second = secondDocumentOf(whole))
         {
             return refuse(SequenceResult::NOT_YAML,
-                          documents.at(1).Mark(),
+                          *second,
                           "a second document, and a sequence is one only",
                           error);
         }
-        // None at all in a text with nothing but comments.
-        const SequenceResult result =
-            readSequence(documents.empty() ? YAML::Node{} : documents.front(), parsed, error);
+        const SequenceResult result = readSequence(YAML::Load(whole), parsed, error);
         if (result != SequenceResult::OK)
         {
             return result;
