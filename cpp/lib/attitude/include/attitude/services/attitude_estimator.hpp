@@ -1,13 +1,14 @@
 #pragma once
 
-#include "attitude/services/attitude_filter.hpp"
 #include "attitude/types/attitude_state.hpp"
+#include "attitude/types/field_result.hpp"
 #include "attitude/types/heading_state.hpp"
 #include "diag/services/logger.hpp"
 #include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/types/imu_state.hpp"
+#include "motor/models/motor_thrusts.hpp"
 
 #include <act_foundation/services/abs_service.hpp>
 #include <act_os/clock.hpp>
@@ -23,6 +24,7 @@ class DiagManager;
 namespace quadrille::attitude
 {
 
+class AbsAttitudeFilter;
 class AbsAttitudeListener;
 
 /**
@@ -50,9 +52,13 @@ class AttitudeEstimator : public act::foundation::AbsService
     /**
      * @brief Constructor
      * @param diag The logs; must outlive the service
+     * @param filter What makes the orientation, given nothing by anyone else; must outlive the
+     *        service
      * @param listener Told the attitude; must outlive the service
      */
-    AttitudeEstimator(diag::DiagManager &diag, AbsAttitudeListener &listener);
+    AttitudeEstimator(diag::DiagManager &diag,
+                      AbsAttitudeFilter &filter,
+                      AbsAttitudeListener &listener);
 
     /** @brief Nothing special */
     ~AttitudeEstimator() override = default;
@@ -69,8 +75,10 @@ class AttitudeEstimator : public act::foundation::AbsService
      * @note A sample that is not finite is taken as one without values: a single one would stay in
      *       the orientation for good.
      * @param data The data of imu
+     * @param thrusts Those given to motor before the sample, which the motors followed until it;
+     *        four 0 when they are cut
      */
-    void onImuData(const imu::ImuData &data);
+    void onImuData(const imu::ImuData &data, const motor::MotorThrusts &thrusts);
 
     /**
      * @brief Take a turn of the compass: a field accepted corrects the heading, told at the next
@@ -135,8 +143,8 @@ class AttitudeEstimator : public act::foundation::AbsService
 
   private:
     diag::Logger m_logger;
+    AbsAttitudeFilter &m_filter;
     AbsAttitudeListener &m_listener;
-    AttitudeFilter m_filter;
     /** @brief The state last told, none before the first call of imu */
     std::optional<AttitudeState> m_state;
     HeadingState m_heading{HeadingState::DRIFTING};
@@ -146,7 +154,7 @@ class AttitudeEstimator : public act::foundation::AbsService
     act::os::Clock::time_point m_lastTime;
     std::uint32_t m_samplesWithoutField{0}; ///< In a row, up to DRIFTING_SAMPLES
     /** @brief Why the last field was refused; NONE when none came since the last one accepted */
-    AttitudeFilter::FieldResult m_refusal{AttitudeFilter::FieldResult::NONE};
+    FieldResult m_refusal{FieldResult::NONE};
     /** @brief What was logged since the IMU is MEASURING: the next ones are not (CPP-18) */
     bool m_isNotFiniteLogged{false};
     bool m_isNoGravityLogged{false};

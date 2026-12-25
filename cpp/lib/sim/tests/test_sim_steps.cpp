@@ -1,4 +1,5 @@
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/complementary_filter.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "baro/constants/baro_timings.hpp"
@@ -386,8 +387,14 @@ namespace
         esc::EscManager m_esc{m_diag, m_escBackend};
         motor::MotorManager m_motor{m_diag, m_esc, motor::MotorConfig{}};
         attitude::NullAttitudeListener m_attitudeListener;
-        attitude::AttitudeManager m_attitude{
-            m_clocks, m_diag, m_telemetry.root(), m_motor, m_attitudeEvents, m_attitudeListener};
+        attitude::ComplementaryFilter m_filter;
+        attitude::AttitudeManager m_attitude{m_clocks,
+                                             m_diag,
+                                             m_telemetry.root(),
+                                             m_motor,
+                                             m_filter,
+                                             m_attitudeEvents,
+                                             m_attitudeListener};
         baro::RecordingBaroListener m_baroListener;
         baro::BaroManager m_baro{m_clocks,
                                  m_diag,

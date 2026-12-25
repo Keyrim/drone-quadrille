@@ -1,8 +1,9 @@
 #include "attitude/services/attitude_estimator.hpp"
 
+#include "attitude/services/abs_attitude_filter.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
-#include "attitude/services/attitude_filter.hpp"
 #include "attitude/types/attitude_state.hpp"
+#include "attitude/types/field_result.hpp"
 #include "attitude/types/heading_state.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "imu/models/compass_data.hpp"
@@ -10,6 +11,7 @@
 #include "imu/models/vector3.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/utilities/vector3_math.hpp"
+#include "motor/models/motor_thrusts.hpp"
 
 #include <act_os/clock.hpp>
 
@@ -22,8 +24,6 @@ namespace quadrille::attitude
 
 namespace
 {
-
-    using FieldResult = AttitudeFilter::FieldResult;
 
     /** @brief Whether a vector can be calculated with: its norm, which overflows first, is finite
      */
@@ -50,8 +50,11 @@ namespace
 
 } // namespace
 
-AttitudeEstimator::AttitudeEstimator(diag::DiagManager &diag, AbsAttitudeListener &listener)
+AttitudeEstimator::AttitudeEstimator(diag::DiagManager &diag,
+                                     AbsAttitudeFilter &filter,
+                                     AbsAttitudeListener &listener)
     : m_logger(diag.createLogger("attitude")),
+      m_filter(filter),
       m_listener(listener)
 {
 }
@@ -61,7 +64,7 @@ bool AttitudeEstimator::init()
     return true;
 }
 
-void AttitudeEstimator::onImuData(const imu::ImuData &data)
+void AttitudeEstimator::onImuData(const imu::ImuData &data, const motor::MotorThrusts &thrusts)
 {
     if (m_imuState != data.state)
     {
@@ -90,7 +93,10 @@ void AttitudeEstimator::onImuData(const imu::ImuData &data)
     // A measure, not a timeout: the span that the rate turned the drone for.
     const std::chrono::duration<float> span = data.time - m_lastTime;
     m_lastTime = data.time;
-    m_filter.step(*data.measures.angularRate, *data.measures.acceleration, span.count());
+    m_filter.step({.angularRate = *data.measures.angularRate,
+                   .acceleration = *data.measures.acceleration,
+                   .span = span.count(),
+                   .thrusts = thrusts});
     tellOrientation(*data.measures.angularRate, data.time);
 }
 

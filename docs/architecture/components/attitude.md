@@ -83,8 +83,8 @@ once the object is stopped is refused, which is an assertion, as in `imu`.
 None: the same code runs on every node, and is tested on the laptop. It knows
 neither the IMU nor the board: `imu` gives its measures calibrated, in the axes
 of the drone. The program gives it its thread, an
-[active object](#the-active-object), and the timer managers of its clocks,
-`time::Clocks` ([time](time.md)).
+[active object](#the-active-object), the timer managers of its clocks,
+`time::Clocks` ([time](time.md)), and [the filter](#the-filter), which it picks and owns.
 
 The program `flight-controller` runs `attitude` over `motor`, on the board and in
 simulation, and gives it a `NullAttitudeListener`: the attitude is published, and no
@@ -108,8 +108,9 @@ The control loop makes a turn at each sample of the IMU, in a thread of its own
    **deposit**, and posts a wake-up to its [active object](#the-active-object).
    Nothing is calculated in that call.
 2. In the thread of `attitude`, the turn takes the deposits that are new. It gives
-   the estimator the sample, or the change of state, then the field of the compass,
-   read in the step of that sample or before.
+   the estimator the sample, or the change of state, with the thrusts of the turn before,
+   which the motors followed until then; then the field of the compass, read in the step
+   of that sample or before.
 3. The manager gives `motor` the four thrusts of the turn, by one call of
    `apply()`.
 4. At the end of the turn, the manager tells its listener the attitude that the
@@ -150,11 +151,9 @@ orientation told before stands, and the next sample turns it over the whole span
 One whose values are not finite is taken the same way: a single one would stay in
 the orientation for good.
 
-`AttitudeEstimator` holds the states and the counts of samples, and writes the logs.
-`AttitudeFilter`
-([attitude_filter.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_filter.hpp))
-holds the orientation, with no clock and no log: the tests fly it on made-up
-motions, whose true orientation is known.
+`AttitudeEstimator` holds the states and the counts of samples, and writes the logs, for
+any filter. The filter holds the orientation, with no clock and no log: the tests fly it on
+made-up motions, whose true orientation is known.
 
 ### The setpoint and the last attitude
 
@@ -186,7 +185,17 @@ of 4 KB. Its priority is just below the one of the object of `imu`
 
 ### The filter
 
-A complementary filter, of the kind of Mahony: the orientation follows the
+A filter makes the orientation from the measures. It is behind an interface,
+`AbsAttitudeFilter`
+([abs_attitude_filter.hpp](../../../cpp/lib/attitude/include/attitude/services/abs_attitude_filter.hpp)):
+it starts, takes each sample with the thrusts that the motors followed until it, takes each
+field, and gives the orientation and the offset of the gyroscope that it learnt. The start and
+the compass are the same for every filter, in `TrackedOrientation`
+([tracked_orientation.hpp](../../../cpp/lib/attitude/include/attitude/services/tracked_orientation.hpp)).
+
+`ComplementaryFilter`
+([complementary_filter.hpp](../../../cpp/lib/attitude/include/attitude/services/complementary_filter.hpp))
+is a complementary filter, of the kind of Mahony: the orientation follows the
 gyroscope, right over a short time, and is pulled slowly towards what the other
 two sensors say, right over a long one.
 

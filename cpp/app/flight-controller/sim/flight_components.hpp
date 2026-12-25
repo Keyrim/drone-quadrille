@@ -21,6 +21,7 @@
 
 namespace quadrille::attitude
 {
+class AbsAttitudeFilter;
 class AbsAttitudeListener;
 } // namespace quadrille::attitude
 
@@ -85,6 +86,7 @@ class FlightComponents
      * @param motors Where esc sends its commands: SimManager::escBackend(), or what passes them on
      *        to it; must outlive the components
      * @param radio Where rc takes its frames; must outlive the components
+     * @param filter What makes the orientation of the drone; must outlive the components
      * @param listener Told each attitude, in a step; must outlive the components
      */
     FlightComponents(time::Clocks clocks,
@@ -92,6 +94,7 @@ class FlightComponents
                      sim::SimManager &sim,
                      esc::AbsEscBackend &motors,
                      rc::AbsRcBackend &radio,
+                     attitude::AbsAttitudeFilter &filter,
                      attitude::AbsAttitudeListener &listener);
 
     /**
@@ -124,6 +127,7 @@ class FlightComponents
     sim::SimManager &m_sim;
     esc::AbsEscBackend &m_motors;
     rc::AbsRcBackend &m_radio;
+    attitude::AbsAttitudeFilter &m_filter;
     attitude::AbsAttitudeListener &m_attitudeListener;
 
     // The queues before the managers, which post to them until they are destroyed.

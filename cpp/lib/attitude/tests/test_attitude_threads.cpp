@@ -5,6 +5,7 @@
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_estimator.hpp"
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/complementary_filter.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
@@ -254,10 +255,12 @@ namespace
         esc::NullEscBackend m_backend;
         esc::EscManager m_esc{m_diag, m_backend};
         motor::MotorManager m_motor{m_diag, m_esc, motor::MotorConfig{}};
+        ComplementaryFilter m_filter;
         AttitudeManager m_manager{{.system = m_clock, .logical = m_clock},
                                   m_diag,
                                   m_telemetry.root(),
                                   m_motor,
+                                  m_filter,
                                   m_events,
                                   m_listener};
         MadeUpImu m_imu;

@@ -40,6 +40,8 @@ class MotorManager;
 namespace quadrille::attitude
 {
 
+class AbsAttitudeFilter;
+
 /**
  * @brief The attitude of the drone, and the loop that calculates it and controls the rates: a turn
  *        at each sample of the IMU, or at each BACKUP_PERIOD without one. In a turn,
@@ -84,6 +86,8 @@ class AttitudeManager : public act::foundation::AbsManager,
      *        outlive the manager
      * @param motor What takes the thrusts, started before the object, whose thread is the only one
      *        that calls its apply(); must outlive the manager
+     * @param filter What makes the orientation from the samples, given nothing by anyone else; must
+     *        outlive the manager
      * @param events The active object whose handler is the manager, started by the program once
      *        init() succeeded; must outlive the manager
      * @param listener Told the attitude, at the end of a turn; must outlive the manager
@@ -92,6 +96,7 @@ class AttitudeManager : public act::foundation::AbsManager,
                     diag::DiagManager &diag,
                     telemetry::TelemetryNode &parent,
                     motor::MotorManager &motor,
+                    AbsAttitudeFilter &filter,
                     act::ao::AbsActiveObject<AttitudeEvent> &events,
                     AbsAttitudeListener &listener);
 

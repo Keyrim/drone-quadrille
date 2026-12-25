@@ -4,6 +4,7 @@
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/models/rate_setpoint.hpp"
+#include "attitude/services/abs_attitude_filter.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "attitude/types/attitude_state.hpp"
@@ -81,12 +82,13 @@ AttitudeManager::AttitudeManager(time::Clocks clocks,
                                  diag::DiagManager &diag,
                                  telemetry::TelemetryNode &parent,
                                  motor::MotorManager &motor,
+                                 AbsAttitudeFilter &filter,
                                  act::ao::AbsActiveObject<AttitudeEvent> &events,
                                  AbsAttitudeListener &listener)
     : m_motor(motor),
       m_events(events),
       m_listener(listener),
-      m_estimator(diag, *this),
+      m_estimator(diag, filter, *this),
       m_node(parent.createNode("attitude")),
       m_angles(m_node.createGroup("angles", SAMPLE_HZ, ANGLE_CHANNELS)),
       m_rate(m_node.createGroup("rate", SAMPLE_HZ, RATE_CHANNELS)),
@@ -199,7 +201,8 @@ void AttitudeManager::turn(bool isBackup)
     if (deposits.imu.has_value())
     {
         m_backup.startOnce(BACKUP_PERIOD);
-        m_estimator.onImuData(*deposits.imu);
+        // The thrusts of the turn before: control() did not write over them yet.
+        m_estimator.onImuData(*deposits.imu, m_thrusts);
     }
     else if (isBackup)
     {

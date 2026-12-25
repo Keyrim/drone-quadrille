@@ -1,6 +1,7 @@
 #include "simulated_drone.hpp"
 
 #include "abs_sim_pilot.hpp"
+#include "attitude/services/complementary_filter.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
@@ -270,12 +271,9 @@ RunResult runSimulatedDrone(std::string_view program, const PilotMaker &makePilo
     quadrille::telemetry::DatalinkTelemetry datalinkTelemetry{telemetry.root(), links.size()};
     // Nothing listens to the attitude: flight asks for the last one, and telemetry publishes it.
     quadrille::attitude::NullAttitudeListener attitudeListener;
-    quadrille::FlightComponents components{clocks,
-                                           diag,
-                                           sim,
-                                           sim.escBackend(),
-                                           pilot->radio(),
-                                           attitudeListener};
+    quadrille::attitude::ComplementaryFilter filter;
+    quadrille::FlightComponents
+        components{clocks, diag, sim, sim.escBackend(), pilot->radio(), filter, attitudeListener};
     if (components.start(telemetry.root()) != quadrille::FlightComponents::StartResult::OK)
     {
         stopProgram();

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "attitude/models/quaternion.hpp"
-#include "attitude/services/attitude_filter.hpp"
+#include "attitude/services/abs_attitude_filter.hpp"
 #include "imu/models/vector3.hpp"
 #include "true_turns.hpp"
 
@@ -52,7 +52,7 @@ class MadeUpFlight
      * @brief Constructor
      * @param filter The filter tested; must outlive the flight
      */
-    explicit MadeUpFlight(AttitudeFilter &filter)
+    explicit MadeUpFlight(AbsAttitudeFilter &filter)
         : m_filter(filter)
     {
     }
@@ -174,12 +174,14 @@ class MadeUpFlight
     /** @brief Give the filter a sample, and a field at its turn */
     void measure(const imu::Vector3 &rate)
     {
-        m_filter.step(noisy({.x = rate.x + gyroscopeOffset.x,
-                             .y = rate.y + gyroscopeOffset.y,
-                             .z = rate.z + gyroscopeOffset.z},
-                            RATE_NOISE),
-                      noisy(acceleration(), ACCELERATION_NOISE),
-                      SPAN);
+        // One after the other: the noises are drawn in this order.
+        const imu::Vector3 angularRate = noisy({.x = rate.x + gyroscopeOffset.x,
+                                                .y = rate.y + gyroscopeOffset.y,
+                                                .z = rate.z + gyroscopeOffset.z},
+                                               RATE_NOISE);
+        const imu::Vector3 measured = noisy(acceleration(), ACCELERATION_NOISE);
+        m_filter.step(
+            {.angularRate = angularRate, .acceleration = measured, .span = SPAN, .thrusts = {}});
         ++m_samples;
         if (m_samples % FIELD_EVERY == 0 && !isCompassSilent)
         {
@@ -214,7 +216,7 @@ class MadeUpFlight
         return {.x = value.x + x, .y = value.y + y, .z = value.z + z};
     }
 
-    AttitudeFilter &m_filter;
+    AbsAttitudeFilter &m_filter;
     truth::Turn m_truth;
     int m_samples{0};
     // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a fixed seed, so that a run is reproducible

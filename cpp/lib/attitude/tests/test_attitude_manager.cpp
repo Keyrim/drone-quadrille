@@ -20,7 +20,9 @@
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_state.hpp"
 #include "made_up_imu.hpp"
+#include "motor/models/motor_thrusts.hpp"
 #include "motor/services/motor_manager.hpp"
+#include "recording_attitude_filter.hpp"
 #include "recording_attitude_listener.hpp"
 #include "recording_telemetry.hpp"
 #include "telemetry/models/channel_spec.hpp"
@@ -216,6 +218,16 @@ namespace
                                              0.5F + PROPORTIONAL_GAINS.x,
                                              0.5F - PROPORTIONAL_GAINS.x};
 
+    /** @brief Check that the thrusts given to a filter are the commands sent, in the order of the
+     *         outputs */
+    void expectSame(const motor::MotorThrusts &actual, const esc::EscCommands &expected)
+    {
+        EXPECT_EQ(actual.frontRight, expected.at(0));
+        EXPECT_EQ(actual.rearLeft, expected.at(1));
+        EXPECT_EQ(actual.frontLeft, expected.at(2));
+        EXPECT_EQ(actual.rearRight, expected.at(3));
+    }
+
     /** @brief How far a command may be from the one expected: the offset learnt is nearly zero */
     constexpr float NEAR = 0.001F;
 
@@ -231,6 +243,7 @@ namespace
                         m_diag,
                         m_telemetry.root(),
                         m_motor,
+                        m_filter,
                         m_events,
                         m_listener)
         {
@@ -387,6 +400,7 @@ namespace
          *         outputs */
         motor::MotorManager m_motor{m_diag, m_esc, {.curve = 0.0F}};
         act::ao::ManualActiveObject<AttitudeEvent> m_events;
+        RecordingAttitudeFilter m_filter;
         AttitudeManager m_manager;
         MadeUpImu m_imu;
     };
@@ -834,6 +848,19 @@ namespace
             backup();
             expectSentOnce(STOPS, 0.0F);
         }
+    }
+
+    TEST_F(AttitudeManagerTest, TheFilterIsGivenTheThrustsOfTheTurnBefore)
+    {
+        flying(TURN);
+        still(1); // the first sample since the release: the turn before stopped the motors
+        expectSame(m_filter.samples.back().thrusts, STOPS);
+        const esc::EscCommands sent = lastSent();
+        ASSERT_GT(sent.at(0), 0.0F);
+
+        still(1);
+
+        expectSame(m_filter.samples.back().thrusts, sent);
     }
 
     TEST_F(AttitudeManagerTest, TheBackupSendsTheSameAgain)

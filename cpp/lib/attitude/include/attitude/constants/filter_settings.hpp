@@ -3,7 +3,8 @@
 #include <cstdint>
 #include <numbers>
 
-// The settings of AttitudeFilter. TBD: tuned from the ground; blocked by params.
+// The settings of ComplementaryFilter, and of the compass of TrackedOrientation. TBD: tuned from
+// the ground; blocked by params.
 namespace quadrille::attitude
 {
 

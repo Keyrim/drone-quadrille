@@ -13,6 +13,7 @@
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/complementary_filter.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
@@ -389,7 +390,8 @@ int main()
     }
     // The managers are given their node; nothing is sent.
     quadrille::telemetry::SilentTelemetry telemetry{diag};
-    AttitudeManager attitude{clocks, diag, telemetry.root(), motor, attitudeEvents, check};
+    quadrille::attitude::ComplementaryFilter filter;
+    AttitudeManager attitude{clocks, diag, telemetry.root(), motor, filter, attitudeEvents, check};
     if (!attitude.init())
     {
         logger.error() << "attitude did not start";

@@ -4,6 +4,7 @@
 #include "attitude/models/rate_setpoint.hpp"
 #include "attitude/services/attitude_estimator.hpp"
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/complementary_filter.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "attitude/types/attitude_state.hpp"
@@ -274,11 +275,13 @@ namespace
         motor::MotorManager m_motor{m_diag, m_esc, {.curve = 0.0F}};
         act::ao::ManualActiveObject<attitude::AttitudeEvent> m_events{
             attitude::AttitudeManager::QUEUE_CAPACITY};
+        attitude::ComplementaryFilter m_filter;
         attitude::NullAttitudeListener m_listener;
         attitude::AttitudeManager m_attitude{{.system = m_clock, .logical = m_clock},
                                              m_diag,
                                              m_telemetry.root(),
                                              m_motor,
+                                             m_filter,
                                              m_events,
                                              m_listener};
         FlightManager m_flight{m_diag, m_telemetry.root(), m_attitude, m_motor};
