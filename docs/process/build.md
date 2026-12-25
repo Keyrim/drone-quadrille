@@ -107,7 +107,7 @@ the other lint scripts.
 ## Targets
 
 Each [container](../architecture/containers.md#the-containers), in each of
-its variants, is one CMake target, which exists only in the preset of its
+its variants, is one CMake target or two, which exist only in the preset of its
 node. Nothing else selects what is built: no preset and no CMake option
 chooses a container or a variant.
 
@@ -271,9 +271,9 @@ the toolchains, ESP-IDF, the libraries of Gazebo, and `protoc` with the Python
 `protobuf` module for nanopb.
 
 yaml-cpp, which parses the YAML file of the rates of
-[telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file),
-is one of those submodules too, built in the `linux` preset only, as a library,
-with its own flags.
+[telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file)
+and the [flight sequences](sequences.md), is one of those submodules too, built
+in the `linux` preset only, as a library, with its own flags.
 
 nanopb, the Protocol Buffers of the messages between the drone and the
 ground, is one of those submodules. Its generator runs in the build with

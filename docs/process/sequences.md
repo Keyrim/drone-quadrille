@@ -321,8 +321,9 @@ asked, as in [`flight-sim-check`](tests.md#levels). Both are taken on `sim.rate`
 the rate that `attitude` gives, which differs a little.
 
 **Two folders.** The report, in the folder of the later one, compares them. It starts with their
-commits, and with whether each `sequence.yaml` is the same: another file is another flight. Two runs
-of the same code were [the same flight](#two-runs-of-one-sequence) on the two machines tried: a
-difference is then supposed to come from the code. For `git diff`, take their `branch_commit` and
+commits, and with whether each `sequence.yaml` is the same but for its comments: one that
+differs elsewhere is another flight. Two runs of the same code were
+[the same flight](#two-runs-of-one-sequence) on the two machines tried: a difference is then
+supposed to come from the code. For `git diff`, take their `branch_commit` and
 `base_commit`: the `commit` of a pull request is a merge that a clone does not hold. None of them
 holds all of the code when `is_modified` is true.

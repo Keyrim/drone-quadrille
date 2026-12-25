@@ -175,10 +175,10 @@ Gazebo keeps the last speeds for ever. So the four rotors are stopped:
 The exact state
 ([exact_state.hpp](../../../cpp/lib/sim/include/sim/models/exact_state.hpp)) is what
 Gazebo knows of the drone, with no noise: the orientation and the position of the link
-that holds the IMU, the angular rate and the speed of the IMU, which is at the origin of
-that link. The plugin reads it after the physics, with the sensors, so it is at the same
-instant as the sample of the IMU in the frame. A model whose IMU no link holds lets no
-program join.
+that holds the IMU, the angular rate and the speed of the IMU, which the model of the drone
+puts at the origin of that link, with its axes. The plugin reads it after the physics, with
+the sensors, so it is at the same instant as the sample of the IMU in the frame. A model
+whose IMU no link holds lets no program join.
 
 `SimManager` publishes it in the [telemetry](telemetry.md) of the drone, to be compared
 with what the drone estimates

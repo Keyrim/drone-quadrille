@@ -73,7 +73,9 @@ reads nothing from Gazebo
 
 The flight controller reads the FPV radio itself, plugged into the laptop: one
 radio flies one drone
-([ADR-0009](../decisions/0009-the-radio-read-by-the-simulated-drone.md)).
+([ADR-0009](../decisions/0009-the-radio-read-by-the-simulated-drone.md)). A
+simulated drone may be flown by a [file of stick moves](../process/sequences.md)
+instead.
 
 The simulated time is the clock of Gazebo: [sim](components/sim.md#time)
 says how each simulated drone follows it.
