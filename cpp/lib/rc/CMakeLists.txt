@@ -20,13 +20,14 @@ target_link_libraries(quadrille-rc
 if(QUADRILLE_NODE STREQUAL "linux")
     add_library(quadrille-rc-linux STATIC
         src/linux/evdev_radio_port.cpp
+        src/linux/rc_sequence_yaml.cpp
         src/linux/scripted_rc_backend.cpp
         src/linux/usb_radio_backend.cpp
         src/linux/usb_radio_channels.cpp
     )
     target_link_libraries(quadrille-rc-linux
         PUBLIC quadrille-rc
-        PRIVATE quadrille-warnings
+        PRIVATE yaml-cpp::yaml-cpp quadrille-warnings
     )
 
     quadrille_unit_test(rc-tests
@@ -35,6 +36,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_ibus_decoder.cpp
             tests/test_rc_manager.cpp
             tests/test_rc_scaling.cpp
+            tests/test_rc_sequence_yaml.cpp
             tests/test_scripted_rc_backend.cpp
             tests/test_usb_radio_backend.cpp
             tests/test_usb_radio_channels.cpp
