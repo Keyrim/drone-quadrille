@@ -700,6 +700,23 @@ namespace
         EXPECT_GT(fastest, 0.5F); // it did turn: the axes above were compared on something
     }
 
+    TEST_F(LockstepPluginTest, TheExactSpeedIsRightAsTheDroneLands)
+    {
+        Drone drone{FALL};
+        run(FALL);
+        ASSERT_EQ(drone.frames().size(), FALL);
+        float fastest = 0.0F;
+        for (std::size_t i = 1; i < FALL; ++i)
+        {
+            const StepFrame &frame = drone.frames().at(i);
+            expectMoved(frame, drone.frames().at(i - 1).exact);
+            fastest = std::min(fastest, frame.exact.velocity.at(2));
+        }
+        // It did land, flat: stopped by the ground from the speed of its fall.
+        EXPECT_LT(fastest, -0.7F);
+        EXPECT_NEAR(drone.frames().back().exact.velocity.at(2), 0.0, 0.01);
+    }
+
     TEST_F(LockstepPluginTest, TheExactStateComesAfterAReset)
     {
         constexpr std::size_t FRAMES = 5;

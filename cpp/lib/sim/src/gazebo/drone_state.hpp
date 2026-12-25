@@ -23,8 +23,8 @@ class DroneState final
     };
 
     /**
-     * @brief Find the link that holds the IMU, and ask Gazebo for its speed, which it gives from
-     *        the next physics on; the reason of a failure is logged
+     * @brief Find the link that holds the IMU, and ask Gazebo for the speed of the IMU, which it
+     *        gives from the next physics on; the reason of a failure is logged
      * @param model The entity of the drone
      * @param ecm The entities of the world
      * @return OK when the state can be read
@@ -35,8 +35,9 @@ class DroneState final
      * @brief Read the state, after the physics of a step; to be called only once make() returned
      *        OK
      *
-     * While the link moves by less than about 1 µm in a step, as when it lands, Gazebo does not
-     * give its speed again: that of an earlier step stays.
+     * The speed is that of the point of the IMU, which is at the origin of the link in the model
+     * of the drone. Link::WorldLinearVelocity() is not used: it keeps the speed of an earlier step
+     * while the link moves by less than about 1 µm in a step, as when the drone lands.
      * @param ecm The entities of the world
      * @return The state after this step
      */
@@ -44,7 +45,7 @@ class DroneState final
 
   private:
     gz::sim::Entity m_link{gz::sim::kNullEntity}; ///< Of the link that holds the IMU
-    gz::sim::Entity m_imu{gz::sim::kNullEntity};  ///< Of the IMU, which has the rate
+    gz::sim::Entity m_imu{gz::sim::kNullEntity};  ///< Of the IMU, which has the rate and the speed
 };
 
 } // namespace quadrille::sim

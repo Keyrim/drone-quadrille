@@ -13,6 +13,7 @@
 #include <gz/sim/Util.hh>
 #include <gz/sim/components/AngularVelocity.hh>
 #include <gz/sim/components/Imu.hh>
+#include <gz/sim/components/LinearVelocity.hh>
 
 #include <algorithm>
 
@@ -37,7 +38,7 @@ DroneState::MakeResult DroneState::make(Entity model, EntityComponentManager &ec
               << "]: the model has no link that holds an IMU, so no program can join" << '\n';
         return MakeResult::NO_LINK;
     }
-    link.EnableVelocityChecks(ecm);
+    gz::sim::enableComponent<components::WorldLinearVelocity>(ecm, *imu);
     m_link = link.Entity();
     m_imu = *imu;
     return MakeResult::OK;
@@ -49,7 +50,7 @@ ExactState DroneState::read(const EntityComponentManager &ecm) const
     const Vector3d rate =
         ecm.ComponentData<components::AngularVelocity>(m_imu).value_or(Vector3d::Zero);
     const Vector3d velocity =
-        gz::sim::Link{m_link}.WorldLinearVelocity(ecm).value_or(Vector3d::Zero);
+        ecm.ComponentData<components::WorldLinearVelocity>(m_imu).value_or(Vector3d::Zero);
     return {.orientation = {static_cast<float>(pose.Rot().W()),
                             static_cast<float>(pose.Rot().X()),
                             static_cast<float>(pose.Rot().Y()),
