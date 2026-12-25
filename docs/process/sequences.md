@@ -99,22 +99,23 @@ was played, with 1 otherwise.
 The last line of the script is the folder of the run, `logs/sequences/<date>-<commit>/`, its date in
 UTC, which git ignores:
 
-| File                       | What it holds                                                                                                                       |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `run.json`                 | What was played, and how it went, below. Written again after each sequence.                                                         |
-| `<sequence>/sequence.yaml` | The file as it was played.                                                                                                          |
-| `<sequence>/telemetry.csv` | The [telemetry](setup.md#logs) of the drone, about 250 KB for each second. Its time 0 is the start of Gazebo.                       |
-| `<sequence>/backend.log`   | The [log](../architecture/components/diag.md#the-log-of-the-ground) of every node.                                                  |
-| `<sequence>/drone.log`     | The console of `flight-controller-scripted`: a line at the start of each step, its second time being that of the rows of telemetry. |
-| `<sequence>/gazebo.log`    | The errors of Gazebo; empty without one.                                                                                            |
+| File                       | What it holds                                                                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run.json`                 | What was played, and how it went, below. Written again after each sequence.                                                                                         |
+| `<sequence>/sequence.yaml` | The file as it was played.                                                                                                                                          |
+| `<sequence>/telemetry.csv` | The [telemetry](setup.md#logs) of the drone, about 250 KB for each second. Its time 0 is the start of Gazebo.                                                       |
+| `<sequence>/backend.log`   | The [log](../architecture/components/diag.md#the-log-of-the-ground) of every node. Of a `backend` that ended before its stop, also its console and its exit status. |
+| `<sequence>/drone.log`     | The console of `flight-controller-scripted`: a line at the start of each step, its second time being that of the rows of telemetry.                                 |
+| `<sequence>/gazebo.log`    | The errors of Gazebo; empty without one.                                                                                                                            |
 
 A file is missing when the sequence ended before the program that writes it had started.
 
-`run.json` tells what the code was: `commit`, the one played, and `is_modified`, whether a file that
-git tracks had changes not committed. `branch_commit` and `base_commit` are those of
-`QUADRILLE_BRANCH_COMMIT` and `QUADRILLE_BASE_COMMIT`, for a run that plays the merge of a branch in
-its base; without these variables, they are `commit`. Then come `date`, the start of the run, `seed`,
-and `sequences`, with these values for each sequence begun, `null` when not known:
+`run.json` tells what the code was: `commit`, the one played, and `is_modified`, whether that commit
+does not hold all of it: a file that git tracks had changes not committed, or a file under `cpp/`, a
+new sequence for instance, was neither tracked nor ignored. `branch_commit` and `base_commit` are
+those of `QUADRILLE_BRANCH_COMMIT` and `QUADRILLE_BASE_COMMIT`, for a run that plays the merge of a
+branch in its base; without these variables, they are `commit`. Then come `date`, the start of the
+run, `seed`, and `sequences`, with these values for each sequence begun, `null` when not known:
 
 | Value              | What it is                                                                                                                                          |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -124,13 +125,15 @@ and `sequences`, with these values for each sequence begun, `null` when not know
 | `samples_lost`     | The samples that the drone counted as lost, the sum of the column `lost`.                                                                           |
 | `real_time_factor` | The simulated time flown over the real time it took. Gazebo waits for the drone, so a slow machine gives less than 1, and the same simulated times. |
 
-| Reason                                 | What happened                                                                                                                     |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `Gazebo did not start`                 | It ended, or loaded no world in time: `gazebo.log`.                                                                               |
-| `Gazebo stopped`                       | It ended during the flight. The drone may be the cause, by a [spin too fast](../architecture/components/sim.md#risks).            |
-| `not ready after <n> s`                | The drone did not log that it is ready: `drone.log`.                                                                              |
-| `the program ended with status <n>`    | `flight-controller-scripted` failed: `drone.log` says why. A status above 128 is 128 plus the number of the signal that ended it. |
-| `not over after <n> s`                 | The flight took far more real time than its length: `real_time_factor` tells a slow machine from a program that is stuck.         |
-| `no telemetry`                         | The `backend` wrote no row of this drone: `backend.log`.                                                                          |
-| `the telemetry ends at <a> s of <b> s` | The end of the flight is not recorded: `backend.log`.                                                                             |
-| `interrupted`                          | A signal ended the script, Ctrl-C for instance. The sequences after it are not in `run.json`.                                     |
+| Reason                                     | What happened                                                                                                                                                                               |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Gazebo did not start`                     | It ended, or loaded no world in time: `gazebo.log`.                                                                                                                                         |
+| `Gazebo stopped`                           | It ended during the flight. The drone may be the cause, by a [spin too fast](../architecture/components/sim.md#risks).                                                                      |
+| `not ready after <n> s`                    | The drone did not log that it is ready: `drone.log`.                                                                                                                                        |
+| `the program ended with status <n>`        | `flight-controller-scripted` failed: `drone.log` says why. A status above 128 is 128 plus the number of the signal that ended it.                                                           |
+| `not over after <n> s`                     | The flight took far more real time than its length: `real_time_factor` tells a slow machine from a program that is stuck.                                                                   |
+| `no telemetry`                             | The `backend` wrote no row of this drone: `backend.log`.                                                                                                                                    |
+| `the telemetry ends at <a> s of <b> s`     | The end of the flight is not recorded: `backend.log`.                                                                                                                                       |
+| `line <n> of the telemetry cannot be read` | The CSV file is damaged at this line.                                                                                                                                                       |
+| `<program> does not stop`                  | A part of it survived even SIGKILL. Written after the reason before it, if there is one. The next sequences are played only if no Gazebo, `backend` or simulated flight controller is left. |
+| `interrupted`                              | A signal ended the script, Ctrl-C for instance. The sequences after it are not in `run.json`.                                                                                               |

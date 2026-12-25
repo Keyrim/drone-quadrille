@@ -52,7 +52,11 @@ READY = re.compile(r"^\S+ \S+ INFO sequence: ready: \d+ steps, (\d+) ms\n", re.M
 
 
 class NotPlayed(Exception):
-    """Ends a flight before its end; its text says why."""
+    """Says why a sequence was not played."""
+
+
+class NotStopped(Exception):
+    """Says which program goes on after its stop."""
 
 
 @dataclass
@@ -61,7 +65,9 @@ class Flight:
 
     reason: str = ""  # why it was not played
     length: float | None = None  # s, of its sequence
+    is_let_go: bool = False  # whether Gazebo confirmed that it goes
     real_time: float | None = None  # s, from Gazebo let go to the end of the program
+    backend: "Program | None" = None
 
 
 class Program:
@@ -80,6 +86,7 @@ class Program:
             env=environment,
             start_new_session=True,
         )
+        self.early_status = None  # its status() when it had ended before its stop
 
     def status(self):
         """Its exit status, 128 plus the signal that ended it, or None while it runs."""
@@ -93,7 +100,11 @@ class Program:
         return self.status() is not None
 
     def stop(self, limit):
-        """Stops its group, even when the program itself has ended: SIGINT, then SIGKILL after a limit."""
+        """Stops its group, even when the program itself has ended: SIGINT, then SIGKILL after a limit.
+
+        Raises NotStopped when a part of it is still there after the same limit.
+        """
+        self.early_status = self.status()
         for number in (signal.SIGINT, signal.SIGKILL):
             # A Ctrl-C may end a program that starts before it leaves the group of this script: it
             # then has no group of its own.
@@ -107,7 +118,7 @@ class Program:
             else:
                 self._process.wait()
                 return
-        sys.exit(f"ERROR: {self._process.args[0]} does not stop, process group {self._process.pid}")
+        raise NotStopped(f"{Path(self._process.args[0]).name} does not stop")
 
     def _is_group_alive(self):
         # In /proc, and not by a signal 0, which also reaches the zombies: in a container whose first
@@ -126,6 +137,7 @@ class Player:
 
     def __init__(self, run_folder, limits):
         self.is_interrupted = False
+        self.is_all_stopped = True  # what it started for the flights that are over
         self._run_folder = run_folder
         self._limits = limits
         plugins = filter(None, (str(PLUGINS), os.environ.get("GZ_SIM_SYSTEM_PLUGIN_PATH")))
@@ -153,15 +165,23 @@ class Player:
         (folder / "ground").mkdir(parents=True)
         shutil.copy(SEQUENCES / f"{name}.yaml", folder / "sequence.yaml")
         flight = Flight()
-        # Stops what was started, the last one first, whatever ends the flight.
-        with contextlib.ExitStack() as stops:
-            try:
-                self._fly(folder, stops, flight)
-            except NotPlayed as why:
-                flight.reason = str(why)
-        name_ground_files(folder)
+        try:
+            # Stops what was started, the last one first, whatever ends the flight.
+            with contextlib.ExitStack() as stops:
+                try:
+                    self._fly(folder, stops, flight)
+                except NotPlayed as why:
+                    flight.reason = str(why)
+        except NotStopped as why:
+            self.is_all_stopped = False
+            flight.reason = f"{flight.reason}; {why}" if flight.reason else str(why)
+        name_ground_files(folder, flight.backend and flight.backend.early_status)
 
-        ends_at, samples_lost = read_telemetry(folder / "telemetry.csv")
+        ends_at = samples_lost = None
+        try:
+            ends_at, samples_lost = read_telemetry(folder / "telemetry.csv")
+        except NotPlayed as why:
+            flight.reason = flight.reason or str(why)
         if not flight.reason:
             if ends_at is None:
                 flight.reason = "no telemetry"
@@ -170,10 +190,11 @@ class Player:
             # more is needed: the program goes on for 1 s, and its telemetry with it.
             elif ends_at < flight.length:
                 flight.reason = f"the telemetry ends at {round(ends_at, 3)} s of {flight.length} s"
-        # The simulated time flown over the real time it took, both from the moment Gazebo is let go,
-        # which is the time 0 of the file, to the last step of Gazebo that the drone answered: the
-        # time of the last row, and the end of the program. A little low at most: the program ends
-        # without the records of its last 0.1 s.
+        # The simulated time flown, which is the time of the last row as Gazebo starts from 0, over the
+        # real time it took: from just before the first call that lets Gazebo go to the end of the
+        # program. It is low by the time that this call takes to reach Gazebo, about 0.3 s, or more
+        # when it has to be made again, and by the last records, 0.1 s at most, which are not sent
+        # when the program ends. Without an answer to this call, the real time is not known.
         is_timed = ends_at is not None and flight.real_time
         return {
             "is_played": not flight.reason,
@@ -201,7 +222,7 @@ class Player:
         if not is_up or gazebo.has_ended():
             raise NotPlayed("Gazebo did not start")
 
-        start([BACKEND, folder / "ground", RATES], "ground/console.log")
+        flight.backend = start([BACKEND, folder / "ground", RATES], "ground/console.log")
         drone = start([DRONE, folder / "sequence.yaml"], "drone.log")
         if not self._wait(lambda: is_over() or find(READY, folder / "drone.log"), start_limit):
             raise NotPlayed(f"not ready after {start_limit:g} s")
@@ -211,11 +232,11 @@ class Player:
         flight.length = int(length) / 1000
 
         limit = self._limits.flight_margin + SLOWEST * flight.length
-        deadline = time.monotonic() + limit
-        self._wait(lambda: is_over() or self._let_go(), limit)
         let_go_at = time.monotonic()
-        is_ended = self._wait(is_over, deadline - let_go_at)
-        flight.real_time = time.monotonic() - let_go_at
+        self._wait(lambda: is_over() or self._let_go(flight), limit)
+        is_ended = self._wait(is_over, let_go_at + limit - time.monotonic())
+        if flight.is_let_go:
+            flight.real_time = time.monotonic() - let_go_at
         if not is_ended:
             raise NotPlayed(f"not over after {limit:g} s")
         if drone.status() != 0:
@@ -242,10 +263,11 @@ class Player:
     def _has_world(self):
         return CONTROL in self._call_gazebo("-l").splitlines()
 
-    def _let_go(self):
+    def _let_go(self, flight):
         types = ("--reqtype", "gz.msgs.WorldControl", "--reptype", "gz.msgs.Boolean")
         answer = self._call_gazebo("-s", CONTROL, *types, "--timeout", 2000, "--req", "pause: false")
-        return "data: true" in answer.splitlines()
+        flight.is_let_go = "data: true" in answer.splitlines()
+        return flight.is_let_go
 
     def _call_gazebo(self, *arguments):
         """Returns what gz service prints, all that came within CALL_LIMIT."""
@@ -265,29 +287,48 @@ def find(line, console):
     return match and match[1]
 
 
-def name_ground_files(folder):
-    """Gives the files of the backend their names in a run. Drops those of the other drones it heard."""
+def name_ground_files(folder, early_status):
+    """Gives the files of the backend their names in a run. Drops those of the other drones it heard.
+
+    early_status is that of a backend that ended before its stop, None for another one.
+    """
     ground = folder / "ground"
     identity = find(IDENTITY, folder / "drone.log")
     for telemetry in ground.glob(f"telemetry-*-{identity}-*.csv"):
         telemetry.rename(folder / "telemetry.csv")
-    # Its console says why a backend has no log file.
-    log = next(ground.glob("backend-*.log"), ground / "console.log")
+    # Its console repeats its log file, but for its last words when it crashes, and is all there is
+    # when it could not make one.
+    console = ground / "console.log"
+    log = next(ground.glob("backend-*.log"), console)
     if log.exists():
         log.rename(folder / "backend.log")
+    if early_status is not None:
+        with open(folder / "backend.log", "a") as file:
+            if console.exists():
+                file.write(f"\nThe console of the backend:\n{console.read_text(errors='replace')}")
+            file.write(f"\nThe backend ended before its stop, with status {early_status}.\n")
     shutil.rmtree(ground)
 
 
 def read_telemetry(path):
-    """Returns the latest time of a CSV file, in seconds, and the samples lost; two None without a row."""
-    if not path.exists():
-        return None, None
-    with open(path) as file:
-        # A backend that is killed may leave its last line cut.
-        rows = [line.split(",", 3)[:3] for line in file if line.endswith("\n")][1:]
-    if not rows:
-        return None, None
-    return max(float(row_time) for row_time, _, _ in rows), sum(int(lost or 0) for _, _, lost in rows)
+    """Returns the latest time of a CSV file, in seconds, and the samples lost; two None without a row.
+
+    Raises NotPlayed when a row is not one.
+    """
+    ends_at = samples_lost = None
+    if path.exists():
+        with open(path, errors="replace") as file:
+            next(file, None)
+            for number, line in enumerate(file, 2):
+                if not line.endswith("\n"):  # the last one, cut by the end of a backend that is killed
+                    break
+                try:
+                    row_time, _, lost = line.split(",", 3)[:3]
+                    ends_at = max(ends_at or 0, float(row_time))
+                    samples_lost = (samples_lost or 0) + int(lost or 0)
+                except ValueError:
+                    raise NotPlayed(f"line {number} of the telemetry cannot be read") from None
+    return ends_at, samples_lost
 
 
 def write_run(folder, run):
@@ -304,13 +345,19 @@ def git(*arguments):
     return process.stdout.strip()
 
 
-def refuse_rivals():
+def is_modified():
+    """Whether the commit does not hold the code played: a file changed, or a new one under cpp/."""
+    changed = git("status", "--porcelain", "--untracked-files=no")
+    return bool(changed or git("ls-files", "--others", "--exclude-standard", "--", "cpp"))
+
+
+def find_rivals():
+    """Returns a line for each program that a flight cannot be played beside."""
     process = subprocess.run(["pgrep", "-l", RIVALS], stdout=subprocess.PIPE, text=True)
     if process.returncode > 1:
         sys.exit("ERROR: pgrep failed")
     rivals = [line.split(maxsplit=1) for line in process.stdout.splitlines()]
-    if rivals:
-        sys.exit("\n".join(f"ERROR: {name} already runs, process {pid}: stop it first" for pid, name in rivals))
+    return "\n".join(f"ERROR: {name} already runs, process {pid}: stop it first" for pid, name in rivals)
 
 
 class Parser(argparse.ArgumentParser):
@@ -340,14 +387,15 @@ def read_arguments():
 
 def main():
     arguments = read_arguments()
-    refuse_rivals()
+    if rivals := find_rivals():
+        sys.exit(rivals)
     commit = git("rev-parse", "HEAD")
     now = datetime.datetime.now(datetime.timezone.utc)
     run = {
         "commit": commit,
         "branch_commit": os.environ.get("QUADRILLE_BRANCH_COMMIT") or commit,
         "base_commit": os.environ.get("QUADRILLE_BASE_COMMIT") or commit,
-        "is_modified": git("status", "--porcelain", "--untracked-files=no") != "",
+        "is_modified": is_modified(),
         "date": f"{now:%Y-%m-%dT%H:%M:%SZ}",
         "seed": SEED,
         "sequences": {},
@@ -358,18 +406,22 @@ def main():
     write_run(folder, run)
 
     player = Player(folder, arguments)
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, player.interrupt)
     for name in arguments.sequences:
         if player.is_interrupted:
             print(f"ERROR: interrupted before {name}", file=sys.stderr)
             break
+        # One that does not stop may leave the place free: a call to Gazebo, for instance.
+        if not player.is_all_stopped and (rivals := find_rivals()):
+            print(f"{rivals}\nERROR: {name} is not played beside it", file=sys.stderr)
+            break
         print(f"{name}: starts", flush=True)
         entry = run["sequences"][name] = player.play(name)
         write_run(folder, run)
         if entry["is_played"]:
-            lost, factor = entry["samples_lost"], entry["real_time_factor"]
-            print(f"{name}: played, {lost} samples lost, at {factor} of real time", flush=True)
+            lost, factor = entry["samples_lost"], entry["real_time_factor"] or "not known"
+            print(f"{name}: played, {lost} samples lost, real-time factor {factor}", flush=True)
         else:
             print(f"ERROR: {name} not played: {entry['reason']}: see {folder / name}", file=sys.stderr)
     print(folder)
