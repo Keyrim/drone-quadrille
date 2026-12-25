@@ -429,5 +429,5 @@ once too, as a noisy line at power-up is a failure. The state is named by
   ([uart](uart.md#risks)), which shows only as frames dropped or missing.
 - The object of `rc` adds its stack to the RAM of the board.
 - The kernel sleeps for 50 ms when a USB joystick is opened, in the thread of
-  `rc`, which runs the steps in simulation: once when the radio is found, and at
-  each look, each second, for another joystick that `rc` refuses.
+  `rc`, which runs the steps in simulation, so Gazebo waits meanwhile: once when the
+  radio is found, and at each look, each second, for another joystick that `rc` refuses.

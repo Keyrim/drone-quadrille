@@ -8,13 +8,12 @@
 // the idle, the height of the climb, the speed at the end of each hover and the lowest height, one
 // for the samples of the IMU, then passed or FAILED, and returns 0 or 1. Left cut in the air, the
 // drone falls: start Gazebo again before another run. It waits for a paused Gazebo to go on, and
-// fails when nothing comes from it any more, or at SIGINT or SIGTERM, which stop the rotors: the
-// phases that are over are graded all the same. Gazebo is started before it with scripts/gazebo.sh
-// (docs/process/tests.md). Not beside a program that flies the drone.
+// fails when the link with it ends, or at SIGINT or SIGTERM, which stop the rotors: the phases that
+// are over are graded all the same. Gazebo is started before it with scripts/gazebo.sh
+// (docs/process/tests.md). Not beside a program that flies the drone: Gazebo takes one at a time.
 //
 // Usage: flight-sim-check
 
-#include "command_watch.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
@@ -22,19 +21,20 @@
 #include "flight_grading.hpp"
 #include "flight_record.hpp"
 #include "flight_recorder.hpp"
+#include "recording_esc_backend.hpp"
 #include "rotor_watch.hpp"
 #include "scripted_flight.hpp"
 #include "scripted_rc_backend.hpp"
 #include "silent_telemetry.hpp"
+#include "sim/constants/gazebo_model.hpp"
 #include "sim/services/sim_manager.hpp"
-#include "sim/utilities/sensor_topics_of.hpp"
-#include "sim/utilities/sim_motors_of.hpp"
+#include "sim/types/link_state.hpp"
+#include "sim/utilities/describe.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_os/clock.hpp>
 #include <act_timer/timer_manager.hpp>
 
-#include <gz/msgs/actuators.pb.h>
 #include <gz/msgs/model.pb.h>
 #include <gz/msgs/pose_v.pb.h>
 #include <gz/transport/Node.hh>
@@ -57,14 +57,13 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <vector>
 
 namespace
 {
 
-using quadrille::CommandWatch;
 using quadrille::FlightComponents;
 using quadrille::FlightRecorder;
+using quadrille::RecordingEscBackend;
 using quadrille::ROTORS_TOPIC;
 using quadrille::RotorWatch;
 using quadrille::ScriptedRcBackend;
@@ -73,15 +72,16 @@ using quadrille::flight::FlightPhase;
 using quadrille::flight::FlightRecord;
 using quadrille::flight::PhaseCheck;
 using quadrille::flight::SCRIPTED_FLIGHT;
+using quadrille::sim::LinkState;
 using quadrille::sim::SimManager;
 
-constexpr std::string_view WORLD = "flight"; ///< The world of cpp/lib/sim/gazebo/
-constexpr std::string_view DRONE = "quad";   ///< The drone in it
+constexpr std::string_view DRONE = "quad"; ///< The drone in the world of cpp/lib/sim/gazebo/
 
 /** @brief The topic of the exact poses of what moves in the world, the drone and its parts */
 constexpr std::string_view POSES_TOPIC = "/world/flight/dynamic_pose/info";
 
-/** @brief The time between two looks at the signals and at the end of the flight */
+/** @brief The time between two looks at the signals, at the link with Gazebo and at the end of the
+ *         flight */
 constexpr timespec LOOK_PERIOD{.tv_sec = 0, .tv_nsec = 100'000'000};
 
 /**
@@ -104,7 +104,6 @@ struct Watches
 {
     std::shared_ptr<RotorWatch> rotors;       ///< Tells whether Gazebo is there
     std::shared_ptr<FlightRecorder> recorder; ///< The rotors too, and the poses
-    std::shared_ptr<CommandWatch> commands;   ///< The commands sent to the rotors
 };
 
 /** @brief Whether the topics are read */
@@ -115,7 +114,7 @@ enum class TopicsResult : std::uint8_t
 };
 
 /**
- * @brief Read the rotors, their commands and the poses, given to the watches from now on
+ * @brief Read the rotors and the poses, given to the watches from now on
  * @param node The node that reads them; made here, where what gz-transport throws is caught (CPP-5)
  * @param watches What takes them
  * @return Whether they are read: that the speeds come is told by RotorWatch::waitForSpeeds()
@@ -135,13 +134,8 @@ enum class TopicsResult : std::uint8_t
             [recorder = watches.recorder](const gz::msgs::Pose_V &poses) {
                 recorder->onPoses(poses);
             };
-        const std::function<void(const gz::msgs::Actuators &)> onSpeeds =
-            [commands = watches.commands](const gz::msgs::Actuators &speeds) {
-                commands->onSpeeds(speeds);
-            };
         return node->Subscribe(std::string{ROTORS_TOPIC}, onRotors) &&
-                       node->Subscribe(std::string{POSES_TOPIC}, onPoses) &&
-                       node->Subscribe(quadrille::sim::simMotorsOf(DRONE).topic, onSpeeds)
+                       node->Subscribe(std::string{POSES_TOPIC}, onPoses)
                    ? TopicsResult::OK
                    : TopicsResult::NOT_SUBSCRIBED;
     }
@@ -361,13 +355,12 @@ int main()
         std::cerr << "flight-sim-check: the thread of the timers did not start\n";
         return EXIT_FAILURE;
     }
-    SimManager sim{{.sensors = quadrille::sim::sensorTopicsOf(WORLD, DRONE),
-                    .motors = quadrille::sim::simMotorsOf(DRONE)}};
+    SimManager sim{
+        {.drone = std::string{DRONE}, .maxRotorSpeed = quadrille::sim::MOST_ROTOR_SPEED}};
     if (!sim.init())
     {
         // No logs yet: they read the time of sim.
-        std::cerr << "flight-sim-check: no time came from Gazebo, or gz-transport refused a topic; "
-                     "start Gazebo first, with scripts/gazebo.sh\n";
+        std::cerr << "flight-sim-check: " << quadrille::sim::describe(sim.linkState()) << '\n';
         return EXIT_FAILURE;
     }
     const quadrille::time::Clocks clocks{.system = timers, .logical = sim.logicalTimers()};
@@ -382,18 +375,15 @@ int main()
 
     // The topics before the flight: gz-transport takes a while to find who gives them.
     const Watches watches{.rotors = std::make_shared<RotorWatch>(),
-                          .recorder = std::make_shared<FlightRecorder>(DRONE),
-                          .commands = std::make_shared<CommandWatch>(sim.logicalTimers())};
+                          .recorder = std::make_shared<FlightRecorder>(DRONE)};
     std::optional<gz::transport::Node> node;
     if (readTopics(node, watches) != TopicsResult::OK)
     {
-        watches.commands->stop();
-        logger.error() << "the rotors, their commands or the poses are not read";
+        logger.error() << "the rotors or the poses are not read";
         return EXIT_FAILURE;
     }
     if (!watches.rotors->waitForSpeeds())
     {
-        watches.commands->stop();
         logger.error() << "no speed of a rotor on " << ROTORS_TOPIC
                        << ": start Gazebo with scripts/gazebo.sh";
         return EXIT_FAILURE;
@@ -408,9 +398,12 @@ int main()
     const auto stopProgram = [&]() {
         sim.stop();
         radio.stop();
-        watches.commands->stop();
     };
-    FlightComponents components{clocks, diag, sim, radio, *watches.recorder};
+    // Before the components too: their esc sends through it.
+    RecordingEscBackend motors{sim.escBackend(),
+                               sim.logicalTimers(),
+                               quadrille::sim::MOST_ROTOR_SPEED};
+    FlightComponents components{clocks, diag, sim, motors, radio, *watches.recorder};
     if (components.start(telemetry.root()) != FlightComponents::StartResult::OK)
     {
         stopProgram();
@@ -420,16 +413,15 @@ int main()
     components.startSteps();
     logger.info() << "flight-sim-check started";
 
-    // The steps do the work, in the thread of gz-transport; this one waits for the end of the
-    // flight, for a signal, for a sensor that gives nothing, or for Gazebo to be gone.
+    // The steps do the work, in the thread of sim; this one waits for the end of the flight, for a
+    // signal, or for the end of the link with Gazebo. A flight whose rotors or poses stop coming is
+    // graded wrong.
     bool isInterrupted = false;
-    bool isGone = false;
-    std::vector<std::string> silent;
-    while (!radio.isOver() && !isInterrupted && !isGone && silent.empty())
+    LinkState link = LinkState::JOINED;
+    while (!radio.isOver() && !isInterrupted && link == LinkState::JOINED)
     {
         isInterrupted = sigtimedwait(&stopSignals, nullptr, &LOOK_PERIOD) >= 0;
-        isGone = watches.rotors->isSilent();
-        silent = sim.silentTopics();
+        link = sim.linkState();
     }
     stopProgram();
 
@@ -437,19 +429,14 @@ int main()
     {
         logger.error() << "interrupted before the end of the flight";
     }
-    if (isGone)
+    if (link != LinkState::JOINED)
     {
-        logger.error() << "no speed of a rotor any more: is Gazebo gone?";
-    }
-    for (const std::string &topic : silent)
-    {
-        logger.error() << "nothing came on " << topic
-                       << ": is the drone in the world? Else start both again";
+        logger.error() << quadrille::sim::describe(link);
     }
 
     FlightRecord record = watches.recorder->record();
     record.phases = radio.phaseTimes();
-    record.commands = watches.commands->commands();
+    record.commands = motors.commands();
     record.missingSamples = sim.missingSamples();
     record.overwrittenSamples = components.overwrittenSamples();
     if (!checkFlight(logger, record, watches.recorder->realTimeFactor()))

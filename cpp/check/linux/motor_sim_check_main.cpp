@@ -7,8 +7,9 @@
 // speed, within 2 %, or under 1 rad/s when it is stopped or cut. Once the sequence is over, the
 // program stops the simulation, which is to stop the rotors within 1 s. It logs a line per phase,
 // then passed or FAILED, and returns 0 or 1. It waits for a paused Gazebo to go on, and fails when
-// nothing comes from it any more; SIGINT or SIGTERM stops the rotors, and fails it. Gazebo is
-// started before it with scripts/gazebo.sh (docs/process/tests.md).
+// the link with it ends, or when no speed comes from it any more; SIGINT or SIGTERM stops the
+// rotors, and fails it. Gazebo is started before it with scripts/gazebo.sh
+// (docs/process/tests.md).
 //
 // Usage: motor-sim-check
 
@@ -22,9 +23,10 @@
 #include "motor_places.hpp"
 #include "motor_sequence.hpp"
 #include "rotor_watch.hpp"
-#include "sim/models/sim_motors.hpp"
+#include "sim/constants/gazebo_model.hpp"
 #include "sim/services/sim_manager.hpp"
-#include "sim/utilities/sim_motors_of.hpp"
+#include "sim/types/link_state.hpp"
+#include "sim/utilities/describe.hpp"
 #include "time/types/clocks.hpp"
 
 #include <act_os/clock.hpp>
@@ -55,6 +57,7 @@
 #include <string_view>
 #include <system_error>
 #include <tuple>
+#include <utility>
 
 namespace
 {
@@ -72,6 +75,7 @@ using quadrille::esc::SequencePhase;
 using quadrille::motor::MotorManager;
 using quadrille::motor::PLACES;
 using quadrille::motor::thrustsOf;
+using quadrille::sim::LinkState;
 using quadrille::sim::SimManager;
 using std::chrono::milliseconds;
 
@@ -91,7 +95,8 @@ constexpr double TOLERANCE = 0.02;       ///< Of the speed of a rotor that turns
  *         millisecond, as gz-transport drops messages in silence when the laptop is too slow */
 constexpr std::uint32_t FEWEST_SPEEDS = CHECKED_END / TICK / 2;
 
-/** @brief The time between two looks at the signals and at the end of the sequence */
+/** @brief The time between two looks at the signals, at the link with Gazebo and at the end of the
+ *         sequence */
 constexpr timespec LOOK_PERIOD{.tv_sec = 0, .tv_nsec = 100'000'000};
 
 /** @brief A phase of the check */
@@ -343,16 +348,15 @@ int main()
         std::cerr << "motor-sim-check: the thread of the timers did not start\n";
         return EXIT_FAILURE;
     }
-    const quadrille::sim::SimMotors simMotors = quadrille::sim::simMotorsOf(DRONE);
-    SimManager sim{{.motors = simMotors}};
+    SimManager sim{
+        {.drone = std::string{DRONE}, .maxRotorSpeed = quadrille::sim::MOST_ROTOR_SPEED}};
     // From here on, each way out stops sim first: once stop() has returned, no step runs, so none
     // calls what is being destroyed.
     if (!sim.init())
     {
         sim.stop();
         // No logs yet: they read the time of sim.
-        std::cerr << "motor-sim-check: no time came from Gazebo, or gz-transport refused a topic; "
-                     "start Gazebo first, with scripts/gazebo.sh\n";
+        std::cerr << "motor-sim-check: " << quadrille::sim::describe(sim.linkState()) << '\n';
         return EXIT_FAILURE;
     }
     const quadrille::time::Clocks clocks{.system = timers, .logical = sim.logicalTimers()};
@@ -400,23 +404,35 @@ int main()
         return EXIT_FAILURE;
     }
 
-    MotorCheck check{sim.logicalTimers(), logger, motor, *rotors, simMotors.maxSpeed};
+    MotorCheck check{sim.logicalTimers(), logger, motor, *rotors, quadrille::sim::MOST_ROTOR_SPEED};
     check.start();
     logger.info() << "motor-sim-check started";
 
-    // The steps do the work, in the thread of gz-transport; this one waits for the end of the
-    // sequence, for a signal, or for Gazebo to be gone.
+    // The steps do the work, in the thread of sim; this one waits for the end of the sequence, for
+    // a signal, or for Gazebo to be gone.
     bool isInterrupted = false;
+    bool isSilent = false;
     bool isGone = false;
-    while (!isInterrupted && !isGone && !check.isOver())
+    LinkState link = LinkState::JOINED;
+    while (!isInterrupted && !isGone && link == LinkState::JOINED && !check.isOver())
     {
         isInterrupted = sigtimedwait(&stopSignals, nullptr, &LOOK_PERIOD) >= 0;
-        isGone = rotors->isSilent();
+        // At two looks in a row: after a breakpoint, the first one finds the silence of this
+        // program, before sim tells why the link ended.
+        const bool wasSilent = std::exchange(isSilent, rotors->isSilent());
+        isGone = wasSilent && isSilent;
+        link = sim.linkState();
     }
 
     // The commands are sent until here: the stop of the simulation is what stops the rotors.
     const act::os::Clock::time_point stopAsked = rotors->lastTime();
     sim.stop();
+    if (link != LinkState::JOINED)
+    {
+        logger.error() << quadrille::sim::describe(link);
+        logger.error() << "FAILED";
+        return EXIT_FAILURE;
+    }
     if (isGone)
     {
         logger.error() << "no speed of a rotor any more: is Gazebo gone?";

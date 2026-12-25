@@ -1,32 +1,27 @@
 #include "sim/services/sim_esc_backend.hpp"
 
-#include "esc/constants/esc_timings.hpp"
+#include "drone_link_player.hpp"
 #include "esc/models/esc_commands.hpp"
 #include "esc/services/abs_esc_backend.hpp"
-#include "gazebo_player.hpp"
-#include "motor_recorder.hpp"
-#include "sim/models/sim_motors.hpp"
+#include "sim/constants/step_link.hpp"
+#include "sim/models/step_answer.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/services/step_active_object.hpp"
-#include "sim/utilities/sim_motors_of.hpp"
 
 #include <gtest/gtest.h>
 
 #include <act_ao/abs_active_object_handler.hpp>
+#include <act_os/clock.hpp>
 #include <act_timer/manual_timer_manager.hpp>
 #include <act_timer/timer.hpp>
 
-#include <gz/msgs/actuators.pb.h>
-#include <gz/transport/Node.hh>
-
-#include <unistd.h>
-
-#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <future>
 #include <limits>
-#include <string>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -38,14 +33,10 @@ namespace
     using esc::EscCommands;
     using std::chrono_literals::operator""ms;
     using std::chrono_literals::operator""s;
-    using Duration = GazeboPlayer::Duration;
-    using Speeds = MotorRecorder::Speeds;
+    using Duration = act::os::Clock::duration;
+    using Speeds = std::array<double, ROTORS>;
     using StartResult = esc::AbsEscBackend::StartResult;
     using SendResult = esc::AbsEscBackend::SendResult;
-
-    /** @brief The topic of the speeds in these tests: their own, out of the way of a running Gazebo
-     */
-    const std::string MOTOR_TOPIC = "/quadrille/test/esc/motor_speed";
 
     constexpr double MAX_SPEED = 800.0; ///< The highest speed of the tests, in rad/s
 
@@ -54,22 +45,11 @@ namespace
     constexpr Duration START = 5s;
 
     constexpr EscCommands COMMANDS{0.0F, 0.25F, 0.5F, 1.0F}; ///< One command per motor
-    const Speeds SPEEDS{0.0, 200.0, 400.0, 800.0};           ///< The same, times MAX_SPEED
-    const Speeds STOPS{0.0, 0.0, 0.0, 0.0};                  ///< The four motors stopped
+    constexpr Speeds SPEEDS{0.0, 200.0, 400.0, 800.0};       ///< The same, times MAX_SPEED
+    constexpr Speeds STOPS{0.0, 0.0, 0.0, 0.0};              ///< The four motors stopped
 
     /** @brief The commands that wait for a step, at most */
     constexpr std::size_t CAPACITY = 8;
-
-    /** @brief Give the tests a partition of their own, before any thread of gz-transport, as in
-     *         test_sim_manager.cpp */
-    void useOwnPartition()
-    {
-        const std::string partition = "quadrille_test_" + std::to_string(::getpid());
-        // NOLINTBEGIN(concurrency-mt-unsafe,misc-include-cleaner)
-        ::setenv("GZ_PARTITION", partition.c_str(), 1);
-        ::setenv("GZ_IP", "127.0.0.1", 1);
-        // NOLINTEND(concurrency-mt-unsafe,misc-include-cleaner)
-    }
 
     /** @brief The control loop of these tests: sends the commands posted to it, in a step */
     class SendingLoop final : public act::ao::AbsActiveObjectHandler<EscCommands>
@@ -96,54 +76,35 @@ namespace
     class SimEscBackendTest : public testing::Test
     {
       protected:
-        static void SetUpTestSuite()
-        {
-            useOwnPartition();
-        }
-
         void SetUp() override
         {
-            ASSERT_TRUE(initAtStart(m_sim));
+            ASSERT_TRUE(m_gazebo.join(m_sim, START));
             m_events.start(m_loop);
             m_sim.startSteps({m_events});
         }
 
         void TearDown() override
         {
-            // Before what the steps call is destroyed; then the stops that it sends are heard,
-            // before what hears them is.
+            // Before what the steps call is destroyed.
             m_sim.stop();
-            EXPECT_TRUE(m_motors.settle());
         }
 
-        /** @brief Start a manager while Gazebo publishes START, as it does when it runs */
-        bool initAtStart(SimManager &sim)
+        /** @brief Make the step at a time after START
+         *  @return The speeds of its answer; none when it holds no command */
+        std::optional<Speeds> stepAt(Duration time)
         {
-            std::atomic<bool> publishing{true};
-            std::thread gazebo{[this, &publishing] {
-                while (publishing)
-                {
-                    m_gazebo.clock(START);
-                    std::this_thread::sleep_for(10ms);
-                }
-            }};
-            const bool isStarted = sim.init();
-            publishing = false;
-            gazebo.join();
-            return isStarted;
+            const std::optional<StepAnswer> answered = m_gazebo.step(START + time);
+            EXPECT_TRUE(answered.has_value()) << "no answer";
+            const StepAnswer answer = answered.value_or(StepAnswer{});
+            return answer.hasSpeeds ? std::optional{answer.speeds} : std::nullopt;
         }
 
-        /** @brief Make the step at a time after START, and hear what it sent */
-        bool stepAt(Duration time)
+        /** @brief Send COMMANDS in the step at a time after START
+         *  @return The speeds of its answer, as stepAt() */
+        std::optional<Speeds> sendAt(Duration time)
         {
-            m_gazebo.clock(START + time);
-            return m_motors.settle();
-        }
-
-        /** @brief Send COMMANDS in the step at a time after START, and hear their speeds */
-        bool sendAt(Duration time)
-        {
-            return m_events.postEvent(COMMANDS) && stepAt(time);
+            EXPECT_TRUE(m_events.postEvent(COMMANDS));
+            return stepAt(time);
         }
 
         /** @brief Wait until the loop sent a number of commands, at most for a few seconds */
@@ -167,145 +128,116 @@ namespace
             return m_sim.escBackend();
         }
 
-        GazeboPlayer m_gazebo;
-        MotorRecorder m_motors{MOTOR_TOPIC};
-        SimManager m_sim{{.clockTopic = GazeboPlayer::CLOCK_TOPIC,
-                          .motors = {.topic = MOTOR_TOPIC, .maxSpeed = MAX_SPEED}}};
+        DroneLinkPlayer m_gazebo;
+        SimManager m_sim{m_gazebo.config(MAX_SPEED)};
         SendingLoop m_loop{m_sim.escBackend()};
         StepActiveObject<EscCommands, CAPACITY> m_events;
     };
 
-    TEST_F(SimEscBackendTest, StartNeedsATopic)
-    {
-        SimManager noMotors{{.clockTopic = GazeboPlayer::CLOCK_TOPIC}};
-        ASSERT_TRUE(initAtStart(noMotors));
-        EXPECT_EQ(noMotors.escBackend().start(), StartResult::NO_OUTPUT);
-        noMotors.stop();
-        // No clock is on its way to it any more when it is destroyed.
-        ASSERT_TRUE(m_motors.settle());
-
-        EXPECT_EQ(backend().start(), StartResult::OK);
-        EXPECT_EQ(backend().start(), StartResult::BUSY);
-    }
-
-    TEST_F(SimEscBackendTest, InitFailsOnATopicOfTheMotorsThatIsRefused)
-    {
-        // A space: no name of a topic. Gazebo runs, so only the topic can make it fail.
-        SimManager refused{
-            {.clockTopic = GazeboPlayer::CLOCK_TOPIC,
-             .motors = {.topic = "/quadrille/test/motor speed", .maxSpeed = MAX_SPEED}}};
-
-        EXPECT_FALSE(initAtStart(refused));
-
-        refused.stop();
-        // No clock is on its way to it any more when it is destroyed.
-        ASSERT_TRUE(m_motors.settle());
-    }
-
     TEST_F(SimEscBackendTest, SendsTheSpeeds)
     {
         ASSERT_EQ(backend().start(), StartResult::OK);
-        ASSERT_TRUE(stepAt(1ms));
-        EXPECT_TRUE(m_motors.heard().empty());
+        EXPECT_EQ(stepAt(1ms), std::nullopt);
 
-        ASSERT_TRUE(sendAt(2ms));
+        EXPECT_EQ(sendAt(2ms), SPEEDS);
 
         EXPECT_EQ(m_loop.results, (std::vector<SendResult>{SendResult::OK}));
-        EXPECT_EQ(m_motors.heard(), (std::vector<Speeds>{SPEEDS}));
+    }
+
+    TEST_F(SimEscBackendTest, ACommandLeavesOnce)
+    {
+        ASSERT_EQ(backend().start(), StartResult::OK);
+        ASSERT_EQ(sendAt(1ms), SPEEDS);
+
+        EXPECT_EQ(stepAt(2ms), std::nullopt);
+    }
+
+    TEST_F(SimEscBackendTest, ACommandGivenBetweenTwoStepsLeavesWithTheNextAnswer)
+    {
+        ASSERT_EQ(backend().start(), StartResult::OK);
+        ASSERT_EQ(stepAt(1ms), std::nullopt);
+
+        // Handled while no frame comes, as when Gazebo is paused.
+        ASSERT_TRUE(m_events.postEvent(COMMANDS));
+        ASSERT_TRUE(waitUntilSent(1));
+
+        EXPECT_EQ(stepAt(2ms), SPEEDS);
     }
 
     TEST_F(SimEscBackendTest, StopsAfterTheHold)
     {
         ASSERT_EQ(backend().start(), StartResult::OK);
-        ASSERT_TRUE(sendAt(0ms));
+        ASSERT_EQ(sendAt(0ms), SPEEDS);
 
-        ASSERT_TRUE(stepAt(29ms));
-        EXPECT_EQ(m_motors.heard(), (std::vector<Speeds>{SPEEDS}));
+        EXPECT_EQ(stepAt(29ms), std::nullopt);
         EXPECT_EQ(backend().silences(), 0U);
 
-        ASSERT_TRUE(stepAt(31ms));
-        EXPECT_EQ(m_motors.heard(), (std::vector<Speeds>{SPEEDS, STOPS}));
+        EXPECT_EQ(stepAt(31ms), STOPS);
         EXPECT_EQ(backend().silences(), 1U);
 
-        ASSERT_TRUE(stepAt(60ms));
-        EXPECT_EQ(m_motors.heard(), (std::vector<Speeds>{SPEEDS, STOPS}));
+        EXPECT_EQ(stepAt(60ms), std::nullopt);
         EXPECT_EQ(backend().silences(), 1U);
+    }
+
+    TEST_F(SimEscBackendTest, TheEndOfTheHoldAnswersFourStops)
+    {
+        ASSERT_EQ(backend().start(), StartResult::OK);
+        ASSERT_TRUE(m_events.postEvent(COMMANDS));
+        ASSERT_TRUE(waitUntilSent(1));
+
+        // The hold of a command that has not left ends in the way: it is too old to leave.
+        EXPECT_EQ(stepAt(40ms), STOPS);
     }
 
     TEST_F(SimEscBackendTest, ACommandStartsItAgain)
     {
-        constexpr std::size_t commands = 10;
         ASSERT_EQ(backend().start(), StartResult::OK);
 
-        for (std::size_t k = 1; k <= commands; ++k)
+        constexpr int TIMES = 10;
+        for (int k = 1; k <= TIMES; ++k)
         {
-            ASSERT_TRUE(sendAt(k * 20ms));
+            EXPECT_EQ(sendAt(k * 20ms), SPEEDS) << k;
         }
 
-        EXPECT_EQ(m_motors.heard(), std::vector<Speeds>(commands, SPEEDS));
         EXPECT_EQ(backend().silences(), 0U);
     }
 
     TEST_F(SimEscBackendTest, NothingWhilePaused)
     {
-        constexpr int publications = 50;
         ASSERT_EQ(backend().start(), StartResult::OK);
-        ASSERT_TRUE(sendAt(0ms));
+        ASSERT_EQ(sendAt(0ms), SPEEDS);
 
-        // A paused Gazebo sends the same time, here for longer than the hold in real time.
-        for (int k = 0; k < publications; ++k)
-        {
-            ASSERT_TRUE(stepAt(0ms));
-            std::this_thread::sleep_for(2ms);
-        }
+        // A paused Gazebo sends no frame, here for longer than the hold in real time.
+        std::this_thread::sleep_for(100ms);
 
-        EXPECT_EQ(m_motors.heard(), (std::vector<Speeds>{SPEEDS}));
         EXPECT_EQ(backend().silences(), 0U);
-    }
-
-    TEST_F(SimEscBackendTest, ZerosWhenTheProgramStops)
-    {
-        SimManager silent{{.clockTopic = GazeboPlayer::CLOCK_TOPIC,
-                           .motors = {.topic = MOTOR_TOPIC, .maxSpeed = MAX_SPEED}}};
-        ASSERT_TRUE(initAtStart(silent));
-        ASSERT_EQ(silent.escBackend().start(), StartResult::OK);
-        silent.stop();
-        ASSERT_TRUE(m_motors.settle());
-        EXPECT_TRUE(m_motors.heard().empty());
-
-        ASSERT_EQ(backend().start(), StartResult::OK);
-        ASSERT_TRUE(sendAt(0ms));
-
-        m_sim.stop();
-        m_sim.stop();
-        ASSERT_TRUE(stepAt(60ms));
-
-        EXPECT_EQ(m_motors.heard(), (std::vector<Speeds>{SPEEDS, STOPS}));
-        EXPECT_EQ(backend().silences(), 0U);
+        EXPECT_EQ(stepAt(1ms), std::nullopt);
     }
 
     TEST_F(SimEscBackendTest, NothingTurnsAfterAStopAmongTheCommands)
     {
         // The program stops while the loop sends, each millisecond of a Gazebo that runs fast.
-        constexpr int steps = 500;
-        constexpr std::size_t before = 10;
         ASSERT_EQ(backend().start(), StartResult::OK);
         act::timer::Timer loop{m_sim.logicalTimers(), [this](act::timer::Timer::StartId) {
                                    static_cast<void>(m_events.postEvent(COMMANDS));
                                }};
         loop.startPeriodic(1ms);
-        for (int k = 1; k <= steps; ++k)
-        {
-            m_gazebo.clock(START + k * 1ms);
-        }
-        ASSERT_TRUE(waitUntilSent(before));
+        std::future<void> gazebo = std::async(std::launch::async, [this] {
+            Duration time = START;
+            while (m_gazebo.step(time).has_value())
+            {
+                time += 1ms;
+            }
+        });
+        EXPECT_TRUE(waitUntilSent(10));
 
         m_sim.stop();
-        ASSERT_TRUE(m_motors.settle());
 
-        const std::vector<Speeds> heard = m_motors.heard();
-        EXPECT_EQ(heard.back(), STOPS);
-        EXPECT_EQ(std::ranges::count(heard, STOPS), 1);
+        const std::size_t sent = m_loop.sent;
+        gazebo.get();
+        // The link has ended, which stops the rotors; no command came after.
+        EXPECT_FALSE(m_gazebo.hasDrone());
+        EXPECT_EQ(m_loop.sent, sent);
     }
 
     TEST_F(SimEscBackendTest, ACommandAfterTheStopIsRefused)
@@ -315,85 +247,33 @@ namespace
 
         // From the thread of the test: no step runs any more.
         EXPECT_EQ(backend().send(COMMANDS), SendResult::FAILED);
-
-        ASSERT_TRUE(m_motors.settle());
-        EXPECT_TRUE(m_motors.heard().empty());
     }
 
     TEST_F(SimEscBackendTest, NothingIsSentBeforeTheStart)
     {
-        ASSERT_TRUE(sendAt(0ms));
+        EXPECT_EQ(sendAt(0ms), std::nullopt);
 
         EXPECT_EQ(m_loop.results, (std::vector<SendResult>{SendResult::FAILED}));
-        EXPECT_TRUE(m_motors.heard().empty());
     }
 
-    /** @brief The backend alone, in the thread of the test, with a topic that stops working */
-    class SimEscFailureTest : public testing::Test
+    /** @brief The backend alone, in the thread of the test */
+    TEST(SimEscFailureTest, StartNeedsAHighestSpeed)
     {
-      protected:
-        static void SetUpTestSuite()
-        {
-            useOwnPartition();
-        }
-
-        act::timer::ManualTimerManager m_logical;
-        SimEscBackend m_backend{m_logical};
-        gz::transport::Node m_node;
-        gz::transport::Node::Publisher m_working{
-            m_node.Advertise<gz::msgs::Actuators>(MOTOR_TOPIC)};
-        gz::transport::Node::Publisher m_broken; ///< Of no topic: it publishes nothing
-    };
-
-    TEST_F(SimEscFailureTest, StartNeedsAHighestSpeed)
-    {
+        act::timer::ManualTimerManager logical;
+        SimEscBackend backend{logical};
+        EXPECT_EQ(backend.start(), StartResult::NO_OUTPUT);
         for (const double maxSpeed : {0.0,
                                       -MAX_SPEED,
                                       std::numeric_limits<double>::infinity(),
                                       std::numeric_limits<double>::quiet_NaN()})
         {
-            m_backend.setOutput(m_working, maxSpeed);
-            EXPECT_EQ(m_backend.start(), StartResult::NO_OUTPUT) << maxSpeed;
+            backend.setMaxSpeed(maxSpeed);
+            EXPECT_EQ(backend.start(), StartResult::NO_OUTPUT) << maxSpeed;
         }
 
-        m_backend.setOutput(m_working, MAX_SPEED);
-        EXPECT_EQ(m_backend.start(), StartResult::OK);
-    }
-
-    TEST_F(SimEscFailureTest, ACommandThatDoesNotLeaveKeepsTheHoldOfTheOneBefore)
-    {
-        m_backend.setOutput(m_working, MAX_SPEED);
-        ASSERT_EQ(m_backend.start(), StartResult::OK);
-        ASSERT_EQ(m_backend.send(COMMANDS), SendResult::OK);
-
-        m_backend.setOutput(m_broken, MAX_SPEED);
-        m_logical.advance(esc::COMMAND_HOLD - 1ms);
-        EXPECT_EQ(m_backend.send(COMMANDS), SendResult::FAILED);
-        m_logical.advance(1ms);
-
-        EXPECT_EQ(m_backend.silences(), 1U);
-    }
-
-    TEST_F(SimEscFailureTest, StopsThatDoNotLeaveAreToldByTheNextSend)
-    {
-        m_backend.setOutput(m_working, MAX_SPEED);
-        ASSERT_EQ(m_backend.start(), StartResult::OK);
-        ASSERT_EQ(m_backend.send(COMMANDS), SendResult::OK);
-
-        m_backend.setOutput(m_broken, MAX_SPEED);
-        m_logical.advance(esc::COMMAND_HOLD);
-        m_backend.setOutput(m_working, MAX_SPEED);
-
-        EXPECT_EQ(m_backend.send(COMMANDS), SendResult::FAILED);
-        EXPECT_EQ(m_backend.send(COMMANDS), SendResult::OK);
-    }
-
-    TEST(SimMotorsOfTest, TheTopicHoldsTheNameOfTheDrone)
-    {
-        const SimMotors motors = simMotorsOf("quad");
-
-        EXPECT_EQ(motors.topic, "/quad/command/motor_speed");
-        EXPECT_EQ(motors.maxSpeed, 2800.0);
+        backend.setMaxSpeed(MAX_SPEED);
+        EXPECT_EQ(backend.start(), StartResult::OK);
+        EXPECT_EQ(backend.start(), StartResult::BUSY);
     }
 
 } // namespace

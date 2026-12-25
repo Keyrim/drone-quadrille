@@ -2,7 +2,7 @@
 
 #include "esc/models/esc_commands.hpp"
 #include "sim/constants/gazebo_model.hpp"
-#include "sim/utilities/time_of.hpp"
+#include "time_of.hpp"
 
 #include <act_os/clock.hpp>
 

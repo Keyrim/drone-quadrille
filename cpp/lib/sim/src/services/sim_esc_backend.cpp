@@ -2,54 +2,50 @@
 
 #include "esc/constants/esc_timings.hpp"
 #include "esc/models/esc_commands.hpp"
+#include "sim/constants/step_link.hpp"
 
 #include <act_timer/abs_timer_manager.hpp>
 #include <act_timer/timer.hpp>
-#include <gz/msgs/actuators.pb.h>
-#include <gz/transport/Node.hh>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <exception>
+#include <optional>
 #include <utility>
 
 namespace quadrille::sim
 {
 
-namespace
-{
-
-    /** @brief The four motors stopped */
-    constexpr esc::EscCommands STOPS{};
-
-} // namespace
+static_assert(esc::ESC_OUTPUTS == ROTORS, "the output n turns the rotor n - 1");
 
 SimEscBackend::SimEscBackend(act::timer::AbsTimerManager &timers)
     : m_hold(timers, [this](act::timer::Timer::StartId /*start*/) { endHold(); })
 {
 }
 
-void SimEscBackend::setOutput(const gz::transport::Node::Publisher &publisher, double maxSpeed)
+void SimEscBackend::setMaxSpeed(double maxSpeed)
 {
-    m_publisher = publisher;
     m_maxSpeed = maxSpeed;
+}
+
+std::optional<std::array<double, ROTORS>> SimEscBackend::takeSpeeds()
+{
+    return std::exchange(m_speeds, std::nullopt);
 }
 
 void SimEscBackend::stop()
 {
     m_hold.stop();
-    if (m_state == State::SENDING)
-    {
-        static_cast<void>(publish(STOPS));
-    }
+    m_speeds.reset();
     m_state = State::STOPPED;
 }
 
 SimEscBackend::StartResult SimEscBackend::start()
 {
     // With no highest speed, only stops would leave.
-    if (!m_publisher.has_value() || !std::isfinite(m_maxSpeed) || m_maxSpeed <= 0.0)
+    if (!std::isfinite(m_maxSpeed) || m_maxSpeed <= 0.0)
     {
         return StartResult::NO_OUTPUT;
     }
@@ -63,18 +59,15 @@ SimEscBackend::StartResult SimEscBackend::start()
 
 SimEscBackend::SendResult SimEscBackend::send(const esc::EscCommands &commands)
 {
-    if (m_state != State::STARTED && m_state != State::SENDING)
+    if (m_state != State::STARTED)
     {
         return SendResult::FAILED;
     }
-    const bool areStopsLost = std::exchange(m_areStopsLost, false);
-    if (publish(commands) != SendResult::OK)
-    {
-        return SendResult::FAILED;
-    }
-    m_state = State::SENDING;
+    std::ranges::transform(commands, m_speeds.emplace().begin(), [this](float command) {
+        return static_cast<double>(command) * m_maxSpeed;
+    });
     m_hold.startOnce(esc::COMMAND_HOLD);
-    return areStopsLost ? SendResult::FAILED : SendResult::OK;
+    return SendResult::OK;
 }
 
 std::uint32_t SimEscBackend::silences() const
@@ -86,29 +79,7 @@ void SimEscBackend::endHold()
 {
     // Never the call of an old start: what starts and stops the timer does not overlap this call.
     m_silences.fetch_add(1, std::memory_order_relaxed);
-    m_areStopsLost = publish(STOPS) != SendResult::OK;
-}
-
-SimEscBackend::SendResult SimEscBackend::publish(const esc::EscCommands &commands)
-{
-    if (!m_publisher.has_value())
-    {
-        return SendResult::FAILED;
-    }
-    // gz-transport may throw (CPP-5): turned into a failure.
-    try
-    {
-        gz::msgs::Actuators speeds;
-        for (const float command : commands)
-        {
-            speeds.add_velocity(static_cast<double>(command) * m_maxSpeed);
-        }
-        return m_publisher->Publish(speeds) ? SendResult::OK : SendResult::FAILED;
-    }
-    catch (const std::exception &)
-    {
-        return SendResult::FAILED;
-    }
+    m_speeds.emplace();
 }
 
 } // namespace quadrille::sim

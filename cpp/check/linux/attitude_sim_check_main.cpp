@@ -5,7 +5,7 @@
 // roll, the pitch and the heading, estimated then exact, and the gaps of the tilt and of the
 // heading; every 1000, the counts since the last such lines and the largest gaps. It runs until
 // SIGINT or SIGTERM, Gazebo started before it with scripts/gazebo.sh (docs/process/tests.md). Not
-// beside a program that flies the drone: its stops would reach the same rotors.
+// beside a program that flies the drone: Gazebo takes one at a time.
 //
 // Usage: attitude-sim-check
 
@@ -34,12 +34,13 @@
 #include "motor/models/motor_config.hpp"
 #include "motor/services/motor_manager.hpp"
 #include "silent_telemetry.hpp"
+#include "sim/constants/gazebo_model.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/services/step_active_object.hpp"
-#include "sim/utilities/sensor_topics_of.hpp"
-#include "sim/utilities/sim_motors_of.hpp"
-#include "sim/utilities/time_of.hpp"
+#include "sim/types/link_state.hpp"
+#include "sim/utilities/describe.hpp"
 #include "time/types/clocks.hpp"
+#include "time_of.hpp"
 
 #include <act_timer/timer_manager.hpp>
 
@@ -61,7 +62,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <vector>
 
 namespace
 {
@@ -73,10 +73,10 @@ using quadrille::attitude::AttitudeGap;
 using quadrille::attitude::AttitudeManager;
 using quadrille::attitude::AttitudeState;
 using quadrille::imu::ImuManager;
+using quadrille::sim::LinkState;
 using quadrille::sim::SimManager;
 
-constexpr std::string_view WORLD = "flight"; ///< The world of cpp/lib/sim/gazebo/
-constexpr std::string_view DRONE = "quad";   ///< The drone in it
+constexpr std::string_view DRONE = "quad"; ///< The drone in the world of cpp/lib/sim/gazebo/
 
 /** @brief The topic of the exact poses of what moves in the world, the drone and its parts */
 constexpr std::string_view POSES_TOPIC = "/world/flight/dynamic_pose/info";
@@ -84,7 +84,7 @@ constexpr std::string_view POSES_TOPIC = "/world/flight/dynamic_pose/info";
 constexpr std::uint32_t ATTITUDE_EVERY = 100; ///< The samples between two lines of the attitude
 constexpr std::uint32_t COUNTS_EVERY = 1000;  ///< The samples between two lines of the counts
 
-/** @brief The time between two looks at the sensors that give nothing */
+/** @brief The time between two looks at the link with Gazebo and at the exact attitudes */
 constexpr timespec LOOK_PERIOD{.tv_sec = 0, .tv_nsec = 100'000'000};
 
 /** @brief The counts of a line, each since the start */
@@ -105,7 +105,7 @@ struct Counts
  * @brief What the check does with what it is told: passes the measures of imu on to the attitude,
  *        compares each attitude with the exact one, and logs
  * @note The managers call it in the step of the simulation, and the topic of the poses in the
- * thread of gz-transport: a mutex keeps the two apart, whether they are one thread or not.
+ *       thread of gz-transport: a mutex keeps the two apart.
  */
 class AttitudeCheck final : public quadrille::imu::AbsImuListener,
                             public quadrille::baro::AbsBaroListener,
@@ -345,13 +345,12 @@ int main()
         std::cerr << "attitude-sim-check: the thread of the timers did not start\n";
         return EXIT_FAILURE;
     }
-    SimManager sim{{.sensors = quadrille::sim::sensorTopicsOf(WORLD, DRONE),
-                    .motors = quadrille::sim::simMotorsOf(DRONE)}};
+    SimManager sim{
+        {.drone = std::string{DRONE}, .maxRotorSpeed = quadrille::sim::MOST_ROTOR_SPEED}};
     if (!sim.init())
     {
         // No logs yet: they read the time of sim.
-        std::cerr << "attitude-sim-check: no time came from Gazebo, or gz-transport refused a "
-                     "topic; start Gazebo first, with scripts/gazebo.sh\n";
+        std::cerr << "attitude-sim-check: " << quadrille::sim::describe(sim.linkState()) << '\n';
         return EXIT_FAILURE;
     }
     const quadrille::time::Clocks clocks{.system = timers, .logical = sim.logicalTimers()};
@@ -436,22 +435,22 @@ int main()
     sim.startSteps({imuEvents, baroEvents, attitudeEvents});
     logger.info() << "attitude-sim-check started";
 
-    // The steps do the work, in the thread of gz-transport; this one waits for a signal.
+    // The steps do the work, in the thread of sim; this one waits for a signal, for the end of the
+    // link with Gazebo, or for the exact attitudes to be missing.
     int status = EXIT_SUCCESS;
     while (sigtimedwait(&stopSignals, nullptr, &LOOK_PERIOD) < 0)
     {
-        std::vector<std::string> silent = sim.silentTopics();
+        const LinkState link = sim.linkState();
+        if (link != LinkState::JOINED)
+        {
+            logger.error() << quadrille::sim::describe(link);
+            status = EXIT_FAILURE;
+            break;
+        }
         if (check.isWithoutPoses())
         {
-            silent.emplace_back(POSES_TOPIC);
-        }
-        if (!silent.empty())
-        {
-            for (const std::string &topic : silent)
-            {
-                logger.error() << "nothing came on " << topic
-                               << ": is the drone in the world? Else start both again";
-            }
+            logger.error() << "nothing came on " << POSES_TOPIC
+                           << ": is the drone in the world? Else start both again";
             status = EXIT_FAILURE;
             break;
         }

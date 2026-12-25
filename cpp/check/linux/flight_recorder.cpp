@@ -3,7 +3,7 @@
 #include "attitude/models/attitude_data.hpp"
 #include "flight_record.hpp"
 #include "rotor_watch.hpp"
-#include "sim/utilities/time_of.hpp"
+#include "time_of.hpp"
 
 #include <gz/msgs/model.pb.h>
 #include <gz/msgs/pose_v.pb.h>

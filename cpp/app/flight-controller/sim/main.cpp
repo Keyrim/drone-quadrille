@@ -5,8 +5,7 @@
 // and compass, baro the simulated barometer, attitude takes the samples of imu. flight, called by
 // rc, arms the drone and gives the sticks to attitude, which gives four thrusts to motor at each
 // sample. With no radio, or one that another program holds, it runs all the same, and no motor
-// turns. It runs until SIGINT or SIGTERM, and ends too when a simulated sensor gave nothing in the
-// first second of simulated time.
+// turns. It runs until SIGINT or SIGTERM, and ends too when its link with Gazebo ends.
 
 #include "attitude/services/null_attitude_listener.hpp"
 #include "datalink/constants/link_timings.hpp"
@@ -27,9 +26,10 @@
 #include "flight_components.hpp"
 #include "rc/linux/evdev_radio_port.hpp"
 #include "rc/linux/usb_radio_backend.hpp"
+#include "sim/constants/gazebo_model.hpp"
 #include "sim/services/sim_manager.hpp"
-#include "sim/utilities/sensor_topics_of.hpp"
-#include "sim/utilities/sim_motors_of.hpp"
+#include "sim/types/link_state.hpp"
+#include "sim/utilities/describe.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
@@ -55,13 +55,11 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <vector>
 
 namespace
 {
 
-constexpr std::string_view WORLD = "flight"; ///< The world of cpp/lib/sim/gazebo/
-constexpr std::string_view DRONE = "quad";   ///< The drone in it
+constexpr std::string_view DRONE = "quad"; ///< The drone in the world of cpp/lib/sim/gazebo/
 
 /** @brief The nodes heard at once: the backend, and the other simulated drones */
 constexpr std::size_t NODES = 16;
@@ -124,13 +122,12 @@ int main()
         std::cerr << "flight-controller-sim: the thread of the timers did not start\n";
         return EXIT_FAILURE;
     }
-    quadrille::sim::SimManager sim{{.sensors = quadrille::sim::sensorTopicsOf(WORLD, DRONE),
-                                    .motors = quadrille::sim::simMotorsOf(DRONE)}};
+    quadrille::sim::SimManager sim{
+        {.drone = std::string{DRONE}, .maxRotorSpeed = quadrille::sim::MOST_ROTOR_SPEED}};
     if (!sim.init())
     {
         // sim logs nothing: it is made before the logs, which read its time.
-        std::cerr << "flight-controller-sim: no time came from Gazebo, or gz-transport refused a "
-                     "topic; start Gazebo first, with scripts/gazebo.sh\n";
+        std::cerr << "flight-controller-sim: " << quadrille::sim::describe(sim.linkState()) << '\n';
         return EXIT_FAILURE;
     }
 
@@ -265,7 +262,12 @@ int main()
     quadrille::telemetry::DatalinkTelemetry datalinkTelemetry{telemetry.root(), links.size()};
     // Nothing listens to the attitude: flight asks for the last one, and telemetry publishes it.
     quadrille::attitude::NullAttitudeListener attitudeListener;
-    quadrille::FlightComponents components{clocks, diag, sim, radio, attitudeListener};
+    quadrille::FlightComponents components{clocks,
+                                           diag,
+                                           sim,
+                                           sim.escBackend(),
+                                           radio,
+                                           attitudeListener};
     if (components.start(telemetry.root()) != quadrille::FlightComponents::StartResult::OK)
     {
         stopProgram();
@@ -282,10 +284,9 @@ int main()
     diag.rootLogger().info() << "flight-controller-sim started, identity "
                              << quadrille::datalink::NodeIdText{id}.text();
 
-    // The threads of the timers, of the data link and of telemetry do the work, and that of
-    // gz-transport runs the steps, rc, imu, baro and attitude in them; this one publishes the
-    // counters, until SIGINT or SIGTERM, or until a sensor is found to have given nothing in the
-    // first second of simulated time; one that stops later does not end the program.
+    // The threads of the timers, of the data link and of telemetry do the work, and that of sim
+    // runs the steps, rc, imu, baro and attitude in them; this one publishes the counters, until
+    // SIGINT or SIGTERM, or until the link with Gazebo ends.
     const timespec period{.tv_sec = COUNTERS_PERIOD_MS / MS_PER_SECOND,
                           .tv_nsec = (COUNTERS_PERIOD_MS % MS_PER_SECOND) * NS_PER_MS};
     std::uint32_t beats = 0;
@@ -303,15 +304,10 @@ int main()
             {
                 diag.rootLogger().info() << "heartbeat " << beats / BEATS_PER_HEARTBEAT;
             }
-            const std::vector<std::string> silent = sim.silentTopics();
-            if (!silent.empty())
+            const quadrille::sim::LinkState gazebo = sim.linkState();
+            if (gazebo != quadrille::sim::LinkState::JOINED)
             {
-                for (const std::string &topic : silent)
-                {
-                    diag.rootLogger().error()
-                        << "nothing came on " << topic
-                        << ": is the drone in the world? Else start both again";
-                }
+                diag.rootLogger().error() << quadrille::sim::describe(gazebo);
                 status = EXIT_FAILURE;
                 break;
             }

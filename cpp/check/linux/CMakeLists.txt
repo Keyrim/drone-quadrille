@@ -1,6 +1,10 @@
 # The test programs of the laptop, built with every target of the linux preset and run by hand
 # (docs/process/tests.md).
 
+# What Gazebo alone knows of the drone, which the checks of the simulation read from its topics.
+find_package(gz-msgs REQUIRED)
+find_package(gz-transport REQUIRED)
+
 # One node of datalink over UDP on the port of the discovery, which tells the nodes it finds.
 quadrille_linux_executable(discovery-check discovery_check.cpp)
 target_link_libraries(discovery-check PRIVATE
@@ -32,23 +36,33 @@ target_compile_definitions(telemetry-sim-check
 quadrille_linux_executable(attitude-sim-check attitude_sim_check_main.cpp)
 target_link_libraries(attitude-sim-check PRIVATE
     attitude-check quadrille-sim quadrille-esc quadrille-motor quadrille-imu quadrille-baro
-    quadrille-attitude quadrille-time-linux quadrille-diag-linux telemetry-test-support)
+    quadrille-attitude quadrille-time-linux quadrille-diag-linux telemetry-test-support
+    gz-msgs::gz-msgs gz-transport::gz-transport)
 
 # Each motor of the drone of Gazebo turned by its place, and the motor cut, checked on the speeds
 # of the rotors.
 quadrille_linux_executable(motor-sim-check motor_sim_check_main.cpp rotor_watch.cpp)
 target_link_libraries(motor-sim-check PRIVATE
     esc-check motor-check quadrille-sim quadrille-esc quadrille-motor quadrille-time-linux
-    quadrille-diag-linux)
+    quadrille-diag-linux gz-msgs::gz-msgs gz-transport::gz-transport)
+
+# What a step of the lockstep costs Gazebo, the flight code of the drone in the loop, at real time
+# then as fast as Gazebo goes.
+quadrille_linux_executable(lockstep-sim-check lockstep_sim_check_main.cpp)
+target_link_libraries(lockstep-sim-check PRIVATE
+    quadrille-sim quadrille-imu quadrille-baro quadrille-attitude quadrille-esc quadrille-motor
+    quadrille-time-linux quadrille-diag-linux telemetry-test-support
+    gz-msgs::gz-msgs gz-transport::gz-transport)
 
 # The drone of Gazebo flown by a script, with the components of flight-controller-sim, each phase
 # graded on the rates, the rotors and the height.
 quadrille_linux_executable(flight-sim-check
-    flight_sim_check_main.cpp command_watch.cpp flight_recorder.cpp rotor_watch.cpp
+    flight_sim_check_main.cpp flight_recorder.cpp recording_esc_backend.cpp rotor_watch.cpp
     scripted_rc_backend.cpp)
 target_link_libraries(flight-sim-check PRIVATE
-    flight-check flight-controller-sim-components quadrille-sim quadrille-attitude quadrille-rc
-    quadrille-time-linux quadrille-diag-linux telemetry-test-support)
+    flight-check flight-controller-sim-components quadrille-sim quadrille-attitude quadrille-esc
+    quadrille-rc quadrille-time-linux quadrille-diag-linux telemetry-test-support
+    gz-msgs::gz-msgs gz-transport::gz-transport)
 
 # The radio plugged in by USB: its raw inputs, its channels and its commands, ten times a second,
 # until a signal.

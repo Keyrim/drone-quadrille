@@ -139,10 +139,15 @@ second; its log of the ground says if the file is refused
 ## Simulation
 
 To run the simulation, in the devcontainer, start Gazebo, then the `backend`,
-then `flight-controller-sim`, each in a terminal of its own. The last one waits
-for the clock of Gazebo and reads the sensors of the drone in its world: when
-they give nothing, it
-[ends in failure](../architecture/components/sim.md#the-simulated-sensors).
+then `flight-controller-sim`, each in a terminal of its own. The last one joins
+the drone of Gazebo, which then
+[waits for it at each step](../architecture/components/sim.md#the-step). It ends
+in failure when no Gazebo answers, when Gazebo is closed, when the world is
+reset, or when it answers a step too late
+([joining and leaving](../architecture/components/sim.md#joining-and-leaving)).
+One program has the drone at a time: stop it before you start a check below. A
+breakpoint of more than 1 s ends the flight of the program, while Gazebo goes on:
+start the program again.
 
 ```sh
 scripts/gazebo.sh [--headless]
@@ -150,7 +155,7 @@ cpp/build/linux/app/backend/backend [<folder of the logs> [<YAML file of telemet
 cpp/build/linux/app/flight-controller/sim/flight-controller-sim
 ```
 
-`scripts/gazebo.sh` opens the window of Gazebo on the
+`scripts/gazebo.sh` builds the plugin of the drone, then opens the window of Gazebo on the
 [simulated drone](../architecture/components/sim.md#the-drone-and-the-world), or
 runs without it, with `--headless`: the onboard view is still drawn, with no display. In
 the window:
@@ -161,8 +166,8 @@ the window:
   right button to move it, with the left one to turn it. This view follows the drone, so
   the drone keeps moving as long as the mouse pulls it.
 - **Start again**: the round arrow at the bottom left puts the world back at its start,
-  paused. Not while a `flight-controller-sim` runs: its
-  [time](../architecture/components/sim.md#time) would stand still.
+  paused. It ends a `flight-controller-sim` that runs
+  ([time](../architecture/components/sim.md#time)): start it again.
 
 To see the attitude that the code of the drone estimates, next to the exact one, start
 Gazebo, then this, and move the drone:
@@ -178,8 +183,13 @@ rotors, start Gazebo, then this:
 cpp/build/linux/check/linux/motor-sim-check
 ```
 
-Both send commands to the motors, `attitude-sim-check` nothing but stops: run one at a
-time, with nothing else that flies the drone.
+To measure what the lockstep costs Gazebo, the code of the drone in the loop, start
+Gazebo with `--headless`, then this, on a laptop that does nothing else:
+
+```sh
+cpp/build/linux/check/linux/lockstep-sim-check [--seconds <n>]
+```
+
 [The manual tests](tests.md#manual-tests) say what each logs, and what is expected.
 
 SIGINT or SIGTERM stops a program cleanly. The drone and the `backend`
@@ -202,9 +212,8 @@ scripts/fly.sh
 ```
 
 `scripts/fly.sh` runs `flight-controller-sim`, once it is built
-(`scripts/build.sh linux flight-controller-sim`). It refuses to start while another
-program commands the motors of the drone, and names it if it can. The `backend` is needed
-only to record the telemetry.
+(`scripts/build.sh linux flight-controller-sim`). When another program has the drone, it
+says so, and ends. The `backend` is needed only to record the telemetry.
 
 - **Arm**: move a stick, as the radio says nothing until something moves. With the
   throttle down, put the arm switch, the switch A, off, then on

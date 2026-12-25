@@ -120,7 +120,7 @@ chooses a container or a variant.
 
 The test programs of the boards are targets of their preset too, beside
 the containers: the board checks of [Commands](#commands). The laptop has
-eight, of the `linux` preset, built with every target, run by hand as
+nine, of the `linux` preset, built with every target, run by hand as
 [tests](tests.md#manual-tests) says:
 
 - `discovery-check`, a node of
@@ -137,10 +137,18 @@ eight, of the `linux` preset, built with every target, run by hand as
 - `attitude-sim-check` and `motor-sim-check`, the checks of
   [attitude](../architecture/components/attitude.md) and of
   [motor](../architecture/components/motor.md) on the drone of Gazebo;
+- `lockstep-sim-check`, the measure of what
+  [the lockstep](../architecture/components/sim.md#the-link-with-gazebo) costs
+  Gazebo;
 - `flight-sim-check`, which flies that drone by a script, with the components of
   `flight-controller-sim`;
 - `rc-usb-check`, which shows what the
   [USB radio](../architecture/components/rc.md#the-usb-radio) gives.
+
+`sim` is built by its own targets, in
+[CMakeLists.txt](../../cpp/lib/sim/CMakeLists.txt), on `linux` only:
+`quadrille-sim` for the program of a drone, `quadrille-sim-plugin`, the shared
+library that Gazebo loads, and `quadrille-sim-link`, which both link.
 
 `telemetry` is built by its own targets, in
 [CMakeLists.txt](../../cpp/lib/telemetry/CMakeLists.txt): `quadrille-telemetry`
@@ -249,8 +257,8 @@ A third-party library is a git submodule under `libs/`, pinned to a
 commit, the C++ libraries the code links against included;
 [.gitmodules](../../.gitmodules) lists them. What is too large or too tied
 to the system to be a submodule is in the build image, pinned by the image:
-the toolchains, ESP-IDF, gz-transport and sdformat, both of Gazebo, and `protoc`
-with the Python `protobuf` module for nanopb.
+the toolchains, ESP-IDF, the libraries of Gazebo, and `protoc` with the Python
+`protobuf` module for nanopb.
 
 yaml-cpp, which parses the YAML file of the rates of
 [telemetry](../architecture/components/telemetry.md#the-store-and-the-yaml-file),

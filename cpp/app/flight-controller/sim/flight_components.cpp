@@ -5,6 +5,7 @@
 #include "baro/services/baro_manager.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
+#include "esc/services/abs_esc_backend.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "flight/services/flight_manager.hpp"
 #include "imu/models/imu_config.hpp"
@@ -25,11 +26,13 @@ namespace quadrille
 FlightComponents::FlightComponents(time::Clocks clocks,
                                    diag::DiagManager &diag,
                                    sim::SimManager &sim,
+                                   esc::AbsEscBackend &motors,
                                    rc::AbsRcBackend &radio,
                                    attitude::AbsAttitudeListener &listener)
     : m_clocks(clocks),
       m_diag(diag),
       m_sim(sim),
+      m_motors(motors),
       m_radio(radio),
       m_attitudeListener(listener)
 {
@@ -39,7 +42,7 @@ FlightComponents::StartResult FlightComponents::start(telemetry::TelemetryNode &
 {
     const diag::Logger &logger = m_diag.rootLogger();
 
-    esc::EscManager &esc = m_esc.emplace(m_diag, m_sim.escBackend());
+    esc::EscManager &esc = m_esc.emplace(m_diag, m_motors);
     if (!esc.init())
     {
         logger.error()

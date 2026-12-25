@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <!--
   The simulated drone (docs/architecture/components/sim.md): its body, its rotors, its motors and
-  its sensors. Its motors turn at the speeds of its topic of commands, and the speeds of its
-  rotors are published. X forward, Y left, Z up: the orange side is the front.
+  its sensors. Its motors turn at the speeds that its program gives, and the speeds of its rotors
+  are published. X forward, Y left, Z up: the orange side is the front.
 
   A typical 5-inch: the figures and what each comes from are in the doc.
 -->
@@ -152,8 +152,8 @@
         The IMU, the compass and the barometer. The noise of the first two is that of the GY-86 at
         rest, their bias what its calibration leaves; the noise of the barometer is assumed. The
         bias is the mean of the noise, not a <bias_mean>: Gazebo draws the sign of that one at each
-        start, and --seed does not fix it, as the three sensors draw from one generator at the same
-        time. The topics are the default ones, which hold the name of the drone:
+        start, unless --seed fixes it. The topics are the default ones, which hold the name of the
+        drone:
         /world/<world>/model/<drone>/link/body/sensor/<sensor>/...
       -->
       <sensor name="imu" type="imu">
@@ -407,7 +407,7 @@
       </axis>
     </joint>
 
-    <!-- The motors: they turn the rotors at the speeds asked on /quad/command/motor_speed. -->
+    <!-- The motors: they turn the rotors at the speeds that the program of the drone gives. -->
     <plugin filename="gz-sim-multicopter-motor-model-system"
             name="gz::sim::systems::MulticopterMotorModel">
       <robotNamespace>quad</robotNamespace>
@@ -490,5 +490,8 @@
             name="gz::sim::systems::JointStatePublisher">
       <topic>/quad/rotors</topic>
     </plugin>
+
+    <!-- The sensors, and the link of a step with the program of the drone. -->
+    <plugin filename="quadrille-sim-plugin" name="quadrille::sim::LockstepPlugin"/>
   </model>
 </sdf>

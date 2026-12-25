@@ -29,6 +29,11 @@ namespace quadrille::diag
 class DiagManager;
 } // namespace quadrille::diag
 
+namespace quadrille::esc
+{
+class AbsEscBackend;
+} // namespace quadrille::esc
+
 namespace quadrille::rc
 {
 class AbsRcBackend;
@@ -76,13 +81,16 @@ class FlightComponents
      * @brief Constructor
      * @param clocks The timer managers; must outlive the components
      * @param diag The logs; must outlive the components
-     * @param sim The simulated sensors, motors and steps; must outlive the components
+     * @param sim The simulated sensors and steps; must outlive the components
+     * @param motors Where esc sends its commands: SimManager::escBackend(), or what passes them on
+     *        to it; must outlive the components
      * @param radio Where rc takes its frames; must outlive the components
      * @param listener Told each attitude, in a step; must outlive the components
      */
     FlightComponents(time::Clocks clocks,
                      diag::DiagManager &diag,
                      sim::SimManager &sim,
+                     esc::AbsEscBackend &motors,
                      rc::AbsRcBackend &radio,
                      attitude::AbsAttitudeListener &listener);
 
@@ -92,8 +100,7 @@ class FlightComponents
      *        once the one before succeeded (CPP-21): the order of the board, so that the columns of
      *        the CSV files come in the same one
      * @note Called once. rc is the last: the backend of the radio, which it starts, calls it from
-     *       then on. A sensor that gives nothing is no failure: SimManager::silentTopics() tells
-     *       it. Nor is a pilot without a radio: the motors stay cut.
+     *       then on. A pilot without a radio is no failure: the motors stay cut.
      * @param parent The node of telemetry that attitude, imu, baro, flight and rc make their nodes
      *        under, before the first configuration of telemetry is applied
      * @return OK, or the first step that failed, its reason logged
@@ -115,6 +122,7 @@ class FlightComponents
     time::Clocks m_clocks;
     diag::DiagManager &m_diag;
     sim::SimManager &m_sim;
+    esc::AbsEscBackend &m_motors;
     rc::AbsRcBackend &m_radio;
     attitude::AbsAttitudeListener &m_attitudeListener;
 
