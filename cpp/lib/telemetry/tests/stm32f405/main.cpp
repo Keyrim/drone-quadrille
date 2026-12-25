@@ -72,9 +72,9 @@ constexpr std::size_t IN_FLIGHT = quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBO
  *         window of its own */
 constexpr std::size_t RECEIVED = 2 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBOUR;
 /** @brief The places of the records of samples kept while the ground is not heard, or has not
- *         acknowledged them, as the flight controller */
+ *         acknowledged them, as the board */
 constexpr std::size_t TELEMETRY_SLOTS = 64;
-/** @brief The bytes of each of the two queues of samples, as the flight controller */
+/** @brief The bytes of each of the two queues of samples, as the board */
 constexpr std::size_t TELEMETRY_QUEUE_SIZE = 1152;
 /** @brief The places of the records of descriptions kept the same way */
 constexpr std::size_t DESCRIPTION_SLOTS = 4;

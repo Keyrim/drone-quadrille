@@ -57,7 +57,7 @@ namespace
     /** @brief The blocks queued: each beacon of a node of the laptop comes once per interface */
     constexpr std::size_t RECEIVED = 64;
     /** @brief The places of the records of samples kept while the ground is not heard, or has not
-     *         acknowledged them, as the flight controller */
+     *         acknowledged them, as the board */
     constexpr std::size_t TELEMETRY_SLOTS = 64;
     /** @brief The bytes of each of the two queues of samples, as the board */
     constexpr std::size_t TELEMETRY_QUEUE_SIZE = 1152;

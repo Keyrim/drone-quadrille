@@ -35,8 +35,9 @@ class DroneState final
      * @brief Read the state, after the physics of a step; to be called only once make() returned
      *        OK
      *
-     * The speed is that of the point of the IMU, which is at the origin of the link in the model
-     * of the drone. Link::WorldLinearVelocity() is not used: it keeps the speed of an earlier step
+     * The speed is that of the point of the IMU, and the rate is in its axes; where the model of
+     * the drone puts the IMU: docs/architecture/components/sim.md, the exact state.
+     * Link::WorldLinearVelocity() is not used: it keeps the speed of an earlier step
      * while the link moves by less than about 1 µm in a step, as when the drone lands.
      * @param ecm The entities of the world
      * @return The state after this step

@@ -49,64 +49,64 @@
 #include <string_view>
 #include <system_error>
 
+namespace quadrille
+{
+
 namespace
 {
 
-constexpr std::string_view DRONE = "quad"; ///< The drone in the world of cpp/lib/sim/gazebo/
+    constexpr std::string_view DRONE = "quad"; ///< The drone in the world of cpp/lib/sim/gazebo/
 
-/** @brief The nodes heard at once: the backend, and the other simulated drones */
-constexpr std::size_t NODES = 16;
-/** @brief The places of its link: the backend, and up to 15 other simulated drones, which it
- *         hears and greets as it does the backend */
-constexpr std::size_t NEIGHBOURS = 16;
-constexpr std::size_t IN_FLIGHT = 32; ///< The DATA in flight to the backend: two windows
-/** @brief The blocks queued: each beacon of a node of the laptop comes once per interface */
-constexpr std::size_t RECEIVED = 64;
-/** @brief The lines kept while the backend is not heard, or has not acknowledged them */
-constexpr std::size_t KEPT_LINES = 256;
-/** @brief The places of the records of samples kept while the backend is not heard, or has not
- *         acknowledged them */
-constexpr std::size_t TELEMETRY_SLOTS = 1024;
-/** @brief The bytes of each of the two queues of the samples waiting to be packed: more than the
- *         board, for the groups published at 1000 Hz */
-constexpr std::size_t TELEMETRY_QUEUE_SIZE = 16384;
-/** @brief The places of the records of descriptions kept the same way */
-constexpr std::size_t DESCRIPTION_SLOTS = 4;
-/** @brief The time between two publications of the counters of datalink, which is the time a
- *         signal is waited for */
-constexpr long COUNTERS_PERIOD_MS = 100;
-/** @brief The beats of the counters between two lines that tell the program runs, so that the
- *         backend has lines to receive when it comes back */
-constexpr std::uint32_t BEATS_PER_HEARTBEAT = 10;
-constexpr long MS_PER_SECOND = 1000;
-constexpr long NS_PER_MS = 1000000;
+    /** @brief The nodes heard at once: the backend, and the other simulated drones */
+    constexpr std::size_t NODES = 16;
+    /** @brief The places of its link: the backend, and up to 15 other simulated drones, which it
+     *         hears and greets as it does the backend */
+    constexpr std::size_t NEIGHBOURS = 16;
+    constexpr std::size_t IN_FLIGHT = 32; ///< The DATA in flight to the backend: two windows
+    /** @brief The blocks queued: each beacon of a node of the laptop comes once per interface */
+    constexpr std::size_t RECEIVED = 64;
+    /** @brief The lines kept while the backend is not heard, or has not acknowledged them */
+    constexpr std::size_t KEPT_LINES = 256;
+    /** @brief The places of the records of samples kept while the backend is not heard, or has not
+     *         acknowledged them */
+    constexpr std::size_t TELEMETRY_SLOTS = 1024;
+    /** @brief The bytes of each of the two queues of the samples waiting to be packed: more than
+     *         the board, for the groups published at 1000 Hz */
+    constexpr std::size_t TELEMETRY_QUEUE_SIZE = 16384;
+    /** @brief The places of the records of descriptions kept the same way */
+    constexpr std::size_t DESCRIPTION_SLOTS = 4;
+    /** @brief The time between two publications of the counters of datalink, which is the time a
+     *         signal is waited for */
+    constexpr long COUNTERS_PERIOD_MS = 100;
+    /** @brief The beats of the counters between two lines that tell the program runs, so that the
+     *         backend has lines to receive when it comes back */
+    constexpr std::uint32_t BEATS_PER_HEARTBEAT = 10;
+    constexpr long MS_PER_SECOND = 1000;
+    constexpr long NS_PER_MS = 1000000;
 
-/**
- * @brief Block SIGINT and SIGTERM in this thread, and in each thread it makes from now on, so
- *        that main() waits for them
- * @return The signals blocked
- */
-sigset_t blockStopSignals()
-{
-    sigset_t signals{};
-    sigemptyset(&signals);
-    sigaddset(&signals, SIGINT);
-    sigaddset(&signals, SIGTERM);
-    pthread_sigmask(SIG_BLOCK, &signals, nullptr);
-    return signals;
-}
+    /**
+     * @brief Block SIGINT and SIGTERM in this thread, and in each thread it makes from now on, so
+     *        that main() waits for them
+     * @return The signals blocked
+     */
+    sigset_t blockStopSignals()
+    {
+        sigset_t signals{};
+        sigemptyset(&signals);
+        sigaddset(&signals, SIGINT);
+        sigaddset(&signals, SIGTERM);
+        pthread_sigmask(SIG_BLOCK, &signals, nullptr);
+        return signals;
+    }
 
-/** @brief How the drone ends, from the answer of its pilot that ends it */
-quadrille::RunResult resultOf(quadrille::AbsSimPilot::Look look)
-{
-    return look == quadrille::AbsSimPilot::Look::OVER ? quadrille::RunResult::OK
-                                                      : quadrille::RunResult::FAILED;
-}
+    /** @brief How the drone ends, from the answer of its pilot that ends it */
+    quadrille::RunResult resultOf(quadrille::AbsSimPilot::Look look)
+    {
+        return look == quadrille::AbsSimPilot::Look::OVER ? quadrille::RunResult::OK
+                                                          : quadrille::RunResult::FAILED;
+    }
 
 } // namespace
-
-namespace quadrille
-{
 
 RunResult runSimulatedDrone(std::string_view program, const PilotMaker &makePilot)
 {

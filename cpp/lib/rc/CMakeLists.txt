@@ -1,7 +1,7 @@
 # rc: the pilot commands and the switches, from the FlySky iBUS receiver, or on the laptop from the
 # radio plugged in by USB or from a script (docs/architecture/components/rc.md).
 #
-# quadrille-rc is the same on every node. The backends of the laptop are in a target of its own,
+# quadrille-rc is the same on every node. The backends of the laptop are in a target of their own,
 # quadrille-rc-linux, which the program links with it (rules/coding-rules/cpp.md, CPP-10).
 
 add_library(quadrille-rc STATIC
