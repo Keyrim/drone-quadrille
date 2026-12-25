@@ -1,0 +1,34 @@
+# The turns last a whole number of beats of the radio, 7 ms: a turn and the one back are as long.
+about: >
+  Moves the sticks slowly from a hover, one axis after the other: from the center to 30 % on one
+  side, to 30 % on the other, then back. The roll and the pitch do it twice, the second time the
+  other way, so that the drone comes back to a stop.
+expect: >
+  The rate follows the curve of the sticks, up to 75 deg/s each way, with no step, no jump as it
+  goes through 0, and little lag; the two other axes stay about 0. The drone leans by less than 60
+  deg.
+steps:
+  - {name: waits, ms: 1000}
+  - {name: arms, ms: 500, arm: true}
+  - {name: climbs, ms: 1400, throttle: 0.30}
+  - {name: slows down, ms: 1660, throttle: 0}
+  - {name: hovers, ms: 500, throttle: 0.143}
+  - {name: roll slowly right, ms: 504, roll: 0.30, throttle: 0.151, ramp: true}
+  - {name: roll from right to left, ms: 1008, roll: -0.30, ramp: true}
+  - {name: back to the center, ms: 504, roll: 0, ramp: true}
+  - {name: roll slowly left, ms: 504, roll: -0.30, ramp: true}
+  - {name: roll from left to right, ms: 1008, roll: 0.30, ramp: true}
+  - {name: back to the center, ms: 504, roll: 0, ramp: true}
+  - {name: hovers, ms: 1000, throttle: 0.143}
+  - {name: pitch slowly down, ms: 504, pitch: 0.30, throttle: 0.15, ramp: true}
+  - {name: pitch from down to up, ms: 1008, pitch: -0.30, ramp: true}
+  - {name: back to the center, ms: 504, pitch: 0, ramp: true}
+  - {name: pitch slowly up, ms: 504, pitch: -0.30, ramp: true}
+  - {name: pitch from up to down, ms: 1008, pitch: 0.30, ramp: true}
+  - {name: back to the center, ms: 504, pitch: 0, ramp: true}
+  - {name: hovers, ms: 1000, throttle: 0.143}
+  - {name: yaw slowly right, ms: 1001, yaw: 0.30, ramp: true}
+  - {name: yaw from right to left, ms: 2002, yaw: -0.30, ramp: true}
+  - {name: back to the center, ms: 1001, yaw: 0, ramp: true}
+  - {name: hovers, ms: 500}
+  - {name: disarms, ms: 1000, arm: false}

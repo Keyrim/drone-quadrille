@@ -1,0 +1,18 @@
+about: >
+  On the ground, moves the arm switch in the right way and in two wrong ones: already on at the
+  start, then on with the throttle at 30 %.
+expect: >
+  Nothing happens for the switch already on, as arming asks for a move from off to on. The one
+  with the throttle at 30 % is refused by one warning, "not armed", which gives the throttle and
+  its limit, 0.05. The drone arms at "arms" and at "arms again", disarms as the switch goes off
+  after each, and stays on the ground, its motors at the idle while it is armed.
+steps:
+  - {name: the switch is already on, ms: 1000, arm: true}
+  - {name: switch off, ms: 500, arm: false}
+  - {name: switch on with the throttle at 30 %, ms: 1000, throttle: 0.30, arm: true}
+  - {name: switch off, ms: 500, arm: false}
+  - {name: throttle down, ms: 500, throttle: 0}
+  - {name: arms, ms: 1500, arm: true}
+  - {name: disarms, ms: 1000, arm: false}
+  - {name: arms again, ms: 1500, arm: true}
+  - {name: disarms again, ms: 1000, arm: false}

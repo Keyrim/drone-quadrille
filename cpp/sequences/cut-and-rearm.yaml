@@ -1,0 +1,19 @@
+about: >
+  Disarms in a hover, 5 m up, arms again while the drone falls, with the throttle at 0, and lets
+  it hit the ground. Then the switch goes off, and on again.
+expect: >
+  The motors stop as the switch goes off in the air. The drone is level, its attitude ready and
+  the throttle low: it arms again while falling, and its motors turn at the idle, which does not
+  hold it. After the shock, the switch off disarms it, and the next one arms it only if it lies
+  within 25 deg of level: a refusal for the tilt is right otherwise.
+steps:
+  - {name: waits, ms: 1000}
+  - {name: arms, ms: 500, arm: true}
+  - {name: climbs, ms: 700, throttle: 0.30}
+  - {name: slows down, ms: 793, throttle: 0}
+  - {name: hovers, ms: 1000, throttle: 0.143}
+  - {name: cut in the air, ms: 301, arm: false}
+  - {name: arms again while falling, ms: 2000, throttle: 0, arm: true}
+  - {name: switch off, ms: 1000, arm: false}
+  - {name: switch on again, ms: 1500, arm: true}
+  - {name: disarms, ms: 1000, arm: false}

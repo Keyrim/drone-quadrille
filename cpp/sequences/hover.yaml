@@ -10,6 +10,6 @@ steps:
   - {name: waits, ms: 1000}
   - {name: arms, ms: 500, arm: true}
   - {name: climbs, ms: 1400, throttle: 0.30}
-  - {name: slows down, ms: 1600, throttle: 0}
+  - {name: slows down, ms: 1660, throttle: 0}
   - {name: hovers, ms: 20000, throttle: 0.143}
   - {name: disarms, ms: 1000, arm: false}

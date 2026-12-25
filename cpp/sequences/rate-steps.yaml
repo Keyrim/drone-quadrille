@@ -1,0 +1,65 @@
+# The turns last a whole number of beats of the radio, 7 ms: a turn and the one back are as long.
+about: >
+  Steps of the sticks from a hover, one axis after the other: roll, pitch, then yaw, each way, at
+  24, 200 and 440 deg/s. The drone slides while it leans, so it leans the other way after the
+  large steps, to slow down.
+expect: >
+  Each step turns the drone around its own axis only, to the rate asked, then back to 0 as the
+  stick is released: roll right is positive around X, nose down around Y, yaw left around Z. The
+  second turn of a pair starts at a few m/s, and the drag of the rotors may take it further than
+  asked. Nothing holds the height, the place or the tilt.
+steps:
+  - {name: waits, ms: 1000}
+  - {name: arms, ms: 500, arm: true}
+  - {name: climbs, ms: 1400, throttle: 0.30}
+  - {name: slows down, ms: 1660, throttle: 0}
+  - {name: hovers, ms: 500, throttle: 0.143}
+  - {name: rolls right at 24 deg/s, ms: 504, roll: 0.15}
+  - {name: stops, ms: 301, roll: 0}
+  - {name: rolls left at 24 deg/s, ms: 504, roll: -0.15}
+  - {name: stops, ms: 301, roll: 0}
+  - {name: rolls right at 200 deg/s, ms: 301, roll: 0.52}
+  - {name: stops, ms: 203, roll: 0}
+  - {name: rolls left at 200 deg/s, ms: 301, roll: -0.52}
+  - {name: stops, ms: 203, roll: 0}
+  - {name: leans left to slow down, ms: 210, roll: -0.52, throttle: 0.24}
+  - {name: levels, ms: 217, roll: 0.52}
+  - {name: hovers, ms: 500, roll: 0, throttle: 0.143}
+  - {name: rolls right at 440 deg/s, ms: 182, roll: 0.80}
+  - {name: stops, ms: 203, roll: 0}
+  - {name: rolls left at 440 deg/s, ms: 182, roll: -0.80}
+  - {name: stops, ms: 203, roll: 0}
+  - {name: leans left to slow down, ms: 189, roll: -0.52, throttle: 0.27}
+  - {name: levels, ms: 189, roll: 0.52}
+  - {name: hovers, ms: 500, roll: 0, throttle: 0.143}
+  - {name: pitches down at 24 deg/s, ms: 504, pitch: 0.15}
+  - {name: stops, ms: 301, pitch: 0}
+  - {name: pitches up at 24 deg/s, ms: 504, pitch: -0.15}
+  - {name: stops, ms: 301, pitch: 0}
+  - {name: pitches down at 200 deg/s, ms: 301, pitch: 0.52}
+  - {name: stops, ms: 203, pitch: 0}
+  - {name: pitches up at 200 deg/s, ms: 301, pitch: -0.52}
+  - {name: stops, ms: 203, pitch: 0}
+  - {name: leans back to slow down, ms: 210, pitch: -0.52, throttle: 0.23}
+  - {name: levels, ms: 217, pitch: 0.52}
+  - {name: hovers, ms: 500, pitch: 0, throttle: 0.143}
+  - {name: pitches down at 440 deg/s, ms: 182, pitch: 0.80}
+  - {name: stops, ms: 203, pitch: 0}
+  - {name: pitches up at 440 deg/s, ms: 182, pitch: -0.80}
+  - {name: stops, ms: 203, pitch: 0}
+  - {name: leans back to slow down, ms: 210, pitch: -0.52, throttle: 0.25}
+  - {name: levels, ms: 217, pitch: 0.52}
+  - {name: hovers, ms: 500, pitch: 0, throttle: 0.143}
+  - {name: yaws right at 24 deg/s, ms: 602, yaw: 0.15}
+  - {name: stops, ms: 399, yaw: 0}
+  - {name: yaws left at 24 deg/s, ms: 602, yaw: -0.15}
+  - {name: stops, ms: 399, yaw: 0}
+  - {name: yaws right at 200 deg/s, ms: 602, yaw: 0.52}
+  - {name: stops, ms: 399, yaw: 0}
+  - {name: yaws left at 200 deg/s, ms: 602, yaw: -0.52}
+  - {name: stops, ms: 399, yaw: 0}
+  - {name: yaws right at 440 deg/s, ms: 602, yaw: 0.80}
+  - {name: stops, ms: 399, yaw: 0}
+  - {name: yaws left at 440 deg/s, ms: 602, yaw: -0.80}
+  - {name: stops, ms: 399, yaw: 0}
+  - {name: disarms, ms: 1000, arm: false}
