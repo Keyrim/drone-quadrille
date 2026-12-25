@@ -182,7 +182,8 @@ were played, then played again, each at 0.97 to 0.99 of the real time. From the 
 of the last step of each, the two runs had the same 117 054 rows, with the same text in every
 column: 100 % of the samples of `sim`, of `attitude` and of `imu` were equal, and the largest gap of
 each of their groups was 0. The logs of the drone gave the same steps and the same changes, at the
-same simulated times. A loaded machine was not tried.
+same simulated times. A run on another machine gave these rows too: that [of the CI](#in-the-ci). A
+loaded machine was not tried.
 
 After the last step, the two files did not always end at the same row, up to 0.1 s apart, and the
 last row could hold a part of its groups only: the program goes on for 1 s of real time, in which
@@ -212,6 +213,17 @@ On a pull request, what is played is the merge of the branch in its base, which 
 `commit` of `run.json`, and of the name of the folder, is that merge. `branch_commit` is the head
 of the branch, the one in the name of the artifact, and `base_commit` the commit of the base that
 GitHub gives with the pull request. Anywhere else, the three are the same.
+
+The runner has no graphics card and no display: Gazebo runs all the same, and `gazebo.log` stays
+empty. Measured on 2026-12-25, on a pull request, `branch_commit` `f5a4752`:
+
+- the seven sequences were played, with no sample lost, at 0.97 to 0.98 of the real time;
+- the job took 4 min, of which a bit under 3 for `scripts/play.sh`;
+- the artifact was 4.1 MB, 31 MB once unpacked;
+- up to the line `over`, the telemetry had the same rows as
+  [that of the laptop](#two-runs-of-one-sequence), with the same text in every column, and the logs
+  of the drone gave the same events at the same simulated times. The two commits played, `e6e4072`
+  on the laptop and the merge of `f5a4752`, differ by a doc only.
 
 ## The analysis
 
@@ -311,6 +323,6 @@ from the rate asked before to the one asked.
 
 **Two folders.** The report compares them, in the folder of the later one. It starts with the
 commits of both, and with whether each `sequence.yaml` is the same: another file is another flight.
-On one machine, two runs of the same code are [the same flight](#two-runs-of-one-sequence), to the
-last digit, until `over`: a difference then comes from the code. `git diff` between the two commits
-shows it, unless `is_modified` says that a commit does not hold all of it.
+Two runs of the same code were [the same flight](#two-runs-of-one-sequence), to the last digit,
+until `over`, on the two machines tried: a difference then comes from the code. `git diff` between
+the two commits shows it, unless `is_modified` says that a commit does not hold all of it.
