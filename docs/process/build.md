@@ -257,6 +257,10 @@ it from the environment, `CMAKE_C_COMPILER_LAUNCHER` and
 [ci.yml](../../.github/workflows/ci.yml): no preset sets it, so a build by
 hand compiles without it unless the shell sets them.
 
+The job that [plays the flight sequences](sequences.md#in-the-ci) builds in
+the `linux` preset too: it restores the cache of the `linux` build and saves
+none, so that the cache has one writer.
+
 ## Third-party dependencies
 
 A third-party library is a git submodule under `libs/`, pinned to a

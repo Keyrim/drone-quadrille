@@ -246,9 +246,11 @@ No mocking framework: every double is written by hand.
 
 ## Before a change is accepted
 
-The CI builds every preset and runs the unit tests; a failure blocks the
-merge ([CI](../../.github/workflows/ci.yml)). Before a push, the unit
-tests pass in the devcontainer, as the lint scripts do.
+The CI builds every preset, runs the unit tests and
+[plays the flight sequences](sequences.md#in-the-ci); a failure blocks the
+merge ([CI](../../.github/workflows/ci.yml)). A flight sequence fails when
+it is not played to its end, whatever became of the drone. Before a push,
+the unit tests pass in the devcontainer, as the lint scripts do.
 
 A change to the code of a library for a board runs the board check of
 that library, by hand, on the board. A fixed bug gets its test

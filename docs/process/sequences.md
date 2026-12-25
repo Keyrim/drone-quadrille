@@ -10,6 +10,7 @@ owner's approval.
 - [The file](#the-file)
 - [Play](#play)
 - [What a run holds](#what-a-run-holds)
+- [In the CI](#in-the-ci)
 
 ## The file
 
@@ -137,3 +138,27 @@ run, `seed`, and `sequences`, with these values for each sequence begun, `null` 
 | `line <n> of the telemetry cannot be read` | The CSV file is damaged at this line.                                                                                                                                                       |
 | `<program> does not stop`                  | A part of it survived even SIGKILL. Written after the reason before it, if there is one. The next sequences are played only if no Gazebo, `backend` or simulated flight controller is left. |
 | `interrupted`                              | A signal ended the script, Ctrl-C for instance. The sequences after it are not in `run.json`.                                                                                               |
+
+## In the CI
+
+The job `sequences` of [ci.yml](../../.github/workflows/ci.yml) plays every sequence with
+`scripts/play.sh`, on each push to `main`, on each run started by hand, and on a pull request that
+touches the code of `cpp/` or what builds and plays it: the paths of the area `cpp` there. It fails
+when a sequence was not played.
+
+Its run of the sequences is the artifact `sequences-<commit>-<attempt>` of the CI run, kept
+90 days, uploaded when a sequence was not played too. `<commit>` is that of the branch, in full:
+the head of the pull request, or else the commit pushed. `<attempt>` is the number of the attempt
+of the CI run, 1 at first.
+
+```sh
+gh run download <run> -n sequences-<commit>-<attempt>
+```
+
+It gives the folder of the run, `<date>-<commit>/`, as [above](#what-a-run-holds), where this is
+run.
+
+On a pull request, what is played is the merge of the branch in its base, which GitHub makes: the
+`commit` of `run.json`, and of the name of the folder, is that merge. `branch_commit` is the head
+of the branch, the one in the name of the artifact, and `base_commit` the commit of the base that
+GitHub gives with the pull request. Anywhere else, the three are the same.
