@@ -81,6 +81,16 @@ gaps of the tilt and of the heading, in degrees. Every 1000, it logs the samples
 largest gaps, with how many attitudes were compared. It grades nothing, as the others, but
 it fails when its link with Gazebo ends, or when the exact attitude never comes.
 
+`attitude-replay-check` gives the filter of `attitude` a [flight played](sequences.md) again,
+from its `telemetry.csv`, without Gazebo: a setting of the filter is tried in a second. The
+filter starts, and is given each measure, as in flight. For each flight of the file, from the
+release of the motors to their cut, or to the ground when it comes first, it writes the
+median, the largest and the last gap of the tilt, then of the heading, in degrees, against
+the exact attitude that the file holds. A gap that is not a number is counted apart. It
+grades nothing: it fails on a file that it cannot read, or that lacks a column, and says
+which. The drone does not fly by what the replay estimates: what a setting changes in the
+flight itself, only a flight tells.
+
 `motor-sim-check` is the check of [motor](../architecture/components/motor.md) and of
 [esc](../architecture/components/esc.md) in simulation, on the
 [simulated drone](../architecture/components/sim.md#the-drone-and-the-world): it runs

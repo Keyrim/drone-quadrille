@@ -312,7 +312,7 @@ motion gives an orientation that may be off by any angle, `READY` all the same.
 On the ground, the motors cut, the roll and the pitch are back within 2° after 6 s of
 rest, whenever the motion ends, and the heading within 3° after 15 s. Once the drone
 flies, what is left comes back at the slow speed: a third of it after 4 s, two thirds
-after 11 s.
+after 8 s.
 
 ### The state of the heading
 
@@ -393,18 +393,14 @@ None.
   measured with the motors on. The roll and the pitch are safe, as the compass
   never corrects them.
 - **An acceleration with a small tilt.** Under about 18° of tilt with the altitude
-  held, the thrust has a norm close to that of the gravity, and is taken for it:
-  with no drag, 15° held are off by about 3° after 1 s, and 5° after 2 s. The drag
-  of the air makes it less. Every filter of this kind has it; the speed of a GPS
-  corrects it. In the first 10 s after a start, at the fast speed, it is worse: 9°
-  after 1 s, and 13° after 2 s. Nothing here keeps the drone on the ground meanwhile.
+  held, the thrust has a norm close to that of the gravity, and is taken for it. It is at
+  its worst about 10°: with no drag, 10° held are off by 0.7° after 1 s, 3° after 5 s and 6°
+  after 10 s. The drag of the air makes it less. Every filter of this kind has it; the speed
+  of a GPS corrects it.
 - **A turn at the throttle of a hover.** The thrust then has the norm of the gravity
-  whatever the tilt, and is taken for it: during the rolls of the
-  [scripted flight](../../process/tests.md#levels), in simulation, the vertical goes up to
-  27° off. The field then looks too vertical and is refused, and the logs may say that the
-  heading drifts. [The control](#the-control) does not use the orientation, but the ground is
-  shown one that is wrong by as much. A mode that levels the drone would need a better
-  estimator first.
+  whatever the tilt, and is taken for it, by up to 6° in a second. In simulation, two rolls
+  then two flips in a row leave the vertical within 2.3°, and the largest gap of the
+  [flights played](../../process/sequences.md) is 2.9°.
 - **A turn at speed** goes further than asked, by the drag of the rotors: in simulation, from 8.4 m/s,
   28 % past, then 0.29 s to stop once released ([tests](../../process/tests.md#manual-tests)).
 - **A drone powered on in the hand**, then put down and armed at once, may be several
@@ -413,7 +409,7 @@ None.
   out of what is accepted as the gravity: the roll and the pitch would then follow
   the gyroscope alone, and nothing tells it.
 - **A calibration that is off** shows in nothing but a wrong attitude. An offset of
-  0.5 °/s left on each axis of the gyroscope makes up to 4° of error in turns. A
+  0.5 °/s left on each axis of the gyroscope makes up to 5.5° of error in turns. A
   board turned around the vertical in the drone gives a heading off by that angle
   ([risks of imu](imu.md#risks)).
 - **A start near metal** gives a wrong heading, `CORRECTED` all the same when the

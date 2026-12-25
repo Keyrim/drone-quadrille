@@ -180,6 +180,13 @@ Gazebo, then this, and move the drone:
 cpp/build/linux/check/linux/attitude-sim-check
 ```
 
+To give the filter of the attitude a recorded flight again, without Gazebo, after a change of
+its settings for instance:
+
+```sh
+cpp/build/linux/check/linux/attitude-replay-check logs/sequences/<run>/<sequence>/telemetry.csv
+```
+
 To cut the motors and turn each one by the code of the drone, and check the speeds of the
 rotors, start Gazebo, then this:
 
