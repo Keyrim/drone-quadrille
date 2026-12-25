@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <numbers>
 
 // The settings of ComplementaryFilter, and of the compass of TrackedOrientation. TBD: tuned from
@@ -18,21 +17,19 @@ inline constexpr float GRAVITY = 9.81F;
  *         the drone accelerates */
 inline constexpr float GRAVITY_TOLERANCE = 0.05F;
 
-/** @brief The steps after a start with the first gains, 10 s: the drone is still, on the ground */
-inline constexpr std::uint32_t FIRST_STEPS = 10'000;
+/** @brief The share of the gap to the gravity corrected in a second, the motors cut: the drone is
+ * on the ground, and still */
+inline constexpr float GROUND_GRAVITY_GAIN = 1.0F;
 
-/** @brief The share of the gap to the gravity corrected in a second, in the first steps */
-inline constexpr float FIRST_GRAVITY_GAIN = 1.0F;
-
-/** @brief The same, after: slow, as the thrust of a flight is taken for the gravity */
-inline constexpr float GRAVITY_GAIN = 0.2F;
+/** @brief The most of it, in flight: slow, as the thrust is taken for the gravity */
+inline constexpr float GRAVITY_GAIN = 0.1F;
 
 /** @brief What the learnt offset of the gyroscope takes of the gap to the gravity in a second, in
- *         rad/s for a radian, in the first steps */
-inline constexpr float FIRST_OFFSET_GAIN = 0.1F;
+ *         rad/s for a radian, the motors cut */
+inline constexpr float GROUND_OFFSET_GAIN = 0.1F;
 
-/** @brief The same, after */
-inline constexpr float OFFSET_GAIN = 0.01F;
+/** @brief The most of it, in flight */
+inline constexpr float OFFSET_GAIN = 0.005F;
 
 /** @brief The cosine of 5 degrees, the farthest from the gravity that an offset is learnt: beyond,
  *         the gap comes from a wrong start */

@@ -266,9 +266,6 @@ is on [its curve](../architecture/components/flight.md#the-sticks).
   apart. The other groups are slower, at the rates of the lines `telemetry: config` of `drone.log`.
 - **The two ends.** The drone first falls a few mm to the ground, and `attitude` has no value before
   its line `ready`, at 0.1 s. After the line `over`, there is nothing to judge.
-- **The first 10 s of the estimate.** The gravity corrects it faster in the first `FIRST_STEPS`
-  samples after `ready` ([the filter](../architecture/components/attitude.md#the-filter)). Two
-  errors, or two times to come back, do not compare across that moment.
 - **The samples lost.** `lost` counts those that the drone dropped. Those that the `backend` dropped
   are only in its own lines `telemetry` of `backend.log`. None is missing when the columns at
   1000 Hz have a value at each ms from `ready` to `over`.

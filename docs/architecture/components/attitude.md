@@ -214,9 +214,13 @@ two sensors say, right over a long one.
   around the vertical is not learnt while the drone stays level, and the compass
   holds the heading against it.
 
-The gravity and the offset have two speeds: fast after a start, where the drone is
-still on the ground and the offset is quickly learnt; then slow, as a drone that
-tilts and accelerates measures its thrust, and takes it for the gravity.
+The gravity and the offset have two speeds:
+
+- **fast while the motors are cut**: the drone is on the ground, where the offset is quickly
+  learnt, and where one moved by hand is level again in a few seconds;
+- **slow in flight**, from the first thrust on: a drone that tilts and accelerates measures
+  its thrust, and takes it for the gravity. The nearer the norm is to that of the gravity, the
+  more it counts: the whole gain when they are equal, none at the bound.
 
 After a silence of the compass, its first field corrects the heading for
 `MOST_FIELD_SPAN` at most, not for the whole silence: the heading comes back at its
@@ -305,12 +309,10 @@ where up is, the drone falls, and the samples are gathered again.
 
 The drone is expected still during a start, and nothing checks it: a start in
 motion gives an orientation that may be off by any angle, `READY` all the same.
-How long the filter takes to bring it back depends on when the motion ends:
-
-- within about 4 s of the start, the roll and the pitch are back within 2° after 6 s,
-  and the heading within 3° after 15 s;
-- later, the fast speed is over soon or already: after 10 s of motion, the roll and
-  the pitch take 13 s from 30° off, and 26 s from 150°.
+On the ground, the motors cut, the roll and the pitch are back within 2° after 6 s of
+rest, whenever the motion ends, and the heading within 3° after 15 s. Once the drone
+flies, what is left comes back at the slow speed: a third of it after 4 s, two thirds
+after 11 s.
 
 ### The state of the heading
 

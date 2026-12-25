@@ -3,6 +3,7 @@
 #include "attitude/models/quaternion.hpp"
 #include "attitude/services/abs_attitude_filter.hpp"
 #include "imu/models/vector3.hpp"
+#include "motor/models/motor_thrusts.hpp"
 #include "true_turns.hpp"
 
 #include <algorithm>
@@ -14,6 +15,10 @@
 
 namespace quadrille::attitude
 {
+
+/** @brief The thrusts of a drone in the air, of a hover */
+inline constexpr motor::MotorThrusts HOVER_THRUSTS{
+    .frontRight = 0.143F, .rearLeft = 0.143F, .frontLeft = 0.143F, .rearRight = 0.143F};
 
 /** @brief How a drone turns: its true angular rate, in rad/s, in its axes, at a time in seconds */
 namespace turns
@@ -124,6 +129,7 @@ class MadeUpFlight
     }
 
     imu::Vector3 gyroscopeOffset; ///< What the calibration left on the gyroscope, in rad/s
+    motor::MotorThrusts thrusts;  ///< Those the filter is given; four 0: on the ground, cut
     imu::Vector3 push;            ///< The acceleration of the drone, in the room, in m/s^2
     bool isThrustAlone{false};    ///< The altitude held: only the thrust is seen, along Z
     float fieldTurn{0.0F};        ///< What turns the field around the vertical, in radians
@@ -180,8 +186,10 @@ class MadeUpFlight
                                                 .z = rate.z + gyroscopeOffset.z},
                                                RATE_NOISE);
         const imu::Vector3 measured = noisy(acceleration(), ACCELERATION_NOISE);
-        m_filter.step(
-            {.angularRate = angularRate, .acceleration = measured, .span = SPAN, .thrusts = {}});
+        m_filter.step({.angularRate = angularRate,
+                       .acceleration = measured,
+                       .span = SPAN,
+                       .thrusts = thrusts});
         ++m_samples;
         if (m_samples % FIELD_EVERY == 0 && !isCompassSilent)
         {
