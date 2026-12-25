@@ -4,7 +4,7 @@ Read by: anyone who changes how the exact state of a simulated drone is recorded
 compares it with what the drone estimates.
 Changed: never once accepted; a new ADR supersedes it.
 
-Status: proposed
+Status: accepted
 Date: 2026-12-25
 
 ## Table of contents <!-- omit from toc -->
