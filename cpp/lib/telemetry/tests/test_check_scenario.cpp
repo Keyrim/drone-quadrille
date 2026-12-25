@@ -16,6 +16,7 @@
 #include "telemetry/linux/start_info.hpp"
 #include "telemetry/linux/telemetry_config_store.hpp"
 #include "telemetry/linux/telemetry_receiver.hpp"
+#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
@@ -46,6 +47,8 @@ namespace
     constexpr std::size_t SAMPLE_SLOTS = 8;
     /** @brief The records of descriptions the drone holds, as its programs */
     constexpr std::size_t DESCRIPTION_SLOTS = 4;
+    /** @brief The bytes of each of the two queues of the drone, those of the queues of the board */
+    constexpr std::size_t QUEUE_SIZE = 1152;
     /** @brief The places of the sender of the configuration per drone, as the backend */
     constexpr std::size_t CONFIG_SLOTS = 18;
     /** @brief The longest a configuration takes from its setting to its description */
@@ -249,8 +252,14 @@ namespace
         datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> m_descriptionSlots;
         DatalinkTelemetryUplink m_uplink{
             m_drone.manager, m_sampleSlots.storage(), m_descriptionSlots.storage()};
-        TelemetryManager m_telemetry{
-            m_clocks, m_drone.diag, m_events, m_uplink, FIRST_START, SAMPLE_SLOTS};
+        SampleQueueBuffers<QUEUE_SIZE> m_queues;
+        TelemetryManager m_telemetry{m_clocks,
+                                     m_drone.diag,
+                                     m_events,
+                                     m_uplink,
+                                     m_queues.storage(),
+                                     FIRST_START,
+                                     SAMPLE_SLOTS};
         CheckGroups m_groups{m_telemetry.root()};
         std::uint32_t m_cycle{0}; ///< The next cycle published
         datalink::ReliableReceiverBuffers<NODES> m_configStreams;

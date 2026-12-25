@@ -1,5 +1,6 @@
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/models/queued_sample.hpp"
+#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/sample_queue.hpp"
 
 #include <act_os/clock.hpp>
@@ -23,12 +24,15 @@ namespace
     // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the times,
     // the groups and the counts of the cases are the data of the tests
 
+    /** @brief The bytes of the queue of most cases, those of the queue of the board */
+    constexpr std::size_t QUEUE_SIZE = 1152;
+
     /** @brief The channels of the samples that fill the queue */
     constexpr std::uint8_t FIVE = 5;
 
     /** @brief The samples of five channels the queue holds */
     constexpr std::size_t FIT =
-        SAMPLE_QUEUE_SIZE / (SampleQueue::HEADER_SIZE + (FIVE * sizeof(std::int16_t)));
+        QUEUE_SIZE / (SampleQueue::HEADER_SIZE + (FIVE * sizeof(std::int16_t)));
 
     act::os::Clock::time_point at(std::int64_t us)
     {
@@ -88,9 +92,31 @@ namespace
                   counts);
     }
 
+    /** @brief The samples of five channels a queue of SIZE bytes takes until it refuses one */
+    template <std::size_t SIZE>
+    std::size_t fitOf()
+    {
+        SampleQueueBuffers<SIZE> buffers;
+        SampleQueue queue{buffers.storage().first};
+        std::size_t samples = 0;
+        while (add(queue, 0, 1, countsOfRank(0)))
+        {
+            ++samples;
+        }
+        return samples;
+    }
+
+    TEST(SampleQueueTest, HoldsWhatItsStorageHolds)
+    {
+        EXPECT_EQ(fitOf<160>(), 8U); // samples of five channels, 20 bytes each
+        EXPECT_EQ(fitOf<1152>(), 57U);
+        EXPECT_EQ(fitOf<16384>(), 819U);
+    }
+
     TEST(SampleQueueTest, SamplesOfSeveralSizesComeOutAsTheyWentIn)
     {
-        SampleQueue queue;
+        SampleQueueBuffers<QUEUE_SIZE> buffers;
+        SampleQueue queue{buffers.storage().first};
         ASSERT_TRUE(add(queue, 1000, 4, {7}));
         ASSERT_TRUE(add(queue, -2000, 0, {1, -2, 3, -32768, 32767}));
         ASSERT_TRUE(add(queue, 3000, 31, {-4, 5, -6}));
@@ -105,7 +131,8 @@ namespace
     TEST(SampleQueueTest, AFullQueueRefusesAndKeepsWhatItHolds)
     {
         ASSERT_EQ(FIT, 57U);
-        SampleQueue queue;
+        SampleQueueBuffers<QUEUE_SIZE> buffers;
+        SampleQueue queue{buffers.storage().first};
         fill(queue);
 
         EXPECT_TRUE(queue.add(at(0), 1, FIVE).empty());
@@ -120,7 +147,8 @@ namespace
 
     TEST(SampleQueueTest, ASmallSampleFitsAfterALargeOneIsRefused)
     {
-        SampleQueue queue;
+        SampleQueueBuffers<QUEUE_SIZE> buffers;
+        SampleQueue queue{buffers.storage().first};
         fill(queue);
         ASSERT_TRUE(queue.add(at(0), 1, FIVE).empty());
 
@@ -138,7 +166,8 @@ namespace
     TEST(SampleQueueTest, TheWidestSamplesFit)
     {
         constexpr std::size_t WIDEST_FIT = 7;
-        SampleQueue queue;
+        SampleQueueBuffers<QUEUE_SIZE> buffers;
+        SampleQueue queue{buffers.storage().first};
         std::vector<std::int16_t> counts(MAX_CHANNELS);
         std::iota(counts.begin(), counts.end(), std::int16_t{-37});
         for (std::size_t rank = 0; rank < WIDEST_FIT; ++rank)
@@ -158,7 +187,8 @@ namespace
 
     TEST(SampleQueueTest, ClearEmptiesIt)
     {
-        SampleQueue queue;
+        SampleQueueBuffers<QUEUE_SIZE> buffers;
+        SampleQueue queue{buffers.storage().first};
         fill(queue);
 
         queue.clear();

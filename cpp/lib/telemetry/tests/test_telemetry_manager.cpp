@@ -8,6 +8,7 @@
 #include "telemetry/constants/telemetry_timings.hpp"
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/models/rate_entry.hpp"
+#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/config_assembler.hpp"
 #include "telemetry/services/sample_queue.hpp"
@@ -50,6 +51,8 @@ namespace
 
     constexpr std::uint32_t START = 7;
     constexpr std::size_t SLOTS = 64;
+    /** @brief The bytes of each of the two queues, those of the queues of the board */
+    constexpr std::size_t QUEUE_SIZE = 1152;
     constexpr std::uint16_t NATURAL_HZ = 1000;
     constexpr std::int64_t MS = 1000;
 
@@ -200,8 +203,14 @@ namespace
          *         it */
         act::ao::ManualActiveObject<TelemetryEvent> m_events;
         FakeUplink m_uplink;
-        TelemetryManager m_manager{
-            {.system = m_system, .logical = m_logical}, m_diag, m_events, m_uplink, START, SLOTS};
+        SampleQueueBuffers<QUEUE_SIZE> m_queues;
+        TelemetryManager m_manager{{.system = m_system, .logical = m_logical},
+                                   m_diag,
+                                   m_events,
+                                   m_uplink,
+                                   m_queues.storage(),
+                                   START,
+                                   SLOTS};
         TelemetryNode m_imu{m_manager.createNode("imu")};
         TelemetryGroup m_gyro{m_imu.createGroup("gyro", NATURAL_HZ, PAIR)};
         TelemetryGroup m_accel{m_imu.createGroup("accel", NATURAL_HZ, PAIR)};
@@ -426,8 +435,7 @@ namespace
     TEST_F(TelemetryManagerTest, AQueueFullIsCountedLost)
     {
         apply(1, {entry("imu", 1000)});
-        constexpr std::size_t FIT =
-            SAMPLE_QUEUE_SIZE / (SampleQueue::HEADER_SIZE + (2 * PAIR.size()));
+        constexpr std::size_t FIT = QUEUE_SIZE / (SampleQueue::HEADER_SIZE + (2 * PAIR.size()));
         static_assert(FIT == 82);
         Publish(m_gyro, 0, FIT + 1);
         pass();
@@ -447,8 +455,7 @@ namespace
 
     TEST_F(TelemetryManagerTest, AWideSampleRefusedLeavesPlaceForASmallOne)
     {
-        constexpr std::size_t FIT =
-            SAMPLE_QUEUE_SIZE / (SampleQueue::HEADER_SIZE + (2 * FIVE.size()));
+        constexpr std::size_t FIT = QUEUE_SIZE / (SampleQueue::HEADER_SIZE + (2 * FIVE.size()));
         TelemetryGroup five{m_imu.createGroup("five", NATURAL_HZ, FIVE)};
         TelemetryGroup one{m_imu.createGroup("one", NATURAL_HZ, ONE)};
         apply(1, {entry("imu", 1000)});
@@ -648,10 +655,12 @@ namespace
         ASSERT_TRUE(diag.init());
         act::ao::ManualActiveObject<TelemetryEvent> events{TelemetryManager::QUEUE_CAPACITY};
         FakeUplink uplink;
+        SampleQueueBuffers<QUEUE_SIZE> queues;
         TelemetryManager manager{{.system = system, .logical = logical},
                                  diag,
                                  events,
                                  uplink,
+                                 queues.storage(),
                                  START,
                                  SLOTS};
 

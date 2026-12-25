@@ -9,6 +9,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 
@@ -38,21 +39,28 @@ namespace
 
 } // namespace
 
+SampleQueue::SampleQueue(std::span<std::int16_t> words)
+    : m_words(words.data()),
+      m_capacity(static_cast<std::uint16_t>(
+          std::min<std::size_t>(words.size(), std::numeric_limits<std::uint16_t>::max())))
+{
+}
+
 std::span<std::int16_t> SampleQueue::add(act::os::Clock::time_point time,
                                          std::uint8_t group,
                                          std::uint8_t channels)
 {
     const std::size_t size = HEADER_WORDS + channels;
-    if (size > m_words.size() - m_size)
+    if (size > std::size_t{m_capacity} - m_size)
     {
         return {};
     }
-    const std::span<std::int16_t> sample = std::span{m_words}.subspan(m_size, size);
+    const std::span<std::int16_t> sample = std::span{m_words, m_capacity}.subspan(m_size, size);
     const auto words = std::bit_cast<TimeWords>(time.time_since_epoch().count());
     std::ranges::copy(words, sample.begin());
     sample[TIME_WORDS] = static_cast<std::int16_t>(
         static_cast<std::uint16_t>(group | (static_cast<unsigned>(channels) << BYTE_BITS)));
-    m_size += size;
+    m_size = static_cast<std::uint16_t>(m_size + size);
     return sample.subspan(HEADER_WORDS);
 }
 
@@ -62,7 +70,7 @@ std::optional<QueuedSample> SampleQueue::next(std::size_t &position) const
     {
         return std::nullopt;
     }
-    const std::span<const std::int16_t> sample = std::span{m_words}.subspan(position);
+    const std::span<const std::int16_t> sample = std::span{m_words, m_size}.subspan(position);
     TimeWords words{};
     std::ranges::copy(sample.first<TIME_WORDS>(), words.begin());
     const auto named = static_cast<std::uint16_t>(sample[TIME_WORDS]);

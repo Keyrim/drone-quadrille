@@ -68,6 +68,17 @@ of its two clocks, `time::Clocks` ([time](time.md)). Its lock is an
 | `flight-controller-board` | A task of FreeRTOS at `configMAX_PRIORITIES - 5`, below the object of `datalink`, with a stack of 3 KB; the timer manager of the board for both clocks. |
 | `flight-controller`       | A thread of the laptop; the timers of the laptop for the system clock, those of [sim](sim.md) for the logical clock.                                    |
 
+The program also gives the two [queues](#publishing-and-the-queues) their
+size, with a `SampleQueueBuffers`, and the uplink its slots of samples:
+
+| Program                   | Each queue | Slots of samples |
+| ------------------------- | ---------- | ---------------- |
+| `flight-controller-board` | 1 152 B    | 64               |
+| `flight-controller`       | 16 384 B   | 1 024            |
+
+The board keeps them to its RAM; the simulation has no such limit, and
+takes groups published at 1000 Hz.
+
 The drone side, `quadrille-telemetry`, is the same on every node and builds
 for every preset, the Wi-Fi module included, which runs no telemetry. The
 ground, `quadrille-telemetry-ground`, builds for the `linux` preset only, in
@@ -136,11 +147,15 @@ lock. It never takes the lock of `datalink` nor waits for it. It returns
 whether the sample passed its gate, queued or counted lost, which a caller
 may ignore.
 
-There are two queues of `SAMPLE_QUEUE_SIZE` bytes, one that the groups fill
-and one that the thread packs; the thread swaps them under the lock, which
-takes no time proportional to the samples. A sample takes in its queue the
-size of its own channels, beside its time and its group
+There are two queues, one that the groups fill and one that the thread
+packs; the thread swaps them under the lock, which takes no time
+proportional to the samples. Their memory, of the size the program chooses
+([Variants](#variants)), is a `SampleQueueBuffers`
+([sample_queue_buffers.hpp](../../../cpp/lib/telemetry/include/telemetry/models/sample_queue_buffers.hpp)),
+which the manager is given. A sample takes in its queue the size of its own
+channels, beside its time and its group
 ([sample_queue.hpp](../../../cpp/lib/telemetry/include/telemetry/services/sample_queue.hpp)).
+
 A sample that does not fit in what is left is dropped and counted lost; a
 smaller one that comes after may still fit. The gate, the conversion and the
 queuing are one hold of the lock, and a new configuration is committed under
@@ -345,12 +360,13 @@ that started again. The parts of telemetry, as measured with
 | ----------------------------------------------------------------------------------------------------------------- | -------- |
 | The 64 slots of the samples, and their stream (`.data`: a stream starts its counters at 1)                        | 13 896 B |
 | The 4 slots of the descriptions, and their stream (`.data`)                                                       | 936 B    |
-| `TelemetryManager`: its two queues of `SAMPLE_QUEUE_SIZE` bytes, 2 304 B, and about 5 KB of what the thread holds | 7 416 B  |
+| The two queues of samples, 1 152 bytes each                                                                       | 2 304 B  |
+| `TelemetryManager`: what the thread holds                                                                         | 5 112 B  |
 | The active object of `telemetry`, with its 3 KB stack                                                             | 3 304 B  |
 | `DatalinkTelemetry`                                                                                               | 712 B    |
 | `DatalinkTelemetryUplink`, the streams of the configuration and their receiver                                    | 1 280 B  |
 
-The 5 KB is the difference: the configuration is held three times, by the
+In the 5 KB of the manager, the configuration is held three times, by the
 assembler, by the copy being applied and by the plan, beside the record being
 packed, the tree, the lock and the timer of the passes. The slots are the
 bulk, and the owner's choice of 64 sets what a cut holds ([Risks](#risks)).
@@ -538,22 +554,23 @@ on the network, started fresh: the verdict checks one start of one drone.
 - A wide group fills records badly: from 39 channels, a record holds one of
   its samples. 40 channels at 250 Hz take 250 records a second, more than the
   link carries.
-- A record dropped on the way holds its stream until `datalink` sends it
-  again ([datalink](datalink.md#limitations)), and every slot from that record
-  on stays taken meanwhile: with 64 slots, above 64 records a second, samples
-  are lost at each record dropped. A wide group reaches it sooner: 75 channels
-  at 50 Hz alone make 50 records a second; with `check.fast` at 250 Hz beside
-  it, 100, since a wide sample closes the record begun before it.
+- A record dropped on the way holds its stream until `datalink` sends it again
+  ([datalink](datalink.md#limitations)), and every slot from that record on
+  stays taken meanwhile: with the 64 slots of the board, above 64 records a
+  second, samples are lost at each record dropped. A wide group reaches it
+  sooner: 75 channels at 50 Hz alone make 50 records a second; with
+  `check.fast` at 250 Hz beside it, 100, since a wide sample closes the record
+  begun before it.
 - A large group waits longer for its file: at most about 80 parts of
   descriptions a second go through their 4 slots, which are acknowledged once
   per `RELIABLE_ACK_PERIOD`, 50 ms
   ([datalink](datalink.md#the-reliable-delivery)). The samples that come
   meanwhile are held by the ground, up to a limit.
-- A cut holds what its slots hold: 64 slots of `ROWS_SIZE` bytes of rows,
-  about 1.9 s of the IMU (9 channels at 250 Hz), about 0.7 s of the whole loop
-  at 250 Hz, about 1.7 s at 100 Hz, as `estimateSecondsHeld()` computes
-  them. A cut longer loses samples, counted in `lost`. The slots are RAM the
-  flight software will want.
+- A cut holds what its slots hold: on the board, 64 slots of `ROWS_SIZE` bytes
+  of rows, about 1.9 s of the IMU (9 channels at 250 Hz), about 0.7 s of the
+  whole loop at 250 Hz, about 1.7 s at 100 Hz, as `estimateSecondsHeld()`
+  computes them. A cut longer loses samples, counted in `lost`. The slots are
+  RAM the flight software will want.
 - A row may be split between two records, which the ground merges. A record
   lost takes with it the half of a row it held: the other half is written as a
   row of its own.

@@ -27,6 +27,7 @@
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
 #include "telemetry.pb.h"
+#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/models/telemetry_stats.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
@@ -73,6 +74,8 @@ constexpr std::size_t RECEIVED = 2 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEIG
 /** @brief The places of the records of samples kept while the ground is not heard, or has not
  *         acknowledged them, as the flight controller */
 constexpr std::size_t TELEMETRY_SLOTS = 64;
+/** @brief The bytes of each of the two queues of samples, as the flight controller */
+constexpr std::size_t TELEMETRY_QUEUE_SIZE = 1152;
 /** @brief The places of the records of descriptions kept the same way */
 constexpr std::size_t DESCRIPTION_SLOTS = 4;
 /** @brief The streams of the configuration: one per ground heard, so that a ground of the check
@@ -189,6 +192,7 @@ quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> 
 /** @brief Made by the start-up task, once the identity is read */
 std::optional<quadrille::datalink::DatalinkManager> datalinkManager;
 quadrille::datalink::ReliableSenderBuffers<1, TELEMETRY_SLOTS> sampleSlots;
+quadrille::telemetry::SampleQueueBuffers<TELEMETRY_QUEUE_SIZE> sampleQueues;
 quadrille::datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
 act::ao::ActiveObject<quadrille::telemetry::TelemetryEvent,
                       quadrille::telemetry::TelemetryManager::QUEUE_CAPACITY>
@@ -320,12 +324,14 @@ void startCheck()
     quadrille::telemetry::DatalinkTelemetryUplink &telemetryUplink =
         uplink.emplace(datalink, sampleSlots.storage(), descriptionSlots.storage());
     StackMeasuringUplink &measuring = measuringUplink.emplace(telemetryUplink);
-    quadrille::telemetry::TelemetryManager &telemetry = telemetryManager.emplace(clocks,
-                                                                                 diagManager,
-                                                                                 telemetryThread,
-                                                                                 measuring,
-                                                                                 self.start,
-                                                                                 TELEMETRY_SLOTS);
+    quadrille::telemetry::TelemetryManager &telemetry =
+        telemetryManager.emplace(clocks,
+                                 diagManager,
+                                 telemetryThread,
+                                 measuring,
+                                 sampleQueues.storage(),
+                                 self.start,
+                                 TELEMETRY_SLOTS);
     if (!telemetry.init())
     {
         datalink.stop();

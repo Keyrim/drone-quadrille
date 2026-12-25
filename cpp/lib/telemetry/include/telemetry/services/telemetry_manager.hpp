@@ -5,6 +5,7 @@
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/models/queued_sample.hpp"
 #include "telemetry/models/rate_entry.hpp"
+#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/models/telemetry_stats.hpp"
 #include "telemetry/services/abs_sample_sink.hpp"
 #include "telemetry/services/config_assembler.hpp"
@@ -26,6 +27,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <variant>
@@ -67,6 +69,10 @@ class TelemetryManager : public act::foundation::AbsManager,
     // One event of each kind may wait, plus the one handled.
     static_assert(QUEUE_CAPACITY >= std::variant_size_v<TelemetryEvent> + 1);
 
+    // The group to describe, and the channel after its last part, fit a byte each.
+    static_assert(MAX_GROUPS <= std::numeric_limits<std::uint8_t>::max() &&
+                  MAX_CHANNELS + CHANNELS_PER_PART <= std::numeric_limits<std::uint8_t>::max());
+
   public:
     /**
      * @brief Constructor; nothing runs until init()
@@ -76,6 +82,8 @@ class TelemetryManager : public act::foundation::AbsManager,
      * @param events The active object whose handler is the manager, of QUEUE_CAPACITY, started by
      *        the program once init() succeeded; must outlive the manager
      * @param uplink Where the records go; must outlive the manager
+     * @param queues The memory of the two queues of samples, of a SampleQueueBuffers; must outlive
+     *        the manager
      * @param start The number of this start of the drone
      * @param sampleSlots The records the drone holds for a cut of the link, for the estimate of
      *                    the time they hold
@@ -84,6 +92,7 @@ class TelemetryManager : public act::foundation::AbsManager,
                      diag::DiagManager &diag,
                      act::ao::AbsActiveObject<TelemetryEvent> &events,
                      AbsTelemetryUplink &uplink,
+                     SampleQueueStorage queues,
                      std::uint32_t start,
                      std::size_t sampleSlots);
 
@@ -260,8 +269,8 @@ class TelemetryManager : public act::foundation::AbsManager,
     std::atomic<bool> m_configWholeWaits{false};
 
     // Guarded by the lock of telemetry
-    std::array<SampleQueue, 2> m_queues{}; ///< One fills while the thread packs the other
-    std::size_t m_filling{0};              ///< The queue the groups fill
+    std::array<SampleQueue, 2> m_queues; ///< One fills while the thread packs the other
+    std::size_t m_filling{0};            ///< The queue the groups fill
     std::uint32_t m_pendingLost{0};
     ConfigAssembler m_assembler;
     bool m_configWhole{false};
@@ -275,8 +284,8 @@ class TelemetryManager : public act::foundation::AbsManager,
     std::uint32_t m_lostCarry{0};
     std::uint32_t m_lostUnreported{0};
     std::optional<act::os::Clock::time_point> m_lastLostWarning; ///< On the system clock
-    std::size_t m_describeNext{0};                               ///< The next group to describe
-    std::size_t m_describeFirst{0}; ///< The first channel of its next part
+    std::uint8_t m_describeNext{0};                              ///< The next group to describe
+    std::uint8_t m_describeFirst{0}; ///< The first channel of its next part
     bool m_configured{false};
     std::uint32_t m_config{0};
 

@@ -30,6 +30,7 @@
 #include "sim/services/sim_manager.hpp"
 #include "sim/types/link_state.hpp"
 #include "sim/utilities/describe.hpp"
+#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
@@ -73,7 +74,10 @@ constexpr std::size_t RECEIVED = 64;
 constexpr std::size_t KEPT_LINES = 256;
 /** @brief The places of the records of samples kept while the backend is not heard, or has not
  *         acknowledged them */
-constexpr std::size_t TELEMETRY_SLOTS = 64;
+constexpr std::size_t TELEMETRY_SLOTS = 1024;
+/** @brief The bytes of each of the two queues of the samples waiting to be packed: more than the
+ *         board, for the groups published at 1000 Hz */
+constexpr std::size_t TELEMETRY_QUEUE_SIZE = 16384;
 /** @brief The places of the records of descriptions kept the same way */
 constexpr std::size_t DESCRIPTION_SLOTS = 4;
 /** @brief The time between two publications of the counters of datalink, which is the time a
@@ -210,10 +214,12 @@ int main()
     act::ao::ActiveObject<quadrille::telemetry::TelemetryEvent,
                           quadrille::telemetry::TelemetryManager::QUEUE_CAPACITY>
         telemetryThread;
+    quadrille::telemetry::SampleQueueBuffers<TELEMETRY_QUEUE_SIZE> sampleQueues;
     quadrille::telemetry::TelemetryManager telemetry{clocks,
                                                      diag,
                                                      telemetryThread,
                                                      uplink,
+                                                     sampleQueues.storage(),
                                                      start,
                                                      TELEMETRY_SLOTS};
     if (!telemetry.init())
