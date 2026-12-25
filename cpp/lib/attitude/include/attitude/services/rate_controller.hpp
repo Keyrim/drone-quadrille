@@ -41,7 +41,7 @@ class RateController : public act::foundation::AbsService
      * integral starts at the first sample whose throttle is above TAKE_OFF_THROTTLE, and goes on
      * until reset(), whatever the throttle is. It takes nothing while the demand before did not fit
      * in the thrusts (MixResult::isReduced), and the less the faster the setpoint moves. It holds a
-     * torque of the room: it turns with the drone, always.
+     * torque of the room: it turns back what the drone yaws, always.
      *
      * @pre The rate measured is finite: AttitudeEstimator refuses the samples that are not.
      * @param setpoint What is asked; one that is not finite is taken as RateSetpoint{}

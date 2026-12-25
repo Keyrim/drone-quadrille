@@ -289,9 +289,10 @@ A demand is what each motor adds or takes off, as a share of the most that it gi
   jumps adds none. It is filtered, as it is mostly noise.
 - **The integral** is what holds the drone against a torque that lasts, such as that of the
   drag of the rotors at speed. It is held within a bound, and follows three rules:
-  - *It turns with the drone.* Such a torque keeps its direction in the room while the drone
-    turns: an integral fixed to the axes of the drone would push around the wrong ones after a
-    yaw, and the lean would be lost.
+  - *It turns back what the drone yaws.* The air keeps coming from the same side of the room: an
+    integral fixed to the axes of the drone would push around the wrong ones after a yaw, and the
+    lean would be lost. A roll and a pitch leave it as it is. The drag pushes on the rotors, above
+    the centre of mass: that of the air from the front still pitches the drone while it rolls.
   - *It waits for the setpoint.* It takes the less, axis by axis, the farther the setpoint is
     from what a slow filter makes of it, and nothing from `FAST_MOVE` on. Without this, it
     takes the delay of the motors at each move of a stick for a torque, and gives it back as a
@@ -310,10 +311,8 @@ A demand is what each motor adds or takes off, as a share of the most that it gi
 The settings, with what each one is for, are in
 [control_settings.hpp](../../../cpp/lib/attitude/include/attitude/constants/control_settings.hpp).
 They are those of a typical 5-inch, chosen on a calculated drone, and one set serves the
-board and the simulation ([debt](#debt)). The yaw leans on its proportional, and little on its
-integral: the friction that it holds against does not keep its direction in the room, it turns
-with the drone. In a yaw and a roll together, what the integral holds against it is carried
-onto the pitch ([risks](#risks)).
+board and the simulation ([debt](#debt)). The proportional of the yaw is strong for its axis: a
+yaw rubs, and the integral, which waits for the setpoint, comes too late to make up for it.
 
 `RateController` has no clock and no log: the tests fly it on a made-up drone, with its
 mass, its motors and their delay.
@@ -464,13 +463,10 @@ None.
   whatever the tilt, and is taken for it, by up to 6° in a second. In simulation, two rolls
   then two flips in a row leave the vertical within 2.3°, and the largest gap of the
   [flights played](../../process/sequences.md) is 2.9°.
-- **A fast yaw starts slowly** at a low throttle, as [the mix](#the-mix) keeps the drone from
-  climbing: the torque around Z is then held at the one of `YAW_ROOM`. In simulation, from a
-  hover, the largest rate, 440 °/s, is reached to 90 % after 0.32 s.
-- **A yaw and a roll together** drift on the pitch. A yaw rubs, by a torque fixed to the drone,
-  and the integral that holds against it turns as if it were fixed to the room: at 200 °/s
-  around both, the pitch drifts by 6 °/s on the calculated drone. The torque of the friction
-  could be asked from the rate wanted, as that of the spin, once it is measured on the drone.
+- **A fast yaw starts and stops slowly** at a low throttle, as [the mix](#the-mix) keeps the drone
+  from climbing much: the torque around Z is then held at the one of `YAW_ROOM`. In simulation,
+  from a hover, the largest rate, 440 °/s, is reached to 90 % after 0.33 s, and stopped to 90 %
+  after 0.23 s. The drone still climbs a little, by 1.4 m/s for two such yaws and their stops.
 - **The drag of the Kalman filter** must be that of the drone. In simulation, a drag taken for
   half of what it is leaves the tilt up to 19° off, and one taken for its double up to
   13°, against 3° with the exact one.

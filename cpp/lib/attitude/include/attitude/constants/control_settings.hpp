@@ -16,11 +16,11 @@ inline constexpr imu::Vector3 PROPORTIONAL_GAINS{.x = 0.0236F, .y = 0.0288F, .z 
 
 /** @brief What the demand of each axis takes in a second, for a rate off by 1 rad/s and a setpoint
  *         that does not move */
-inline constexpr imu::Vector3 INTEGRAL_GAINS{.x = 0.141F, .y = 0.174F, .z = 0.069F};
+inline constexpr imu::Vector3 INTEGRAL_GAINS{.x = 0.141F, .y = 0.174F, .z = 0.207F};
 
 /** @brief The frequency above which the moves of the setpoint are filtered out, in Hz, to tell a
  *         fast one: the setpoint is then away from what is filtered */
-inline constexpr float SETPOINT_CUTOFF = 3.0F;
+inline constexpr float SETPOINT_CUTOFF = 7.0F;
 
 /** @brief How far from the setpoint filtered it is in a fast move, in rad/s: the integral, which
  *         takes less the farther it is, takes nothing from there on */

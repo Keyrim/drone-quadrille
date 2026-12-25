@@ -40,7 +40,7 @@ namespace
 
     /** @brief What the integral takes in a sample of a rate off by 1 rad/s on each axis, that was
      *         not asked in the sample before */
-    constexpr Vector3 A_SAMPLE_LATER{.x = 0.000137F, .y = 0.000169F, .z = 0.000067F};
+    constexpr Vector3 A_SAMPLE_LATER{.x = 0.000133F, .y = 0.000164F, .z = 0.000195F};
 
     /** @brief A second, in samples */
     constexpr int SECOND = 1000;
@@ -161,7 +161,7 @@ namespace
         const Vector3 last = samples(SECOND, setpoint);
 
         expectNear({.x = last.x - first.x, .y = last.y - first.y, .z = last.z - first.z},
-                   {.x = 0.03525F, .y = 0.0435F, .z = 0.01725F},
+                   {.x = 0.03525F, .y = 0.0435F, .z = 0.05175F},
                    NEAR_SUM);
     }
 
@@ -206,7 +206,7 @@ namespace
         EXPECT_NEAR(demand.x, 0.0236F, 1e-6F);
     }
 
-    TEST_F(RateControllerTest, TheIntegralTurnsWithTheDrone)
+    TEST_F(RateControllerTest, TheIntegralTurnsInAYaw)
     {
         static_cast<void>(samples(501, {.rate = aroundX(1.0F), .throttle = HALF}));
 
@@ -217,9 +217,28 @@ namespace
                    5e-4F);
     }
 
+    TEST_F(RateControllerTest, ARollAndAPitchLeaveTheIntegral)
+    {
+        constexpr float QUARTER = std::numbers::pi_v<float> / 2.0F; // In a second
+        const Vector3 pitch{.x = 0.0F, .y = 1.0F, .z = 0.0F};
+        const Vector3 quarterPitch{.x = 0.0F, .y = QUARTER, .z = 0.0F};
+        static_cast<void>(samples(501, {.rate = pitch, .throttle = HALF}));
+
+        expectNear(samples(SECOND, {.rate = aroundX(QUARTER), .throttle = HALF}, aroundX(QUARTER)),
+                   {.x = 0.0F, .y = 0.087F, .z = 0.0F},
+                   5e-4F);
+
+        m_controller.reset();
+        static_cast<void>(samples(501, {.rate = aroundX(1.0F), .throttle = HALF}));
+
+        expectNear(samples(SECOND, {.rate = quarterPitch, .throttle = HALF}, quarterPitch),
+                   {.x = 0.0705F, .y = 0.0F, .z = 0.0F},
+                   5e-4F);
+    }
+
     TEST_F(RateControllerTest, TheIntegralIsHeldBackInAFastMove)
     {
-        // The drone still for 80 ms, while the setpoint filtered is far behind: the proportional
+        // The drone still for 35 ms, while the setpoint filtered is far behind: the proportional
         // alone.
         constexpr std::array<std::pair<Vector3, Vector3>, 3> MOVES{
             {{{.x = 10.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.236F, .y = 0.0F, .z = 0.0F}},
@@ -230,15 +249,15 @@ namespace
             m_controller.reset();
             static_cast<void>(samples(10, {.rate = {}, .throttle = HALF}));
 
-            expectNear(samples(80, {.rate = rate, .throttle = HALF}), expected, NEAR);
+            expectNear(samples(35, {.rate = rate, .throttle = HALF}), expected, NEAR);
         }
     }
 
     TEST_F(RateControllerTest, AStickThatMovesHalfAsFastGivesHalf)
     {
         // The setpoint filtered is 0.35 rad/s behind a setpoint that climbs so: half of FAST_MOVE.
-        constexpr float CLIMB = 6.597F; // rad/s^2
-        constexpr float ERROR = 0.1F;   // rad/s
+        constexpr float CLIMB = 15.394F; // rad/s^2
+        constexpr float ERROR = 0.1F;    // rad/s
         const auto climb = [this](int from, int to) {
             Vector3 demand;
             for (int k = from; k < to; ++k)
@@ -466,10 +485,9 @@ namespace
         EXPECT_NEAR(drone.rate().z, RATE, 0.03F * RATE);
     }
 
-    TEST(RateLoopTest, AYawInARollDriftsLittle)
+    TEST(RateLoopTest, AYawInARollKeepsThePitch)
     {
-        // What the integral holds against the friction of the yaw turns with the drone too, onto
-        // the pitch.
+        // What the integral holds against the friction of the yaw is not carried onto the pitch.
         constexpr float RATE = 200.0F * DEG;
         RateController controller;
         ASSERT_TRUE(controller.init());
@@ -478,9 +496,9 @@ namespace
 
         drone.run(SECOND, {.rate = {.x = RATE, .y = 0.0F, .z = RATE}, .throttle = 0.14F});
 
-        EXPECT_NEAR(drone.rate().x, RATE, 8.0F * DEG);
-        EXPECT_NEAR(drone.rate().y, 0.0F, 8.0F * DEG);
-        EXPECT_NEAR(drone.rate().z, RATE, 0.1F * RATE);
+        EXPECT_NEAR(drone.rate().x, RATE, 1.0F * DEG);
+        EXPECT_NEAR(drone.rate().y, 0.0F, 1.0F * DEG);
+        EXPECT_NEAR(drone.rate().z, RATE, 0.03F * RATE);
     }
 
     /** @brief Hold the three sticks at their ends and the throttle at 1, for 2 s */

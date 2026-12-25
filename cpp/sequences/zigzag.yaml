@@ -13,7 +13,7 @@ steps:
   - {name: hovers, ms: 504, throttle: 0.143}
   - {name: turns a quarter right, ms: 476, yaw: 0.52}
   - {name: stops, ms: 399, yaw: 0}
-  - {name: leans right, ms: 154, roll: 0.52, throttle: 0.163}
+  - {name: leans right, ms: 154, roll: 0.52, throttle: 0.158}
   - {name: holds right, ms: 700, roll: 0}
   - {name: swings left, ms: 301, roll: -0.52}
   - {name: holds left, ms: 700, roll: 0}

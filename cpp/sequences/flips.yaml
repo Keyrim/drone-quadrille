@@ -1,6 +1,6 @@
 # The lengths of the turns were found by trying, for the drone to rest about level. That of the
 # flips makes up for how the control stops: once the stick is released, the drone turns back by
-# about 11 deg, at up to 59 deg/s while 0 is asked. With another control, or another drone, it
+# about 8 deg, at up to 61 deg/s while 0 is asked. With another control, or another drone, it
 # would rest leaning: the lengths are then to be found again.
 about: >
   From a high hover, two full rolls then two full flips at 670 deg/s, the most of the sticks, with
@@ -16,8 +16,8 @@ steps:
   - {name: climbs, ms: 2000, throttle: 0.30}
   - {name: slows down, ms: 2350, throttle: 0}
   - {name: hovers, ms: 700, throttle: 0.143}
-  - {name: two rolls to the right, ms: 1078, roll: 1}
-  - {name: two flips forward, ms: 1092, roll: 0, pitch: 1}
+  - {name: two rolls to the right, ms: 1092, roll: 1}
+  - {name: two flips forward, ms: 1085, roll: 0, pitch: 1}
   - {name: stops, ms: 301, pitch: 0}
   - {name: catches the fall, ms: 863, throttle: 0.40}
   - {name: rests, ms: 5000, throttle: 0.143}

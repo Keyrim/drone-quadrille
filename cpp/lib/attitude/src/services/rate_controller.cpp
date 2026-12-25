@@ -84,8 +84,10 @@ motor::MotorThrusts RateController::update(const RateSetpoint &setpoint,
         m_memory.setpoint = addScaled(m_memory.setpoint,
                                       span / (SETPOINT_LAG + span),
                                       addScaled(wanted.rate, -1.0F, m_memory.setpoint));
-        // What the integral holds against stays where it is in the room, the drone turns.
-        m_memory.integral = rotate(fromRotation(addScaled({}, -span, rate)), m_memory.integral);
+        // The drag that the integral holds against comes from the same side of the room while the
+        // drone yaws. A roll and a pitch leave its torque as it is.
+        m_memory.integral =
+            rotate(fromRotation({.x = 0.0F, .y = 0.0F, .z = -span * rate.z}), m_memory.integral);
         if (m_memory.hasTakenOff && !m_memory.wasReduced)
         {
             const imu::Vector3 move = addScaled(wanted.rate, -1.0F, m_memory.setpoint);
