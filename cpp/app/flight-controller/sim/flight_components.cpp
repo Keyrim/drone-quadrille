@@ -39,7 +39,8 @@ FlightComponents::FlightComponents(time::Clocks clocks,
       m_radio(radio),
       m_filter(filter),
       m_attitudeListener(listener),
-      m_observed(observed)
+      m_observed(observed),
+      m_stickRelay(sim)
 {
 }
 
@@ -114,7 +115,7 @@ FlightComponents::StartResult FlightComponents::start(telemetry::TelemetryNode &
 
     // The last one: its init() starts the backend of the radio, which calls rc from then on, from
     // another thread.
-    m_rcListeners = {&flight};
+    m_rcListeners = {&flight, &m_stickRelay};
     rc::RcManager &rc = m_rc.emplace(m_clocks, m_diag, parent, m_rcEvents, m_radio, m_rcListeners);
     if (!rc.init())
     {

@@ -2,6 +2,7 @@
 
 #include "imu/services/abs_imu_backend.hpp"
 #include "sim/models/sim_config.hpp"
+#include "sim/models/sticks.hpp"
 #include "sim/services/abs_step_queue.hpp"
 #include "sim/services/sim_baro_backend.hpp"
 #include "sim/services/sim_esc_backend.hpp"
@@ -95,6 +96,15 @@ class SimManager : public act::foundation::AbsManager
      * @return The backend, which lives as long as this one
      */
     [[nodiscard]] esc::AbsEscBackend &escBackend();
+
+    /**
+     * @brief Set the sticks of the pilot, which Gazebo shows: they leave with each answer until the
+     *        next ones; NO_RADIO before the first ones
+     * @note Called in a step, or in a queue emptied while no frame comes, as the send() of
+     *       escBackend().
+     * @param sticks The sticks
+     */
+    void setSticks(const Sticks &sticks);
 
     /**
      * @brief Make the groups of the exact state of the drone, under the node `sim`: once the steps
@@ -204,6 +214,7 @@ class SimManager : public act::foundation::AbsManager
     std::mutex m_mutex;
     std::unique_ptr<ExactStateTelemetry> m_exactState; ///< Null without telemetry
     std::vector<std::reference_wrapper<AbsStepQueue>> m_queues;
+    Sticks m_sticks; ///< Of the next answers
     bool m_areStepsStarted{false};
     bool m_isFirstMeasureTaken{false}; ///< Whether a measure came since the steps started
     /** @brief The time of the last sample given; none before the first */

@@ -13,6 +13,7 @@
 #include "rc/services/rc_manager.hpp"
 #include "rc/types/rc_event.hpp"
 #include "sim/services/step_active_object.hpp"
+#include "stick_relay.hpp"
 #include "time/types/clocks.hpp"
 
 #include <array>
@@ -56,8 +57,8 @@ namespace quadrille
 
 /**
  * @brief The components of the simulated drone: esc and motor, which turn its motors, imu, baro and
- *        attitude, which take its sensors, flight, which arms it, and rc, which takes the radio,
- *        with their objects, which the steps of the simulation run
+ *        attitude, which take its sensors, flight, which arms it, and rc, which takes the radio
+ *        and whose sticks Gazebo shows, with their objects, which the steps of the simulation run
  * @note It must be destroyed before the tree of telemetry, where its managers hold groups, and only
  *       once SimManager::stop() returned and the backend of the radio tells rc nothing more: the
  *       steps, and the thread of that backend, call what it owns.
@@ -150,7 +151,9 @@ class FlightComponents
     std::optional<imu::ImuManager> m_imu;
     std::optional<baro::BaroManager> m_baro;
     std::optional<flight::FlightManager> m_flight;
-    std::array<rc::AbsRcListener *, 1> m_rcListeners{}; ///< flight, set once it started
+    StickRelay m_stickRelay;
+    std::array<rc::AbsRcListener *, 2> m_rcListeners{}; ///< flight, set once it started, first: the
+                                                        ///< sticks are shown after they fly
     std::optional<rc::RcManager> m_rc;
 };
 

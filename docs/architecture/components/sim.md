@@ -12,6 +12,7 @@ approval.
 - [The step](#the-step)
 - [The simulated sensors](#the-simulated-sensors)
 - [The simulated ESC](#the-simulated-esc)
+- [The sticks](#the-sticks)
 - [The exact state](#the-exact-state)
 - [The link with Gazebo](#the-link-with-gazebo)
   - [Joining and leaving](#joining-and-leaving)
@@ -90,7 +91,7 @@ a frame before it takes the next one:
 4. The queues are emptied, in the order that the program gave them, and again
    until none has a message.
 5. The answer leaves, with [the speeds of the rotors](#the-simulated-esc) when
-   there are some.
+   there are some, and [the sticks](#the-sticks).
 
 So a drone that is slow makes Gazebo slow, and loses no sample, up to
 [the limit of an answer](#joining-and-leaving).
@@ -170,6 +171,32 @@ Gazebo keeps the last speeds for ever. So the four rotors are stopped:
   answer carries four stops. It stands still while Gazebo is paused;
 - by the plugin, when a program that gave speeds leaves, however it leaves.
 
+## The sticks
+
+What the pilot does, and whether the radio is there, is seen next to the drone that it
+flies. The sticks go to Gazebo by the link that is there already, so that they are those
+that the drone flew the step with: `StickRelay`
+([stick_relay.hpp](../../../cpp/app/flight-controller/sim/stick_relay.hpp)), of the
+program, listens to [rc](rc.md#what-it-gives) and gives them to `setSticks()`, and each
+answer carries the last ones
+([sticks.hpp](../../../cpp/lib/sim/include/sim/models/sticks.hpp)). Neither `sim` nor `rc`
+knows the other.
+
+The plugin publishes them for the window, on the topic `/<drone>/sticks`: 20 times a second
+of real time, in a pause too, and at once when the state changes. The message is a
+`gz.msgs.Joy`, its axes the roll, the pitch, the yaw and the throttle, as `rc` scales them.
+Its header holds a state, under the key `state`, the first of these that is true:
+
+| State       | When                                                              | Said by |
+| ----------- | ----------------------------------------------------------------- | ------- |
+| `no drone`  | No program has joined.                                            | Gazebo  |
+| `paused`    | Gazebo is paused: the drone is asked nothing, its sticks are old. | Gazebo  |
+| `no radio`  | No frame of the radio came since the program started.             | Drone   |
+| `lost`      | The radio is lost.                                                | Drone   |
+| `receiving` | The sticks are those of the last frame.                           | Drone   |
+
+Only `receiving` has axes: old sticks are never taken for those of now.
+
 ## The exact state
 
 The exact state
@@ -218,12 +245,12 @@ other its dependencies. Each message is a struct sent as its bytes, for one
 machine and one compiler
 ([models](../../../cpp/lib/sim/include/sim/models)):
 
-| Message       | Way             | What it says                                                        |
-| ------------- | --------------- | ------------------------------------------------------------------- |
-| `StepHello`   | Drone to Gazebo | A program asks to join.                                             |
-| `StepWelcome` | Gazebo to drone | Whether it is welcome, the time and the length of a step.           |
-| `StepFrame`   | Gazebo to drone | A step, with its sensors and the exact state, or why the link ends. |
-| `StepAnswer`  | Drone to Gazebo | The frame it answers, and the speeds of the rotors when there are.  |
+| Message       | Way             | What it says                                                               |
+| ------------- | --------------- | -------------------------------------------------------------------------- |
+| `StepHello`   | Drone to Gazebo | A program asks to join.                                                    |
+| `StepWelcome` | Gazebo to drone | Whether it is welcome, the time and the length of a step.                  |
+| `StepFrame`   | Gazebo to drone | A step, with its sensors and the exact state, or why the link ends.        |
+| `StepAnswer`  | Drone to Gazebo | The frame it answers, the speeds of the rotors when there are, the sticks. |
 
 A change of one of them raises the version of the protocol
 ([step_link.hpp](../../../cpp/lib/sim/include/sim/constants/step_link.hpp)). A

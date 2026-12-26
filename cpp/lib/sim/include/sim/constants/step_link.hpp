@@ -8,7 +8,7 @@ namespace quadrille::sim
 {
 
 /** @brief The version of the messages of the link of a step; raised when one of them changes */
-inline constexpr std::uint32_t STEP_PROTOCOL_VERSION = 2;
+inline constexpr std::uint32_t STEP_PROTOCOL_VERSION = 3;
 
 /** @brief The longest Gazebo waits for the answer of a step, in real time, whatever holds the
  *         program of the drone */

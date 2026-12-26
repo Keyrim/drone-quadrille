@@ -2,13 +2,16 @@
 
 #include "gazebo/drone_sensors.hpp"
 #include "gazebo/drone_state.hpp"
+#include "gazebo/sticks_publisher.hpp"
 #include "sim/constants/step_link.hpp"
 #include "sim/models/step_answer.hpp"
 #include "sim/models/step_frame.hpp"
+#include "sim/models/sticks.hpp"
 #include "sim/services/abs_step_transport.hpp"
 #include "sim/services/step_server.hpp"
 #include "sim/services/unix_step_transport.hpp"
 #include "sim/types/step_frame_kind.hpp"
+#include "sim/types/sticks_state.hpp"
 #include "sim/utilities/step_socket_name.hpp"
 
 #include <gz/common/Console.hh>
@@ -93,6 +96,8 @@ void LockstepPlugin::Configure(const gz::sim::Entity &entity,
     }
     // Made all the same: without a server, no sensor is read nor published.
     m_server.emplace(std::move(transport));
+    // Without its topic, the sticks are not shown, and nothing else changes.
+    static_cast<void>(m_sticksPublisher.start(drone));
 }
 
 gz::sim::System::PriorityType LockstepPlugin::ConfigurePriority()
@@ -103,39 +108,14 @@ gz::sim::System::PriorityType LockstepPlugin::ConfigurePriority()
 void LockstepPlugin::PreUpdate(const gz::sim::UpdateInfo &info,
                                gz::sim::EntityComponentManager &ecm)
 {
-    if (!m_sensorsMade)
+    makeSensors(ecm);
+    if (m_server && canRead())
     {
-        m_sensorsMade = m_sensors.make(m_drone, ecm);
-        if (m_sensorsMade == DroneSensors::MakeResult::OK)
-        {
-            m_stateMade = m_state.make(m_drone, ecm);
-        }
+        StepServer &server = *m_server;
+        takeAnswer(server, ecm);
+        server.greet(info.simTime, stepOf(ecm));
     }
-    if (!m_server || !canRead())
-    {
-        return;
-    }
-    StepServer &server = *m_server;
-    StepAnswer answer;
-    switch (server.waitForAnswer(answer))
-    {
-        case StepServer::Wait::NOTHING:
-            break;
-        case StepServer::Wait::ANSWERED:
-            if (answer.hasSpeeds)
-            {
-                turnRotors(m_drone, answer.speeds, ecm);
-                m_turned = true;
-            }
-            break;
-        case StepServer::Wait::LEFT:
-            leave("left", ecm);
-            break;
-        case StepServer::Wait::TOO_LATE:
-            leave("did not answer in time", ecm);
-            break;
-    }
-    server.greet(info.simTime, stepOf(ecm));
+    publishSticks(info);
 }
 
 void LockstepPlugin::PostUpdate(const gz::sim::UpdateInfo &info,
@@ -164,6 +144,59 @@ void LockstepPlugin::Reset(const gz::sim::UpdateInfo & /*info*/,
     m_sensorsMade.reset();
     m_stateMade.reset();
     m_turned = false;
+    m_sticks = {};
+}
+
+void LockstepPlugin::makeSensors(gz::sim::EntityComponentManager &ecm)
+{
+    if (m_sensorsMade)
+    {
+        return;
+    }
+    m_sensorsMade = m_sensors.make(m_drone, ecm);
+    if (m_sensorsMade == DroneSensors::MakeResult::OK)
+    {
+        m_stateMade = m_state.make(m_drone, ecm);
+    }
+}
+
+void LockstepPlugin::takeAnswer(StepServer &server, gz::sim::EntityComponentManager &ecm)
+{
+    StepAnswer answer;
+    switch (server.waitForAnswer(answer))
+    {
+        case StepServer::Wait::NOTHING:
+            break;
+        case StepServer::Wait::ANSWERED:
+            m_sticks = answer.sticks;
+            if (answer.hasSpeeds)
+            {
+                turnRotors(m_drone, answer.speeds, ecm);
+                m_turned = true;
+            }
+            break;
+        case StepServer::Wait::LEFT:
+            leave("left", ecm);
+            break;
+        case StepServer::Wait::TOO_LATE:
+            leave("did not answer in time", ecm);
+            break;
+    }
+}
+
+void LockstepPlugin::publishSticks(const gz::sim::UpdateInfo &info)
+{
+    Sticks sticks = m_sticks;
+    if (!m_server || !m_server->hasDrone())
+    {
+        sticks = {.state = SticksState::NO_DRONE};
+    }
+    else if (info.paused)
+    {
+        // The drone is asked nothing: its last sticks would look like those of now.
+        sticks = {.state = SticksState::PAUSED};
+    }
+    m_sticksPublisher.offer(sticks, info.simTime);
 }
 
 bool LockstepPlugin::canRead() const
@@ -181,6 +214,7 @@ void LockstepPlugin::leave(const char *how, gz::sim::EntityComponentManager &ecm
         turnRotors(m_drone, {}, ecm);
         m_turned = false;
     }
+    m_sticks = {};
 }
 
 } // namespace quadrille::sim

@@ -20,6 +20,7 @@ add_library(quadrille-sim-link STATIC
     src/services/step_channel.cpp
     src/services/step_server.cpp
     src/services/unix_step_transport.cpp
+    src/types/sticks_state.cpp
     src/utilities/step_socket_name.cpp
 )
 set_target_properties(quadrille-sim-link PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -51,6 +52,8 @@ add_library(quadrille-sim-plugin SHARED
     src/gazebo/drone_state.cpp
     src/gazebo/lockstep_plugin.cpp
     src/gazebo/pressure_at.cpp
+    src/gazebo/sticks_message.cpp
+    src/gazebo/sticks_publisher.cpp
 )
 target_include_directories(quadrille-sim-plugin PRIVATE src)
 target_link_libraries(quadrille-sim-plugin PRIVATE
@@ -61,7 +64,9 @@ target_link_libraries(quadrille-sim-plugin PRIVATE
 
 quadrille_unit_test(sim-tests
     SOURCES
+        ${PROJECT_SOURCE_DIR}/app/flight-controller/sim/stick_relay.cpp
         src/gazebo/pressure_at.cpp
+        src/gazebo/sticks_message.cpp
         tests/test_describe.cpp
         tests/test_exact_state_telemetry.cpp
         tests/test_gazebo_model.cpp
@@ -75,11 +80,18 @@ quadrille_unit_test(sim-tests
         tests/test_step_active_object.cpp
         tests/test_step_server.cpp
         tests/test_step_transport.cpp
-    LIBS quadrille-sim quadrille-sim-link quadrille-attitude esc-check quadrille-diag-linux
+        tests/test_stick_relay.cpp
+        tests/test_sticks_message.cpp
+    LIBS quadrille-sim quadrille-sim-link quadrille-attitude quadrille-rc esc-check
+        quadrille-diag-linux
         telemetry-test-support
         gz-msgs::gz-msgs gz-sim::gz-sim gz-transport::gz-transport sdformat::sdformat
 )
-target_include_directories(sim-tests PRIVATE src ../baro/tests ../diag/tests ../imu/tests)
+# The relay of the sticks is a part of the simulated drone, which has no tests of its own.
+target_include_directories(sim-tests PRIVATE
+    src ../baro/tests ../diag/tests ../imu/tests
+    ${PROJECT_SOURCE_DIR}/app/flight-controller/sim
+)
 target_compile_definitions(sim-tests PRIVATE
     QUADRILLE_QUAD_SDF="${CMAKE_CURRENT_SOURCE_DIR}/gazebo/quad/model.sdf"
     QUADRILLE_GAZEBO_MODELS="${CMAKE_CURRENT_SOURCE_DIR}/gazebo"

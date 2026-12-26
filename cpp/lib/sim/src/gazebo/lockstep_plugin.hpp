@@ -2,6 +2,8 @@
 
 #include "gazebo/drone_sensors.hpp"
 #include "gazebo/drone_state.hpp"
+#include "gazebo/sticks_publisher.hpp"
+#include "sim/models/sticks.hpp"
 #include "sim/services/step_server.hpp"
 
 #include <gz/sim/Entity.hh>
@@ -19,7 +21,8 @@ namespace quadrille::sim
 
 /**
  * @brief The plugin of a drone in Gazebo: the physics of each step waits for the answer of the
- *        program of the drone to the step before, and the rotors turn at the speeds it gives
+ *        program of the drone to the step before, and the rotors turn at the speeds it gives; the
+ *        sticks of its pilot, which come in the same answer, are published to be shown
  *
  * With no program, the world runs and the sensors are published all the same.
  */
@@ -52,7 +55,7 @@ class LockstepPlugin final : public gz::sim::System,
 
     /**
      * @brief Wait for the answer of the program and turn the rotors, before the physics, then
-     *        welcome a program that joins; paused or not
+     *        welcome a program that joins, and publish the sticks; paused or not
      * @param info The time of the step
      * @param ecm The entities of the world
      */
@@ -75,11 +78,20 @@ class LockstepPlugin final : public gz::sim::System,
     void Reset(const gz::sim::UpdateInfo &info, gz::sim::EntityComponentManager &ecm) override;
 
   private:
+    /** @brief Make the sensors and the exact state when they are to be made */
+    void makeSensors(gz::sim::EntityComponentManager &ecm);
+
+    /** @brief Wait for the answer of the program, if it owes one, and do what it says */
+    void takeAnswer(StepServer &server, gz::sim::EntityComponentManager &ecm);
+
+    /** @brief Publish the sticks of the pilot, or why there are none */
+    void publishSticks(const gz::sim::UpdateInfo &info);
+
     /** @return Whether the sensors and the exact state are made, to be read at each step */
     [[nodiscard]] bool canRead() const;
 
     /**
-     * @brief Say that the program left, and stop the rotors if it turned them
+     * @brief Say that the program left, forget its sticks, and stop the rotors if it turned them
      * @param how How it left, the end of a sentence
      * @param ecm The entities of the world
      */
@@ -97,6 +109,8 @@ class LockstepPlugin final : public gz::sim::System,
                                                        ///< after a reset, which takes away what the
                                                        ///< state asked of Gazebo
     bool m_turned{false}; ///< The motors keep speeds that the program gave
+    SticksPublisher m_sticksPublisher;
+    Sticks m_sticks; ///< Of the last answer of the program that has joined
 };
 
 } // namespace quadrille::sim
