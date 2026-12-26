@@ -510,38 +510,41 @@ nose to the east, as at the start, and 4.7° at most:
 | At 4 m/s, forward, back, to the sides, on 2026-12-22                      | Measured on the drone of the model before, the X3 of Gazebo, flown by the autopilot of Gazebo: the tilt within 2.2°, the heading within 5.3°. After 10 s of hover: 0.5° and 5.1°. |
 | Not checked                                                               | The drone moved with the mouse in the window. The drone of today in flight: the check keeps its motors cut.                                                                       |
 
-What `flight-sim-check` measured in Gazebo without its window, on 2026-12-25, over five runs, each
-in a Gazebo just started, the largest of the five. Each passed, no sample was missing or written
-over. The way is from the rate asked before to the one asked:
+What `flight-sim-check` measured in Gazebo without its window, on 2026-12-26, on commit `0a6fc34`,
+over five runs, each in a Gazebo just started, the largest of the five. Each passed, no sample was
+missing or written over. The way is from the rate asked before to the one asked:
 
 | Phase                   | 90 % of the way after | Past the rate asked | Other axes, at most |
 | ----------------------- | --------------------- | ------------------- | ------------------- |
-| Roll, right side down   | 57 ms                 | 9 % of the way      | 3 °/s               |
-| Roll, left side down    | 50 ms                 | 20 %                | 11 °/s              |
-| Roll, the two releases  | 64 ms                 | 9 %                 | 7 °/s               |
-| Pitch, nose down        | 58 ms                 | 8 %                 | 5 °/s               |
-| Pitch, nose up          | 50 ms                 | 18 %                | 12 °/s              |
-| Pitch, the two releases | 62 ms                 | 9 %                 | 7 °/s               |
-| Yaw, the four phases    | 204 ms                | 0 %                 | 6 °/s               |
-| Full roll, at 670 °/s   | 57 ms                 | 9 %                 | 7 °/s               |
-| Full roll, released     | 56 ms                 | 9 %                 | 9 °/s               |
+| Roll, right side down   | 62 ms                 | 3 % of the way      | 2 °/s               |
+| Roll, left side down    | 57 ms                 | 10 %                | 6 °/s               |
+| Roll, the two releases  | 60 ms                 | 6 %                 | 3 °/s               |
+| Pitch, nose down        | 62 ms                 | 3 %                 | 2 °/s               |
+| Pitch, nose up          | 57 ms                 | 9 %                 | 7 °/s               |
+| Pitch, the two releases | 60 ms                 | 5 %                 | 4 °/s               |
+| Yaw, the four phases    | 167 ms                | 0 %                 | 2 °/s               |
+| Full roll, at 670 °/s   | 61 ms                 | 3 %                 | 4 °/s               |
+| Full roll, released     | 58 ms                 | 5 %                 | 7 °/s               |
 
-The drone starts the roll and the pitch at 0.3 m/s, the yaw at 0.5 and the full roll at 1.2. It is
-10 m up after the climb, and never lower until the cut. The rotors turn at 292 to 303 rad/s at the
-idle; the commands are at 0 in the step of the first frame that disarms, and the rotors stop
-210 ms later. Held for 0.6 s in flight, the program makes the same flight, and passes; held for
-1.5 s, it says that it took too long to answer, and fails.
+The drone starts the roll at 0.3 m/s, the pitch at 1.3, the yaw at 1.0 and the full roll at 1.6. It
+is 10 m up after the climb, and never lower until the cut. The rotors turn at 292 to 308 rad/s at
+the idle; the commands are at 0 in the step of the first frame that disarms, and the rotors stop
+210 ms later. Held for 0.6 s in flight, the program made the same flight, and passed; held for
+1.5 s, it said that it took too long to answer, and failed: both were tried on 2026-12-25, before
+the control of today.
 
-As fast as Gazebo goes, 8.9 times the real time, in one run of the same day, it passes too, and each
+As fast as Gazebo goes, 7.2 times the real time, in one run of the same day, it passes too, and each
 figure of the table is within 1 ms, 1 % and 1 °/s of these.
 
-At speed, the drone turns less well. The same turns were measured on 2026-12-24 after a climb with no
-slowing down. The roll to the right, from 12.8 m/s up, went 22 % past the rate asked. The one to the
-left, from 8.4 m/s, 6.2 up and 5.6 across, went 28 % past it, and took 0.29 s to stop once released:
-both are over the limits of the check. Once the drone leans, the air comes from its side and pushes
-on the rotors, 23 mm above its centre of mass, which turns it further. Without that drag in the
-model, or with the rotors at the height of the centre of mass, the same flight was within the limits.
-The check does not cover it: whether it is good enough is for the owner to judge in flight.
+At speed, the drone turns less well. The same turns were measured on 2026-12-24, with the control
+of then, after a climb with no slowing down. The roll to the right, from 12.8 m/s up, went 22 %
+past the rate asked. The one to the left, from 8.4 m/s, 6.2 up and 5.6 across, went 28 % past it,
+and took 0.29 s to stop once released: both are over the limits of the check. The control of today
+was measured on [another flight](../architecture/components/attitude.md#risks). Once the drone
+leans, the air comes from its side and pushes on the rotors, 23 mm above its centre of mass, which
+turns it further. Without that drag in the model, or with the rotors at the height of the centre of
+mass, the same flight was within the limits. The check does not cover it: whether it is good enough
+is for the owner to judge in flight.
 
 What the bench measured of `flight-controller-board`, on 2026-12-22, on commits
 `3af13a6` and `63a4ab4`, at rest, the GY-86 and the barometer plugged, no radio on. The

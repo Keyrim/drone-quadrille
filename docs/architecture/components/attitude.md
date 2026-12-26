@@ -437,10 +437,11 @@ no gravity. So is an observed filter that gives no number, once for each start.
   wake-up.
 - The settings of the filter and of the control are constants. TBD: tuned from the
   ground; blocked by `params`, which does not exist yet.
-- The settings of the filter were chosen on made-up motions, on records of the board
-  turned by hand and on flights in simulation, and those of the control on a calculated drone
-  and on these flights. The torque of the spin, `SPIN_GAINS`, is that of the inertias and of
-  the motors of the simulated drone. TBD: those of a flight; blocked by a drone that flies.
+- The settings of the filter were chosen on made-up motions, on records of the board turned by hand
+  and on flights in simulation, and those of the control on a calculated drone and on these
+  flights. The torque of the spin, `SPIN_GAINS`, is that of the inertias and of the motors of the
+  simulated drone, and `DRAG`, of the Kalman filter, that of its rotors. TBD: those of a flight;
+  blocked by a drone that flies.
 - The longest turn of the loop and the stack left in its thread were not measured on
   the board with the control. TBD: both; blocked by the
   [bench](../../process/tests.md#manual-tests). `attitude-board-check` logs them, but
@@ -479,11 +480,13 @@ None.
   13°, against 3° with the exact one.
 - **The wind** is not known of the Kalman filter: it measures the speed in the air and takes it for
   that in the room. A gust is taken for a tilt, for a time. The simulation has no wind.
-- **A long fall on its back**, the motors on, was not tried with the Kalman filter, which counts on
-  a drone that climbs or falls for a while only: its tilt may then go wrong.
+- **A long fall on its back**, the motors on, misleads the Kalman filter, which counts on a drone
+  that climbs or falls for a while only. On a calculated drone, after 4 s at the throttle of a
+  hover, the tilt is up to 67° off, and still 36° off 20 s later. After 2 s on its side, it is back
+  within 2° in 5 s.
 - **No filter takes over from the other**: one that goes wrong in flight keeps the drone.
-- **A turn at speed** goes further than asked, by the drag of the rotors: in simulation, from 8.4 m/s,
-  28 % past, then 0.29 s to stop once released ([tests](../../process/tests.md#manual-tests)).
+- **A turn at speed** is less exact, by the drag of the rotors: in simulation, at 13 m/s, a roll at
+  200 °/s goes 11 % past the rate asked, and its stop turns the pitch by 16 °/s for a moment.
 - **A drone powered on in the hand**, then put down and armed at once, may be several
   degrees off, and nothing tells it ([the state](#the-state)).
 - **The vibrations of the motors** are not measured. They may take the acceleration

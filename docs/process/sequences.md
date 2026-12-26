@@ -187,12 +187,12 @@ Gazebo and the drone wait for each other at
 the logical clock.
 
 Measured on 2026-12-25, on commit `e6e4072`, on one laptop that was not loaded: the seven sequences
-were played, then played again, each at 0.97 to 0.99 of the real time. From the first row to the end
-of the last step of each, the two runs had the same 117 054 rows, with the same text in every
-column: 100 % of the samples of `sim`, of `attitude` and of `imu` were equal, and the largest gap of
-each of their groups was 0. The logs of the drone gave the same steps and the same changes, at the
-same simulated times. A run on another machine gave these rows too: that [of the CI](#in-the-ci). A
-loaded machine was not tried.
+of then, without `lean-and-level` and `zigzag`, were played, then played again, each at 0.97 to
+0.99 of the real time. From the first row to the end of the last step of each, the two runs had the
+same 117 054 rows, with the same text in every column: 100 % of the samples of `sim`, of `attitude`
+and of `imu` were equal, and the largest gap of each of their groups was 0. The logs of the drone
+gave the same steps and the same changes, at the same simulated times. A run on another machine
+gave these rows too: that [of the CI](#in-the-ci). A loaded machine was not tried.
 
 After the last step, the two files did not always end at the same row, up to 0.1 s apart, and the
 last row could hold a part of its groups only: the program goes on for 1 s of real time, in which
@@ -226,8 +226,9 @@ GitHub gives with the pull request. Anywhere else, the three are the same.
 The runner has no graphics card and no display: Gazebo runs all the same, and `gazebo.log` stays
 empty. Measured on 2026-12-25, on a pull request, `branch_commit` `f5a4752`:
 
-- the seven sequences were played, with no sample lost, at 0.97 to 0.98 of the real time;
-- the job took 4 min, of which a bit under 3 for `scripts/play.sh`;
+- the seven sequences of then were played, with no sample lost, at 0.97 to 0.98 of the real time;
+- the job took 4 min, of which a bit under 3 for `scripts/play.sh`. The two sequences added since
+  last 71 s more, of simulated time;
 - the artifact was 4.1 MB, 31 MB once unpacked;
 - up to the line `over`, the telemetry had the same rows as
   [that of the laptop](#two-runs-of-one-sequence), with the same text in every column, and the logs
