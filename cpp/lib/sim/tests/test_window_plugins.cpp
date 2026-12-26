@@ -63,6 +63,11 @@ namespace
             // NOLINTBEGIN(concurrency-mt-unsafe)
             const char *const home = std::getenv("HOME");
             FormerHome = home == nullptr ? "" : home;
+            const char *const display = std::getenv("DISPLAY");
+            FormerDisplay = display == nullptr ? "" : display;
+            // Qt and Ogre look for the display even when they draw without one: with one that does
+            // not answer, they would wait for ever.
+            ASSERT_EQ(::unsetenv("DISPLAY"), 0);
             ASSERT_EQ(::setenv("HOME", TheHome.c_str(), 1), 0);
             ASSERT_EQ(::setenv("GZ_PARTITION", name.c_str(), 1), 0);
             ASSERT_EQ(::setenv("QT_QPA_PLATFORM", "offscreen", 1), 0);
@@ -82,6 +87,10 @@ namespace
             TheApplication.reset();
             // NOLINTBEGIN(concurrency-mt-unsafe): the window has ended
             EXPECT_EQ(::setenv("HOME", FormerHome.c_str(), 1), 0);
+            if (!FormerDisplay.empty())
+            {
+                EXPECT_EQ(::setenv("DISPLAY", FormerDisplay.c_str(), 1), 0);
+            }
             EXPECT_EQ(::unsetenv("GZ_PARTITION"), 0);
             // NOLINTEND(concurrency-mt-unsafe)
             std::filesystem::remove_all(TheHome);
@@ -142,9 +151,23 @@ namespace
         // process
         inline static std::filesystem::path TheHome;
         inline static std::string FormerHome;
+        inline static std::string FormerDisplay;
         inline static std::unique_ptr<gz::gui::Application> TheApplication;
         // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
     };
+
+    TEST_F(WindowPluginsTest, APanelWithNoTopicToListenToHasNoDrone)
+    {
+        for (const char *const topic : {"", "<topic/>", "<topic>not a topic</topic>"})
+        {
+            const gz::gui::Plugin *const panel =
+                Load("SticksPanel",
+                     std::string{R"(<plugin filename="SticksPanel">)"} + topic + "</plugin>");
+            ASSERT_NE(panel, nullptr) << topic;
+            EXPECT_EQ(panel->property("banner").toString().toStdString(), "NO DRONE") << topic;
+            Unload(*panel);
+        }
+    }
 
     /** @brief The panel of the sticks, loaded, and what publishes its sticks */
     class SticksPanelTest : public WindowPluginsTest

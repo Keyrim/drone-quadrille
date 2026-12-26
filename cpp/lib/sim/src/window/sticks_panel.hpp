@@ -11,6 +11,7 @@
 #include <tinyxml2.h>
 
 #include <chrono>
+#include <optional>
 
 namespace quadrille::sim
 {
@@ -95,7 +96,7 @@ class SticksPanel final : public gz::gui::Plugin
 
     Sticks m_sticks{.state = SticksState::NO_DRONE}; ///< Those shown
     QTimer m_silence;                                ///< Started again by each message
-    gz::transport::Node m_node; ///< The last: its thread calls the panel until it is destroyed
+    std::optional<gz::transport::Node> m_node;       ///< The last, so destroyed first
 };
 
 } // namespace quadrille::sim

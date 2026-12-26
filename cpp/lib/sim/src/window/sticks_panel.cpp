@@ -18,6 +18,7 @@
 #include <gz/plugin/Register.hh>
 #include <tinyxml2.h>
 
+#include <exception>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -76,10 +77,19 @@ void SticksPanel::LoadConfig(const tinyxml2::XMLElement *element)
             },
             Qt::QueuedConnection);
     };
-    if (!m_node.Subscribe(name, take))
+    // gz-transport may throw, from the making of the node on (CPP-5).
+    try
     {
-        gzerr << "The panel of the sticks shows none: the topic [" << name << "] is refused"
-              << '\n';
+        m_node.emplace();
+        if (!m_node->Subscribe(name, take))
+        {
+            gzerr << "The panel of the sticks shows none: the topic [" << name << "] is refused"
+                  << '\n';
+        }
+    }
+    catch (const std::exception &error)
+    {
+        gzerr << "The panel of the sticks shows none: [" << name << "]: " << error.what() << '\n';
     }
 }
 
