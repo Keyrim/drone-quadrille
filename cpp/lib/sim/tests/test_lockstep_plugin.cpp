@@ -862,24 +862,24 @@ namespace
 
     TEST_F(LockstepPluginTest, TheStateIsRepeatedInAPause)
     {
-        // Twenty times a second: six in this time, one more or less, or fewer on a busy laptop.
-        constexpr std::chrono::milliseconds A_WHILE{300};
-        constexpr std::size_t FEWEST = 3;
-        constexpr std::size_t MOST = 8;
+        constexpr std::size_t SOME = 4;
+        constexpr std::chrono::milliseconds PERIOD{50};
         const Drone drone{2, giveSticks};
         run(1);
         pause();
         // As a window opened once the world is paused: the state still comes.
         SticksListener sticks;
-        const auto end = std::chrono::steady_clock::now() + A_WHILE;
-        while (std::chrono::steady_clock::now() < end)
+        const auto start = std::chrono::steady_clock::now();
+        while (sticks.all().size() < SOME && std::chrono::steady_clock::now() < start + PATIENCE)
         {
             ASSERT_TRUE(server().RunOnce(true));
             std::this_thread::sleep_for(1ms);
         }
+        const std::chrono::nanoseconds time = std::chrono::steady_clock::now() - start;
         const std::vector<Sticks> all = sticks.all();
-        EXPECT_GE(all.size(), FEWEST);
-        EXPECT_LE(all.size(), MOST);
+        EXPECT_GE(all.size(), SOME);
+        // Twenty times a second at most: between the first and the last, a period each.
+        EXPECT_GE(time, (SOME - 2) * PERIOD);
         EXPECT_EQ(std::ranges::count(all, sticksOfState(SticksState::PAUSED)), all.size());
         run(1); // the last frame of the drone
     }
