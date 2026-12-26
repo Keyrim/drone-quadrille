@@ -302,11 +302,14 @@ does it, from the orientation of the turn. It keeps nothing from a turn to the n
   from one to the other by the shortest way. The rate is `ANGLE_GAIN` times the angle left, held
   within `MOST_LEVELLING_RATE`. The heading does not count: one that
   [drifts](#the-state-of-the-heading) changes nothing. A drone on its back comes back too.
-- **The yaw** is added around the vertical, and not around the axis Z of the drone, which would take
-  the lean with it: on a calculated drone that leans by 30° and yaws at 200 °/s, the lean is then up
-  to 12° off, against 2.5°.
+- **The yaw** is asked around the vertical, and not around the axis Z of the drone, which would take
+  the lean with it: on a drone that leans, a part of it is around X and Y. That part follows the yaw
+  that the drone flies, and not the one asked: a yaw starts and stops far slower than a roll, and
+  the roll would tilt the drone meanwhile, by 27° at the full stick.
 - **On the ground**, until the [take-off](#the-control), only the yaw is asked, around Z. The drone
-  cannot turn there: on a slope, the motors would push against it to level the drone.
+  cannot turn there: on a slope, the motors would push against it to level the drone. Once landed,
+  nothing says that it is on the ground: the lean is asked, but the integral of the control
+  [fades](#the-control) while the throttle is down.
 - **A setpoint that is not finite** is taken as no turn and no throttle.
 
 There is no integral: the one of the control already holds the drone against a torque that lasts. No
@@ -315,11 +318,14 @@ left is the error of [the filter](#the-filter), which the drone follows ([risks]
 
 `ANGLE_GAIN` and `MOST_LEVELLING_RATE` are in the settings of the control.
 
-In simulation, on 2026-12-26, on commit `8934fe1`, in the two
+In simulation, on 2026-12-26, on commit `f80faca`, in the two
 [sequences](../../process/sequences.md#the-sequences) flown in angle, on the exact state and with the
 simple filter: a lean of 30° is taken to 90 % in 0.22 to 0.30 s, and passed by 0.6° at most. The
 drone is within 1.0° of level 1 s after the stick is released. In a yaw, up to the 200 °/s asked, a
 lean of 30° stays between 29.0 and 30.1°.
+
+In a yaw at the full stick and at the throttle of a hover, its start and its stop included, the lean
+is 6° off at most from 30°, and 9° from 55°, for 0.24 s over 5°.
 
 ### The control
 
@@ -337,7 +343,7 @@ A demand is what each motor adds or takes off, as a share of the most that it gi
 - **The derivative** is that of the rate measured, and not of `e`: a setpoint that
   jumps adds none. It is filtered, as it is mostly noise.
 - **The integral** is what holds the drone against a torque that lasts, such as that of the
-  drag of the rotors at speed. It is held within a bound, and follows three rules:
+  drag of the rotors at speed. It is held within a bound, and follows four rules:
   - *It turns back what the drone yaws.* The air keeps coming from the same side of the room: an
     integral fixed to the axes of the drone would push around the wrong ones after a yaw, and the
     lean would be lost. A roll and a pitch leave it as it is. The drag pushes on the rotors, above
@@ -349,6 +355,10 @@ A demand is what each motor adds or takes off, as a share of the most that it gi
   - *It does not grow* while the demand [does not fit](#the-mix) in the thrusts, nor before the
     throttle has gone once above `TAKE_OFF_THROTTLE`: on the ground the drone cannot turn, and
     would jump at the take-off.
+  - *In angle, it fades* while the throttle is under `TAKE_OFF_THROTTLE`, at `LANDED_FADE`: a drone
+    that landed off level by a degree, or whose estimate is, is asked for a turn that the ground
+    prevents, and its motors would speed up with the throttle at 0. In acro, a stick released asks
+    for no turn, and the integral goes on: a flip is made with no throttle.
 - **The torque of the spin** is that which a drone that turns around two axes at once needs not
   to turn around the third too: the product of the two rates, by the difference of their
   inertias. It is asked from the rate measured, with no wait for an error.
@@ -508,8 +518,13 @@ None.
   more than in rates, where the pilot corrects them without a thought.
 - **The gain of the angles** counts on a control that follows the rates fast. With slower motors, or
   a heavier drone, `ANGLE_GAIN` makes the drone swing around the angle asked.
-- **A drone on its side on the ground**, asked for angles after a take-off, pushes to level itself
-  until the motors are cut: the loop does not know that it is on the ground.
+- **A drone landed in angle** pushes to level itself until the motors are cut: the loop does not
+  know that it is on the ground. In simulation, on a drone that did not leave the ground, the
+  throttle just above `TAKE_OFF_THROTTLE` for 0.2 s then at 0, the fastest motor is after 6 s at 3 %
+  on the flat, at 11 % on a slope of 10°, and at 18 % on one of 20°, whose low side it lifts: a
+  hover takes 14 %. A drone on its side pushes as much as it can. The pilot cuts as soon as it has landed.
+- **A drone that hovers near `TAKE_OFF_THROTTLE`**, lighter or stronger, would not level itself
+  until the throttle goes above it once, and would lose its integral in flight under it.
 - **The last thrusts** are given again at each turn with no new sample, with no limit of time:
   while the attitude stays `READY`, the loop does not look at how long `imu` has been silent.
 - **The field of the motors.** Their currents make a field of their own, which

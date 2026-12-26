@@ -98,8 +98,10 @@ and so are the cuts.
 
 `flight` asks `attitude` for rates in acro, and for angles in angle, which
 [attitude](attitude.md#the-angle-loop) turns into rates
-([ADR-0011](../../decisions/0011-the-angle-loop-in-attitude.md)). So the two modes give the same
-thrusts to a drone on the ground: the idle, until the throttle goes up.
+([ADR-0011](../../decisions/0011-the-angle-loop-in-attitude.md)). Armed, the drone idles in the two
+modes until the throttle goes up. Landed, it idles again in acro only: in angle, it
+[pushes to level itself](attitude.md#risks) on a slope, so the pilot disarms as soon as it has
+landed.
 
 ### The cuts
 
@@ -111,9 +113,9 @@ Once armed, three things disarm the drone, and nothing else does:
 | The radio is not `RECEIVING` | When `rc` tells it, after its [loss timeout](rc.md#the-link-and-its-loss).               |
 | The attitude is not `READY`  | At the next frame. `attitude` stops the motors by itself [before](attitude.md#the-loop). |
 
-The last two are the [motor cut](../../specs/scenarios/failsafe.md#prerequisite-lost) of acro, and
-that of angle too until there are fallback modes ([debt](#debt)). Neither the tilt nor the throttle
-cuts: upside down with the throttle at 0 is a normal move of acro.
+The last two are the [motor cut](../../specs/scenarios/failsafe.md#prerequisite-lost) of acro and of
+angle. Neither the tilt nor the throttle cuts: upside down with the throttle at 0 is a normal move of
+acro. In angle, the tilt will ([debt](#debt)).
 
 `flight` is the one that cuts when the pilot is lost: a setpoint holds in `attitude` until the
 next one, however old it is.

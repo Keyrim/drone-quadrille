@@ -42,7 +42,8 @@ sticks into rates or into angles, and gives `attitude` one or the other.
 ## Consequences
 
 - `AttitudeManager::setSetpoint()` takes two models: rates, or angles with a yaw rate around the
-  vertical. The control of the rates does not know which one was given.
+  vertical. The control of the rates is told one thing of it: in angle, with the throttle down, the
+  drone may be landed, and the integral fades.
 - A frame that does not come leaves the drone at its last lean, held, until the radio is lost.
 - `attitude` still knows no mode: it does not know why it is asked for angles.
 - A mode that holds more, an altitude or a position, adds its loop above this one, and gives angles.

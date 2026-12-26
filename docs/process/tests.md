@@ -236,11 +236,11 @@ its links start, then, at its end, the least heap ever free and the stack
 each of its tasks left free.
 
 The simulation level plays the [flight sequences](sequences.md): the drone arms, flies in acro
-and is disarmed, through Gazebo, its own program and the `backend`. It proves that they are
-[played](sequences.md#play), not how the drone flew: that is judged by
-[an analysis](sequences.md#the-analysis), asked for by hand. TBD: the checks that pass or fail on
-how the drone flies these sequences; blocked by the history of the runs, which is to tell what is
-normal.
+or in angle, and is disarmed, through Gazebo, its own program and the `backend`. It proves that
+they are [played](sequences.md#play), not how the drone flew: that is judged by [an
+analysis](sequences.md#the-analysis), asked for by hand. TBD: the checks that pass or fail on
+how the drone flies these sequences; blocked by the history of the runs, which is to tell what
+is normal.
 
 ## Test doubles
 
@@ -275,12 +275,12 @@ that library, by hand, on the board. A fixed bug gets its test
 
 How each [quality goal](../specs/context.md#quality-goals) is verified.
 
-| Goal                | Verified by                                                                                                                                                                                                                                                                                               |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| QG-1. Safety        | The stop delay, measured on the bench with a logic analyser, from the gesture on the radio link to the motor cut on the DShot lines. Each failsafe trigger, provoked on the bench.                                                                                                                        |
-| QG-2. Testability   | The timeouts under accelerated and paused time: the unit tests of `sim` and of the components on `ManualTimerManager`. The arming and the flight in acro, played in simulation: the [level Simulation](#levels), with its TBD. TBD: the other phases and modes; blocked by the components that play them. |
-| QG-3. Observability | The delay from power-up to the drone seen on the ground, read in the logs of the ground. TBD: the recording after a loss of the data link, and an error raised then cleared; blocked by `recorder` and `diag`.                                                                                            |
-| QG-4. Multi-drone   | Not verified: nothing yet exchanges with several drones. TBD; blocked by a launcher of several simulated drones.                                                                                                                                                                                          |
+| Goal                | Verified by                                                                                                                                                                                                                                                                                                             |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| QG-1. Safety        | The stop delay, measured on the bench with a logic analyser, from the gesture on the radio link to the motor cut on the DShot lines. Each failsafe trigger, provoked on the bench.                                                                                                                                      |
+| QG-2. Testability   | The timeouts under accelerated and paused time: the unit tests of `sim` and of the components on `ManualTimerManager`. The arming and the flight, in acro and in angle, played in simulation: the [level Simulation](#levels), with its TBD. TBD: the other phases and modes; blocked by the components that play them. |
+| QG-3. Observability | The delay from power-up to the drone seen on the ground, read in the logs of the ground. TBD: the recording after a loss of the data link, and an error raised then cleared; blocked by `recorder` and `diag`.                                                                                                          |
+| QG-4. Multi-drone   | Not verified: nothing yet exchanges with several drones. TBD; blocked by a launcher of several simulated drones.                                                                                                                                                                                                        |
 
 ## Motors on the bench
 
