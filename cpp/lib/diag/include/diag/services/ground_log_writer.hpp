@@ -22,8 +22,8 @@ namespace quadrille::diag
 
 /**
  * @brief The log of the ground: the lines of every node, each with a prefix that tells when and
- *        who, written to a file, and the lines of the other nodes to the console too
- * @note A line is the prefix then the line as its node wrote it, written to each sink in one
+ *        who, written to a file
+ * @note A line is the prefix then the line as its node wrote it, written to the file in one
  *       call: `<display time> <type> <id> <line>`. The display time is in Unix seconds with six
  *       decimals; with none, `+` then the system time of the node. The id is 16 lowercase
  *       hexadecimal digits. The line of the node is never parsed. As a sink of DiagManager, it
@@ -43,31 +43,28 @@ class GroundLogWriter : public AbsLogSink
      * @param selfType The type name of this node, written for its lines; copied
      * @param selfId The identity of this node
      * @param file The file of the log; must outlive the writer
-     * @param console The console, where the lines of the other nodes are shown too; must outlive
-     *        the writer
      */
     GroundLogWriter(time::Clocks clocks,
                     const time::TimeManager &time,
                     std::string_view selfType,
                     std::uint64_t selfId,
-                    AbsLogSink &file,
-                    AbsLogSink &console);
+                    AbsLogSink &file);
 
   public:
     /**
-     * @brief Start the file; the console is started by its owner
+     * @brief Start the file
      * @return The result of the file
      */
     [[nodiscard]] StartResult start() override;
 
     /**
-     * @brief Write a line of this node, to the file only
+     * @brief Write a line of this node
      * @param line The line, its end of line included; the display time of the prefix is now
      */
     void write(std::string_view line) override;
 
     /**
-     * @brief Write a line of another node, to the file and to the console
+     * @brief Write a line of another node
      * @param nodeType The type name of the node; cut at MAX_TYPE_SIZE
      * @param nodeId The identity of the node
      * @param displayTime When the line was written, if the node told; none otherwise
@@ -81,13 +78,12 @@ class GroundLogWriter : public AbsLogSink
                        std::string_view line);
 
   private:
-    /** @brief Write a line to the file, and to the console too when asked */
+    /** @brief Write a line to the file, after its prefix */
     void writeLine(std::string_view nodeType,
                    std::uint64_t nodeId,
                    std::optional<time::DisplayTime> displayTime,
                    act::os::Clock::duration systemTime,
-                   std::string_view line,
-                   bool toConsole);
+                   std::string_view line);
 
   private:
     time::Clocks m_clocks;
@@ -96,7 +92,6 @@ class GroundLogWriter : public AbsLogSink
     std::size_t m_selfTypeSize;
     std::uint64_t m_selfId;
     AbsLogSink &m_file;
-    AbsLogSink &m_console;
 };
 
 } // namespace quadrille::diag

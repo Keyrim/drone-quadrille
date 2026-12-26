@@ -300,8 +300,8 @@ def name_ground_files(folder, early_status):
     identity = find(IDENTITY, folder / "drone.log")
     for telemetry in ground.glob(f"telemetry-*-{identity}-*.csv"):
         telemetry.rename(folder / "telemetry.csv")
-    # Its console repeats its log file, but for its last words when it crashes, and is all there is
-    # when it could not make one.
+    # Its console repeats its own lines of its log file, but for its last words when it crashes, and
+    # is all there is when it could not make one.
     console = ground / "console.log"
     log = next(ground.glob("backend-*.log"), console)
     if log.exists():

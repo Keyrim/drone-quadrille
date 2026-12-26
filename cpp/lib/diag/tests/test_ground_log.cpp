@@ -63,7 +63,7 @@ namespace
         datalink::ANNOUNCE_PERIOD + (2 * datalink::RELIABLE_RETRY);
 
     /** @brief The drone and the ground over a link in memory, the ground writing what it receives
-     *         to a file and a console it captures */
+     *         to a file it captures */
     class GroundLogTest : public datalink::DatalinkFixture
     {
       protected:
@@ -129,8 +129,7 @@ namespace
         }
 
         CaptureLogSink m_file;
-        CaptureLogSink m_console;
-        GroundLogWriter m_writer{m_clocks, m_time, "backend", GROUND_ID, m_file, m_console};
+        GroundLogWriter m_writer{m_clocks, m_time, "backend", GROUND_ID, m_file};
         datalink::ReliableReceiverBuffers<datalink::DatalinkFixture::NODES> m_receiverBuffers;
         std::optional<LogReceiver> m_receiver;
         datalink::ReliableSenderBuffers<1, SLOTS> m_buffers;        ///< The lines the drone holds
@@ -166,7 +165,6 @@ namespace
                                              0),
                   0U);
         EXPECT_TRUE(endsWith(m_file.lines.front(), "hello\n"));
-        EXPECT_EQ(m_console.lines, m_file.lines);
     }
 
     TEST_F(GroundLogTest, TheLinesLostToAFullBufferAreCountedInTheFile)
@@ -399,9 +397,8 @@ namespace
              .start = datalink::DatalinkFixture::GROUND_START},
             m_groundBuffers.storage()};
         CaptureLogSink m_file;
-        CaptureLogSink m_console;
         GroundLogWriter m_writer{
-            m_clocks, m_time, "backend", datalink::DatalinkFixture::GROUND_ID, m_file, m_console};
+            m_clocks, m_time, "backend", datalink::DatalinkFixture::GROUND_ID, m_file};
         datalink::ReliableReceiverBuffers<NODES> m_receiverBuffers;
         std::optional<LogReceiver> m_receiver;
         datalink::ReliableSenderBuffers<1, KEPT> m_buffers;

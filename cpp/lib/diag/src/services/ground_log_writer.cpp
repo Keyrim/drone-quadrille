@@ -121,14 +121,12 @@ GroundLogWriter::GroundLogWriter(time::Clocks clocks,
                                  const time::TimeManager &time,
                                  std::string_view selfType,
                                  std::uint64_t selfId,
-                                 AbsLogSink &file,
-                                 AbsLogSink &console)
+                                 AbsLogSink &file)
     : m_clocks(clocks),
       m_time(time),
       m_selfTypeSize(std::min(selfType.size(), MAX_TYPE_SIZE)),
       m_selfId(selfId),
-      m_file(file),
-      m_console(console)
+      m_file(file)
 {
     std::ranges::copy(truncated(selfType, MAX_TYPE_SIZE), m_selfType.begin());
 }
@@ -145,8 +143,7 @@ void GroundLogWriter::write(std::string_view line)
               m_selfId,
               m_time.toDisplayTime(now),
               now.time_since_epoch(),
-              line,
-              false);
+              line);
 }
 
 void GroundLogWriter::writeReceived(std::string_view nodeType,
@@ -155,15 +152,14 @@ void GroundLogWriter::writeReceived(std::string_view nodeType,
                                     act::os::Clock::duration systemTime,
                                     std::string_view line)
 {
-    writeLine(nodeType, nodeId, displayTime, systemTime, line, true);
+    writeLine(nodeType, nodeId, displayTime, systemTime, line);
 }
 
 void GroundLogWriter::writeLine(std::string_view nodeType,
                                 std::uint64_t nodeId,
                                 std::optional<time::DisplayTime> displayTime,
                                 act::os::Clock::duration systemTime,
-                                std::string_view line,
-                                bool toConsole)
+                                std::string_view line)
 {
     LineBuffer buffer;
     if (displayTime.has_value())
@@ -182,10 +178,6 @@ void GroundLogWriter::writeLine(std::string_view nodeType,
     buffer.append(" ");
     buffer.append(truncated(line, LINE_SIZE));
     m_file.write(buffer.view());
-    if (toConsole)
-    {
-        m_console.write(buffer.view());
-    }
 }
 
 } // namespace quadrille::diag
