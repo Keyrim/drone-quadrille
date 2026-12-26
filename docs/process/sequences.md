@@ -53,18 +53,20 @@ steps:
 | `yaw`      | step           | The yaw stick, from -1 to 1.                                                |
 | `throttle` | step           | The throttle stick, from 0 to 1.                                            |
 | `arm`      | step           | The arm switch, `true` or `false`.                                          |
+| `mode`     | step           | The mode switch, `acro` or `angle`.                                         |
 | `ramp`     | step           | `true` or `false`, `false` when not written.                                |
 
-The sticks and the switch have the signs and the ranges of the
+The sticks and the switches have the signs and the ranges of the
 [commands of `rc`](../../cpp/lib/rc/include/rc/models/rc_commands.hpp). They are turned into
 channels in µs, rounded to 1 µs, so the scaling of `rc` runs as with a radio. The other channels
 stay at 1000 µs.
 
 **The values.** A step sets its values at its start, and a value not written keeps that of the
-step before. Before the first step: sticks at the center, throttle at 0, switch off.
+step before. Before the first step: sticks at the center, throttle at 0, arm switch off, mode switch
+on acro.
 
 **Ramps.** With `ramp: true`, the sticks and the throttle go to their values in a straight line,
-over the step, from those of the step before. The switch still moves at the start of the step.
+over the step, from those of the step before. The switches still move at the start of the step.
 `ramp` holds for its step only.
 
 **Short steps.** A step shorter than a beat of the
