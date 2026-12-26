@@ -315,6 +315,12 @@ left is the error of [the filter](#the-filter), which the drone follows ([risks]
 
 `ANGLE_GAIN` and `MOST_LEVELLING_RATE` are in the settings of the control.
 
+In simulation, on 2026-12-26, on commit `8934fe1`, in the two
+[sequences](../../process/sequences.md#the-sequences) flown in angle, on the exact state and with the
+simple filter: a lean of 30° is taken to 90 % in 0.22 to 0.30 s, and passed by 0.6° at most. The
+drone is within 1.0° of level 1 s after the stick is released. In a yaw, up to the 200 °/s asked, a
+lean of 30° stays between 29.0 and 30.1°.
+
 ### The control
 
 The control follows angular rates, and does not use the orientation: in rates, one that is off

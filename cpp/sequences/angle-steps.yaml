@@ -1,0 +1,33 @@
+# The leans last a whole number of beats of the radio, 7 ms: one and the one back are as long.
+about: >
+  Waits for 15 s, as a real drone does, and arms in angle. Turns a quarter to the right, away from
+  the gates. Leans by 30 deg to each side, forward and back, for 1 s each, the sticks released for
+  1 s after each one. Leans by 55 deg, the most, to the right then straight to the left. Then flips
+  the mode switch to acro in flight, and leans to the right once more.
+expect: >
+  Each lean is taken in about 0.3 s, is not passed, and is held until the stick is released; the
+  drone is then level again. The heading stays. The mode switch moved in flight changes nothing: in
+  acro, the last stick would be a roll of more than half a turn.
+steps:
+  - {name: waits, ms: 15000, mode: angle}
+  - {name: arms, ms: 500, arm: true}
+  - {name: climbs, ms: 1400, throttle: 0.30}
+  - {name: slows down, ms: 1660, throttle: 0}
+  - {name: hovers, ms: 504, throttle: 0.143}
+  - {name: turns a quarter right, ms: 476, yaw: 0.52}
+  - {name: stops, ms: 1001, yaw: 0}
+  - {name: leans right by 30 deg, ms: 1001, roll: 0.545, throttle: 0.165}
+  - {name: releases the right, ms: 1001, roll: 0, throttle: 0.143}
+  - {name: leans left by 30 deg, ms: 1001, roll: -0.545, throttle: 0.165}
+  - {name: releases the left, ms: 1001, roll: 0, throttle: 0.143}
+  - {name: leans forward by 30 deg, ms: 1001, pitch: 0.545, throttle: 0.165}
+  - {name: releases the front, ms: 1001, pitch: 0, throttle: 0.143}
+  - {name: leans back by 30 deg, ms: 1001, pitch: -0.545, throttle: 0.165}
+  - {name: releases the back, ms: 1001, pitch: 0, throttle: 0.143}
+  - {name: leans right by 55 deg, ms: 700, roll: 1, throttle: 0.249}
+  - {name: goes to 55 deg left, ms: 700, roll: -1}
+  - {name: releases the 55 deg, ms: 1001, roll: 0, throttle: 0.143}
+  - {name: flips the mode switch to acro, ms: 504, mode: acro}
+  - {name: leans right on that switch, ms: 1001, roll: 0.545, throttle: 0.165}
+  - {name: releases on that switch, ms: 1001, roll: 0, throttle: 0.143}
+  - {name: disarms, ms: 1000, arm: false}
