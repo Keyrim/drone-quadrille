@@ -196,6 +196,12 @@ to be 21 too. Measured with `rc-usb-check`
 | Switch A      | `ABS_RY` | 21 off, 232 on; button `0x120` pressed off. |
 | Nothing       | `ABS_RZ` | 21. Channel 6, not moved yet.               |
 
+It makes 10 USB transfers a second, its sticks still or not, 98 to 106 ms apart, so
+its sticks are read no more often. Switched off with its cable plugged in, it makes
+none, or one, while Linux keeps its device for about 4 s more. Switched on again, it
+sends nothing for about 5 s after its device came back. Measured on 2026-12-26, with
+the count that Linux keeps in the file `urbnum` of the device, in `/sys`.
+
 Sources: its
 [manual](https://www.rccorner.ae/media/descriptions/20151222032156FS-i6S-User-Manual.pdf).
 

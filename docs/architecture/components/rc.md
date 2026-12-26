@@ -311,10 +311,24 @@ other.
 `rc` is `LOST` after `LOSS_TIMEOUT`, as with the receiver. A radio plugged in
 again, or freed by another program, is taken at the next look. A program that
 starts with no radio, or with one that is taken, runs: `rc` stays `STARTING`.
-TBD: what comes of a radio switched off while its cable stays plugged in; blocked by
-the [flight with the radio](../../process/tests.md#manual-tests). If Linux keeps its
-device, each beat gives its last state again, for ever: `rc` never loses the link,
-and an armed drone stays armed.
+
+**The silence.** A radio switched off while its cable stays plugged in is not
+gone at once: Linux keeps its device for seconds
+([hardware](../../hardware/hardware.md#rc-receiver-and-fpv-radio)), and goes on
+giving its last state, which would hold the link of an armed drone. Its reports
+do not tell it from a radio whose sticks are still: Linux tells a report only
+when it changes something. The count of its USB transfers does, which Linux keeps
+in `/sys`: the radio makes some all the time, its sticks still or not. So
+`UsbSilenceWatch`
+([usb_silence_watch.hpp](../../../cpp/lib/rc/include/rc/linux/usb_silence_watch.hpp))
+looks at that count at each beat. Unchanged for `SILENCE`, 300 ms, the radio is
+silent: no frame is given, and `rc` is `LOST` after `LOSS_TIMEOUT`, half a second
+in all after the last transfer. The radio stays held, and its frames start again
+after three transfers in a row: a single one, which a radio makes as it is switched
+off or on, would bring back the old state of its sticks. It is the same for a radio
+just taken. A beat that comes late, on a laptop that hiccups, finds a count that
+moved: the link is not lost for it. With no count to read, a radio held is taken as
+one that sends.
 
 **The first report.** Linux keeps the state of a device from its reports, and
 starts with each axis at 0. Read at once, a radio plugged in with its arm
@@ -323,7 +337,9 @@ gesture that arms, which the pilot did not make. So what Linux kept is never
 given as a frame: until the radio held has reported something, `take()` gives
 nothing, and waits for nothing. `rc` stays `STARTING` meanwhile, or `LOST`. A
 radio whose inputs are all where Linux knew them reports nothing: its first
-frame comes once something moves, a stick or the arm switch, and is true.
+frame comes once something moves, a stick or the arm switch, and is true. The two
+waits add up: a radio gives its first frame once it has reported something, and
+sends.
 
 ### The scripted radio
 
@@ -431,6 +447,8 @@ none at each look for a radio:
 | No radio is there, or none that the user of the program may open | One warning: `no radio: no joystick that this user may open is one`.                     |
 | Another program holds the radio                                  | One warning: `taken by another program`.                                                 |
 | A radio is held                                                  | One info: `radio found`, with its name, and what to do if it stays silent: move a stick. |
+| The radio held sent, and sends nothing any more                  | One warning: `radio silent`.                                                             |
+| It sends again                                                   | One info: `radio sends again`.                                                           |
 | The radio held is unplugged                                      | One warning: `radio gone`.                                                               |
 
 A run of dropped frames starts each time `rc` enters `RECEIVING`: at its
@@ -470,6 +488,9 @@ once too, as a noisy line at power-up is a failure. The state is named by
   ([tests](../../process/tests.md#manual-tests)). A failsafe set on a
   channel of the radio could make the receiver go on sending: its frames
   would never stop, and `rc` would never lose the link.
+- The silence of the USB radio rests on transfers that come with its sticks still,
+  seen on the FS-i6S only. A radio that would send only when something moves would
+  be lost each time its sticks are still.
 - A lap of the receive ring by the DMA before the thread takes it is
   counted in `laps`, but for a lap by less than half the ring
   ([uart](uart.md#risks)), which shows only as frames dropped or missing.

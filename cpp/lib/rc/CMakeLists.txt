@@ -24,6 +24,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
         src/linux/scripted_rc_backend.cpp
         src/linux/usb_radio_backend.cpp
         src/linux/usb_radio_channels.cpp
+        src/linux/usb_silence_watch.cpp
+        src/linux/usb_transfers.cpp
     )
     target_link_libraries(quadrille-rc-linux
         PUBLIC quadrille-rc
@@ -40,6 +42,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_scripted_rc_backend.cpp
             tests/test_usb_radio_backend.cpp
             tests/test_usb_radio_channels.cpp
+            tests/test_usb_silence_watch.cpp
+            tests/test_usb_transfers.cpp
         LIBS quadrille-rc-linux quadrille-diag-linux telemetry-test-support
     )
     target_include_directories(rc-tests PRIVATE tests ../diag/tests ../uart/tests)
