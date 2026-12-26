@@ -5,11 +5,18 @@
 #include <act_os/clock.hpp>
 
 #include <chrono>
+#include <numbers>
 
-// The settings of RateController and of mix(), for a 5-inch drone. A demand is a share of the most
-// that a motor gives. TBD: tuned from the ground; blocked by params.
+// The settings of ratesTowards(), of RateController and of mix(), for a 5-inch drone. A demand is a
+// share of the most that a motor gives. TBD: tuned from the ground; blocked by params.
 namespace quadrille::attitude
 {
+
+/** @brief The rate asked for a lean off by 1 rad, in rad/s */
+inline constexpr float ANGLE_GAIN = 8.0F;
+
+/** @brief The largest rate asked to bring the drone to a lean, in rad/s: 400 deg/s */
+inline constexpr float MOST_LEVELLING_RATE = 400.0F * std::numbers::pi_v<float> / 180.0F;
 
 /** @brief The demand of each axis for a rate off by 1 rad/s */
 inline constexpr imu::Vector3 PROPORTIONAL_GAINS{.x = 0.0236F, .y = 0.0288F, .z = 0.12F};
