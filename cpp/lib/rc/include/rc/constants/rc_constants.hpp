@@ -24,6 +24,9 @@ inline constexpr std::size_t YAW_CHANNEL{4};
 /** @brief The arm switch, as numbered on the radio */
 inline constexpr std::size_t ARM_CHANNEL{5};
 
+/** @brief The mode switch, as numbered on the radio */
+inline constexpr std::size_t MODE_CHANNEL{6};
+
 /** @brief The pulse width of a channel at its low end: the standard RC range */
 inline constexpr std::uint16_t CHANNEL_MIN_US{1000};
 
@@ -35,6 +38,10 @@ inline constexpr std::uint16_t CHANNEL_CENTER_US{1500};
 
 /** @brief The arm switch arms strictly above this width: a switch at the center is not armed */
 inline constexpr std::uint16_t ARM_THRESHOLD_US{1500};
+
+/** @brief The mode switch asks for angle strictly above this width: at the center, it asks for
+ *         acro */
+inline constexpr std::uint16_t MODE_THRESHOLD_US{1500};
 
 /**
  * @brief The time without a valid frame after which the radio is lost: a few frames of the

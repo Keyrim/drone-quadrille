@@ -40,12 +40,13 @@ namespace
     constexpr float STICK_SCALE = 0.0001F;
 
     // Kept by the group, not copied: static.
-    constexpr std::array<telemetry::ChannelSpec, 5> COMMAND_CHANNELS{
+    constexpr std::array<telemetry::ChannelSpec, 6> COMMAND_CHANNELS{
         {{.name = "roll", .unit = "", .scale = STICK_SCALE},
          {.name = "pitch", .unit = "", .scale = STICK_SCALE},
          {.name = "yaw", .unit = "", .scale = STICK_SCALE},
          {.name = "throttle", .unit = "", .scale = STICK_SCALE},
-         {.name = "armed", .unit = "", .scale = 1.0F}}};
+         {.name = "armed", .unit = "", .scale = 1.0F},
+         {.name = "angle", .unit = "", .scale = 1.0F}}};
 
 } // namespace
 
@@ -153,7 +154,8 @@ void RcManager::onFrame(const RcChannels &channels)
                         commands.pitch,
                         commands.yaw,
                         commands.throttle,
-                        commands.armed ? 1.0F : 0.0F});
+                        commands.armed ? 1.0F : 0.0F,
+                        commands.angle ? 1.0F : 0.0F});
 }
 
 void RcManager::onFrameDropped()

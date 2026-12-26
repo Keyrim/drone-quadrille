@@ -12,7 +12,8 @@ root: 0
 imu: 250
 # The node baro: the groups pressure and temperature (50 Hz at most).
 baro: 50
-# The node rc: the group commands, the sticks and the arm switch (143 Hz at most).
+# The node rc: the group commands, the sticks, the arm switch and the mode switch (143 Hz
+# at most).
 rc: 50
 # The node flight: the group state, whether the drone is armed (143 Hz at most). In simulation only:
 # the board logs that it names no node, and ignores it.
