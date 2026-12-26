@@ -26,7 +26,8 @@ approval.
 [`cpp/lib/sim`](../../../cpp/lib/sim). It has two ends, joined by
 [a link](#the-link-with-gazebo): `SimManager` and its backends, in the program of
 a drone, and a plugin of Gazebo, in [`src/gazebo/`](../../../cpp/lib/sim/src/gazebo),
-which the model of the drone names. The files that Gazebo loads are in
+which the model of the drone names. The plugins of the window of Gazebo are in
+[`src/window/`](../../../cpp/lib/sim/src/window). The files that Gazebo loads are in
 `gazebo/`; [setup](../../process/setup.md#simulation) says how to start it.
 
 ## Time
@@ -359,6 +360,15 @@ the last one of the column the height that the others leave: their order in the 
 the layout. The 3D view follows the drone because the world asks for it, on the topic
 `/gui/track`: with gz-gui 10.2, the target set in the panel `CameraTracking` is read, but
 not followed. No panel sets the pose of the drone: the gyroscope does not see such a move.
+
+Over the bottom of the onboard view, `SticksPanel`
+([sticks_panel.hpp](../../../cpp/lib/sim/src/window/sticks_panel.hpp)) shows
+[the sticks](#the-sticks) as two squares, those of a radio, with their numbers. In any
+state but `receiving`, it shows no stick, and says why in large letters: in red when the
+radio is lost. With no message for 1 s, as when Gazebo has stopped, it says that there is
+no drone. A plugin of the window is a library of its own: gz-gui finds the QML of a plugin
+by the name of its library. What it calculates or writes is apart from it, tested with no
+window.
 
 ## Rules not followed
 

@@ -157,13 +157,21 @@ cpp/build/linux/app/backend/backend [<folder of the logs> [<YAML file of telemet
 cpp/build/linux/app/flight-controller/sim/flight-controller-sim [--filter simple|kalman]
 ```
 
-`scripts/gazebo.sh` builds the plugin of the drone, then opens the window of Gazebo on the
+`scripts/gazebo.sh` builds the plugins of Gazebo, then opens its window on the
 [simulated drone](../architecture/components/sim.md#the-drone-and-the-world), or
 runs without it, with `--headless`: the onboard view is still drawn, with no display. In
 the window:
 
 - **See from the drone**: the large view on the left is that of its camera. It grows with
   the window.
+- **Read the sticks**: over the bottom of that view, two squares show the sticks of the
+  radio: the throttle and the yaw on the left, the pitch and the roll on the right. The
+  throttle goes from 0 to 100, the others from -50 to 50. Without sticks, it says why:
+  - `RADIO LOST`: the radio is off, unplugged or silent. The drone has cut its motors;
+  - `NO RADIO: MOVE A STICK`: none has said anything since the program started. A radio
+    that is on says nothing before something moves;
+  - `NO DRONE`: no program flies the drone: start [one](#fly-with-the-radio);
+  - `PAUSED`: Gazebo is paused: the arrow at the bottom left starts it.
 - **Push the drone**: in the 3D view, at the bottom right, hold Ctrl and drag it, with the
   right button to move it, with the left one to turn it. This view follows the drone, so
   the drone keeps moving as long as the mouse pulls it.
@@ -233,8 +241,8 @@ says so, and ends. The `backend` is needed only to record the telemetry.
 - **Fly**: the [sticks](../architecture/components/flight.md#the-sticks) are those of
   acro: the drone does not level itself. It hovers at about 14 % of the throttle. The
   switch off cuts the motors.
-- **If nothing moves**: Gazebo may be paused, and no log says so. A program started then logs
-  `attitude: starting`, and no `ready` until Gazebo goes on.
+- **If nothing moves**: Gazebo may be paused, which its window says, and no log does. A
+  program started then logs `attitude: starting`, and no `ready` until Gazebo goes on.
 - **After a crash**: press Enter. The program stops, the drone is put back at its
   start once it rests, and a new program starts: arm it again.
 - **End**: Ctrl-C stops the program, and the motors with it.

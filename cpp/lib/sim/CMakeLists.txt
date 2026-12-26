@@ -12,6 +12,9 @@ find_package(gz-plugin REQUIRED COMPONENTS register)
 find_package(gz-sensors REQUIRED COMPONENTS imu magnetometer)
 find_package(gz-sim REQUIRED)
 find_package(gz-transport REQUIRED)
+# What the plugins of the window use.
+find_package(gz-gui REQUIRED)
+find_package(Qt6 REQUIRED COMPONENTS Quick)
 
 # The link of a step, between Gazebo and the program of a drone: the standard library and the
 # sockets only, so that neither end brings the other its dependencies. Position-independent, to go
@@ -62,11 +65,33 @@ target_link_libraries(quadrille-sim-plugin PRIVATE
     gz-sensors::magnetometer gz-sim::gz-sim gz-transport::gz-transport sdformat::sdformat
 )
 
+# The plugins of the window of Gazebo, a library each, found by GZ_GUI_PLUGIN_PATH: gz-gui looks for
+# the QML of a plugin in its resources, under the name of its library, and gives the plugin to it as
+# this name after a "_". So the library, the QML file and the prefix have one name, which QML must
+# take as an identifier.
+add_library(quadrille-sim-sticks-panel SHARED
+    src/gazebo/sticks_message.cpp
+    src/window/stick_texts.cpp
+    src/window/sticks_panel.cpp
+    src/window/sticks_panel.hpp
+)
+set_target_properties(quadrille-sim-sticks-panel PROPERTIES AUTOMOC ON OUTPUT_NAME SticksPanel)
+qt_add_resources(quadrille-sim-sticks-panel sticks_panel_qml
+    PREFIX /SticksPanel BASE src/window FILES src/window/SticksPanel.qml
+)
+target_include_directories(quadrille-sim-sticks-panel PRIVATE src)
+target_link_libraries(quadrille-sim-sticks-panel PRIVATE
+    quadrille-sim-link quadrille-warnings
+    gz-common::gz-common gz-gui::gz-gui gz-msgs::gz-msgs gz-plugin::register
+    gz-transport::gz-transport Qt6::Quick
+)
+
 quadrille_unit_test(sim-tests
     SOURCES
         ${PROJECT_SOURCE_DIR}/app/flight-controller/sim/stick_relay.cpp
         src/gazebo/pressure_at.cpp
         src/gazebo/sticks_message.cpp
+        src/window/stick_texts.cpp
         tests/test_describe.cpp
         tests/test_exact_state_telemetry.cpp
         tests/test_gazebo_model.cpp
@@ -81,11 +106,14 @@ quadrille_unit_test(sim-tests
         tests/test_step_server.cpp
         tests/test_step_transport.cpp
         tests/test_stick_relay.cpp
+        tests/test_stick_texts.cpp
         tests/test_sticks_message.cpp
+        tests/test_window_plugins.cpp
     LIBS quadrille-sim quadrille-sim-link quadrille-attitude quadrille-rc esc-check
         quadrille-diag-linux
         telemetry-test-support
-        gz-msgs::gz-msgs gz-sim::gz-sim gz-transport::gz-transport sdformat::sdformat
+        gz-gui::gz-gui gz-msgs::gz-msgs gz-sim::gz-sim gz-transport::gz-transport
+        sdformat::sdformat Qt6::Quick
 )
 # The relay of the sticks is a part of the simulated drone, which has no tests of its own.
 target_include_directories(sim-tests PRIVATE
@@ -98,7 +126,7 @@ target_compile_definitions(sim-tests PRIVATE
     QUADRILLE_SIM_PLUGIN_DIR="$<TARGET_FILE_DIR:quadrille-sim-plugin>"
 )
 # Loaded by the Gazebo of the tests, not linked.
-add_dependencies(sim-tests quadrille-sim-plugin)
+add_dependencies(sim-tests quadrille-sim-plugin quadrille-sim-sticks-panel)
 
 # The SDF of the world and of the drone is valid; the plugins they name are not loaded. gz sdf
 # returns 0 even when the check fails, so its answer is read; it finds the model by SDF_PATH.
