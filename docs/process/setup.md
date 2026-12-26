@@ -86,7 +86,8 @@ Each builds what it needs first.
 `scripts/build.sh` runs the [commands](build.md#commands) of the build,
 with the environment of ESP-IDF loaded for `esp32c3`; with `--list`, it
 lists the programs of the preset, which `flash.sh` and `debug.sh` offer
-to pick from when no target is given. Each script says in
+to pick from when no target is given. Started while another one builds the
+same preset, it waits for it. Each script says in
 its header how it does the rest. The Wi-Fi module is not debugged
 step by step: the gateway does not need it today.
 
