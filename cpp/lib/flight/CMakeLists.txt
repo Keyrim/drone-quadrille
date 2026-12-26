@@ -1,5 +1,5 @@
-# flight: arms the drone and cuts its motors, and turns the sticks into the rates that attitude
-# controls (docs/architecture/components/flight.md).
+# flight: arms the drone and cuts its motors, and turns the sticks into the rates or the angles
+# that attitude controls (docs/architecture/components/flight.md).
 #
 # quadrille-flight is the same on every node.
 

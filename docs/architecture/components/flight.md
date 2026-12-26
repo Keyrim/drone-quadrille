@@ -12,6 +12,7 @@ approval.
 - [Variants](#variants)
 - [Inside](#inside)
   - [The arming](#the-arming)
+  - [The mode](#the-mode)
   - [The cuts](#the-cuts)
   - [The sticks](#the-sticks)
   - [The telemetry](#the-telemetry)
@@ -25,8 +26,9 @@ approval.
 [`cpp/lib/flight`](../../../cpp/lib/flight): what lets the motors turn. It
 [arms](#the-arming) the drone on a gesture of the pilot, [cuts](#the-cuts) its motors, and
 while the drone is armed, turns [the sticks](#the-sticks) into what
-[attitude](attitude.md) is asked. It flies in one [mode](../../specs/scenarios/flight.md#modes),
-acro. A program uses it through `FlightManager`
+[attitude](attitude.md) is asked. It flies in two [modes](../../specs/scenarios/flight.md#modes),
+acro and angle, of which the pilot [chooses one](#the-mode) before arming. A program uses it
+through `FlightManager`
 ([flight_manager.hpp](../../../cpp/lib/flight/include/flight/services/flight_manager.hpp)).
 
 ### What goes in, what goes out
@@ -38,7 +40,7 @@ each change of the state of its link.
 | State    | What it does at each frame                                                                      |
 | -------- | ----------------------------------------------------------------------------------------------- |
 | Disarmed | Keeps the motors cut, or [arms](#the-arming).                                                   |
-| Armed    | Gives `attitude` the rates and the throttle of [the sticks](#the-sticks), or [cuts](#the-cuts). |
+| Armed    | Gives `attitude` the setpoint of [the sticks](#the-sticks), in the mode, or [cuts](#the-cuts).  |
 
 It takes the frames and the state of the link from `rc`, and reads the last attitude from
 [attitude](attitude.md#the-setpoint-and-the-last-attitude), for its state and its tilt. It
@@ -87,6 +89,18 @@ To arm, `flight` gives the setpoint of the frame first, then releases the motors
 the first thrusts are those of this frame, and never those of the flight before
 ([attitude](attitude.md#the-setpoint-and-the-last-attitude)).
 
+### The mode
+
+The mode is acro or angle, that of the [mode switch](rc.md#the-scaling) at the frame that ends the
+gesture. It stays until the drone is disarmed: the switch moved in flight changes nothing, and the
+next arming takes it as it is then. The conditions of the arming are the same in the two modes,
+and so are the cuts.
+
+`flight` asks `attitude` for rates in acro, and for angles in angle, which
+[attitude](attitude.md#the-angle-loop) turns into rates
+([ADR-0011](../../decisions/0011-the-angle-loop-in-attitude.md)). So the two modes give the same
+thrusts to a drone on the ground: the idle, until the throttle goes up.
+
 ### The cuts
 
 Once armed, three things disarm the drone, and nothing else does:
@@ -97,9 +111,9 @@ Once armed, three things disarm the drone, and nothing else does:
 | The radio is not `RECEIVING` | When `rc` tells it, after its [loss timeout](rc.md#the-link-and-its-loss).               |
 | The attitude is not `READY`  | At the next frame. `attitude` stops the motors by itself [before](attitude.md#the-loop). |
 
-The last two are the [motor cut](../../specs/scenarios/failsafe.md#prerequisite-lost) of acro.
-Neither the tilt nor the throttle cuts: upside down with the throttle at 0 is a normal move of
-acro.
+The last two are the [motor cut](../../specs/scenarios/failsafe.md#prerequisite-lost) of acro, and
+that of angle too until there are fallback modes ([debt](#debt)). Neither the tilt nor the throttle
+cuts: upside down with the throttle at 0 is a normal move of acro.
 
 `flight` is the one that cuts when the pilot is lost: a setpoint holds in `attitude` until the
 next one, however old it is.
@@ -110,7 +124,7 @@ both cuts the motors and releases them ([risks](#risks)).
 
 ### The sticks
 
-`setpointOf()`
+**In acro**, `setpointOf()`
 ([setpoint_of.hpp](../../../cpp/lib/flight/include/flight/utilities/setpoint_of.hpp)) makes the
 setpoint of a frame. The rate of an axis, for a stick `s` from -1 to 1, is on the curve that
 Betaflight calls "actual rates":
@@ -136,8 +150,17 @@ The signs, in the [axes](imu.md#the-axes) of the drone:
 | Pitch, forward | Nose down           | Positive around Y |
 | Yaw, right     | Nose to the right   | Negative around Z |
 
-There is no dead band. The throttle has no curve: it is the thrust wanted, as `attitude` takes
-it.
+**In angle**, `angleSetpointOf()`, beside it, makes it. The signs are the same, with leans in the
+place of rates:
+
+- **The roll and the pitch** ask for a lean in proportion to the stick, up to `MOST_ANGLE`, 55°, at
+  its end. The two together ask for 55° at most too, in their direction: each at its end, they would
+  make 71°. Released, they ask for the drone to be level.
+- **The yaw** asks for a rate, on the curve of acro, but around the vertical and not around the axis
+  Z of the drone: the nose turns, and the lean stays.
+
+In the two modes, there is no dead band, and the throttle has no curve: it is the thrust wanted, as
+`attitude` takes it. Nothing holds the altitude: a drone that leans needs more of it.
 
 ### The telemetry
 
@@ -148,6 +171,10 @@ link, at its time, once it is taken.
 | Group          | Channels                             | Unit | Natural rate | Scale | Offset |
 | -------------- | ------------------------------------ | ---- | ------------ | ----- | ------ |
 | `flight.state` | `armed`, 1 when the drone is, else 0 | None | 143 Hz       | 1     | 0      |
+| `flight.state` | `angle`, 1 in angle, 0 in acro       | None | 143 Hz       | 1     | 0      |
+
+`angle` is the mode that flies while the drone is armed, and that of the switch at each frame while
+it is not: the pilot sees it before arming.
 
 The natural rate is that of the frames: the few changes of the link come on top of it. They are
 published because a loss of the radio brings no frame: without them, `armed` would stay at 1 on
@@ -162,7 +189,7 @@ change and none at each frame:
 
 | What                                    | Logged                                                                          |
 | --------------------------------------- | ------------------------------------------------------------------------------- |
-| The drone arms                          | One info: `armed`.                                                              |
+| The drone arms                          | One info: `armed in acro` or `armed in angle`.                                  |
 | A fresh gesture is refused              | One warning: `not armed`, the first condition missing, its value and its limit. |
 | The drone disarms                       | One info: `disarmed`, and why.                                                  |
 | The switch is on, with no fresh gesture | Nothing.                                                                        |
@@ -177,6 +204,9 @@ What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
 - The other [modes](../../specs/scenarios/flight.md#modes), their choice, and the
   [fallback modes](../../specs/scenarios/failsafe.md#fallback-modes). TBD; blocked by the first
   flights in acro.
+- The [motor cut](../../specs/scenarios/failsafe.md) on a crash, and on a flip-over out of acro:
+  in angle, a drone that fell on its side pushes to level itself until the pilot cuts. TBD: before
+  the first flight of a real drone; blocked by what sees a crash.
 - Two conditions of the [arming](../../specs/scenarios/arming.md#what-the-drone-does). TBD: the
   battery above its warning threshold; blocked by `power`. No error that forbids flight; blocked
   by the system errors of [diag](diag.md).

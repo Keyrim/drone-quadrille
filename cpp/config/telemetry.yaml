@@ -15,7 +15,8 @@ baro: 50
 # The node rc: the group commands, the sticks, the arm switch and the mode switch (143 Hz
 # at most).
 rc: 50
-# The node flight: the group state, whether the drone is armed (143 Hz at most). In simulation only:
+# The node flight: the group state, whether the drone is armed, and in which mode (143 Hz at most).
+# In simulation only:
 # the board logs that it names no node, and ignores it.
 flight: 50
 # The node attitude: the groups angles, rate, setpoint and thrusts, and wanted.angles, published in
