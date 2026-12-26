@@ -319,6 +319,32 @@ namespace
                     NEAR_SUM);
     }
 
+    TEST_F(RateControllerTest, IntegralFadesOnceMaybeLanded)
+    {
+        const RateSetpoint setpoint{.rate = {.x = 0.5F, .y = 0.5F, .z = 0.5F}, .throttle = HALF};
+        const auto landed = [this, &setpoint](int count) {
+            Vector3 demand;
+            for (int k = 0; k < count; ++k)
+            {
+                m_time += std::chrono::milliseconds{1};
+                demand = demandOf(m_controller.update(setpoint, {}, m_time, true));
+            }
+            return demand;
+        };
+        const Vector3 proportional{.x = 0.5F * PROPORTIONAL_GAINS.x,
+                                   .y = 0.5F * PROPORTIONAL_GAINS.y,
+                                   .z = 0.5F * PROPORTIONAL_GAINS.z};
+        const Vector3 grown = addScaled(samples(500, setpoint), -1.0F, proportional);
+        ASSERT_GT(grown.x, 0.02F);
+
+        // The time constant is of half a second: 37 % is left after it, then nothing.
+        expectNear(landed(500), addScaled(proportional, 0.368F, grown), 1e-3F);
+        expectNear(landed(4000), proportional, 1e-3F);
+
+        // Back in flight, it grows again.
+        EXPECT_GT(samples(500, setpoint).x, proportional.x + 0.02F);
+    }
+
     TEST_F(RateControllerTest, IntegralIsHeldWhenReduced)
     {
         // Half of what is between the idle and the cap, for a demand of 0.944.

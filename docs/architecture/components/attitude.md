@@ -1,7 +1,7 @@
 # attitude <!-- omit from toc -->
 
 Read by: anyone who uses the attitude of the drone, who asks it to turn, or who
-changes how the attitude is calculated or how the rates are controlled.
+changes how the attitude is calculated or how the drone is controlled.
 Changed: when the realisation of `attitude` changes, after the owner's
 approval.
 
@@ -15,6 +15,7 @@ approval.
   - [The active object](#the-active-object)
   - [The filter](#the-filter)
   - [The Kalman filter](#the-kalman-filter)
+  - [The angle loop](#the-angle-loop)
   - [The control](#the-control)
   - [The mix](#the-mix)
   - [The state](#the-state)
@@ -55,12 +56,19 @@ turns it into the [angles](../concepts.md#axes) that a person reads, for the
 logs and the ground. `tiltOf()`, beside it, gives how far the drone leans, in
 degrees, whatever its heading.
 
-A component asks the drone to turn by `setSetpoint()`, which takes one model,
-`RateSetpoint`
-([rate_setpoint.hpp](../../../cpp/lib/attitude/include/attitude/models/rate_setpoint.hpp)):
-the three angular rates wanted, in rad/s in the axes of the drone, and the
-throttle, from 0 to 1. It reads the last attitude by `lastAttitude()`. Both are
-called [from any thread](#the-setpoint-and-the-last-attitude).
+A component asks the drone to turn by `setSetpoint()`, which takes one of two models, each
+with the throttle, from 0 to 1:
+
+- `RateSetpoint`
+  ([rate_setpoint.hpp](../../../cpp/lib/attitude/include/attitude/models/rate_setpoint.hpp)):
+  the three angular rates wanted, in rad/s in the axes of the drone;
+- `AngleSetpoint`
+  ([angle_setpoint.hpp](../../../cpp/lib/attitude/include/attitude/models/angle_setpoint.hpp)):
+  the angles wanted around X and around Y, in rad, of the signs of
+  [the axes](imu.md#the-axes), and the yaw rate wanted around the vertical, in rad/s.
+
+It reads the last attitude by `lastAttitude()`. Both are called
+[from any thread](#the-setpoint-and-the-last-attitude).
 
 The thrusts go to [motor](motor.md), which the program gives to the manager.
 
@@ -71,8 +79,9 @@ The manager owns the services that the loop calls:
   makes the attitude from the measures;
 - `RateController`
   ([rate_controller.hpp](../../../cpp/lib/attitude/include/attitude/services/rate_controller.hpp))
-  makes the thrust wanted of each motor, from the setpoint and the angular rate of
-  that attitude: [the control](#the-control), then [the mix](#the-mix).
+  makes the thrust wanted of each motor, from the rates asked and the angular rate of
+  that attitude: [the control](#the-control), then [the mix](#the-mix). Asked for angles, it is
+  given the rates of [the angle loop](#the-angle-loop).
 
 `AttitudeManager::init()` returns `true`: nothing in it can fail. The program calls
 it before it starts the object of `attitude` and that of `imu`. When it stops, it
@@ -117,8 +126,9 @@ The control loop makes a turn at each sample of the IMU, in a thread of its own
    the estimator the sample, or the change of state, with the thrusts of the turn before,
    which the motors followed until then; then the field of the compass, read in the step
    of that sample or before.
-3. The manager gives `motor` the four thrusts of the turn, by one call of
-   `apply()`.
+3. The manager takes the setpoint, makes rates of it when it is one of angles
+   ([the angle loop](#the-angle-loop)), and gives `motor` the four thrusts of the turn, by one
+   call of `apply()`.
 4. At the end of the turn, the manager tells its listener the attitude that the
    estimator made, if any, then [publishes](#the-telemetry) it with the setpoint and
    the thrusts.
@@ -163,11 +173,11 @@ made-up motions, whose true orientation is known.
 
 ### The setpoint and the last attitude
 
-The setpoint is a deposit too: the last one wins, and stays for every turn until the
-next one. It posts no wake-up, as a turn comes at each sample. `lastAttitude()` gives a
-copy of the attitude told last to the listener, `STARTING` before the first one. Both
-are copied under the critical section of the deposits, so they are called from any
-thread, and not from an interrupt.
+The setpoint is a deposit too: the last one wins, whichever of the two kinds it is, and stays
+for every turn until the next one. It posts no wake-up, as a turn comes at each sample.
+`lastAttitude()` gives a copy of the attitude told last to the listener, `STARTING` before the
+first one. Both are copied under the critical section of the deposits, so they are called from
+any thread, and not from an interrupt.
 
 A turn reads the cut of the motors before the setpoint. So who gives a setpoint, then
 releases the motors, has it in the first thrusts, and never the one before.
@@ -280,9 +290,46 @@ The settings, with what each one is for, are in
 `DRAG` is that of the simulated drone, and what the filter is worth depends on it
 ([risks](#risks)).
 
+### The angle loop
+
+Asked for angles, a turn makes rates of them, and the control follows these rates as it does those
+asked by a component
+([ADR-0011](../../decisions/0011-the-angle-loop-in-attitude.md)). `ratesTowards()`
+([rates_towards.hpp](../../../cpp/lib/attitude/include/attitude/utilities/rates_towards.hpp))
+does it, from the orientation of the turn. It keeps nothing from a turn to the next:
+
+- **The lean.** It compares up as the drone sees it with up as it should see it, and asks to turn
+  from one to the other by the shortest way. The rate is `ANGLE_GAIN` times the angle left, held
+  within `MOST_LEVELLING_RATE`. The heading does not count: one that
+  [drifts](#the-state-of-the-heading) changes nothing. A drone on its back comes back too.
+- **The yaw** is asked around the vertical, and not around the axis Z of the drone, which would take
+  the lean with it: on a drone that leans, a part of it is around X and Y. That part follows the yaw
+  that the drone flies, and not the one asked: a yaw starts and stops far slower than a roll, and
+  the roll would tilt the drone meanwhile, by 27° at the full stick.
+- **On the ground**, until the [take-off](#the-control), only the yaw is asked, around Z. The drone
+  cannot turn there: on a slope, the motors would push against it to level the drone. Once landed,
+  nothing says that it is on the ground: the lean is asked, but the integral of the control
+  [fades](#the-control) while the throttle is down.
+- **A setpoint that is not finite** is taken as no turn and no throttle.
+
+There is no integral: the one of the control already holds the drone against a torque that lasts. No
+derivative either: the control follows the rates fast enough for the angles not to go past. What is
+left is the error of [the filter](#the-filter), which the drone follows ([risks](#risks)).
+
+`ANGLE_GAIN` and `MOST_LEVELLING_RATE` are in the settings of the control.
+
+In simulation, on 2026-12-26, on commit `f80faca`, in the two
+[sequences](../../process/sequences.md#the-sequences) flown in angle, on the exact state and with the
+simple filter: a lean of 30° is taken to 90 % in 0.22 to 0.30 s, and passed by 0.6° at most. The
+drone is within 1.0° of level 1 s after the stick is released. In a yaw, up to the 200 °/s asked, a
+lean of 30° stays between 29.0 and 30.1°.
+
+In a yaw at the full stick and at the throttle of a hover, its start and its stop included, the lean
+is 6° off at most from 30°, and 9° from 55°, for 0.24 s over 5°.
+
 ### The control
 
-The control follows angular rates, and does not use the orientation: one that is off
+The control follows angular rates, and does not use the orientation: in rates, one that is off
 does not disturb it. Each axis has its PID, with `e` the rate wanted less the rate
 measured:
 
@@ -296,7 +343,7 @@ A demand is what each motor adds or takes off, as a share of the most that it gi
 - **The derivative** is that of the rate measured, and not of `e`: a setpoint that
   jumps adds none. It is filtered, as it is mostly noise.
 - **The integral** is what holds the drone against a torque that lasts, such as that of the
-  drag of the rotors at speed. It is held within a bound, and follows three rules:
+  drag of the rotors at speed. It is held within a bound, and follows four rules:
   - *It turns back what the drone yaws.* The air keeps coming from the same side of the room: an
     integral fixed to the axes of the drone would push around the wrong ones after a yaw, and the
     lean would be lost. A roll and a pitch leave it as it is. The drag pushes on the rotors, above
@@ -308,6 +355,10 @@ A demand is what each motor adds or takes off, as a share of the most that it gi
   - *It does not grow* while the demand [does not fit](#the-mix) in the thrusts, nor before the
     throttle has gone once above `TAKE_OFF_THROTTLE`: on the ground the drone cannot turn, and
     would jump at the take-off.
+  - *In angle, it fades* while the throttle is under `TAKE_OFF_THROTTLE`, at `LANDED_FADE`: a drone
+    that landed off level by a degree, or whose estimate is, is asked for a turn that the ground
+    prevents, and its motors would speed up with the throttle at 0. In acro, a stick released asks
+    for no turn, and the integral goes on: a flip is made with no throttle.
 - **The torque of the spin** is that which a drone that turns around two axes at once needs not
   to turn around the third too: the product of the two rates, by the difference of their
   inertias. It is asked from the rate measured, with no wait for an error.
@@ -408,6 +459,11 @@ turn come with it, at that time too.
 | `attitude.setpoint` | `throttle`                                             | None    | 1000 Hz      | 0.0001 | 0      |
 | `attitude.thrusts`  | `front_right`, `rear_left`, `front_left`, `rear_right` | None    | 1000 Hz      | 0.0001 | 0      |
 
+Asked for angles only, the group `attitude.wanted.angles` has them, `roll` and `pitch`, with the
+unit, the scale and the signs of `attitude.angles`, and at its time: to compare one with the other.
+`attitude.setpoint` holds what the control was given, so the rates of
+[the angle loop](#the-angle-loop) then.
+
 With an [observed filter](#the-filter) only, the group `attitude.observed.angles` has its
 angles, with the channels and at the time of `attitude.angles`. A turn where it gives no number
 publishes none.
@@ -457,6 +513,18 @@ None.
 
 - **A setpoint that is not renewed** holds for good: the loop does not look at its age.
   What gives it is to cut the motors once it has lost the pilot.
+- **The angles are those of the estimate.** In angle, the drone levels on what the filter takes for
+  the vertical: what the estimate is off, the drone leans by, and it slides. The errors below count
+  more than in rates, where the pilot corrects them without a thought.
+- **The gain of the angles** counts on a control that follows the rates fast. With slower motors, or
+  a heavier drone, `ANGLE_GAIN` makes the drone swing around the angle asked.
+- **A drone landed in angle** pushes to level itself until the motors are cut: the loop does not
+  know that it is on the ground. In simulation, on a drone that did not leave the ground, the
+  throttle just above `TAKE_OFF_THROTTLE` for 0.2 s then at 0, the fastest motor is after 6 s at 3 %
+  on the flat, at 11 % on a slope of 10°, and at 18 % on one of 20°, whose low side it lifts: a
+  hover takes 14 %. A drone on its side pushes as much as it can. The pilot cuts as soon as it has landed.
+- **A drone that hovers near `TAKE_OFF_THROTTLE`**, lighter or stronger, would not level itself
+  until the throttle goes above it once, and would lose its integral in flight under it.
 - **The last thrusts** are given again at each turn with no new sample, with no limit of time:
   while the attitude stays `READY`, the loop does not look at how long `imu` has been silent.
 - **The field of the motors.** Their currents make a field of their own, which

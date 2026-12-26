@@ -39,9 +39,10 @@ class RateController : public act::foundation::AbsService
      *
      * The derivative is that of the rate measured, so that a jump of the setpoint adds none. The
      * integral starts at the first sample whose throttle is above TAKE_OFF_THROTTLE, and goes on
-     * until reset(), whatever the throttle is. It takes nothing while the demand before did not fit
-     * in the thrusts (MixResult::isReduced), and the less the faster the setpoint moves. It holds a
-     * torque of the room: it turns back what the drone yaws, always.
+     * until reset(), whatever the throttle is, but while the drone may be landed. It takes nothing
+     * while the demand before did not fit in the thrusts (MixResult::isReduced), and the less the
+     * faster the setpoint moves. It holds a torque of the room: it turns back what the drone yaws,
+     * always.
      *
      * @pre The rate measured is finite: AttitudeEstimator refuses the samples that are not.
      * @param setpoint What is asked; one that is not finite is taken as RateSetpoint{}
@@ -49,11 +50,14 @@ class RateController : public act::foundation::AbsService
      * @param time The time of the sample. The span since the one before is counted for
      *        MOST_CONTROL_SPAN at most, and for nothing when it is not later: the integral and the
      *        derivative then stay as they are
+     * @param mayBeLanded Whether the drone may be on the ground, where it cannot turn as asked: the
+     *        integral takes nothing of this sample, and goes back to 0 at LANDED_FADE
      * @return The thrusts, each from IDLE_THRUST to MOTOR_CAP
      */
     [[nodiscard]] motor::MotorThrusts update(const RateSetpoint &setpoint,
                                              const imu::Vector3 &rate,
-                                             act::os::Clock::time_point time);
+                                             act::os::Clock::time_point time,
+                                             bool mayBeLanded = false);
 
     /** @return Whether the throttle was above TAKE_OFF_THROTTLE once since reset(): until then, the
      *          drone is on the ground, whatever the thrusts are */

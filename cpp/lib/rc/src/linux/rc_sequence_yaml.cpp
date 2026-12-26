@@ -197,6 +197,17 @@ namespace
         return true;
     }
 
+    /** @brief Read `acro` or `angle`, and nothing else */
+    bool readMode(const YAML::Node &node, bool &isAngle)
+    {
+        if (!node.IsScalar() || (node.Scalar() != "acro" && node.Scalar() != "angle"))
+        {
+            return false;
+        }
+        isAngle = node.Scalar() == "angle";
+        return true;
+    }
+
     /** @brief Read a text */
     bool readText(const YAML::Node &node, std::string &text)
     {
@@ -290,6 +301,12 @@ namespace
             isRead = readBool(value, isArmed);
             step.channels.at(ARM_CHANNEL - 1) = isArmed ? CHANNEL_MAX_US : CHANNEL_MIN_US;
         }
+        else if (key == "mode")
+        {
+            bool isAngle = false;
+            isRead = readMode(value, isAngle);
+            step.channels.at(MODE_CHANNEL - 1) = isAngle ? CHANNEL_MAX_US : CHANNEL_MIN_US;
+        }
         else if (key == "ramp")
         {
             isRead = readBool(value, step.ramp);
@@ -338,12 +355,13 @@ namespace
             return refuse(SequenceResult::MISSING, map.Mark(), "a step has no 'ms'", error);
         }
 
-        // A ramp leaves from where the step before ended; the switch has no way in between.
+        // A ramp leaves from where the step before ended; a switch has no way in between.
         RcChannels start = step.channels;
         if (step.ramp)
         {
             start = channels;
             start.at(ARM_CHANNEL - 1) = step.channels.at(ARM_CHANNEL - 1);
+            start.at(MODE_CHANNEL - 1) = step.channels.at(MODE_CHANNEL - 1);
         }
         channels = step.channels;
         sequence.steps.push_back({.name = std::move(step.name),

@@ -3,6 +3,7 @@
 #include "attitude/constants/loop_timings.hpp"
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/models/rate_setpoint.hpp"
+#include "attitude/models/setpoint.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_estimator.hpp"
 #include "attitude/services/observed_angles.hpp"
@@ -44,10 +45,11 @@ namespace quadrille::attitude
 class AbsAttitudeFilter;
 
 /**
- * @brief The attitude of the drone, and the loop that calculates it and controls the rates: a turn
+ * @brief The attitude of the drone, and the loop that calculates it and controls the drone: a turn
  *        at each sample of the IMU, or at each BACKUP_PERIOD without one. In a turn,
- *        AttitudeEstimator makes the attitude, RateController the thrusts, given to motor; then
- *        the attitude is told to one listener, and both are published
+ *        AttitudeEstimator makes the attitude, ratesTowards() the rates when angles are asked,
+ *        RateController the thrusts, given to motor; then the attitude is told to one listener,
+ *        and all are published
  * @note The listener of imu, and the handler of an active object it is given. The calls of imu only
  *       deposit their data, the last of each kind, and wake the object; its thread runs the turns,
  *       one at a time, and is the only one that calls the estimator, the control, the motors and
@@ -58,9 +60,10 @@ class AbsAttitudeFilter;
  * @note Under the node `attitude` of telemetry, four groups at 1000 Hz, all at the time of the
  *       attitude told to the listener, published just after it is told: `angles` (`roll`, `pitch`
  *       and `heading`, deg, those of anglesOf()), `rate` (`x`, `y` and `z`, rad/s), `setpoint`
- *       (`x`, `y` and `z`, rad/s, and `throttle`), the one that the turn took, and `thrusts`
- *       (`front_right`, `rear_left`, `front_left` and `rear_right`), those that it gave motor. A
- *       state other than READY publishes nothing.
+ *       (`x`, `y` and `z`, rad/s, and `throttle`), the rates that the turn asked for, and
+ *       `thrusts` (`front_right`, `rear_left`, `front_left` and `rear_right`), those that it gave
+ *       motor. A fifth one, `wanted.angles` (`roll` and `pitch`, deg, of the signs of `angles`),
+ *       comes with them in a turn that is asked angles. A state other than READY publishes nothing.
  */
 class AttitudeManager : public act::foundation::AbsManager,
                         public act::ao::AbsActiveObjectHandler<AttitudeEvent>,
@@ -157,9 +160,10 @@ class AttitudeManager : public act::foundation::AbsManager,
      * @note From any thread, but not from an interrupt, as the deposits of imu. It wakes nothing:
      *       the next turn takes it. A setpoint given before the release of the motors is the one
      *       of the first thrusts after it.
-     * @param setpoint The rates and the throttle; kept until the next one, whatever the state is
+     * @param setpoint The rates or the angles, and the throttle; kept until the next one, whatever
+     *        the state is
      */
-    void setSetpoint(const RateSetpoint &setpoint);
+    void setSetpoint(const Setpoint &setpoint);
 
     /**
      * @brief Get the last attitude told to the listener
@@ -199,6 +203,13 @@ class AttitudeManager : public act::foundation::AbsManager,
         std::optional<imu::CompassData> compass; ///< A turn of the compass
     };
 
+    /** @brief What a turn was asked, and what it asked for in turn */
+    struct Asked
+    {
+        Setpoint setpoint;  ///< The setpoint that it took
+        RateSetpoint rates; ///< What RateController was to follow for it
+    };
+
     /**
      * @brief From the estimator, during a turn: keep the attitude, told to the listener at the end
      *        of the turn
@@ -228,23 +239,31 @@ class AttitudeManager : public act::foundation::AbsManager,
 
     /**
      * @brief Give motor the thrusts of the turn, once the estimator told its attitude, if any
-     * @return The setpoint that the turn took
+     * @return What the turn was asked, and the rates it asked for
      */
-    RateSetpoint control();
+    Asked control();
+
+    /**
+     * @brief Get the rates that a setpoint asks for, from the attitude told in the turn
+     * @param setpoint The setpoint
+     * @return Its own rates, or those towards its angles; nothing asked for angles with no
+     *         orientation told, whose rates are not used
+     */
+    [[nodiscard]] RateSetpoint ratesOf(const Setpoint &setpoint) const;
 
     /**
      * @brief Publish the angles and the rate of an attitude, those it has, and the control if it
      *        is READY
      * @param data The attitude
-     * @param setpoint The setpoint of its turn
+     * @param asked What its turn was asked
      */
-    void publish(const AttitudeData &data, const RateSetpoint &setpoint);
+    void publish(const AttitudeData &data, const Asked &asked);
 
     /** @return The deposits since the last call, which are not given again */
     [[nodiscard]] Deposits takeDeposits();
 
     /** @return A copy of the last setpoint, which stays for the next turns */
-    [[nodiscard]] RateSetpoint lastSetpoint() const;
+    [[nodiscard]] Setpoint lastSetpoint() const;
 
   private:
     motor::MotorManager &m_motor;
@@ -259,15 +278,17 @@ class AttitudeManager : public act::foundation::AbsManager,
     telemetry::TelemetryNode m_node;           ///< `attitude`, above the groups
     telemetry::TelemetryGroup m_angles;        ///< The orientation, as angles
     telemetry::TelemetryGroup m_rate;          ///< The angular rate
-    telemetry::TelemetryGroup m_setpointGroup; ///< What is asked of the control
+    telemetry::TelemetryGroup m_setpointGroup; ///< The rates asked of the control
     telemetry::TelemetryGroup m_thrustsGroup;  ///< What motor is given
+    telemetry::TelemetryNode m_wanted;         ///< `wanted`, above the group
+    telemetry::TelemetryGroup m_wantedAngles;  ///< The angles asked, in angle only
     std::optional<ObservedAngles> m_observed;  ///< With an observed filter only
 
     /** @brief Held to write or take the deposits, the setpoint and the last attitude, for a copy
      *         only */
     mutable act::os::CriticalSection m_section;
     Deposits m_deposits;
-    RateSetpoint m_setpoint;
+    Setpoint m_setpoint;
     /** @brief The last one told; written by the loop only, which reads it without the section */
     AttitudeData m_lastAttitude;
     /** @brief Whether a wake-up of imu waits in the queue: set by the call of imu, cleared when it

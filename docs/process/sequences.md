@@ -53,18 +53,20 @@ steps:
 | `yaw`      | step           | The yaw stick, from -1 to 1.                                                |
 | `throttle` | step           | The throttle stick, from 0 to 1.                                            |
 | `arm`      | step           | The arm switch, `true` or `false`.                                          |
+| `mode`     | step           | The mode switch, `acro` or `angle`.                                         |
 | `ramp`     | step           | `true` or `false`, `false` when not written.                                |
 
-The sticks and the switch have the signs and the ranges of the
+The sticks and the switches have the signs and the ranges of the
 [commands of `rc`](../../cpp/lib/rc/include/rc/models/rc_commands.hpp). They are turned into
 channels in µs, rounded to 1 µs, so the scaling of `rc` runs as with a radio. The other channels
 stay at 1000 µs.
 
 **The values.** A step sets its values at its start, and a value not written keeps that of the
-step before. Before the first step: sticks at the center, throttle at 0, switch off.
+step before. Before the first step: sticks at the center, throttle at 0, arm switch off, mode switch
+on acro.
 
 **Ramps.** With `ramp: true`, the sticks and the throttle go to their values in a straight line,
-over the step, from those of the step before. The switch still moves at the start of the step.
+over the step, from those of the step before. The switches still move at the start of the step.
 `ramp` holds for its step only.
 
 **Short steps.** A step shorter than a beat of the
@@ -92,16 +94,19 @@ and what to expect of the drone, `expect`; what each one is for:
 | `fast-forward`   | Turns at 12 to 16 m/s, against those from a hover.                                      |
 | `lean-and-level` | The estimated tilt when the drone levels after a long lean.                             |
 | `zigzag`         | The same after quick changes of side, where the thrust averages to the gravity.         |
+| `angle-steps`    | In angle, how fast the drone takes a lean, and levels, and that the mode stays.         |
+| `angle-turns`    | In angle, whether the lean holds while the nose turns, and the drift once level.        |
 
-The flight is in acro: nothing holds the height, the place or the tilt. The lengths and the
-throttles were found by trying, for the drone to stay short of the
-[gates](../architecture/components/sim.md#the-drone-and-the-world) in front of its start, and, but
-for `arming` and `cut-and-rearm`, above the ground until it is cut. They hold for the model of the
-drone and the settings of the control that they were tried with: a change of either flies the same
-file elsewhere.
+The two `angle-` fly in angle, the others in acro: nothing holds the height or the place in either,
+nor the tilt in acro. The lengths and the throttles were found by trying, for the drone to stay
+short of the [gates](../architecture/components/sim.md#the-drone-and-the-world) in front of its
+start, and, but for `arming` and `cut-and-rearm`, above the ground until it is cut. They hold for
+the model of the drone and the settings of the control that they were tried with: a change of either
+flies the same file elsewhere.
 
-`lean-and-level` and `zigzag` wait for 15 s on the ground before they arm, as a real drone does: the
-estimate has the time to learn the offset of the gyroscope. The others arm after 1 s.
+`lean-and-level`, `zigzag` and the two `angle-` wait for 15 s on the ground before they arm, as a
+real drone does: the estimate has the time to learn the offset of the gyroscope. The others arm
+after 1 s.
 
 ## Play
 
@@ -252,14 +257,16 @@ away.
 
 ### What to compare
 
-| To judge       | The columns                                                                                                                                                                                                                                                             |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The logic      | `flight.state` and `rc.commands`, with the lines of `flight` in `drone.log`.                                                                                                                                                                                            |
-| The estimation | `attitude.angles` against `sim.angles`, by [the gaps below](#the-gaps-of-the-estimate), and `attitude.observed.angles`, those of the [filter observed](../architecture/components/attitude.md#the-filter), the same way; `attitude.rate` less `sim.rate`, axis by axis. |
-| The control    | `sim.rate` against `attitude.setpoint`; `attitude.thrusts` against `IDLE_THRUST` and `MOTOR_CAP`, their limits in [control_settings.hpp](../../cpp/lib/attitude/include/attitude/constants/control_settings.hpp).                                                       |
+| To judge       | The columns                                                                                                                                                                                                                                                                         |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The logic      | `flight.state` and `rc.commands`, with the lines of `flight` in `drone.log`.                                                                                                                                                                                                        |
+| The estimation | `attitude.angles` against `sim.angles`, by [the gaps below](#the-gaps-of-the-estimate), and `attitude.observed.angles`, those of the [filter observed](../architecture/components/attitude.md#the-filter), the same way; `attitude.rate` less `sim.rate`, axis by axis.             |
+| The control    | `sim.rate` against `attitude.setpoint`; `attitude.thrusts` against `IDLE_THRUST` and `MOTOR_CAP`, their limits in [control_settings.hpp](../../cpp/lib/attitude/include/attitude/constants/control_settings.hpp). In angle, `attitude.angles` against `attitude.wanted.angles` too. |
 
 The angles are in degrees, but the rates and the setpoint in rad/s. The rate that a stick asks for
-is on [its curve](../architecture/components/flight.md#the-sticks).
+is on [its curve](../architecture/components/flight.md#the-sticks), and the lean in angle is in
+proportion. In angle, `attitude.setpoint` holds the rates that the
+[angle loop](../architecture/components/attitude.md#the-angle-loop) asks for.
 
 ### What to know of the files
 

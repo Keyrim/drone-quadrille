@@ -1,9 +1,11 @@
 #include "flight/utilities/setpoint_of.hpp"
 
+#include "attitude/models/angle_setpoint.hpp"
 #include "attitude/models/rate_setpoint.hpp"
 #include "flight/constants/stick_rates.hpp"
 #include "rc/models/rc_commands.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -31,6 +33,17 @@ attitude::RateSetpoint setpointOf(const rc::RcCommands &commands)
     return {.rate = {.x = rateOf(commands.roll, ROLL_RATES),
                      .y = rateOf(commands.pitch, PITCH_RATES),
                      .z = -rateOf(commands.yaw, YAW_RATES)},
+            .throttle = commands.throttle};
+}
+
+attitude::AngleSetpoint angleSetpointOf(const rc::RcCommands &commands)
+{
+    // In a corner, the two sticks at their ends would lean the drone by 71 degrees.
+    const float travel = std::max(1.0F, std::hypot(commands.roll, commands.pitch));
+    const float angle = MOST_ANGLE * RADIANS / travel;
+    return {.aroundX = angle * commands.roll,
+            .aroundY = angle * commands.pitch,
+            .aroundVertical = -rateOf(commands.yaw, YAW_RATES),
             .throttle = commands.throttle};
 }
 

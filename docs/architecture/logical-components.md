@@ -40,7 +40,6 @@ block-beta
     recorder -- "recorded flight" --> ui
     fleet -- "drones heard" --> ui
     ui -- "flight plan" --> plan
-    ui -- "mode" --> flight
     ui -- "stop button" --> estop
     plan -- "setpoint" --> flight
     estop -- "stop" --> flight
@@ -48,7 +47,7 @@ block-beta
     imu --> attitude
     baro -- "measurements" --> attitude
     gps --> attitude
-    rc -- "pilot commands" --> flight
+    rc -- "pilot commands, mode" --> flight
     rc -- "arm switch" --> estop
     power -- "battery" --> flight
     attitude -- "motor thrusts" --> motor
@@ -103,7 +102,7 @@ block-beta
 | `power`     | The power of the drone, the battery voltage first; read from the ESC today, from something else later.                                                                          |
 | `esc`       | The ESC: the motor commands sent to it, and what it reports.                                                                                                                    |
 | `attitude`  | The state of the drone, from the measurements, and the thrust of each motor, from a setpoint and that state, under the motor cap.                                               |
-| `flight`    | Arming, the motor cut that ends it, and the setpoint of acro, from the pilot commands. The other flight modes and the fallback modes are its [debt](components/flight.md#debt). |
+| `flight`    | Arming, the motor cut that ends it, and the setpoint of acro or angle, from the pilot commands. The other modes and fallback modes are its [debt](components/flight.md#debt).   |
 | `plan`      | The flight plan, turned into setpoints.                                                                                                                                         |
 | `estop`     | The emergency stop: the motor cut ordered by the pilot, whatever `flight` does.                                                                                                 |
 | `telemetry` | What the drone measures, estimates and decides, sent to the ground live.                                                                                                        |

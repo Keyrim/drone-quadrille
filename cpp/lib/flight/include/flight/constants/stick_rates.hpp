@@ -1,6 +1,7 @@
 #pragma once
 
-// The curve of the stick of each axis. TBD: tuned from the ground; blocked by params.
+// What the sticks ask for: the curve of each axis, and the most lean. TBD: tuned from the ground;
+// blocked by params.
 namespace quadrille::flight
 {
 
@@ -19,5 +20,9 @@ inline constexpr StickRates PITCH_RATES{.centre = 70.0F, .most = 670.0F};
 
 /** @brief The curve of the yaw stick */
 inline constexpr StickRates YAW_RATES{.centre = 70.0F, .most = 670.0F};
+
+/** @brief In angle, the lean at the end of the roll and of the pitch sticks, together or alone, in
+ *         degrees */
+inline constexpr float MOST_ANGLE = 55.0F;
 
 } // namespace quadrille::flight
