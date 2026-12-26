@@ -1,9 +1,12 @@
 #include "attitude/services/attitude_manager.hpp"
 
+#include "attitude/constants/angle_channels.hpp"
 #include "attitude/constants/loop_timings.hpp"
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
+#include "attitude/models/quaternion.hpp"
 #include "attitude/models/rate_setpoint.hpp"
+#include "attitude/services/abs_attitude_filter.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "attitude/types/attitude_state.hpp"
@@ -35,24 +38,13 @@ namespace quadrille::attitude
 namespace
 {
 
-    /** @brief The rate of the turns that tell an attitude, one a sample of the IMU, in Hz */
-    constexpr std::uint16_t SAMPLE_HZ = 1000;
-
-    /** @brief The value of a count of an angle, in degrees */
-    constexpr float ANGLE_SCALE = 0.01F;
-
     /** @brief The value of a count of a rate, in rad/s: as that of the gyroscope of imu */
     constexpr float RATE_SCALE = 0.0011F;
 
     /** @brief The value of a count of a throttle or of a thrust, a share of the most of a motor */
     constexpr float SHARE_SCALE = 0.0001F;
 
-    // Kept by the groups, not copied: static. The heading, from 0 to under 360, is counted from
-    // 180, so that a count holds it.
-    constexpr std::array<telemetry::ChannelSpec, 3> ANGLE_CHANNELS{
-        {{.name = "roll", .unit = "deg", .scale = ANGLE_SCALE},
-         {.name = "pitch", .unit = "deg", .scale = ANGLE_SCALE},
-         {.name = "heading", .unit = "deg", .scale = ANGLE_SCALE, .offset = 180.0F}}};
+    // Kept by the groups, not copied: static.
     constexpr std::array<telemetry::ChannelSpec, 3> RATE_CHANNELS{
         {{.name = "x", .unit = "rad/s", .scale = RATE_SCALE},
          {.name = "y", .unit = "rad/s", .scale = RATE_SCALE},
@@ -81,12 +73,14 @@ AttitudeManager::AttitudeManager(time::Clocks clocks,
                                  diag::DiagManager &diag,
                                  telemetry::TelemetryNode &parent,
                                  motor::MotorManager &motor,
+                                 AbsAttitudeFilter &filter,
                                  act::ao::AbsActiveObject<AttitudeEvent> &events,
-                                 AbsAttitudeListener &listener)
+                                 AbsAttitudeListener &listener,
+                                 AbsAttitudeFilter *observed)
     : m_motor(motor),
       m_events(events),
       m_listener(listener),
-      m_estimator(diag, *this),
+      m_estimator(diag, filter, *this, observed),
       m_node(parent.createNode("attitude")),
       m_angles(m_node.createGroup("angles", SAMPLE_HZ, ANGLE_CHANNELS)),
       m_rate(m_node.createGroup("rate", SAMPLE_HZ, RATE_CHANNELS)),
@@ -99,6 +93,11 @@ AttitudeManager::AttitudeManager(time::Clocks clocks,
           ACT_OS_ASSERT(isAccepted && "the queue of attitude holds every event that can wait");
       })
 {
+    // After the four groups, whose columns then stay in their places.
+    if (observed != nullptr)
+    {
+        m_observed.emplace(m_node);
+    }
 }
 
 bool AttitudeManager::init()
@@ -199,7 +198,8 @@ void AttitudeManager::turn(bool isBackup)
     if (deposits.imu.has_value())
     {
         m_backup.startOnce(BACKUP_PERIOD);
-        m_estimator.onImuData(*deposits.imu);
+        // The thrusts and the take-off of the turn before: control() did not write over them yet.
+        m_estimator.onImuData(*deposits.imu, m_thrusts, m_controller.hasTakenOff());
     }
     else if (isBackup)
     {
@@ -254,6 +254,11 @@ void AttitudeManager::publish(const AttitudeData &data, const RateSetpoint &setp
     {
         const Angles angles = anglesOf(*data.orientation);
         m_angles.publish(data.time, {angles.roll, angles.pitch, angles.heading});
+    }
+    const std::optional<Quaternion> observed = m_estimator.observedOrientation();
+    if (m_observed.has_value() && observed.has_value())
+    {
+        m_observed->publish(data.time, *observed);
     }
     if (data.angularRate.has_value())
     {

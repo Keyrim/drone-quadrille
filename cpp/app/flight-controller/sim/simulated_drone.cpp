@@ -1,6 +1,9 @@
 #include "simulated_drone.hpp"
 
 #include "abs_sim_pilot.hpp"
+#include "attitude/services/abs_attitude_filter.hpp"
+#include "attitude/services/complementary_filter.hpp"
+#include "attitude/services/kalman_filter.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
@@ -18,6 +21,7 @@
 #include "diag/services/ground_log_sink.hpp"
 #include "diag/services/logger.hpp"
 #include "flight_components.hpp"
+#include "flying_filter.hpp"
 #include "sim/constants/gazebo_model.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/types/link_state.hpp"
@@ -48,6 +52,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace quadrille
 {
@@ -108,7 +113,9 @@ namespace
 
 } // namespace
 
-RunResult runSimulatedDrone(std::string_view program, const PilotMaker &makePilot)
+RunResult runSimulatedDrone(std::string_view program,
+                            FlyingFilter flying,
+                            const PilotMaker &makePilot)
 {
     // Before any thread is made: each one inherits the mask.
     const sigset_t stopSignals = blockStopSignals();
@@ -270,12 +277,26 @@ RunResult runSimulatedDrone(std::string_view program, const PilotMaker &makePilo
     quadrille::telemetry::DatalinkTelemetry datalinkTelemetry{telemetry.root(), links.size()};
     // Nothing listens to the attitude: flight asks for the last one, and telemetry publishes it.
     quadrille::attitude::NullAttitudeListener attitudeListener;
+    // One filter flies; the other one is observed, to compare them on the same flight.
+    quadrille::attitude::ComplementaryFilter simple;
+    quadrille::attitude::KalmanFilter kalman;
+    quadrille::attitude::AbsAttitudeFilter *filter = &simple;
+    quadrille::attitude::AbsAttitudeFilter *observed = &kalman;
+    if (flying == FlyingFilter::KALMAN)
+    {
+        std::swap(filter, observed);
+    }
+    diag.rootLogger().info() << (flying == FlyingFilter::KALMAN
+                                     ? "the Kalman filter flies, the simple one is observed"
+                                     : "the simple filter flies, the Kalman one is observed");
     quadrille::FlightComponents components{clocks,
                                            diag,
                                            sim,
                                            sim.escBackend(),
                                            pilot->radio(),
-                                           attitudeListener};
+                                           *filter,
+                                           attitudeListener,
+                                           observed};
     if (components.start(telemetry.root()) != quadrille::FlightComponents::StartResult::OK)
     {
         stopProgram();

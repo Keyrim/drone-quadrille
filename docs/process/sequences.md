@@ -81,15 +81,17 @@ kind or out of its range, no step.
 They are in [`cpp/sequences/`](../../cpp/sequences). Each file says what the pilot does, `about`,
 and what to expect of the drone, `expect`; what each one is for:
 
-| Sequence        | What it is there to judge                                                                  |
-| --------------- | ------------------------------------------------------------------------------------------ |
-| `arming`        | Which moves of the arm switch arm the drone on the ground, and which are refused.          |
-| `cut-and-rearm` | The same switch in the air, and what the shock with the ground leaves.                     |
-| `hover`         | How far the estimate drifts with no stick moved, and the drone with it.                    |
-| `rate-steps`    | How fast each axis reaches a rate from a hover, how far past it goes, and how it stops.    |
-| `rate-ramps`    | Whether the rate follows a stick that moves slowly, with no jump and no lag.               |
-| `flips`         | What turns at the largest rate leave on the estimated tilt, and for how long.              |
-| `fast-forward`  | Turns at about 10 m/s, against those from a hover.                                         |
+| Sequence         | What it is there to judge                                                               |
+| ---------------- | --------------------------------------------------------------------------------------- |
+| `arming`         | Which moves of the arm switch arm the drone on the ground, and which are refused.       |
+| `cut-and-rearm`  | The same switch in the air, and what the shock with the ground leaves.                  |
+| `hover`          | How far the estimate drifts with no stick moved, and the drone with it.                 |
+| `rate-steps`     | How fast each axis reaches a rate from a hover, how far past it goes, and how it stops. |
+| `rate-ramps`     | Whether the rate follows a stick that moves slowly, with no jump and no lag.            |
+| `flips`          | What turns at the largest rate leave on the estimated tilt, and for how long.           |
+| `fast-forward`   | Turns at 12 to 16 m/s, against those from a hover.                                      |
+| `lean-and-level` | The estimated tilt when the drone levels after a long lean.                             |
+| `zigzag`         | The same after quick changes of side, where the thrust averages to the gravity.         |
 
 The flight is in acro: nothing holds the height, the place or the tilt. The lengths and the
 throttles were found by trying, for the drone to stay short of the
@@ -98,12 +100,15 @@ for `arming` and `cut-and-rearm`, above the ground until it is cut. They hold fo
 drone and the settings of the control that they were tried with: a change of either flies the same
 file elsewhere.
 
+`lean-and-level` and `zigzag` wait for 15 s on the ground before they arm, as a real drone does: the
+estimate has the time to learn the offset of the gyroscope. The others arm after 1 s.
+
 ## Play
 
 In the devcontainer, from anywhere in the repository:
 
 ```sh
-scripts/play.sh [<sequence>...]
+scripts/play.sh [--filter simple|kalman] [<sequence>...]
 ```
 
 It builds what it needs, then plays the sequences named, or all those of
@@ -113,6 +118,9 @@ It builds what it needs, then plays the sequences named, or all those of
 - **Each sequence has its own Gazebo**, paused until the telemetry of the drone is configured: the
   whole flight is recorded, from the first step. The noise of the sensors has the same seed in every
   run, so two runs of a sequence start from the same instant with the same noise.
+- **One filter flies, the other one is observed**: `--filter` says which of the two
+  [filters of attitude](../architecture/components/attitude.md#the-filter) flies, `simple`
+  without it. The angles of the other one are recorded too.
 - **Every group is recorded at its natural rate**, but the counters of `datalink`: the rates are in
   [telemetry-sequences.yaml](../../cpp/config/telemetry-sequences.yaml). The
   [exact state](../architecture/components/sim.md#the-exact-state) and the attitude estimated are so
@@ -147,7 +155,8 @@ does not hold all of it: a file that git tracks had changes not committed, or a 
 new sequence for instance, was neither tracked nor ignored. `branch_commit` and `base_commit` are
 those of `QUADRILLE_BRANCH_COMMIT` and `QUADRILLE_BASE_COMMIT`, for a run that plays the merge of a
 branch in its base; without these variables, they are `commit`. Then come `date`, the start of the
-run, `seed`, and `sequences`, with these values for each sequence begun, `null` when not known:
+run, `seed`, `filter`, the one that flew, and `sequences`, with these values for each sequence
+begun, `null` when not known:
 
 | Value              | What it is                                                                                                                                                                                                                                    |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -178,12 +187,12 @@ Gazebo and the drone wait for each other at
 the logical clock.
 
 Measured on 2026-12-25, on commit `e6e4072`, on one laptop that was not loaded: the seven sequences
-were played, then played again, each at 0.97 to 0.99 of the real time. From the first row to the end
-of the last step of each, the two runs had the same 117 054 rows, with the same text in every
-column: 100 % of the samples of `sim`, of `attitude` and of `imu` were equal, and the largest gap of
-each of their groups was 0. The logs of the drone gave the same steps and the same changes, at the
-same simulated times. A run on another machine gave these rows too: that [of the CI](#in-the-ci). A
-loaded machine was not tried.
+of then, without `lean-and-level` and `zigzag`, were played, then played again, each at 0.97 to
+0.99 of the real time. From the first row to the end of the last step of each, the two runs had the
+same 117 054 rows, with the same text in every column: 100 % of the samples of `sim`, of `attitude`
+and of `imu` were equal, and the largest gap of each of their groups was 0. The logs of the drone
+gave the same steps and the same changes, at the same simulated times. A run on another machine
+gave these rows too: that [of the CI](#in-the-ci). A loaded machine was not tried.
 
 After the last step, the two files did not always end at the same row, up to 0.1 s apart, and the
 last row could hold a part of its groups only: the program goes on for 1 s of real time, in which
@@ -217,8 +226,9 @@ GitHub gives with the pull request. Anywhere else, the three are the same.
 The runner has no graphics card and no display: Gazebo runs all the same, and `gazebo.log` stays
 empty. Measured on 2026-12-25, on a pull request, `branch_commit` `f5a4752`:
 
-- the seven sequences were played, with no sample lost, at 0.97 to 0.98 of the real time;
-- the job took 4 min, of which a bit under 3 for `scripts/play.sh`;
+- the seven sequences of then were played, with no sample lost, at 0.97 to 0.98 of the real time;
+- the job took 4 min, of which a bit under 3 for `scripts/play.sh`. The two sequences added since
+  last 71 s more, of simulated time;
 - the artifact was 4.1 MB, 31 MB once unpacked;
 - up to the line `over`, the telemetry had the same rows as
   [that of the laptop](#two-runs-of-one-sequence), with the same text in every column, and the logs
@@ -242,11 +252,11 @@ away.
 
 ### What to compare
 
-| To judge       | The columns                                                                                                                                                                                                       |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The logic      | `flight.state` and `rc.commands`, with the lines of `flight` in `drone.log`.                                                                                                                                      |
-| The estimation | `attitude.angles` against `sim.angles`, by [the gaps below](#the-gaps-of-the-estimate); `attitude.rate` less `sim.rate`, axis by axis.                                                                            |
-| The control    | `sim.rate` against `attitude.setpoint`; `attitude.thrusts` against `IDLE_THRUST` and `MOTOR_CAP`, their limits in [control_settings.hpp](../../cpp/lib/attitude/include/attitude/constants/control_settings.hpp). |
+| To judge       | The columns                                                                                                                                                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The logic      | `flight.state` and `rc.commands`, with the lines of `flight` in `drone.log`.                                                                                                                                                                                            |
+| The estimation | `attitude.angles` against `sim.angles`, by [the gaps below](#the-gaps-of-the-estimate), and `attitude.observed.angles`, those of the [filter observed](../architecture/components/attitude.md#the-filter), the same way; `attitude.rate` less `sim.rate`, axis by axis. |
+| The control    | `sim.rate` against `attitude.setpoint`; `attitude.thrusts` against `IDLE_THRUST` and `MOTOR_CAP`, their limits in [control_settings.hpp](../../cpp/lib/attitude/include/attitude/constants/control_settings.hpp).                                                       |
 
 The angles are in degrees, but the rates and the setpoint in rad/s. The rate that a stick asks for
 is on [its curve](../architecture/components/flight.md#the-sticks).
@@ -261,9 +271,6 @@ is on [its curve](../architecture/components/flight.md#the-sticks).
   apart. The other groups are slower, at the rates of the lines `telemetry: config` of `drone.log`.
 - **The two ends.** The drone first falls a few mm to the ground, and `attitude` has no value before
   its line `ready`, at 0.1 s. After the line `over`, there is nothing to judge.
-- **The first 10 s of the estimate.** The gravity corrects it faster in the first `FIRST_STEPS`
-  samples after `ready` ([the filter](../architecture/components/attitude.md#the-filter)). Two
-  errors, or two times to come back, do not compare across that moment.
 - **The samples lost.** `lost` counts those that the drone dropped. Those that the `backend` dropped
   are only in its own lines `telemetry` of `backend.log`. None is missing when the columns at
   1000 Hz have a value at each ms from `ready` to `over`.

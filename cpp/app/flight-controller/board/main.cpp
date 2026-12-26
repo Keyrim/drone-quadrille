@@ -6,6 +6,7 @@
 // them: esc sends only stops by DShot, and no motor turns.
 
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/complementary_filter.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "baro/services/baro_manager.hpp"
@@ -216,6 +217,7 @@ quadrille::i2c::SharedI2cBus sharedI2cBus{i2cBus, i2cGuard};
 quadrille::i2c::I2cBusPort imuPort{sharedI2cBus};
 quadrille::i2c::I2cBusPort baroPort{sharedI2cBus};
 quadrille::attitude::NullAttitudeListener attitudeListener;
+quadrille::attitude::ComplementaryFilter attitudeFilter;
 act::ao::ActiveObject<quadrille::attitude::AttitudeEvent,
                       quadrille::attitude::AttitudeManager::QUEUE_CAPACITY>
     attitudeThread;
@@ -311,6 +313,7 @@ enum class StartComponentsResult : std::uint8_t
                                                                              diagManager,
                                                                              parent,
                                                                              motor,
+                                                                             attitudeFilter,
                                                                              attitudeThread,
                                                                              attitudeListener);
     if (!attitude.init())

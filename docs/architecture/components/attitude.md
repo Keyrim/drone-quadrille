@@ -14,6 +14,7 @@ approval.
   - [The setpoint and the last attitude](#the-setpoint-and-the-last-attitude)
   - [The active object](#the-active-object)
   - [The filter](#the-filter)
+  - [The Kalman filter](#the-kalman-filter)
   - [The control](#the-control)
   - [The mix](#the-mix)
   - [The state](#the-state)
@@ -83,8 +84,13 @@ once the object is stopped is refused, which is an assertion, as in `imu`.
 None: the same code runs on every node, and is tested on the laptop. It knows
 neither the IMU nor the board: `imu` gives its measures calibrated, in the axes
 of the drone. The program gives it its thread, an
-[active object](#the-active-object), and the timer managers of its clocks,
-`time::Clocks` ([time](time.md)).
+[active object](#the-active-object), the timer managers of its clocks,
+`time::Clocks` ([time](time.md)), and [the filter](#the-filter), which it picks and owns.
+
+On the board, the filter is the simple one, and none is observed. The simulated drone has the
+two: the simple one flies by default and the Kalman filter is observed, or the other way with
+`--filter kalman` ([sequences](../../process/sequences.md#play)). The checks in simulation have
+the simple one alone.
 
 The program `flight-controller` runs `attitude` over `motor`, on the board and in
 simulation, and gives it a `NullAttitudeListener`: the attitude is published, and no
@@ -108,8 +114,9 @@ The control loop makes a turn at each sample of the IMU, in a thread of its own
    **deposit**, and posts a wake-up to its [active object](#the-active-object).
    Nothing is calculated in that call.
 2. In the thread of `attitude`, the turn takes the deposits that are new. It gives
-   the estimator the sample, or the change of state, then the field of the compass,
-   read in the step of that sample or before.
+   the estimator the sample, or the change of state, with the thrusts of the turn before,
+   which the motors followed until then; then the field of the compass, read in the step
+   of that sample or before.
 3. The manager gives `motor` the four thrusts of the turn, by one call of
    `apply()`.
 4. At the end of the turn, the manager tells its listener the attitude that the
@@ -150,11 +157,9 @@ orientation told before stands, and the next sample turns it over the whole span
 One whose values are not finite is taken the same way: a single one would stay in
 the orientation for good.
 
-`AttitudeEstimator` holds the states and the counts of samples, and writes the logs.
-`AttitudeFilter`
-([attitude_filter.hpp](../../../cpp/lib/attitude/include/attitude/services/attitude_filter.hpp))
-holds the orientation, with no clock and no log: the tests fly it on made-up
-motions, whose true orientation is known.
+`AttitudeEstimator` holds the states and the counts of samples, and writes the logs, for
+any filter. The filter holds the orientation, with no clock and no log: the tests fly it on
+made-up motions, whose true orientation is known.
 
 ### The setpoint and the last attitude
 
@@ -186,7 +191,21 @@ of 4 KB. Its priority is just below the one of the object of `imu`
 
 ### The filter
 
-A complementary filter, of the kind of Mahony: the orientation follows the
+A filter makes the orientation from the measures. It is behind an interface,
+`AbsAttitudeFilter`
+([abs_attitude_filter.hpp](../../../cpp/lib/attitude/include/attitude/services/abs_attitude_filter.hpp)):
+it starts, takes each sample with the thrusts that the motors followed until it and with
+whether the drone had then taken off, which [the control](#the-control) says, takes each
+field, and gives the orientation and the offset of the gyroscope that it learnt. The start and
+the compass are the same for every filter, in `TrackedOrientation`
+([tracked_orientation.hpp](../../../cpp/lib/attitude/include/attitude/services/tracked_orientation.hpp)).
+
+There are two: the simple one, `ComplementaryFilter`, below, and
+[the Kalman filter](#the-kalman-filter).
+
+`ComplementaryFilter`
+([complementary_filter.hpp](../../../cpp/lib/attitude/include/attitude/services/complementary_filter.hpp))
+is a complementary filter, of the kind of Mahony: the orientation follows the
 gyroscope, right over a short time, and is pulled slowly towards what the other
 two sensors say, right over a long one.
 
@@ -205,22 +224,61 @@ two sensors say, right over a long one.
   around the vertical is not learnt while the drone stays level, and the compass
   holds the heading against it.
 
-The gravity and the offset have two speeds: fast after a start, where the drone is
-still on the ground and the offset is quickly learnt; then slow, as a drone that
-tilts and accelerates measures its thrust, and takes it for the gravity.
+The gravity and the offset have two speeds:
+
+- **fast while the motors are cut**: the drone is on the ground, where the offset is quickly
+  learnt, and where one moved by hand is level again in a few seconds;
+- **slow in flight**, from the first thrust on: a drone that tilts and accelerates measures
+  its thrust, and takes it for the gravity. The nearer the norm is to that of the gravity, the
+  more it counts: the whole gain when they are equal, none at the bound.
 
 After a silence of the compass, its first field corrects the heading for
 `MOST_FIELD_SPAN` at most, not for the whole silence: the heading comes back at its
 own pace, and not all at once. Only a drone that had no north yet takes it at once
 ([the state of the heading](#the-state-of-the-heading)).
 
+**A second filter may be observed**: the program gives the manager a filter that flies and,
+if it wants, another one. The second is given each call that the first is, just after it, with
+the same values. Its [angles are published](#the-telemetry), and nothing else reads them: one
+that goes wrong, up to values that are not numbers, changes nothing of the flight.
+
 The settings, with what each one is for, are in
 [filter_settings.hpp](../../../cpp/lib/attitude/include/attitude/constants/filter_settings.hpp).
 
-A Kalman filter would weigh each sensor by its uncertainty and take the barometer
-and the GPS in the same calculation, for much more code and settings. It brings
-little until there is a position to hold, and can replace this one behind the same
-interface.
+### The Kalman filter
+
+`KalmanFilter`
+([kalman_filter.hpp](../../../cpp/lib/attitude/include/attitude/services/kalman_filter.hpp))
+follows the speed of the drone too. The simple filter takes the acceleration for the gravity,
+and is wrong each time that the drone accelerates. This one adds the acceleration up into a
+speed, and compares that speed with the one that the drag of the rotors tells: when they differ,
+it is the tilt that is off.
+
+It follows nine errors, three each: those of the orientation, of the learnt offset and of the
+speed. `ErrorCovariance`
+([error_covariance.hpp](../../../cpp/lib/attitude/include/attitude/services/error_covariance.hpp))
+holds how sure it is of each one, and how they are tied. The orientation and the speed move at
+each sample; the errors are followed, and corrected, once every `UPDATE_SAMPLES`. The mean of
+the accelerations measured is then compared with that of the drags calculated at the same
+samples: in a flip, the air turns around the drone between two corrections. What is measured
+depends on where the drone is:
+
+- **in flight**, from the take-off to the cut: the acceleration across the rotors is that of
+  their drag, which gives the speed across. Along the vertical nothing measures the
+  speed: it is taken for 0, but for a wide deviation;
+- **on the ground**, once the norm of the acceleration has been near that of the gravity for
+  `REST_CORRECTIONS` in a row: the speed is 0. A drone cut in the air measures the gravity too,
+  for the moment that its rotors take to slow down;
+- **else**, in a fall with the motors cut for instance: nothing. The gyroscope alone turns the
+  drone, and the errors grow.
+
+The correction never turns the drone around the vertical: the heading is that of the compass, as
+for the simple filter, and so is the bound of the learnt offset.
+
+The settings, with what each one is for, are in
+[kalman_settings.hpp](../../../cpp/lib/attitude/include/attitude/constants/kalman_settings.hpp).
+`DRAG` is that of the simulated drone, and what the filter is worth depends on it
+([risks](#risks)).
 
 ### The control
 
@@ -230,16 +288,29 @@ measured:
 
 ```text
 demand = Kp * e + integral of (Ki * e) - Kd * (derivative of the rate measured)
+         + the torque of the spin
 ```
 
 A demand is what each motor adds or takes off, as a share of the most that it gives.
 
 - **The derivative** is that of the rate measured, and not of `e`: a setpoint that
   jumps adds none. It is filtered, as it is mostly noise.
-- **The integral** is held within a bound. It does not grow while the demand
-  [does not fit](#the-mix) in the thrusts, nor before the throttle has gone once above
-  `TAKE_OFF_THROTTLE`: on the ground the drone cannot turn, and would jump at the
-  take-off.
+- **The integral** is what holds the drone against a torque that lasts, such as that of the
+  drag of the rotors at speed. It is held within a bound, and follows three rules:
+  - *It turns back what the drone yaws.* The air keeps coming from the same side of the room: an
+    integral fixed to the axes of the drone would push around the wrong ones after a yaw, and the
+    lean would be lost. A roll and a pitch leave it as it is. The drag pushes on the rotors, above
+    the centre of mass: that of the air from the front still pitches the drone while it rolls.
+  - *It waits for the setpoint.* It takes the less, axis by axis, the farther the setpoint is
+    from what a slow filter makes of it, and nothing from `FAST_MOVE` on. Without this, it
+    takes the delay of the motors at each move of a stick for a torque, and gives it back as a
+    turn past the setpoint once the stick stops.
+  - *It does not grow* while the demand [does not fit](#the-mix) in the thrusts, nor before the
+    throttle has gone once above `TAKE_OFF_THROTTLE`: on the ground the drone cannot turn, and
+    would jump at the take-off.
+- **The torque of the spin** is that which a drone that turns around two axes at once needs not
+  to turn around the third too: the product of the two rates, by the difference of their
+  inertias. It is asked from the rate measured, with no wait for an error.
 - **The span** between two samples is measured on their times, as in the filter, and
   counted for `MOST_CONTROL_SPAN` at most: after a silence, nothing says how the rate
   went.
@@ -248,7 +319,8 @@ A demand is what each motor adds or takes off, as a share of the most that it gi
 The settings, with what each one is for, are in
 [control_settings.hpp](../../../cpp/lib/attitude/include/attitude/constants/control_settings.hpp).
 They are those of a typical 5-inch, chosen on a calculated drone, and one set serves the
-board and the simulation ([debt](#debt)).
+board and the simulation ([debt](#debt)). The proportional of the yaw is strong for its axis: a
+yaw rubs, and the integral, which waits for the setpoint, comes too late to make up for it.
 
 `RateController` has no clock and no log: the tests fly it on a made-up drone, with its
 mass, its motors and their delay.
@@ -277,8 +349,14 @@ Each thrust stays between the **idle**, `IDLE_THRUST`, and the
 [motor cap](../../specs/glossary.md#domain-terms), `MOTOR_CAP`, both in the settings of the
 control: a motor never stops in flight, and the cap is one of the thrust, not of the
 command. When the demands do not fit, the one around Z is reduced first, then the two
-others together. Then the four thrusts move up or down together. So the drone still turns
-as asked with the throttle at 0, or at its most.
+others together. Then the four thrusts move up or down together. So the drone still rolls
+and pitches as asked with the throttle at 0, or at its most.
+
+The demand around Z moves the throttle by `YAW_ROOM` at most. Beyond, it gets what the
+throttle leaves between the idle and the cap. A yaw is a small torque for much thrust: at the
+throttle of a hover, a yaw given all that it asks would push two motors far up while the two
+others are stopped by the idle, and would lift the drone. The price is a slower start of the
+fast yaws ([risks](#risks)).
 
 ### The state
 
@@ -296,12 +374,10 @@ where up is, the drone falls, and the samples are gathered again.
 
 The drone is expected still during a start, and nothing checks it: a start in
 motion gives an orientation that may be off by any angle, `READY` all the same.
-How long the filter takes to bring it back depends on when the motion ends:
-
-- within about 4 s of the start, the roll and the pitch are back within 2° after 6 s,
-  and the heading within 3° after 15 s;
-- later, the fast speed is over soon or already: after 10 s of motion, the roll and
-  the pitch take 13 s from 30° off, and 26 s from 150°.
+On the ground, the motors cut, the roll and the pitch are back within 2° after 6 s of
+rest, whenever the motion ends, and the heading within 3° after 15 s. Once the drone
+flies, what is left comes back at the slow speed: a third of it after 4 s, two thirds
+after 11 s.
 
 ### The state of the heading
 
@@ -332,6 +408,10 @@ turn come with it, at that time too.
 | `attitude.setpoint` | `throttle`                                             | None    | 1000 Hz      | 0.0001 | 0      |
 | `attitude.thrusts`  | `front_right`, `rear_left`, `front_left`, `rear_right` | None    | 1000 Hz      | 0.0001 | 0      |
 
+With an [observed filter](#the-filter) only, the group `attitude.observed.angles` has its
+angles, with the channels and at the time of `attitude.angles`. A turn where it gives no number
+publishes none.
+
 The offset of the heading puts 0 to 360° on 16 bits. The angles are calculated only
 when their group is on. The thrusts are those given to `motor`: four 0 while the motors
 are cut. Those of a turn that tells no attitude, and the stops of a loss, are not
@@ -348,7 +428,7 @@ the [logs of imu](imu.md#the-logs).
 
 Two failures are logged at their first occurrence since the IMU is `MEASURING`, and
 not at the next ones, at warning: samples that are not finite, and a start that finds
-no gravity.
+no gravity. So is an observed filter that gives no number, once for each start.
 
 ## Debt
 
@@ -358,9 +438,11 @@ no gravity.
   wake-up.
 - The settings of the filter and of the control are constants. TBD: tuned from the
   ground; blocked by `params`, which does not exist yet.
-- The settings of the filter were chosen on made-up motions and on records of the board
-  turned by hand, and those of the control on a calculated drone. TBD: those of a
-  flight; blocked by a drone that flies.
+- The settings of the filter were chosen on made-up motions, on records of the board turned by hand
+  and on flights in simulation, and those of the control on a calculated drone and on these
+  flights. The torque of the spin, `SPIN_GAINS`, is that of the inertias and of the motors of the
+  simulated drone, and `DRAG`, of the Kalman filter, that of its rotors. TBD: those of a flight;
+  blocked by a drone that flies.
 - The longest turn of the loop and the stack left in its thread were not measured on
   the board with the control. TBD: both; blocked by the
   [bench](../../process/tests.md#manual-tests). `attitude-board-check` logs them, but
@@ -382,27 +464,46 @@ None.
   measured with the motors on. The roll and the pitch are safe, as the compass
   never corrects them.
 - **An acceleration with a small tilt.** Under about 18° of tilt with the altitude
-  held, the thrust has a norm close to that of the gravity, and is taken for it:
-  with no drag, 15° held are off by about 3° after 1 s, and 5° after 2 s. The drag
-  of the air makes it less. Every filter of this kind has it; the speed of a GPS
-  corrects it. In the first 10 s after a start, at the fast speed, it is worse: 9°
-  after 1 s, and 13° after 2 s. Nothing here keeps the drone on the ground meanwhile.
+  held, the thrust has a norm close to that of the gravity, and is taken for it. It is at
+  its worst about 10°: with no drag, 10° held are off by 0.7° after 1 s, 3° after 5 s and 6°
+  after 10 s. The drag of the air makes it less. Every filter of this kind has it; the speed
+  of a GPS corrects it.
 - **A turn at the throttle of a hover.** The thrust then has the norm of the gravity
-  whatever the tilt, and is taken for it: during the rolls of the
-  [scripted flight](../../process/tests.md#levels), in simulation, the vertical goes up to
-  27° off. The field then looks too vertical and is refused, and the logs may say that the
-  heading drifts. [The control](#the-control) does not use the orientation, but the ground is
-  shown one that is wrong by as much. A mode that levels the drone would need a better
-  estimator first.
-- **A turn at speed** goes further than asked, by the drag of the rotors: in simulation, from 8.4 m/s,
-  28 % past, then 0.29 s to stop once released ([tests](../../process/tests.md#manual-tests)).
+  whatever the tilt, and is taken for it, by up to 6° in a second. In simulation, two rolls
+  then two flips in a row leave the vertical within 2° for the simple filter.
+- **A drone armed too soon** flies with an offset left on its gyroscope: in flight, the simple
+  filter learns it slowly. In simulation, armed 1 s after the start, its tilt is up to 3.1° off,
+  the most of the [flights played](../../process/sequences.md), and 2.3° in a hover, which slides
+  by 16 m in 20 s. Armed after 15 s, it is 0.9° off at most once the drone rests level.
+- **A fast yaw starts and stops slowly** at a low throttle, as [the mix](#the-mix) keeps the drone
+  from climbing much: the torque around Z is then held at the one of `YAW_ROOM`. In simulation, at
+  the throttle of a hover, the largest rate, 440 °/s, is reached to 90 % after 0.33 s, and stopped
+  to 90 % after 0.23 s. The drone still climbs a little, by 1.4 m/s for two such yaws and their
+  stops.
+- **The drag of the Kalman filter** must be that of the drone. In simulation, a drag taken for
+  half of what it is leaves the tilt up to 19° off, and one taken for its double up to
+  13°, against 3° with the exact one.
+- **The wind** is not known of the Kalman filter: it measures the speed in the air and takes it for
+  that in the room. A gust is taken for a tilt, for a time. The simulation has no wind.
+- **The offset of the accelerometer** is not learnt by the Kalman filter. It is what makes its
+  largest gap in simulation, 3.1°, as the drone climbs fast, and an offset learnt wrong around the
+  vertical in quick changes of side: the drone then yaws by 0.9 °/s with none asked.
+- **A long fall**, the motors on, misleads the Kalman filter for a time, as it counts on a drone that
+  climbs or falls for a while only. On a calculated drone, 4 s on its side at the throttle of a
+  hover make a tilt 6° off, back within 2° in 5 s.
+- **A landing on a slope**, the motors left at the idle, is still a flight for the Kalman filter, up
+  to the cut: it takes the slope for a drag. On a calculated drone, a slope of 5° taken for a
+  flight makes a tilt 14° off.
+- **No filter takes over from the other**: one that goes wrong in flight keeps the drone.
+- **A turn at speed** is less exact, by the drag of the rotors: in simulation, at 13 m/s, a roll at
+  200 °/s goes 11 % past the rate asked, and its stop makes the drone yaw by 16 °/s for a moment.
 - **A drone powered on in the hand**, then put down and armed at once, may be several
   degrees off, and nothing tells it ([the state](#the-state)).
 - **The vibrations of the motors** are not measured. They may take the acceleration
   out of what is accepted as the gravity: the roll and the pitch would then follow
   the gyroscope alone, and nothing tells it.
 - **A calibration that is off** shows in nothing but a wrong attitude. An offset of
-  0.5 °/s left on each axis of the gyroscope makes up to 4° of error in turns. A
+  0.5 °/s left on each axis of the gyroscope makes up to 5.5° of error in turns. A
   board turned around the vertical in the drone gives a heading off by that angle
   ([risks of imu](imu.md#risks)).
 - **A start near metal** gives a wrong heading, `CORRECTED` all the same when the

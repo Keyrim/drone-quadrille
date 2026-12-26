@@ -7,16 +7,26 @@
 // sample. sim publishes the exact state of the drone, which no component reads. With no radio, or
 // one that another program holds, it runs all the same, and no motor turns. It runs until SIGINT or
 // SIGTERM, and ends too when its link with Gazebo ends.
+//
+// Usage: flight-controller-sim [--filter simple|kalman]
+//   --filter  the filter of attitude that flies, simple when it is not given; the other one is
+//             observed, its angles published only
 
 #include "abs_sim_pilot.hpp"
+#include "flying_filter.hpp"
 #include "rc/linux/evdev_radio_port.hpp"
 #include "rc/linux/usb_radio_backend.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "simulated_drone.hpp"
 #include "time/types/clocks.hpp"
 
+#include <cstddef>
 #include <cstdlib>
+#include <iostream>
 #include <memory>
+#include <optional>
+#include <span>
+#include <string_view>
 
 namespace quadrille::diag
 {
@@ -25,6 +35,8 @@ class DiagManager;
 
 namespace
 {
+
+constexpr std::string_view PROGRAM = "flight-controller-sim";
 
 /** @brief The pilot of the radio plugged in by USB, who flies until a signal */
 class UsbPilot final : public quadrille::AbsSimPilot
@@ -65,10 +77,19 @@ class UsbPilot final : public quadrille::AbsSimPilot
 
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    const std::span<char *const> args{argv, static_cast<std::size_t>(argc)};
+    const std::optional<quadrille::FlyingFilter> flying =
+        quadrille::flyingFilterOf(args.subspan(1));
+    if (!flying.has_value())
+    {
+        std::cerr << "usage: " << PROGRAM << " [--filter simple|kalman]\n";
+        return EXIT_FAILURE;
+    }
     const quadrille::RunResult result = quadrille::runSimulatedDrone(
-        "flight-controller-sim",
+        PROGRAM,
+        *flying,
         [](quadrille::time::Clocks clocks, quadrille::diag::DiagManager &diag) {
             return std::make_unique<UsbPilot>(clocks, diag);
         });

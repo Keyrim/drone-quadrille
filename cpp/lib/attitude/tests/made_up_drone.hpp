@@ -89,6 +89,13 @@ class MadeUpDrone
         return m_thrusts;
     }
 
+    /** @brief The torque against a turn around Z of 1 rad/s, in N.m, of the simulated drone:
+     *         measured on its flights */
+    static constexpr float YAW_FRICTION = 0.0057F;
+
+    /** @brief That of this drone */
+    float yawFriction{YAW_FRICTION};
+
   private:
     static constexpr float SPAN = 0.001F;       ///< Between two samples, in seconds
     static constexpr float ARM = 0.0795F;       ///< From the centre to a motor, along X and Y, in m
@@ -128,11 +135,12 @@ class MadeUpDrone
         const imu::Vector3 momentum{.x = INERTIA.x * m_rate.x,
                                     .y = INERTIA.y * m_rate.y,
                                     .z = INERTIA.z * m_rate.z};
-        const imu::Vector3 torque = addScaled({.x = together * ARM * demand.x,
-                                               .y = together * ARM * demand.y,
-                                               .z = together * MOMENT_CONSTANT * demand.z},
-                                              -1.0F,
-                                              cross(m_rate, momentum));
+        const imu::Vector3 torque =
+            addScaled({.x = together * ARM * demand.x,
+                       .y = together * ARM * demand.y,
+                       .z = (together * MOMENT_CONSTANT * demand.z) - (yawFriction * m_rate.z)},
+                      -1.0F,
+                      cross(m_rate, momentum));
         m_rate = addScaled(
             m_rate,
             SPAN,

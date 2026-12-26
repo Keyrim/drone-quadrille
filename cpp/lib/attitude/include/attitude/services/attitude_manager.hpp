@@ -5,6 +5,7 @@
 #include "attitude/models/rate_setpoint.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_estimator.hpp"
+#include "attitude/services/observed_angles.hpp"
 #include "attitude/services/rate_controller.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "imu/models/compass_data.hpp"
@@ -39,6 +40,8 @@ class MotorManager;
 
 namespace quadrille::attitude
 {
+
+class AbsAttitudeFilter;
 
 /**
  * @brief The attitude of the drone, and the loop that calculates it and controls the rates: a turn
@@ -84,16 +87,22 @@ class AttitudeManager : public act::foundation::AbsManager,
      *        outlive the manager
      * @param motor What takes the thrusts, started before the object, whose thread is the only one
      *        that calls its apply(); must outlive the manager
+     * @param filter What makes the orientation from the samples, given nothing by anyone else; must
+     *        outlive the manager
      * @param events The active object whose handler is the manager, started by the program once
      *        init() succeeded; must outlive the manager
      * @param listener Told the attitude, at the end of a turn; must outlive the manager
+     * @param observed A second filter, given what the first one is, whose angles are published and
+     *        change nothing else; nullptr for none, else as filter
      */
     AttitudeManager(time::Clocks clocks,
                     diag::DiagManager &diag,
                     telemetry::TelemetryNode &parent,
                     motor::MotorManager &motor,
+                    AbsAttitudeFilter &filter,
                     act::ao::AbsActiveObject<AttitudeEvent> &events,
-                    AbsAttitudeListener &listener);
+                    AbsAttitudeListener &listener,
+                    AbsAttitudeFilter *observed = nullptr);
 
     /** @brief Nothing special */
     ~AttitudeManager() override = default;
@@ -252,6 +261,7 @@ class AttitudeManager : public act::foundation::AbsManager,
     telemetry::TelemetryGroup m_rate;          ///< The angular rate
     telemetry::TelemetryGroup m_setpointGroup; ///< What is asked of the control
     telemetry::TelemetryGroup m_thrustsGroup;  ///< What motor is given
+    std::optional<ObservedAngles> m_observed;  ///< With an observed filter only
 
     /** @brief Held to write or take the deposits, the setpoint and the last attitude, for a copy
      *         only */

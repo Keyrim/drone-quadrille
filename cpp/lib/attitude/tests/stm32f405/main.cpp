@@ -12,6 +12,7 @@
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/complementary_filter.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/types/heading_state.hpp"
@@ -346,8 +347,14 @@ quadrille::esc::NullEscBackend escBackend;
 quadrille::esc::EscManager escManager{diagManager, escBackend};
 quadrille::motor::MotorManager motorManager{
     diagManager, escManager, quadrille::motor::DRONE_MOTOR_CONFIG};
-AttitudeManager attitudeManager{
-    clocks, diagManager, silentTelemetry.root(), motorManager, attitudeEvents, lastAttitude};
+quadrille::attitude::ComplementaryFilter filter;
+AttitudeManager attitudeManager{clocks,
+                                diagManager,
+                                silentTelemetry.root(),
+                                motorManager,
+                                filter,
+                                attitudeEvents,
+                                lastAttitude};
 CountingListener listener{attitudeManager};
 TimedLoop timedLoop{timers, diagManager, attitudeManager, lastAttitude, listener};
 quadrille::imu::ImuManager imuManager{clocks,

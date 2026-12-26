@@ -79,6 +79,19 @@ namespace
         EXPECT_NEAR(after.heading, 20.0F, TOLERANCE);
     }
 
+    TEST(AttitudeComparisonTest, NoseUpASmallGapIsASmallHeading)
+    {
+        // The two angles of heading say nothing there: a degree of tilt turns them by any angle.
+        const Quaternion exact =
+            product(orientationOf(30.0F), fromRotation({.y = -90.0F * RADIANS}));
+        const Quaternion estimated = product(fromRotation({.x = 1.0F * RADIANS}), exact);
+
+        const AttitudeGap gap = gapOf(estimated, exact);
+
+        EXPECT_NEAR(gap.tilt, 1.0F, TILT_TOLERANCE);
+        EXPECT_NEAR(gap.heading, 0.0F, TILT_TOLERANCE);
+    }
+
     TEST(AttitudeComparisonTest, TwoTimesAreNotCompared)
     {
         AttitudeComparison comparison;

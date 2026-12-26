@@ -2,8 +2,10 @@
 #include "attitude/constants/loop_timings.hpp"
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
+#include "attitude/models/filter_sample.hpp"
 #include "attitude/models/quaternion.hpp"
 #include "attitude/models/rate_setpoint.hpp"
+#include "attitude/services/abs_attitude_filter.hpp"
 #include "attitude/services/attitude_estimator.hpp"
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
@@ -11,6 +13,7 @@
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/types/heading_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
+#include "broken_attitude_filter.hpp"
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "esc/models/esc_commands.hpp"
@@ -20,7 +23,9 @@
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_state.hpp"
 #include "made_up_imu.hpp"
+#include "motor/models/motor_thrusts.hpp"
 #include "motor/services/motor_manager.hpp"
+#include "recording_attitude_filter.hpp"
 #include "recording_attitude_listener.hpp"
 #include "recording_telemetry.hpp"
 #include "telemetry/models/channel_spec.hpp"
@@ -95,6 +100,8 @@ namespace
     constexpr ExpectedGroup SETPOINT{.path = "attitude.setpoint", .channels = SETPOINT_CHANNELS};
     constexpr ExpectedGroup THRUSTS{.path = "attitude.thrusts", .channels = THRUST_CHANNELS};
     constexpr std::array GROUPS{ANGLES, RATE, SETPOINT, THRUSTS};
+    constexpr ExpectedGroup OBSERVED{.path = "attitude.observed.angles",
+                                     .channels = ANGLE_CHANNELS};
 
     /** @brief The natural rate of the groups of attitude, in Hz */
     constexpr std::uint16_t NATURAL_HZ = 1000;
@@ -209,12 +216,45 @@ namespace
     /** @brief The same, and a turn wanted around X, at 1 rad/s */
     constexpr RateSetpoint TURN{.rate = {.x = 1.0F, .y = 0.0F, .z = 0.0F}, .throttle = 0.5F};
 
+    /** @brief A drone that turns around its three axes, in rad/s */
+    constexpr Vector3 SPIN{.x = 1.0F, .y = -0.5F, .z = 0.2F};
+
     /** @brief What a still drone is sent for TURN by the first sample of the control: its
      *         proportional part alone, the right motors down and the left ones up */
     constexpr esc::EscCommands FIRST_OF_TURN{0.5F - PROPORTIONAL_GAINS.x,
                                              0.5F + PROPORTIONAL_GAINS.x,
                                              0.5F + PROPORTIONAL_GAINS.x,
                                              0.5F - PROPORTIONAL_GAINS.x};
+
+    /** @brief Check that the thrusts given to a filter are the commands sent, in the order of the
+     *         outputs */
+    void expectSame(const motor::MotorThrusts &actual, const esc::EscCommands &expected)
+    {
+        EXPECT_EQ(actual.frontRight, expected.at(0));
+        EXPECT_EQ(actual.rearLeft, expected.at(1));
+        EXPECT_EQ(actual.frontLeft, expected.at(2));
+        EXPECT_EQ(actual.rearRight, expected.at(3));
+    }
+
+    /** @brief Check that two filters were given the same samples */
+    void expectSameSamples(const std::vector<FilterSample> &actual,
+                           const std::vector<FilterSample> &expected)
+    {
+        ASSERT_EQ(actual.size(), expected.size());
+        for (std::size_t i = 0; i < expected.size(); ++i)
+        {
+            SCOPED_TRACE(i);
+            expectSameVector(actual[i].angularRate, expected[i].angularRate);
+            expectSameVector(actual[i].acceleration, expected[i].acceleration);
+            EXPECT_EQ(actual[i].span, expected[i].span);
+            expectSame(actual[i].thrusts,
+                       {expected[i].thrusts.frontRight,
+                        expected[i].thrusts.rearLeft,
+                        expected[i].thrusts.frontLeft,
+                        expected[i].thrusts.rearRight});
+            EXPECT_EQ(actual[i].hasTakenOff, expected[i].hasTakenOff);
+        }
+    }
 
     /** @brief How far a command may be from the one expected: the offset learnt is nearly zero */
     constexpr float NEAR = 0.001F;
@@ -223,16 +263,21 @@ namespace
     class AttitudeManagerTest : public testing::Test
     {
       protected:
-        /** @param capacity The most events the object of attitude holds, the one handled included
+        /**
+         * @param capacity The most events the object of attitude holds, the one handled included
+         * @param observed A second filter, observed; nullptr for none
          */
-        explicit AttitudeManagerTest(std::size_t capacity = AttitudeManager::QUEUE_CAPACITY)
+        explicit AttitudeManagerTest(std::size_t capacity = AttitudeManager::QUEUE_CAPACITY,
+                                     AbsAttitudeFilter *observed = nullptr)
             : m_events(capacity),
               m_manager({.system = m_system, .logical = m_logical},
                         m_diag,
                         m_telemetry.root(),
                         m_motor,
+                        m_filter,
                         m_events,
-                        m_listener)
+                        m_listener,
+                        observed)
         {
         }
 
@@ -387,6 +432,7 @@ namespace
          *         outputs */
         motor::MotorManager m_motor{m_diag, m_esc, {.curve = 0.0F}};
         act::ao::ManualActiveObject<AttitudeEvent> m_events;
+        RecordingAttitudeFilter m_filter;
         AttitudeManager m_manager;
         MadeUpImu m_imu;
     };
@@ -399,6 +445,70 @@ namespace
         AttitudeManagerSmallQueueTest()
             : AttitudeManagerTest(1)
         {
+        }
+    };
+
+    /** @brief What a fixture gives its base, made before it */
+    struct ObservedFilter
+    {
+        RecordingAttitudeFilter observed;
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class AttitudeManagerObservingTest : protected ObservedFilter, public AttitudeManagerTest
+    {
+      protected:
+        /** @brief A second filter is observed */
+        AttitudeManagerObservingTest()
+            : AttitudeManagerTest(AttitudeManager::QUEUE_CAPACITY, &observed)
+        {
+        }
+    };
+
+    /** @brief A drone apart from that of a test, to compare a flight with and without a filter
+     *         observed */
+    class DroneApart final : public AttitudeManagerTest
+    {
+      public:
+        explicit DroneApart(AbsAttitudeFilter *observed)
+            : AttitudeManagerTest(AttitudeManager::QUEUE_CAPACITY, observed)
+        {
+        }
+
+        void TestBody() override
+        {
+        }
+
+        /** @brief Start, release the motors, then turn around the three axes for some samples */
+        void fly(std::uint32_t samples)
+        {
+            SetUp();
+            flying(TURN);
+            for (std::uint32_t k = 0; k < samples; ++k)
+            {
+                sample(SPIN, LEVEL_UP);
+                turn();
+            }
+        }
+
+        [[nodiscard]] const std::vector<AttitudeData> &told() const
+        {
+            return m_listener.data;
+        }
+
+        [[nodiscard]] const std::vector<esc::EscCommands> &sent() const
+        {
+            return m_backend.sent;
+        }
+
+        [[nodiscard]] std::size_t observedSamples()
+        {
+            return m_telemetry.samplesOf(OBSERVED.path).size();
+        }
+
+        [[nodiscard]] std::size_t warnings() const
+        {
+            return m_sink.linesWith({"WARN", "attitude: the observed filter gives no number"});
         }
     };
 
@@ -836,6 +946,38 @@ namespace
         }
     }
 
+    TEST_F(AttitudeManagerTest, TheFilterIsGivenTheThrustsOfTheTurnBefore)
+    {
+        flying(TURN);
+        still(1); // the first sample since the release: the turn before stopped the motors
+        expectSame(m_filter.samples.back().thrusts, STOPS);
+        const esc::EscCommands sent = lastSent();
+        ASSERT_GT(sent.at(0), 0.0F);
+
+        still(1);
+
+        expectSame(m_filter.samples.back().thrusts, sent);
+    }
+
+    TEST_F(AttitudeManagerTest, TheFilterIsToldOfTheTakeOff)
+    {
+        // The throttle at 0, a yaw makes two motors push far more than at the take-off.
+        flying({.rate = {.x = 0.0F, .y = 0.0F, .z = 2.0F}, .throttle = 0.0F});
+        still(2);
+        ASSERT_GT(m_filter.samples.back().thrusts.frontLeft, 2.0F * TAKE_OFF_THROTTLE);
+        EXPECT_FALSE(m_filter.samples.back().hasTakenOff);
+
+        m_manager.setSetpoint(HALF_THROTTLE);
+        still(1); // given the turn before, still on the ground
+        EXPECT_FALSE(m_filter.samples.back().hasTakenOff);
+        still(1);
+        EXPECT_TRUE(m_filter.samples.back().hasTakenOff);
+
+        m_motor.cut();
+        still(2);
+        EXPECT_FALSE(m_filter.samples.back().hasTakenOff);
+    }
+
     TEST_F(AttitudeManagerTest, TheBackupSendsTheSameAgain)
     {
         // A turn wanted, which the drone does not make: the control would send others.
@@ -981,7 +1123,7 @@ namespace
 
     TEST_F(AttitudeManagerTest, PublishesTheControl)
     {
-        constexpr RateSetpoint EVERY_AXIS{.rate = {.x = 1.0F, .y = -2.0F, .z = 0.5F},
+        constexpr RateSetpoint EVERY_AXIS{.rate = {.x = 1.0F, .y = -2.0F, .z = 0.25F},
                                           .throttle = 0.4F};
         ready();
         m_manager.setSetpoint(EVERY_AXIS);
@@ -1002,6 +1144,106 @@ namespace
         expectPublished(before + 1);
         expectSetpoint(lastPublished(SETPOINT), last(), EVERY_AXIS);
         expectThrusts(lastPublished(THRUSTS), last(), sent);
+    }
+
+    TEST_F(AttitudeManagerTest, MakesNoObservedGroupWithoutAFilter)
+    {
+        EXPECT_EQ(m_telemetry.group(OBSERVED.path), nullptr);
+    }
+
+    TEST_F(AttitudeManagerObservingTest, MakesTheObservedGroup)
+    {
+        expectGroup(m_telemetry.group(OBSERVED.path), OBSERVED);
+    }
+
+    TEST_F(AttitudeManagerObservingTest, AnObservedFilterIsGivenTheSameCalls)
+    {
+        flying(TURN);
+        for (std::uint32_t k = 1; k <= 100; ++k)
+        {
+            sample(SPIN, LEVEL_UP);
+            if (k % COMPASS_EVERY == 0)
+            {
+                field(LEVEL_FIELD);
+            }
+            turn();
+        }
+        // A field refused by the one that flies is given to the other too.
+        field({});
+        still(1);
+        imuIs(ImuState::LOST);
+        turn();
+        measuring();
+        still(5);
+
+        EXPECT_EQ(observed.starts, 2);
+        EXPECT_EQ(observed.starts, m_filter.starts);
+        ASSERT_GT(observed.samples.size(), 100U);
+        expectSameSamples(observed.samples, m_filter.samples);
+        ASSERT_GT(observed.fields.size(), 1U);
+        ASSERT_EQ(observed.fields.size(), m_filter.fields.size());
+        for (std::size_t i = 0; i < observed.fields.size(); ++i)
+        {
+            expectSameVector(observed.fields[i], m_filter.fields[i]);
+        }
+    }
+
+    TEST_F(AttitudeManagerObservingTest, PublishesTheObservedAngles)
+    {
+        ready();
+        // The two filters calculate the same: one step more sets them apart.
+        observed.step({.angularRate = {.x = 0.5F, .y = 0.0F, .z = 0.0F},
+                       .acceleration = {},
+                       .span = 1.0F,
+                       .thrusts = {}});
+        const std::size_t before = m_telemetry.samplesOf(OBSERVED.path).size();
+
+        still(1);
+
+        ASSERT_EQ(m_telemetry.samplesOf(OBSERVED.path).size(), before + 1);
+        AttitudeData expected = last();
+        expected.orientation = observed.orientation();
+        expectAngles(lastPublished(OBSERVED), expected);
+        expectAngles(lastPublished(ANGLES), last());
+        EXPECT_GT(lastPublished(OBSERVED).values.at(0), lastPublished(ANGLES).values.at(0) + 20.0F);
+    }
+
+    TEST_F(AttitudeManagerObservingTest, ALossForgetsTheObservedAngles)
+    {
+        ready();
+        const std::size_t before = m_telemetry.samplesOf(OBSERVED.path).size();
+
+        imuIs(ImuState::LOST);
+        turn();
+        imuIs(ImuState::MEASURING);
+        turn();
+        sample({}, LEVEL_UP);
+        turn();
+
+        EXPECT_EQ(m_telemetry.samplesOf(OBSERVED.path).size(), before);
+    }
+
+    TEST(AttitudeManagerObservedTest, ABrokenObservedFilterChangesNothing)
+    {
+        constexpr std::uint32_t SAMPLES = 100;
+        BrokenAttitudeFilter broken;
+        DroneApart alone(nullptr);
+        DroneApart observing(&broken);
+
+        alone.fly(SAMPLES);
+        observing.fly(SAMPLES);
+
+        ASSERT_GT(alone.told().size(), std::size_t{SAMPLES});
+        ASSERT_EQ(observing.told().size(), alone.told().size());
+        for (std::size_t i = 0; i < alone.told().size(); ++i)
+        {
+            SCOPED_TRACE(i);
+            expectSameAttitude(observing.told()[i], alone.told()[i]);
+        }
+        EXPECT_EQ(observing.sent(), alone.sent());
+        EXPECT_EQ(observing.observedSamples(), 0U);
+        EXPECT_EQ(observing.warnings(), 1U);
+        EXPECT_EQ(alone.warnings(), 0U);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
