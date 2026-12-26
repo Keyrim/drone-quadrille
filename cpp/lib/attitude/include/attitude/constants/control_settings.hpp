@@ -55,6 +55,11 @@ inline constexpr act::os::Clock::duration MOST_CONTROL_SPAN{std::chrono::millise
  *         integral would make it jump */
 inline constexpr float TAKE_OFF_THROTTLE = 0.10F;
 
+/** @brief The time constant at which the integral goes back to 0 for a drone that may be landed, in
+ *         seconds: short enough for the motors to idle soon after a landing, long enough for a
+ *         throttle down for a moment in flight to change little */
+inline constexpr float LANDED_FADE = 0.5F;
+
 /** @brief The demand around Z that is always given, when the thrusts can: it may move the throttle.
  *         More is given only when the throttle leaves the room for it, as a yaw takes much thrust
  *         for a small torque: it would lift the drone */

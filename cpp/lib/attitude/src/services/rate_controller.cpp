@@ -74,7 +74,8 @@ bool RateController::hasTakenOff() const
 
 motor::MotorThrusts RateController::update(const RateSetpoint &setpoint,
                                            const imu::Vector3 &rate,
-                                           act::os::Clock::time_point time)
+                                           act::os::Clock::time_point time,
+                                           bool mayBeLanded)
 {
     const RateSetpoint wanted = isFinite(setpoint) ? setpoint : RateSetpoint{};
     const imu::Vector3 error = addScaled(wanted.rate, -1.0F, rate);
@@ -93,7 +94,12 @@ motor::MotorThrusts RateController::update(const RateSetpoint &setpoint,
         // drone yaws. A roll and a pitch leave its torque as it is.
         m_memory.integral =
             rotate(fromRotation({.x = 0.0F, .y = 0.0F, .z = -span * rate.z}), m_memory.integral);
-        if (m_memory.hasTakenOff && !m_memory.wasReduced)
+        if (mayBeLanded)
+        {
+            m_memory.integral =
+                addScaled({}, LANDED_FADE / (LANDED_FADE + span), m_memory.integral);
+        }
+        else if (m_memory.hasTakenOff && !m_memory.wasReduced)
         {
             const imu::Vector3 move = addScaled(wanted.rate, -1.0F, m_memory.setpoint);
             const imu::Vector3 shares{.x = shareOf(move.x),

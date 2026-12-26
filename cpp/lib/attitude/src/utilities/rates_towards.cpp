@@ -25,6 +25,10 @@ namespace
     /** @brief The sine of a gap under which its axis is only rounding */
     constexpr float LEAST_SINE = 1e-6F;
 
+    /** @brief The cosine of 60 degrees, past the most lean of the sticks. Farther, X and Y follow a
+     *         yaw less and less: on its side, no turn around them makes up for one around Z */
+    constexpr float LEAST_UPRIGHT = 0.5F;
+
     bool isFinite(const AngleSetpoint &setpoint)
     {
         return std::isfinite(setpoint.aroundX) && std::isfinite(setpoint.aroundY) &&
@@ -55,10 +59,18 @@ namespace
         return addScaled({}, rate / sine, axis);
     }
 
+    /** @brief The rate around the vertical that a drone flies, when it turns so that its lean
+     * stays: its rate around Z over the cosine of its lean */
+    float yawFlown(const Vector3 &rate, const Vector3 &up)
+    {
+        return rate.z * up.z / std::max(up.z * up.z, LEAST_UPRIGHT * LEAST_UPRIGHT);
+    }
+
 } // namespace
 
 RateSetpoint ratesTowards(const AngleSetpoint &setpoint,
                           const Quaternion &orientation,
+                          const Vector3 &rate,
                           bool hasTakenOff)
 {
     if (!isFinite(setpoint))
@@ -70,7 +82,9 @@ RateSetpoint ratesTowards(const AngleSetpoint &setpoint,
         return {.rate = addScaled({}, setpoint.aroundVertical, Z), .throttle = setpoint.throttle};
     }
     const Vector3 up = rotate(inverse(orientation), Z);
-    return {.rate = addScaled(levellingRate(upAsked(setpoint), up), setpoint.aroundVertical, up),
+    const float flown = yawFlown(rate, up);
+    const Vector3 yaw{.x = flown * up.x, .y = flown * up.y, .z = setpoint.aroundVertical * up.z};
+    return {.rate = addScaled(levellingRate(upAsked(setpoint), up), 1.0F, yaw),
             .throttle = setpoint.throttle};
 }
 

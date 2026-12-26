@@ -15,6 +15,7 @@
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/types/heading_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
+#include "attitude/utilities/rotations.hpp"
 #include "broken_attitude_filter.hpp"
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
@@ -329,7 +330,7 @@ namespace
         {
             for (std::uint32_t k = 0; k < samples; ++k)
             {
-                sample({}, LEVEL_UP);
+                sample({}, m_acceleration);
                 turn();
             }
         }
@@ -342,7 +343,7 @@ namespace
             turn();
             for (std::uint32_t k = 1; k <= AttitudeEstimator::START_SAMPLES; ++k)
             {
-                sample({}, LEVEL_UP);
+                sample({}, m_acceleration);
                 if (k % COMPASS_EVERY == 0)
                 {
                     field(north);
@@ -443,6 +444,7 @@ namespace
         RecordingAttitudeFilter m_filter;
         AttitudeManager m_manager;
         MadeUpImu m_imu;
+        Vector3 m_acceleration{LEVEL_UP}; ///< What the drone measures while it is still
     };
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
@@ -804,6 +806,83 @@ namespace
         const esc::EscCommands sent = lastSent();
         EXPECT_GT(sent.at(1), sent.at(0) + NEAR);
         EXPECT_GT(sent.at(2), sent.at(3) + NEAR);
+    }
+
+    TEST_F(AttitudeManagerTest, TheLeanOfTheDroneCounts)
+    {
+        // The nose 60 degrees to the left of the east, then the right side down by 0.3 rad.
+        const Quaternion orientation = product(fromRotation({.x = 0.0F, .y = 0.0F, .z = 1.047F}),
+                                               fromRotation({.x = 0.3F, .y = 0.0F, .z = 0.0F}));
+        m_acceleration = rotate(inverse(orientation), LEVEL_UP);
+        ready(rotate(inverse(orientation), {.x = 0.0F, .y = 21.0F, .z = -43.0F}));
+        m_motor.release();
+
+        for (const float asked : {0.0F, 0.3F, 0.4F})
+        {
+            SCOPED_TRACE(asked);
+            m_manager.setSetpoint(AngleSetpoint{.aroundX = asked, .throttle = 0.5F});
+            still(2); // the first turn is the one of the take-off
+
+            const telemetry::PublishedSample rates = lastPublished(SETPOINT);
+            ASSERT_EQ(rates.values.size(), 4U);
+            EXPECT_NEAR(rates.values[0], ANGLE_GAIN * (asked - 0.3F), 0.02F);
+            EXPECT_NEAR(rates.values[1], 0.0F, 0.02F);
+            EXPECT_NEAR(rates.values[2], 0.0F, 0.02F);
+        }
+    }
+
+    TEST_F(AttitudeManagerTest, TheYawFlownCounts)
+    {
+        const Quaternion orientation = fromRotation({.x = 0.5F, .y = 0.0F, .z = 0.0F});
+        m_acceleration = rotate(inverse(orientation), LEVEL_UP);
+        ready(rotate(inverse(orientation), {.x = 0.0F, .y = 21.0F, .z = -43.0F}));
+        m_manager.setSetpoint(
+            AngleSetpoint{.aroundX = 0.5F, .aroundVertical = 1.0F, .throttle = 0.5F});
+        m_motor.release();
+        still(2);
+
+        // Not yawing yet, the drone keeps its lean by turning around nothing else.
+        const telemetry::PublishedSample rates = lastPublished(SETPOINT);
+        ASSERT_EQ(rates.values.size(), 4U);
+        EXPECT_NEAR(rates.values[1], 0.0F, 0.02F);
+        EXPECT_NEAR(rates.values[2], std::cos(0.5F), 0.02F);
+
+        sample({.x = 0.0F, .y = 0.0F, .z = std::cos(0.5F)}, m_acceleration);
+        turn();
+        EXPECT_NEAR(lastPublished(SETPOINT).values.at(1), std::sin(0.5F), 0.02F);
+    }
+
+    TEST_F(AttitudeManagerTest, NoMotorSpeedsUpOnTheGround)
+    {
+        // Landed on a slope of 0.1 rad: the drone cannot level itself, and its integral grew as it
+        // touched the ground. Then the throttle is down.
+        flying(AngleSetpoint{.aroundX = 0.1F, .throttle = 0.15F});
+        still(500);
+        EXPECT_GT(lastSent().at(1), 0.20F);
+        m_manager.setSetpoint(AngleSetpoint{.aroundX = 0.1F, .throttle = 0.0F});
+        still(4000);
+
+        // The idle, and the proportional alone on the low side.
+        forgetSent();
+        still(1);
+        const float low = IDLE_THRUST + (2.0F * PROPORTIONAL_GAINS.x * ANGLE_GAIN * 0.1F);
+        expectSentOnce({IDLE_THRUST, low, low, IDLE_THRUST});
+    }
+
+    TEST_F(AttitudeManagerTest, TheIntegralGoesOnInFlight)
+    {
+        flying(AngleSetpoint{.aroundX = 0.1F, .throttle = 0.5F});
+        still(200);
+        const float before = lastSent().at(1);
+        still(200);
+        EXPECT_GT(lastSent().at(1), before + (10.0F * NEAR));
+
+        // In acro, with no throttle too: a flip is made so.
+        m_manager.setSetpoint(RateSetpoint{.rate = {.x = 0.2F, .y = 0.0F, .z = 0.0F}});
+        still(200);
+        const float inAcro = lastSent().at(1);
+        still(200);
+        EXPECT_GT(lastSent().at(1), inAcro + NEAR);
     }
 
     TEST_F(AttitudeManagerTest, PublishesTheWantedAnglesOfTheTurn)

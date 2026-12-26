@@ -45,7 +45,7 @@ namespace
 
     TEST(RatesTowardsTest, LevelAsksNothing)
     {
-        expectRate(ratesTowards({}, {}, true), {});
+        expectRate(ratesTowards({}, {}, {}, true), {});
     }
 
     TEST(RatesTowardsTest, EachAngleTurnsItsAxis)
@@ -53,16 +53,16 @@ namespace
         for (const float sign : {1.0F, -1.0F})
         {
             SCOPED_TRACE(sign);
-            expectRate(ratesTowards({.aroundX = sign * 10.0F * DEG}, {}, true),
+            expectRate(ratesTowards({.aroundX = sign * 10.0F * DEG}, {}, {}, true),
                        {.x = sign * 80.0F * DEG, .y = 0.0F, .z = 0.0F});
-            expectRate(ratesTowards({.aroundY = sign * 10.0F * DEG}, {}, true),
+            expectRate(ratesTowards({.aroundY = sign * 10.0F * DEG}, {}, {}, true),
                        {.x = 0.0F, .y = sign * 80.0F * DEG, .z = 0.0F});
         }
     }
 
     TEST(RatesTowardsTest, TheThrottleIsKept)
     {
-        EXPECT_FLOAT_EQ(ratesTowards({.throttle = 0.3F}, {}, true).throttle, 0.3F);
+        EXPECT_FLOAT_EQ(ratesTowards({.throttle = 0.3F}, {}, {}, true).throttle, 0.3F);
     }
 
     TEST(RatesTowardsTest, TheHeadingDoesNotCount)
@@ -72,7 +72,7 @@ namespace
             SCOPED_TRACE(heading);
             const Quaternion orientation =
                 product(turned(0.0F, 0.0F, heading), turned(5.0F, 0.0F, 0.0F));
-            expectRate(ratesTowards({.aroundX = 20.0F * DEG}, orientation, true),
+            expectRate(ratesTowards({.aroundX = 20.0F * DEG}, orientation, {}, true),
                        {.x = 120.0F * DEG, .y = 0.0F, .z = 0.0F});
         }
     }
@@ -82,13 +82,13 @@ namespace
         const Quaternion orientation =
             product(turned(0.0F, -30.0F, 0.0F), turned(20.0F, 0.0F, 0.0F));
         expectRate(
-            ratesTowards({.aroundX = 20.0F * DEG, .aroundY = -30.0F * DEG}, orientation, true),
+            ratesTowards({.aroundX = 20.0F * DEG, .aroundY = -30.0F * DEG}, orientation, {}, true),
             {});
     }
 
     TEST(RatesTowardsTest, TheRateIsBounded)
     {
-        expectRate(ratesTowards({.aroundX = 55.0F * DEG}, {}, true),
+        expectRate(ratesTowards({.aroundX = 55.0F * DEG}, {}, {}, true),
                    {.x = 400.0F * DEG, .y = 0.0F, .z = 0.0F});
     }
 
@@ -100,7 +100,7 @@ namespace
                                                      {.w = 0.0F, .x = 1.0F, .y = 0.0F, .z = 0.0F}};
         for (const Quaternion &orientation : orientations)
         {
-            const Vector3 rate = ratesTowards({}, orientation, true).rate;
+            const Vector3 rate = ratesTowards({}, orientation, {}, true).rate;
             EXPECT_TRUE(std::isfinite(rate.x) && std::isfinite(rate.y) && std::isfinite(rate.z));
             EXPECT_NEAR(norm(rate), 400.0F * DEG, NEAR);
         }
@@ -108,16 +108,39 @@ namespace
 
     TEST(RatesTowardsTest, TheYawIsAroundTheVertical)
     {
-        expectRate(ratesTowards({.aroundY = 30.0F * DEG, .aroundVertical = 1.0F},
-                                turned(0.0F, 30.0F, 0.0F),
-                                true),
-                   {.x = -0.5F, .y = 0.0F, .z = 0.8660F});
+        const AngleSetpoint setpoint{.aroundY = 30.0F * DEG, .aroundVertical = 1.0F};
+        const Quaternion orientation = turned(0.0F, 30.0F, 0.0F);
+        // Only what the drone yaws moves its lean: around X, it follows the rate flown.
+        for (const float flown : {0.0F, 0.5F, 1.0F, 1.5F})
+        {
+            SCOPED_TRACE(flown);
+            expectRate(ratesTowards(setpoint,
+                                    orientation,
+                                    {.x = 0.0F, .y = 0.0F, .z = flown * 0.8660F},
+                                    true),
+                       {.x = -0.5F * flown, .y = 0.0F, .z = 0.8660F});
+        }
+    }
+
+    TEST(RatesTowardsTest, AYawOnItsSideIsBounded)
+    {
+        // Around 90 degrees of lean, no turn around X and Y makes up for one around Z.
+        for (const float lean : {60.0F, 80.0F, 89.9F, 90.0F, 90.1F, 100.0F, 120.0F})
+        {
+            SCOPED_TRACE(lean);
+            const Quaternion orientation = turned(lean, 0.0F, 0.0F);
+            const Vector3 still = ratesTowards({}, orientation, {}, true).rate;
+            const Vector3 yawing =
+                ratesTowards({}, orientation, {.x = 0.0F, .y = 0.0F, .z = 1.0F}, true).rate;
+            EXPECT_LE(norm(addScaled(yawing, -1.0F, still)), 2.0F);
+        }
     }
 
     TEST(RatesTowardsTest, NothingLevelsBeforeTheTakeOff)
     {
         const RateSetpoint rates = ratesTowards({.aroundVertical = 1.0F, .throttle = 0.05F},
                                                 turned(24.0F, 0.0F, 0.0F),
+                                                {.x = 0.1F, .y = 0.1F, .z = 1.0F},
                                                 false);
         expectRate(rates, {.x = 0.0F, .y = 0.0F, .z = 1.0F});
         EXPECT_FLOAT_EQ(rates.throttle, 0.05F);
@@ -140,7 +163,7 @@ namespace
                 setpoint.*field = wrong;
                 for (const bool hasTakenOff : {false, true})
                 {
-                    const RateSetpoint rates = ratesTowards(setpoint, {}, hasTakenOff);
+                    const RateSetpoint rates = ratesTowards(setpoint, {}, {}, hasTakenOff);
                     expectRate(rates, {});
                     EXPECT_EQ(rates.throttle, 0.0F);
                 }
@@ -165,7 +188,8 @@ namespace
         /** @brief Be asked for a millisecond, and turn */
         void step(const AngleSetpoint &setpoint)
         {
-            m_drone.step(ratesTowards(setpoint, m_orientation, m_controller.hasTakenOff()));
+            m_drone.step(
+                ratesTowards(setpoint, m_orientation, m_drone.rate(), m_controller.hasTakenOff()));
             const Vector3 rate = m_drone.rate();
             m_orientation = normalized(product(
                 m_orientation,
@@ -278,6 +302,38 @@ namespace
             const Vector3 up = drone.up();
             ASSERT_LE(std::atan2(norm(cross(wanted, up)), dot(wanted, up)) / DEG, 4.0F)
                 << ms << " ms";
+        }
+    }
+
+    /** @brief The furthest that a drone goes from a lean asked, nose down, in degrees, in a yaw of
+     *         1.5 s then in the second that follows, at the throttle of a hover */
+    float lostInAYaw(float lean, float yaw)
+    {
+        LeaningDrone drone;
+        AngleSetpoint setpoint{.aroundY = lean * DEG, .throttle = 0.143F / std::cos(lean * DEG)};
+        for (int ms = 1; ms <= 1000; ++ms)
+        {
+            drone.step(setpoint);
+        }
+        const Vector3 wanted{.x = -std::sin(lean * DEG), .y = 0.0F, .z = std::cos(lean * DEG)};
+        float most = 0.0F;
+        for (int ms = 1; ms <= 2500; ++ms)
+        {
+            setpoint.aroundVertical = ms <= 1500 ? yaw * DEG : 0.0F;
+            drone.step(setpoint);
+            const Vector3 up = drone.up();
+            most = std::max(most, std::atan2(norm(cross(wanted, up)), dot(wanted, up)) / DEG);
+        }
+        return most;
+    }
+
+    TEST(AngleLoopTest, KeepsItsLeanInAFastYaw)
+    {
+        for (const float yaw : {90.0F, 400.0F, 670.0F, -670.0F})
+        {
+            SCOPED_TRACE(yaw);
+            EXPECT_LE(lostInAYaw(30.0F, yaw), 5.0F);
+            EXPECT_LE(lostInAYaw(55.0F, yaw), 10.0F);
         }
     }
 

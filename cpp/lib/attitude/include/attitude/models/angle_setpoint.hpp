@@ -4,7 +4,9 @@ namespace quadrille::attitude
 {
 
 /** @brief What is asked of the control of the angles; by default, to be level, with no yaw and no
- *         throttle */
+ *         throttle
+ *  @note The two angles are those of a drone turned from the level around Y, then around its own X,
+ *        as the pitch and the roll of Angles. */
 struct AngleSetpoint
 {
     float aroundX{0};        ///< The angle wanted, in rad: positive, the right side down

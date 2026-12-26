@@ -1,6 +1,7 @@
 #include "attitude/services/attitude_manager.hpp"
 
 #include "attitude/constants/angle_channels.hpp"
+#include "attitude/constants/control_settings.hpp"
 #include "attitude/constants/loop_timings.hpp"
 #include "attitude/models/angle_setpoint.hpp"
 #include "attitude/models/angles.hpp"
@@ -250,7 +251,11 @@ AttitudeManager::Asked AttitudeManager::control()
     const RateSetpoint rates = ratesOf(setpoint);
     if (!isStopped && m_told.has_value() && m_told->angularRate.has_value())
     {
-        m_thrusts = m_controller.update(rates, *m_told->angularRate, m_told->time);
+        // Landed, the throttle down, the drone cannot turn to the angles asked: the integral would
+        // speed its motors up until they are cut.
+        const bool mayBeLanded =
+            std::holds_alternative<AngleSetpoint>(setpoint) && rates.throttle <= TAKE_OFF_THROTTLE;
+        m_thrusts = m_controller.update(rates, *m_told->angularRate, m_told->time, mayBeLanded);
     }
     // Else no new rate to control from: the same thrusts again, so that the hold of esc goes on
     // until imu says that it is lost. What fails is logged by esc (CPP-18).
@@ -265,11 +270,15 @@ RateSetpoint AttitudeManager::ratesOf(const Setpoint &setpoint) const
         return *rates;
     }
     const auto *const angles = std::get_if<AngleSetpoint>(&setpoint);
-    if (angles == nullptr || !m_told.has_value() || !m_told->orientation.has_value())
+    if (angles == nullptr || !m_told.has_value() || !m_told->orientation.has_value() ||
+        !m_told->angularRate.has_value())
     {
         return {};
     }
-    return ratesTowards(*angles, *m_told->orientation, m_controller.hasTakenOff());
+    return ratesTowards(*angles,
+                        *m_told->orientation,
+                        *m_told->angularRate,
+                        m_controller.hasTakenOff());
 }
 
 void AttitudeManager::publish(const AttitudeData &data, const Asked &asked)

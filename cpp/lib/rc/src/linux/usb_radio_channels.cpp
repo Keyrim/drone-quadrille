@@ -22,7 +22,8 @@ namespace
     /** @brief The fewest axes of a radio: the four sticks, and a switch */
     constexpr std::size_t FEWEST_AXES = 5;
 
-    /** @brief The channels that rc uses, as numbered on the radio */
+    /** @brief The channels whose input a radio must have, as numbered on the radio. Not that of the
+     *         mode: a radio without it flies in acro */
     constexpr std::array<std::size_t, 5> USED_CHANNELS{
         ROLL_CHANNEL, PITCH_CHANNEL, THROTTLE_CHANNEL, YAW_CHANNEL, ARM_CHANNEL};
 
