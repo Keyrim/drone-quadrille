@@ -223,9 +223,9 @@ find each other by the beacons each broadcasts to the port of the
 discovery, `QUADRILLE_DATALINK_PORT` of
 [default.cmake](../../cpp/config/default.cmake)
 ([datalink](../architecture/components/datalink.md#the-transports)). The
-simulated drone logs `heartbeat <n>` every second, so that its lines keep
-reaching the file while the `backend` is away. TBD: whether this line
-stays; blocked by the owner's choice.
+simulated drone logs from info up: its debug lines, `heartbeat <n>` every
+second among them, show once the level is changed in
+[simulated_drone.cpp](../../cpp/app/flight-controller/sim/simulated_drone.cpp).
 
 ### Fly with the radio
 

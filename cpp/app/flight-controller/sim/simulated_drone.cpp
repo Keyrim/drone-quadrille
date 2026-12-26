@@ -37,6 +37,7 @@
 #include "time/types/clocks.hpp"
 
 #include <act_ao/active_object.hpp>
+#include <act_foundation/logger/logs_level.hpp>
 #include <act_timer/timer_manager.hpp>
 
 // The POSIX signals, which <csignal> does not declare.
@@ -83,8 +84,7 @@ namespace
     /** @brief The time between two publications of the counters of datalink, which is the time a
      *         signal is waited for */
     constexpr long COUNTERS_PERIOD_MS = 100;
-    /** @brief The beats of the counters between two lines that tell the program runs, so that the
-     *         backend has lines to receive when it comes back */
+    /** @brief The beats of the counters between two lines, in debug, that tell the program runs */
     constexpr std::uint32_t BEATS_PER_HEARTBEAT = 10;
     constexpr long MS_PER_SECOND = 1000;
     constexpr long NS_PER_MS = 1000000;
@@ -160,6 +160,8 @@ RunResult runSimulatedDrone(std::string_view program,
         std::cerr << program << ": the logs did not start\n";
         return RunResult::FAILED;
     }
+    // Its debug lines are for who works on it: set DEBG here to read them.
+    diag.rootLogger().setLevel(act::foundation::LogsLevel::INFO);
 
     // The data link: one link, on the port of the discovery, where the backend and the other
     // drones are found by their beacons: no address is known in advance. Its thread is made
@@ -333,7 +335,7 @@ RunResult runSimulatedDrone(std::string_view program,
                                       uplink.samplesCounters());
             if (beats % BEATS_PER_HEARTBEAT == 0)
             {
-                diag.rootLogger().info() << "heartbeat " << beats / BEATS_PER_HEARTBEAT;
+                diag.rootLogger().debug() << "heartbeat " << beats / BEATS_PER_HEARTBEAT;
             }
             const quadrille::sim::LinkState gazebo = sim.linkState();
             if (gazebo != quadrille::sim::LinkState::JOINED)
