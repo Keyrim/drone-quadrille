@@ -16,6 +16,7 @@ add_library(quadrille-attitude STATIC
     src/types/heading_state.cpp
     src/utilities/angles_of.cpp
     src/utilities/mix.cpp
+    src/utilities/rates_towards.cpp
     src/utilities/rotations.cpp
 )
 target_include_directories(quadrille-attitude PUBLIC include)
@@ -51,6 +52,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_kalman_filter.cpp
             tests/test_mix.cpp
             tests/test_rate_controller.cpp
+            tests/test_rates_towards.cpp
             tests/test_recorded_flight.cpp
             tests/test_rotations.cpp
             tests/test_tracked_orientation.cpp

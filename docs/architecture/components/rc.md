@@ -55,6 +55,7 @@ each other. Each listener receives one model, `RcData`
     stick to the right, forward, to the right;
   - throttle, from 0, stick down, to 1, stick up;
   - the arm switch: armed or not;
+  - the mode switch: angle or acro;
 - the 14 channels as received, in µs, channel 1 first, empty with the
   commands.
 
@@ -78,10 +79,12 @@ The commands are made from the channels of a frame by
 - throttle: (µs − 1000) / 1000;
 - each held within its range, as a radio may go past its ends;
 - the arm switch armed strictly above 1500 µs: a switch in the center is
-  not armed.
+  not armed;
+- the mode switch in angle strictly above 1500 µs, else in acro: an input
+  that is missing reads 1000 µs, so acro, the mode that needs no attitude.
 
 No dead band and no expo: they are choices of the flight, not of the
-radio. The channels, their ends and the arm threshold are constants of
+radio. The channels, their ends and the two thresholds are constants of
 [rc_constants.hpp](../../../cpp/lib/rc/include/rc/constants/rc_constants.hpp)
 until `params` exists ([debt](#debt)):
 
@@ -89,11 +92,13 @@ until `params` exists ([debt](#debt)):
 | ------------------------------------------------------------------ | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `ROLL_CHANNEL`, `PITCH_CHANNEL`, `THROTTLE_CHANNEL`, `YAW_CHANNEL` | 1, 2, 3, 4                    | The order of FlySky by default.                                                          |
 | `ARM_CHANNEL`                                                      | 5                             | The arm switch, switch A of the radio.                                                   |
+| `MODE_CHANNEL`                                                     | 6                             | The mode switch, switch B of the radio.                                                  |
 | `CHANNEL_MIN_US`, `CHANNEL_CENTER_US`, `CHANNEL_MAX_US`            | 1000, 1500, 2000 µs           | The ends of the sticks of the radio, as set.                                             |
 | `ARM_THRESHOLD_US`                                                 | 1500 µs, armed strictly above | The center: a switch in the center is not armed.                                         |
+| `MODE_THRESHOLD_US`                                                | 1500 µs, angle strictly above | The center: a switch in the center asks for acro.                                        |
 | `LOSS_TIMEOUT`                                                     | 200 ms, on the system clock   | The loss timeout of the [failsafe](../../specs/scenarios/failsafe.md#prerequisite-lost). |
 
-The order of the sticks, their signs and the channel of the arm switch are
+The order of the sticks, their signs and the channels of the switches are
 checked on the bench ([tests](../../process/tests.md#manual-tests)). A
 stick that goes the wrong way is reversed on the radio, as FPV radios are
 set, not in `rc`: the settings of the radio that `rc` expects are in
@@ -186,7 +191,7 @@ comes about every 7 ms:
 | 30, 31  | The checksum, low byte first: `0xFFFF` minus the sum of the 30 bytes before it.              |
 
 Some receivers send the channels 15 to 18 in the 4 high bits of the
-channels, as Betaflight reads them: `rc` ignores them, as it needs 5 of
+channels, as Betaflight reads them: `rc` ignores them, as it needs 6 of
 the 14.
 
 `IbusDecoder`
@@ -275,7 +280,8 @@ in the order of the numbers of the devices. It takes the first one that:
   gamepad, nothing that is touched;
 - has each input that the map below gives to the sticks and to the arm
   switch: another joystick is refused, rather than flown with a stick that is
-  missing;
+  missing. The input of the mode switch is not asked for: a radio without it
+  flies in acro;
 - declares, for each of its axes to which the map gives a travel, the range on
   which that travel was measured, 0 to 254 for the FS-i6S. This tells the radio
   from a gamepad, which has the same axes, of another range: read with the travel
@@ -407,6 +413,7 @@ frame. A change of state publishes nothing.
 | ------------- | ---------------------------------- | ---- | ------------ | ------ | ------ |
 | `rc.commands` | `roll`, `pitch`, `yaw`, `throttle` | None | 143 Hz       | 0.0001 | 0      |
 | `rc.commands` | `armed`, 1 when armed, else 0      | None | 143 Hz       | 1      | 0      |
+| `rc.commands` | `angle`, 1 in angle, 0 in acro     | None | 143 Hz       | 1      | 0      |
 
 ### The logs
 

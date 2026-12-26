@@ -267,6 +267,26 @@
       <pose>24 10 8 0 0 0</pose>
     </include>
 
+    <!--
+      Behind the drone, three slopes that climb to the west, to land on and to arm from. The drone
+      arms under 25 degrees: not on the last one.
+    -->
+    <include>
+      <uri>model://slope</uri>
+      <name>slope_10_deg</name>
+      <pose degrees="true">-8 3 0 0 -10 180</pose>
+    </include>
+    <include>
+      <uri>model://slope</uri>
+      <name>slope_20_deg</name>
+      <pose degrees="true">-8 9 0 0 -20 180</pose>
+    </include>
+    <include>
+      <uri>model://slope</uri>
+      <name>slope_30_deg</name>
+      <pose degrees="true">-8 15 0 0 -30 180</pose>
+    </include>
+
     <!-- On the ground, facing east. -->
     <include>
       <uri>model://quad</uri>

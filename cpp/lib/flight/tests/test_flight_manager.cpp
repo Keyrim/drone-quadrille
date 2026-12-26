@@ -14,6 +14,7 @@
 #include "esc/models/esc_commands.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "fake_esc_backend.hpp"
+#include "flight/constants/stick_rates.hpp"
 #include "flight/services/flight_manager.hpp"
 #include "flight/utilities/setpoint_of.hpp"
 #include "imu/models/vector3.hpp"
@@ -23,6 +24,7 @@
 #include "rc/models/rc_commands.hpp"
 #include "rc/types/rc_state.hpp"
 #include "recording_telemetry.hpp"
+#include "telemetry/models/channel_spec.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 
 #include <gtest/gtest.h>
@@ -65,6 +67,10 @@ namespace
     constexpr rc::RcCommands OFF{.armed = false};
     constexpr rc::RcCommands ON{.armed = true};
 
+    /** @brief The same, the mode switch on angle */
+    constexpr rc::RcCommands ANGLE_OFF{.armed = false, .angle = true};
+    constexpr rc::RcCommands ANGLE_ON{.armed = true, .angle = true};
+
     /** @brief The time between two frames of the radio */
     constexpr act::os::Clock::duration FRAME_PERIOD{std::chrono::milliseconds{7}};
 
@@ -77,6 +83,10 @@ namespace
     /** @brief The group of flight, and its natural rate, in Hz */
     constexpr std::string_view STATE = "flight.state";
     constexpr std::uint16_t STATE_HZ = 143;
+
+    /** @brief The groups of attitude: what it was asked in angle, and the rates it asked for */
+    constexpr std::string_view WANTED = "attitude.wanted.angles";
+    constexpr std::string_view RATES = "attitude.setpoint";
 
     /** @brief The arm switch on, and a throttle */
     constexpr rc::RcCommands onAt(float throttle)
@@ -95,6 +105,15 @@ namespace
             }
         }
         return true;
+    }
+
+    /** @brief Check a channel that is 1 or 0 */
+    void expectSwitch(const telemetry::ChannelSpec &channel, const char *name)
+    {
+        EXPECT_STREQ(channel.name, name);
+        EXPECT_STREQ(channel.unit, "");
+        EXPECT_FLOAT_EQ(channel.scale, 1.0F);
+        EXPECT_FLOAT_EQ(channel.offset, 0.0F);
     }
 
     /** @brief flight over the true attitude and motor: the test plays rc, imu and the ESC */
@@ -241,13 +260,41 @@ namespace
         }
 
         /** @brief Check how many samples flight.state has, and that the last one is of the last
-         * call of rc: its time, and whether the drone is armed */
-        void expectPublished(std::size_t count, float armed)
+         * call of rc: its time, whether the drone is armed, and whether in angle */
+        void expectPublished(std::size_t count, float armed, float angle = 0.0F)
         {
             const std::vector<telemetry::PublishedSample> published = m_telemetry.samplesOf(STATE);
             ASSERT_EQ(published.size(), count);
             EXPECT_EQ(published.back().time, m_time);
-            EXPECT_EQ(published.back().values, std::vector<float>{armed});
+            EXPECT_EQ(published.back().values, (std::vector<float>{armed, angle}));
+        }
+
+        /** @brief Ready to arm, the link up, the telemetry on */
+        void readyToArm()
+        {
+            readyAt(0.0F);
+            linkIs(RcState::RECEIVING);
+            m_sink.lines.clear();
+            m_telemetry.turnOn();
+        }
+
+        /** @brief Check that the drone has just armed, in a mode, with one log */
+        void expectArmedIn(std::string_view mode)
+        {
+            EXPECT_FALSE(m_motor.isCut());
+            EXPECT_EQ(m_sink.linesWith({"INFO", " flight: armed in ", mode}), 1U);
+            EXPECT_EQ(linesOfFlight(), 1U);
+            m_sink.lines.clear();
+        }
+
+        /** @return The values that a group published last, for the next sample of a still drone;
+         *          none if it published nothing for it */
+        [[nodiscard]] std::vector<float> publishedNext(std::string_view group)
+        {
+            const std::size_t before = m_telemetry.samplesOf(group).size();
+            still(1);
+            const std::vector<telemetry::PublishedSample> after = m_telemetry.samplesOf(group);
+            return after.size() == before ? std::vector<float>{} : after.back().values;
         }
 
         /** @brief The lines of flight, at every level */
@@ -564,6 +611,97 @@ namespace
         EXPECT_NEAR(taken.back().values.at(3), expected.throttle, NEAR);
     }
 
+    TEST_F(FlightManagerTest, ArmsInTheModeOfTheSwitch)
+    {
+        readyToArm();
+        const std::size_t before = m_telemetry.samplesOf(STATE).size();
+
+        frame(OFF);
+        frame(ON);
+        expectArmedIn("acro");
+        expectPublished(before + 2, 1.0F, 0.0F);
+
+        frame(ANGLE_OFF);
+        m_sink.lines.clear();
+        frame(ANGLE_ON);
+        expectArmedIn("angle");
+        expectPublished(before + 4, 1.0F, 1.0F);
+    }
+
+    TEST_F(FlightManagerTest, TheFrameThatArmsSaysTheMode)
+    {
+        // The mode switch moves between the two frames of the gesture.
+        readyToArm();
+
+        frame(ANGLE_OFF);
+        frame(ON);
+        expectArmedIn("acro");
+
+        frame(OFF);
+        m_sink.lines.clear();
+        frame(ANGLE_ON);
+        expectArmedIn("angle");
+    }
+
+    TEST_F(FlightManagerTest, AngleStaysInFlight)
+    {
+        readyToArm();
+        frame(ANGLE_OFF);
+        frame(ANGLE_ON);
+
+        frame({.roll = 0.5F, .armed = true, .angle = false});
+
+        const std::vector<float> wanted = publishedNext(WANTED);
+        ASSERT_EQ(wanted.size(), 2U);
+        EXPECT_NEAR(wanted.at(0), 27.5F, 0.01F);
+        EXPECT_NEAR(wanted.at(1), 0.0F, 0.01F);
+        expectPublished(m_telemetry.samplesOf(STATE).size(), 1.0F, 1.0F);
+    }
+
+    TEST_F(FlightManagerTest, AcroStaysInFlight)
+    {
+        readyToArm();
+        frame(OFF);
+        frame(ON);
+
+        frame({.roll = 0.5F, .armed = true, .angle = true});
+
+        const std::vector<float> rates = publishedNext(RATES);
+        ASSERT_EQ(rates.size(), 4U);
+        EXPECT_NEAR(rates.at(0), rateOf(0.5F, ROLL_RATES), 0.0011F);
+        EXPECT_TRUE(m_telemetry.samplesOf(WANTED).empty());
+        expectPublished(m_telemetry.samplesOf(STATE).size(), 1.0F, 0.0F);
+    }
+
+    TEST_F(FlightManagerTest, ShowsTheModeOfTheSwitchWhileDisarmed)
+    {
+        readyToArm();
+        const std::size_t before = m_telemetry.samplesOf(STATE).size();
+
+        frame(ANGLE_OFF);
+        expectPublished(before + 1, 0.0F, 1.0F);
+        frame(OFF);
+        expectPublished(before + 2, 0.0F, 0.0F);
+    }
+
+    TEST_F(FlightManagerTest, ALossInAngleThenAnotherMode)
+    {
+        readyToArm();
+        frame(ANGLE_OFF);
+        frame(ANGLE_ON);
+        m_sink.lines.clear();
+
+        linkIs(RcState::LOST);
+        expectDisarmed("the radio is lost");
+        expectPublished(m_telemetry.samplesOf(STATE).size(), 0.0F, 1.0F);
+
+        linkIs(RcState::RECEIVING);
+        frame(OFF);
+        m_sink.lines.clear();
+        frame(ON);
+        expectArmedIn("acro");
+    }
+
     TEST_F(FlightManagerTest, FliesUpsideDown)
     {
         // Half a turn in 200 ms, in free fall: the acceleration says nothing of where up is.
@@ -615,11 +753,9 @@ namespace
         const telemetry::TelemetryGroup *group = m_telemetry.group(STATE);
         ASSERT_NE(group, nullptr);
         EXPECT_EQ(group->naturalHz(), STATE_HZ);
-        ASSERT_EQ(group->channels().size(), 1U);
-        EXPECT_STREQ(group->channels()[0].name, "armed");
-        EXPECT_STREQ(group->channels()[0].unit, "");
-        EXPECT_FLOAT_EQ(group->channels()[0].scale, 1.0F);
-        EXPECT_FLOAT_EQ(group->channels()[0].offset, 0.0F);
+        ASSERT_EQ(group->channels().size(), 2U);
+        expectSwitch(group->channels()[0], "armed");
+        expectSwitch(group->channels()[1], "angle");
     }
 
     TEST_F(FlightManagerTest, PublishesTheState)

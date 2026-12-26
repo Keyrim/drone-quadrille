@@ -1,6 +1,7 @@
 #include "flight/services/flight_manager.hpp"
 
 #include "attitude/models/attitude_data.hpp"
+#include "attitude/models/setpoint.hpp"
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
@@ -30,8 +31,9 @@ namespace
     constexpr std::uint16_t FRAME_HZ = 143;
 
     // Kept by the group, not copied: static.
-    constexpr std::array<telemetry::ChannelSpec, 1> STATE_CHANNELS{
-        {{.name = "armed", .unit = "", .scale = 1.0F}}};
+    constexpr std::array<telemetry::ChannelSpec, 2> STATE_CHANNELS{
+        {{.name = "armed", .unit = "", .scale = 1.0F},
+         {.name = "angle", .unit = "", .scale = 1.0F}}};
 
 } // namespace
 
@@ -69,7 +71,7 @@ void FlightManager::onRcData(const rc::RcData &data)
         takeFrame(*data.commands);
     }
     // At a change of the link too: no frame comes to tell the ground that a loss has cut.
-    m_stateGroup.publish(data.time, {m_isArmed ? 1.0F : 0.0F});
+    m_stateGroup.publish(data.time, {m_isArmed ? 1.0F : 0.0F, m_isAngle ? 1.0F : 0.0F});
 }
 
 void FlightManager::takeState(rc::RcState state)
@@ -88,8 +90,11 @@ void FlightManager::takeFrame(const rc::RcCommands &commands)
     if (m_isArmed)
     {
         fly(commands);
+        return;
     }
-    else if (commands.armed && wasSwitchOff && canArm(commands))
+    // The mode follows its switch up to the frame that arms, and no further.
+    m_isAngle = commands.angle;
+    if (commands.armed && wasSwitchOff && canArm(commands))
     {
         arm(commands);
     }
@@ -132,10 +137,10 @@ void FlightManager::arm(const rc::RcCommands &commands)
 {
     // The setpoint first: the loop of attitude, in its own thread, reads the cut before the
     // setpoint, so that the first thrusts are never those of the flight before.
-    m_attitude.setSetpoint(setpointOf(commands));
+    m_attitude.setSetpoint(setpointInMode(commands));
     m_motor.release();
     m_isArmed = true;
-    m_logger.info() << "armed";
+    m_logger.info() << "armed in " << (m_isAngle ? "angle" : "acro");
 }
 
 void FlightManager::fly(const rc::RcCommands &commands)
@@ -151,7 +156,7 @@ void FlightManager::fly(const rc::RcCommands &commands)
         disarm("the attitude", attitude::attitudeStateName(state));
         return;
     }
-    m_attitude.setSetpoint(setpointOf(commands));
+    m_attitude.setSetpoint(setpointInMode(commands));
 }
 
 void FlightManager::disarm(std::string_view what, std::string_view state)
@@ -162,6 +167,15 @@ void FlightManager::disarm(std::string_view what, std::string_view state)
     {
         m_logger.info() << "disarmed: " << what << " is " << state;
     }
+}
+
+attitude::Setpoint FlightManager::setpointInMode(const rc::RcCommands &commands) const
+{
+    if (m_isAngle)
+    {
+        return angleSetpointOf(commands);
+    }
+    return setpointOf(commands);
 }
 
 } // namespace quadrille::flight

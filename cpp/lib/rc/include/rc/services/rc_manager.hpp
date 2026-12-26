@@ -42,8 +42,9 @@ class AbsRcListener;
  *       the timer, in the order they came, but for an end of the timer, which takes the frames
  *       that came first. The listeners are called from that thread only.
  * @note Under the node `rc` of telemetry, the group `commands` (143 Hz), channels `roll`, `pitch`,
- *       `yaw`, `throttle` and `armed` (1 or 0), carries the commands of each valid frame, at its
- *       time, published just after the listeners are told. A change of state publishes nothing.
+ *       `yaw`, `throttle`, `armed` and `angle` (1 or 0), carries the commands of each valid frame,
+ *       at its time, published just after the listeners are told. A change of state publishes
+ *       nothing.
  */
 class RcManager : public act::foundation::AbsManager,
                   public act::ao::AbsActiveObjectHandler<RcEvent>,

@@ -56,7 +56,7 @@ namespace
 
     /** @brief Some channels, none at the ends, so that the commands tell them apart */
     constexpr RcChannels CHANNELS{
-        1500, 1250, 1750, 1500, 2000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000};
+        1500, 1250, 1750, 1500, 2000, 2000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000};
 
     /** @brief A listener that writes what it is told, with itself, to a journal shared by several
      */
@@ -87,7 +87,8 @@ namespace
     constexpr float STICK_SCALE = 0.0001F;
 
     /** @brief The names of the channels of the group, in order */
-    constexpr std::array<std::string_view, 5> NAMES{"roll", "pitch", "yaw", "throttle", "armed"};
+    constexpr std::array<std::string_view, 6> NAMES{
+        "roll", "pitch", "yaw", "throttle", "armed", "angle"};
 
     /** @brief Check a channel of the group, the one of an index */
     void expectChannel(const telemetry::ChannelSpec &channel, std::size_t index)
@@ -95,7 +96,8 @@ namespace
         SCOPED_TRACE(NAMES.at(index));
         EXPECT_EQ(std::string_view{channel.name}, NAMES.at(index));
         EXPECT_EQ(std::string_view{channel.unit}, "");
-        EXPECT_FLOAT_EQ(channel.scale, NAMES.at(index) == "armed" ? 1.0F : STICK_SCALE);
+        const bool isSwitch = NAMES.at(index) == "armed" || NAMES.at(index) == "angle";
+        EXPECT_FLOAT_EQ(channel.scale, isSwitch ? 1.0F : STICK_SCALE);
         EXPECT_FLOAT_EQ(channel.offset, 0.0F);
     }
 
@@ -109,7 +111,8 @@ namespace
                                                        commands.pitch,
                                                        commands.yaw,
                                                        commands.throttle,
-                                                       commands.armed ? 1.0F : 0.0F};
+                                                       commands.armed ? 1.0F : 0.0F,
+                                                       commands.angle ? 1.0F : 0.0F};
         ASSERT_EQ(sample.values.size(), expected.size());
         for (std::size_t i = 0; i < expected.size(); ++i)
         {
@@ -258,6 +261,7 @@ namespace
         EXPECT_FLOAT_EQ(commands.yaw, expected.yaw);
         EXPECT_FLOAT_EQ(commands.throttle, expected.throttle);
         EXPECT_EQ(commands.armed, expected.armed);
+        EXPECT_EQ(commands.angle, expected.angle);
         EXPECT_EQ(channels, CHANNELS);
         EXPECT_EQ(m_sink.linesWith({"INFO", "receiving"}), 1U);
     }

@@ -1,10 +1,12 @@
 #include "attitude/constants/control_settings.hpp"
 #include "attitude/constants/loop_timings.hpp"
+#include "attitude/models/angle_setpoint.hpp"
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/models/filter_sample.hpp"
 #include "attitude/models/quaternion.hpp"
 #include "attitude/models/rate_setpoint.hpp"
+#include "attitude/models/setpoint.hpp"
 #include "attitude/services/abs_attitude_filter.hpp"
 #include "attitude/services/attitude_estimator.hpp"
 #include "attitude/services/attitude_manager.hpp"
@@ -13,6 +15,7 @@
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/types/heading_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
+#include "attitude/utilities/rotations.hpp"
 #include "broken_attitude_filter.hpp"
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
@@ -100,6 +103,9 @@ namespace
     constexpr ExpectedGroup SETPOINT{.path = "attitude.setpoint", .channels = SETPOINT_CHANNELS};
     constexpr ExpectedGroup THRUSTS{.path = "attitude.thrusts", .channels = THRUST_CHANNELS};
     constexpr std::array GROUPS{ANGLES, RATE, SETPOINT, THRUSTS};
+    /** @brief Apart from the others: published in angle only */
+    constexpr ExpectedGroup WANTED{.path = "attitude.wanted.angles",
+                                   .channels = std::span{ANGLE_CHANNELS}.first(2)};
     constexpr ExpectedGroup OBSERVED{.path = "attitude.observed.angles",
                                      .channels = ANGLE_CHANNELS};
 
@@ -216,6 +222,9 @@ namespace
     /** @brief The same, and a turn wanted around X, at 1 rad/s */
     constexpr RateSetpoint TURN{.rate = {.x = 1.0F, .y = 0.0F, .z = 0.0F}, .throttle = 0.5F};
 
+    /** @brief Two leans wanted, the right side and the nose down, at a throttle of a half */
+    constexpr AngleSetpoint LEAN{.aroundX = 0.1F, .aroundY = 0.2F, .throttle = 0.5F};
+
     /** @brief A drone that turns around its three axes, in rad/s */
     constexpr Vector3 SPIN{.x = 1.0F, .y = -0.5F, .z = 0.2F};
 
@@ -321,7 +330,7 @@ namespace
         {
             for (std::uint32_t k = 0; k < samples; ++k)
             {
-                sample({}, LEVEL_UP);
+                sample({}, m_acceleration);
                 turn();
             }
         }
@@ -334,7 +343,7 @@ namespace
             turn();
             for (std::uint32_t k = 1; k <= AttitudeEstimator::START_SAMPLES; ++k)
             {
-                sample({}, LEVEL_UP);
+                sample({}, m_acceleration);
                 if (k % COMPASS_EVERY == 0)
                 {
                     field(north);
@@ -361,7 +370,7 @@ namespace
         }
 
         /** @brief READY, the motors released, and a setpoint given */
-        void flying(const RateSetpoint &setpoint)
+        void flying(const Setpoint &setpoint)
         {
             ready();
             m_manager.setSetpoint(setpoint);
@@ -435,6 +444,7 @@ namespace
         RecordingAttitudeFilter m_filter;
         AttitudeManager m_manager;
         MadeUpImu m_imu;
+        Vector3 m_acceleration{LEVEL_UP}; ///< What the drone measures while it is still
     };
 
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
@@ -778,6 +788,165 @@ namespace
         }
     }
 
+    TEST_F(AttitudeManagerTest, MakesTheWantedGroup)
+    {
+        expectGroup(m_telemetry.group(WANTED.path), WANTED);
+    }
+
+    TEST_F(AttitudeManagerTest, AnglesAskForRates)
+    {
+        flying(AngleSetpoint{.aroundX = 0.1F, .throttle = 0.5F});
+
+        still(2); // the first turn is the one of the take-off
+
+        expectSetpoint(lastPublished(SETPOINT),
+                       last(),
+                       {.rate = {.x = ANGLE_GAIN * 0.1F, .y = 0.0F, .z = 0.0F}, .throttle = 0.5F});
+        // The right side down: the left motors push more.
+        const esc::EscCommands sent = lastSent();
+        EXPECT_GT(sent.at(1), sent.at(0) + NEAR);
+        EXPECT_GT(sent.at(2), sent.at(3) + NEAR);
+    }
+
+    TEST_F(AttitudeManagerTest, TheLeanOfTheDroneCounts)
+    {
+        // The nose 60 degrees to the left of the east, then the right side down by 0.3 rad.
+        const Quaternion orientation = product(fromRotation({.x = 0.0F, .y = 0.0F, .z = 1.047F}),
+                                               fromRotation({.x = 0.3F, .y = 0.0F, .z = 0.0F}));
+        m_acceleration = rotate(inverse(orientation), LEVEL_UP);
+        ready(rotate(inverse(orientation), {.x = 0.0F, .y = 21.0F, .z = -43.0F}));
+        m_motor.release();
+
+        for (const float asked : {0.0F, 0.3F, 0.4F})
+        {
+            SCOPED_TRACE(asked);
+            m_manager.setSetpoint(AngleSetpoint{.aroundX = asked, .throttle = 0.5F});
+            still(2); // the first turn is the one of the take-off
+
+            const telemetry::PublishedSample rates = lastPublished(SETPOINT);
+            ASSERT_EQ(rates.values.size(), 4U);
+            EXPECT_NEAR(rates.values[0], ANGLE_GAIN * (asked - 0.3F), 0.02F);
+            EXPECT_NEAR(rates.values[1], 0.0F, 0.02F);
+            EXPECT_NEAR(rates.values[2], 0.0F, 0.02F);
+        }
+    }
+
+    TEST_F(AttitudeManagerTest, TheYawFlownCounts)
+    {
+        const Quaternion orientation = fromRotation({.x = 0.5F, .y = 0.0F, .z = 0.0F});
+        m_acceleration = rotate(inverse(orientation), LEVEL_UP);
+        ready(rotate(inverse(orientation), {.x = 0.0F, .y = 21.0F, .z = -43.0F}));
+        m_manager.setSetpoint(
+            AngleSetpoint{.aroundX = 0.5F, .aroundVertical = 1.0F, .throttle = 0.5F});
+        m_motor.release();
+        still(2);
+
+        // Not yawing yet, the drone keeps its lean by turning around nothing else.
+        const telemetry::PublishedSample rates = lastPublished(SETPOINT);
+        ASSERT_EQ(rates.values.size(), 4U);
+        EXPECT_NEAR(rates.values[1], 0.0F, 0.02F);
+        EXPECT_NEAR(rates.values[2], std::cos(0.5F), 0.02F);
+
+        sample({.x = 0.0F, .y = 0.0F, .z = std::cos(0.5F)}, m_acceleration);
+        turn();
+        EXPECT_NEAR(lastPublished(SETPOINT).values.at(1), std::sin(0.5F), 0.02F);
+    }
+
+    TEST_F(AttitudeManagerTest, NoMotorSpeedsUpOnTheGround)
+    {
+        // Landed on a slope of 0.1 rad: the drone cannot level itself, and its integral grew as it
+        // touched the ground. Then the throttle is down.
+        flying(AngleSetpoint{.aroundX = 0.1F, .throttle = 0.15F});
+        still(500);
+        EXPECT_GT(lastSent().at(1), 0.20F);
+        m_manager.setSetpoint(AngleSetpoint{.aroundX = 0.1F, .throttle = 0.0F});
+        still(4000);
+
+        // The idle, and the proportional alone on the low side.
+        forgetSent();
+        still(1);
+        const float low = IDLE_THRUST + (2.0F * PROPORTIONAL_GAINS.x * ANGLE_GAIN * 0.1F);
+        expectSentOnce({IDLE_THRUST, low, low, IDLE_THRUST});
+    }
+
+    TEST_F(AttitudeManagerTest, TheIntegralGoesOnInFlight)
+    {
+        flying(AngleSetpoint{.aroundX = 0.1F, .throttle = 0.5F});
+        still(200);
+        const float before = lastSent().at(1);
+        still(200);
+        EXPECT_GT(lastSent().at(1), before + (10.0F * NEAR));
+
+        // In acro, with no throttle too: a flip is made so.
+        m_manager.setSetpoint(RateSetpoint{.rate = {.x = 0.2F, .y = 0.0F, .z = 0.0F}});
+        still(200);
+        const float inAcro = lastSent().at(1);
+        still(200);
+        EXPECT_GT(lastSent().at(1), inAcro + NEAR);
+    }
+
+    TEST_F(AttitudeManagerTest, PublishesTheWantedAnglesOfTheTurn)
+    {
+        flying(LEAN);
+        still(1);
+
+        const telemetry::PublishedSample wanted = lastPublished(WANTED);
+        EXPECT_EQ(wanted.time, last().time);
+        ASSERT_EQ(wanted.values.size(), 2U);
+        EXPECT_NEAR(wanted.values[0], 5.730F, ANGLE_SCALE);
+        // The nose down: its pitch is negative, as in attitude.angles.
+        EXPECT_NEAR(wanted.values[1], -11.459F, ANGLE_SCALE);
+    }
+
+    TEST_F(AttitudeManagerTest, NoWantedAnglesWithRates)
+    {
+        flying(TURN);
+        still(10);
+        EXPECT_TRUE(m_telemetry.samplesOf(WANTED.path).empty());
+
+        m_manager.setSetpoint(LEAN);
+        still(1);
+        EXPECT_EQ(m_telemetry.samplesOf(WANTED.path).size(), 1U);
+
+        m_manager.setSetpoint(TURN);
+        still(1);
+        EXPECT_EQ(m_telemetry.samplesOf(WANTED.path).size(), 1U);
+        expectSetpoint(lastPublished(SETPOINT), last(), TURN);
+    }
+
+    TEST_F(AttitudeManagerTest, ACutInAngleForgetsTheTakeOff)
+    {
+        flying(LEAN);
+        still(10);
+        m_motor.cut();
+        still(1);
+        // On a slope, say: the drone does not lean as asked, and the throttle is down.
+        m_manager.setSetpoint(AngleSetpoint{.aroundX = 0.4F, .throttle = 0.0F});
+        m_motor.release();
+        forgetSent();
+
+        for (int k = 0; k < 10; ++k)
+        {
+            still(1);
+            expectSentOnce({IDLE_THRUST, IDLE_THRUST, IDLE_THRUST, IDLE_THRUST});
+        }
+    }
+
+    TEST_F(AttitudeManagerTest, ALossInAngleStopsTheMotors)
+    {
+        flying(LEAN);
+        still(10);
+        const std::size_t before = m_telemetry.samplesOf(WANTED.path).size();
+        forgetSent();
+
+        imuIs(ImuState::LOST);
+        turn();
+
+        ASSERT_EQ(last().state, AttitudeState::LOST);
+        expectSentOnce(STOPS, 0.0F);
+        EXPECT_EQ(m_telemetry.samplesOf(WANTED.path).size(), before);
+    }
+
     TEST_F(AttitudeManagerTest, PublishesEachAttitudeReady)
     {
         ready();
@@ -962,7 +1131,7 @@ namespace
     TEST_F(AttitudeManagerTest, TheFilterIsToldOfTheTakeOff)
     {
         // The throttle at 0, a yaw makes two motors push far more than at the take-off.
-        flying({.rate = {.x = 0.0F, .y = 0.0F, .z = 2.0F}, .throttle = 0.0F});
+        flying(RateSetpoint{.rate = {.x = 0.0F, .y = 0.0F, .z = 2.0F}, .throttle = 0.0F});
         still(2);
         ASSERT_GT(m_filter.samples.back().thrusts.frontLeft, 2.0F * TAKE_OFF_THROTTLE);
         EXPECT_FALSE(m_filter.samples.back().hasTakenOff);

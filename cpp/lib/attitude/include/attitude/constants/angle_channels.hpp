@@ -3,6 +3,7 @@
 #include "telemetry/models/channel_spec.hpp"
 
 #include <array>
+#include <span>
 
 namespace quadrille::attitude
 {
@@ -16,5 +17,9 @@ inline constexpr std::array<telemetry::ChannelSpec, 3> ANGLE_CHANNELS{
     {{.name = "roll", .unit = "deg", .scale = ANGLE_SCALE},
      {.name = "pitch", .unit = "deg", .scale = ANGLE_SCALE},
      {.name = "heading", .unit = "deg", .scale = ANGLE_SCALE, .offset = 180.0F}}};
+
+/** @brief The first two: a lean, with no heading */
+inline constexpr std::span<const telemetry::ChannelSpec, 2> LEAN_CHANNELS{
+    std::span{ANGLE_CHANNELS}.first<2>()};
 
 } // namespace quadrille::attitude

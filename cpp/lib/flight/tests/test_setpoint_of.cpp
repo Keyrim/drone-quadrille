@@ -1,6 +1,8 @@
+#include "attitude/models/angle_setpoint.hpp"
 #include "attitude/models/rate_setpoint.hpp"
 #include "flight/constants/stick_rates.hpp"
 #include "flight/utilities/setpoint_of.hpp"
+#include "rc/models/rc_commands.hpp"
 
 #include <gtest/gtest.h>
 
@@ -78,6 +80,45 @@ namespace
     TEST(SetpointOfTest, TheThrottleIsTheThrust)
     {
         expectSetpoint(setpointOf({.throttle = 0.3F}), {0.0F, 0.0F, 0.0F}, 0.3F);
+    }
+
+    /** @brief Where the sticks are, and the angles expected of them, in degrees */
+    struct ExpectedAngles
+    {
+        rc::RcCommands sticks;
+        float aroundX{0};
+        float aroundY{0};
+    };
+
+    TEST(AngleSetpointOfTest, TheAnglesOfTheSticks)
+    {
+        // Together, the two never lean the drone by more than one alone.
+        constexpr std::array<ExpectedAngles, 7> EXPECTED{
+            {{.sticks = {}, .aroundX = 0.0F, .aroundY = 0.0F},
+             {.sticks = {.roll = 1.0F}, .aroundX = 55.0F, .aroundY = 0.0F},
+             {.sticks = {.pitch = 1.0F}, .aroundX = 0.0F, .aroundY = 55.0F},
+             {.sticks = {.roll = -0.5F}, .aroundX = -27.5F, .aroundY = 0.0F},
+             {.sticks = {.roll = 1.0F, .pitch = 1.0F}, .aroundX = 38.89F, .aroundY = 38.89F},
+             {.sticks = {.roll = -1.0F, .pitch = 0.5F}, .aroundX = -49.19F, .aroundY = 24.60F},
+             {.sticks = {.roll = 0.6F, .pitch = -0.6F}, .aroundX = 33.0F, .aroundY = -33.0F}}};
+        for (const ExpectedAngles &expected : EXPECTED)
+        {
+            const attitude::AngleSetpoint setpoint = angleSetpointOf(expected.sticks);
+            EXPECT_NEAR(setpoint.aroundX * DEGREES, expected.aroundX, NEAR);
+            EXPECT_NEAR(setpoint.aroundY * DEGREES, expected.aroundY, NEAR);
+            EXPECT_EQ(setpoint.aroundVertical, 0.0F);
+            EXPECT_EQ(setpoint.throttle, 0.0F);
+        }
+    }
+
+    TEST(AngleSetpointOfTest, TheYawAndTheThrottleAreThoseOfAcro)
+    {
+        const attitude::AngleSetpoint setpoint = angleSetpointOf({.yaw = 1.0F, .throttle = 0.3F});
+
+        EXPECT_EQ(setpoint.aroundX, 0.0F);
+        EXPECT_EQ(setpoint.aroundY, 0.0F);
+        EXPECT_NEAR(setpoint.aroundVertical * DEGREES, -670.0F, NEAR);
+        EXPECT_FLOAT_EQ(setpoint.throttle, 0.3F);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

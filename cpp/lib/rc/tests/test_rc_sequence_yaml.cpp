@@ -176,6 +176,26 @@ namespace
         EXPECT_EQ(commands.armed, written.armed);
     }
 
+    TEST_F(RcSequenceYaml, TheModeMovesItsSwitch)
+    {
+        ASSERT_EQ(parse("about: a\n"
+                        "steps:\n"
+                        "  - {name: a, ms: 1}\n"
+                        "  - {name: b, ms: 1, mode: angle}\n"
+                        "  - {name: c, ms: 1, roll: 1}\n"
+                        "  - {name: d, ms: 10, mode: acro, roll: 0, ramp: true}\n"),
+                  SequenceResult::OK)
+            << m_error;
+        const auto &steps = m_sequence.steps;
+        EXPECT_EQ(steps.at(0).start.at(MODE_CHANNEL - 1), 1000);
+        EXPECT_EQ(steps.at(1).start.at(MODE_CHANNEL - 1), 2000);
+        EXPECT_EQ(steps.at(2).end.at(MODE_CHANNEL - 1), 2000);
+        // At once, while the stick goes in a straight line.
+        EXPECT_EQ(steps.at(3).start.at(MODE_CHANNEL - 1), 1000);
+        EXPECT_EQ(steps.at(3).end.at(MODE_CHANNEL - 1), 1000);
+        EXPECT_EQ(steps.at(3).start.at(ROLL_CHANNEL - 1), 2000);
+    }
+
     TEST_F(RcSequenceYaml, TheScalingOfRcGivesTheValuesBack)
     {
         ASSERT_EQ(parse("about: a\n"
@@ -296,6 +316,9 @@ namespace
             {.text = withEntry("roll: [1]"), .result = BAD_VALUE, .line = 4, .named = "'roll'"},
             {.text = withEntry("roll:"), .result = BAD_VALUE, .line = 4, .named = "'roll'"},
             {.text = withEntry("arm: yes"), .result = BAD_VALUE, .line = 4, .named = "'arm'"},
+            {.text = withEntry("mode: rate"), .result = BAD_VALUE, .line = 4, .named = "'mode'"},
+            {.text = withEntry("mode: true"), .result = BAD_VALUE, .line = 4, .named = "'mode'"},
+            {.text = withEntry("mode: [acro]"), .result = BAD_VALUE, .line = 4, .named = "'mode'"},
             {.text = withEntry("ramp: 1"), .result = BAD_VALUE, .line = 4, .named = "'ramp'"},
             {.text = withStep("name: b, ms: 0"), .result = BAD_VALUE, .line = 4, .named = "'ms'"},
             {.text = withStep("name: b, ms: -5"), .result = BAD_VALUE, .line = 4, .named = "'ms'"},

@@ -5,11 +5,18 @@
 #include <act_os/clock.hpp>
 
 #include <chrono>
+#include <numbers>
 
-// The settings of RateController and of mix(), for a 5-inch drone. A demand is a share of the most
-// that a motor gives. TBD: tuned from the ground; blocked by params.
+// The settings of ratesTowards(), of RateController and of mix(), for a 5-inch drone. A demand is a
+// share of the most that a motor gives. TBD: tuned from the ground; blocked by params.
 namespace quadrille::attitude
 {
+
+/** @brief The rate asked for a lean off by 1 rad, in rad/s */
+inline constexpr float ANGLE_GAIN = 8.0F;
+
+/** @brief The largest rate asked to bring the drone to a lean, in rad/s: 400 deg/s */
+inline constexpr float MOST_LEVELLING_RATE = 400.0F * std::numbers::pi_v<float> / 180.0F;
 
 /** @brief The demand of each axis for a rate off by 1 rad/s */
 inline constexpr imu::Vector3 PROPORTIONAL_GAINS{.x = 0.0236F, .y = 0.0288F, .z = 0.12F};
@@ -47,6 +54,11 @@ inline constexpr act::os::Clock::duration MOST_CONTROL_SPAN{std::chrono::millise
 /** @brief The throttle above which the drone has taken off: until then the ground holds it, and an
  *         integral would make it jump */
 inline constexpr float TAKE_OFF_THROTTLE = 0.10F;
+
+/** @brief The time constant at which the integral goes back to 0 for a drone that may be landed, in
+ *         seconds: short enough for the motors to idle soon after a landing, long enough for a
+ *         throttle down for a moment in flight to change little */
+inline constexpr float LANDED_FADE = 0.5F;
 
 /** @brief The demand around Z that is always given, when the thrusts can: it may move the throttle.
  *         More is given only when the throttle leaves the room for it, as a yaw takes much thrust

@@ -44,6 +44,7 @@ RcCommands commandsOf(const RcChannels &channels)
                    0.0F,
                    1.0F);
     commands.armed = channels.at(ARM_CHANNEL - 1) > ARM_THRESHOLD_US;
+    commands.angle = channels.at(MODE_CHANNEL - 1) > MODE_THRESHOLD_US;
     return commands;
 }
 
