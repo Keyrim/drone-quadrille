@@ -321,9 +321,12 @@ hand, so that the magnetic north is exactly its Y axis. Its models, in the
 - lines on the ground, one every 5 m, tell the speed and the height;
 - five gates, open on 2.5 m, make a loop of about 100 m to the left, the first one 15 m in
   front of the drone;
-- three posts, of 2, 4 and 8 m, tell the height too.
+- three posts, of 2, 4 and 8 m, tell the height too;
+- three slopes, of 10, 20 and 30°, 4 m by 4 m, are to land on and to arm from. They are behind the
+  drone, from 8 m on, and climb to the west. The last one is steeper than
+  [the arming](flight.md#the-arming) allows.
 
-The gates and the posts can be hit, and none is within 5 m of the start. They are simple
+All but the lines can be hit, and none is within 5 m of the start. They are simple
 shapes, and the sky is a texture installed with Gazebo: nothing is downloaded.
 
 The window shows the onboard view, and in a column on its right the panel that pushes the
