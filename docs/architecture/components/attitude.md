@@ -252,8 +252,10 @@ It follows nine errors, three each: those of the orientation, of the learnt offs
 speed. `ErrorCovariance`
 ([error_covariance.hpp](../../../cpp/lib/attitude/include/attitude/services/error_covariance.hpp))
 holds how sure it is of each one, and how they are tied. The orientation and the speed move at
-each sample; the errors are followed, and corrected, once every `UPDATE_SAMPLES`. What is
-measured depends on where the drone is:
+each sample; the errors are followed, and corrected, once every `UPDATE_SAMPLES`. The mean of
+the accelerations measured is then compared with that of the drags calculated at the same
+samples: in a flip, the air turns around the drone between two corrections. What is measured
+depends on where the drone is:
 
 - **in flight**, from the first thrusts above the
   [throttle of the take-off](#the-control) to the cut: the acceleration across the rotors is
@@ -462,7 +464,7 @@ None.
 - **A turn at the throttle of a hover.** The thrust then has the norm of the gravity
   whatever the tilt, and is taken for it, by up to 6° in a second. In simulation, two rolls
   then two flips in a row leave the vertical within 2.3°, and the largest gap of the
-  [flights played](../../process/sequences.md) is 2.9°.
+  [flights played](../../process/sequences.md) is 3.1°.
 - **A fast yaw starts and stops slowly** at a low throttle, as [the mix](#the-mix) keeps the drone
   from climbing much: the torque around Z is then held at the one of `YAW_ROOM`. In simulation,
   from a hover, the largest rate, 440 °/s, is reached to 90 % after 0.33 s, and stopped to 90 %

@@ -229,6 +229,26 @@ namespace
         EXPECT_LT(flown.flight.worstTilt, 0.5);
     }
 
+    TEST(KalmanFilterTest, FlipsAtSpeedKeepTheTilt)
+    {
+        // The speed seen by the drone goes around with it, by 7 degrees between two corrections,
+        // and the thrusts, which hold the height here, go from their least to a half meanwhile.
+        constexpr float FASTEST = 700.0F * DEG;
+        for (float Vector3::*const axis : {&Vector3::x, &Vector3::y})
+        {
+            Flown flown;
+            flown.takeOff();
+            flown.turnTo(&Vector3::y, 30.0F);
+            flown.flight.run(5.0F, turns::still);
+            Vector3 rate;
+            rate.*axis = FASTEST;
+
+            flown.flight.run(3.0F, [rate](float /*time*/) { return rate; });
+
+            EXPECT_LT(flown.flight.worstTilt, 3.0);
+        }
+    }
+
     TEST(KalmanFilterTest, AFallOnItsSideIsCaughtUp)
     {
         Flown flown;

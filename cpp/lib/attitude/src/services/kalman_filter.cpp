@@ -119,13 +119,16 @@ void KalmanFilter::step(const FilterSample &sample)
     m_gathered.span += sample.span;
     m_gathered.rate = addScaled(m_gathered.rate, 1.0F, rate);
     m_gathered.acceleration = addScaled(m_gathered.acceleration, 1.0F, sample.acceleration);
+    const float drag = m_drag * speedsOf(sample.thrusts);
+    m_gathered.drag += drag;
+    m_gathered.dragged = addScaled(m_gathered.dragged, drag, m_speed);
     if (m_gathered.samples < UPDATE_SAMPLES)
     {
         return;
     }
     moveErrors();
     Errors errors{};
-    if (measure(sample.thrusts, errors))
+    if (measure(errors))
     {
         correct(errors);
     }
@@ -189,20 +192,22 @@ void KalmanFilter::moveErrors()
     m_covariance.move(transition, growth);
 }
 
-bool KalmanFilter::measure(const motor::MotorThrusts &thrusts, Errors &errors)
+bool KalmanFilter::measure(Errors &errors)
 {
-    const imu::Vector3 acceleration =
-        addScaled({}, 1.0F / static_cast<float>(m_gathered.samples), m_gathered.acceleration);
+    const float share = 1.0F / static_cast<float>(m_gathered.samples);
+    const imu::Vector3 acceleration = addScaled({}, share, m_gathered.acceleration);
     if (m_hasTakenOff)
     {
-        // Across the rotors, only their drag is measured, which the speed makes.
-        const float drag = m_drag * speedsOf(thrusts);
+        // Across the rotors, only their drag is measured, which the speed makes: that of the same
+        // samples, as it goes around a drone that turns.
+        const float drag = share * m_gathered.drag;
+        const imu::Vector3 dragged = addScaled({}, share, m_gathered.dragged);
         Row alongX{};
         alongX[SPEED] = -drag;
-        take(alongX, acceleration.x + (drag * m_speed.x), DRAG_DEVIATION, errors);
+        take(alongX, acceleration.x + dragged.x, DRAG_DEVIATION, errors);
         Row alongY{};
         alongY[SPEED + 1] = -drag;
-        take(alongY, acceleration.y + (drag * m_speed.y), DRAG_DEVIATION, errors);
+        take(alongY, acceleration.y + dragged.y, DRAG_DEVIATION, errors);
         // A drone climbs for a while only: its speed along the vertical is about 0.
         const imu::Vector3 up = m_orientation.up();
         Row climb{};

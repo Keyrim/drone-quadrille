@@ -61,6 +61,8 @@ class KalmanFilter final : public AbsAttitudeFilter
         float span{0};             ///< Their time, in seconds
         imu::Vector3 rate;         ///< The sum of their rates, less the offset, in rad/s
         imu::Vector3 acceleration; ///< The sum of their accelerations, in m/s^2
+        float drag{0};             ///< The sum of the drags that their thrusts make, in 1/s
+        imu::Vector3 dragged;      ///< The sum of the speeds, each by its drag, in m/s^2
     };
 
     /** @brief What the measures of a correction say of each error, the ones taken so far */
@@ -71,11 +73,10 @@ class KalmanFilter final : public AbsAttitudeFilter
 
     /**
      * @brief Take what the samples gathered measure, by where the drone is
-     * @param thrusts Those of the last sample
      * @param errors What the measures say of each error
      * @return Whether there was one
      */
-    [[nodiscard]] bool measure(const motor::MotorThrusts &thrusts, Errors &errors);
+    [[nodiscard]] bool measure(Errors &errors);
 
     /**
      * @brief Take one measure
