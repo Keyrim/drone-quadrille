@@ -173,8 +173,9 @@ the window:
   - `NO DRONE`: no program flies the drone: start [one](#fly-with-the-radio);
   - `PAUSED`: Gazebo is paused: the arrow at the bottom left starts it.
 - **Push the drone**: in the 3D view, at the bottom right, hold Ctrl and drag it, with the
-  right button to move it, with the left one to turn it. This view follows the drone, so
-  the drone keeps moving as long as the mouse pulls it.
+  right button to move it, with the left one to turn it. This view stays behind the drone,
+  so the drone keeps moving as long as the mouse pulls it, and the mouse does not move the
+  view.
 - **Start again**: the round arrow at the bottom left puts the world back at its start,
   paused. It ends a `flight-controller-sim` that runs
   ([time](../architecture/components/sim.md#time)): start it again.

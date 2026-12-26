@@ -45,7 +45,7 @@ fi
 plugin_dir=$(cd "$(dirname "$0")/../cpp/build/linux/lib/sim" && pwd)
 export GZ_SIM_SYSTEM_PLUGIN_PATH=$plugin_dir${GZ_SIM_SYSTEM_PLUGIN_PATH:+:$GZ_SIM_SYSTEM_PLUGIN_PATH}
 if [ -z "$headless" ]; then
-    "$(dirname "$0")/build.sh" linux quadrille-sim-sticks-panel
+    "$(dirname "$0")/build.sh" linux quadrille-sim-chase-camera quadrille-sim-sticks-panel
     export GZ_GUI_PLUGIN_PATH=$plugin_dir${GZ_GUI_PLUGIN_PATH:+:$GZ_GUI_PLUGIN_PATH}
 fi
 

@@ -32,22 +32,6 @@
     <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
     <!-- What the mouse pushes with. -->
     <plugin filename="gz-sim-apply-link-wrench-system" name="gz::sim::systems::ApplyLinkWrench"/>
-    <!--
-      Asks the 3D view of the window to follow the drone, from behind, each time it says that it
-      follows nothing. The <follow_target> of CameraTracking is read, but starts nothing.
-    -->
-    <plugin filename="gz-sim-triggered-publisher-system"
-            name="gz::sim::systems::TriggeredPublisher">
-      <input type="gz.msgs.CameraTrack" topic="/gui/currently_tracked">
-        <match field="track_mode">NONE</match>
-      </input>
-      <output type="gz.msgs.CameraTrack" topic="/gui/track">
-        track_mode: FOLLOW
-        follow_target: {name: "quad"}
-        follow_offset: {x: -1.2, z: 0.6}
-        follow_pgain: 0.1
-      </output>
-    </plugin>
 
     <!--
       The window. No panel that sets the pose of the drone, neither TransformControl nor
@@ -100,7 +84,11 @@
           <property key="resizable" type="bool">false</property>
         </gz-gui>
       </plugin>
-      <plugin filename="InteractiveViewControl" name="Interactive view control">
+      <!--
+        Keeps the camera of the 3D view behind the drone: a plugin of cpp/lib/sim. Nothing else
+        moves it: no CameraTracking, and no InteractiveViewControl.
+      -->
+      <plugin filename="ChaseCamera" name="Chase camera">
         <gz-gui>
           <property key="state" type="string">floating</property>
           <property key="width" type="double">5</property>
@@ -108,16 +96,7 @@
           <property key="showTitleBar" type="bool">false</property>
           <property key="resizable" type="bool">false</property>
         </gz-gui>
-      </plugin>
-      <!-- Keeps the drone in the 3D view, once asked on /gui/track: above. -->
-      <plugin filename="CameraTracking" name="Camera tracking">
-        <gz-gui>
-          <property key="state" type="string">floating</property>
-          <property key="width" type="double">5</property>
-          <property key="height" type="double">5</property>
-          <property key="showTitleBar" type="bool">false</property>
-          <property key="resizable" type="bool">false</property>
-        </gz-gui>
+        <target>quad</target>
       </plugin>
       <plugin filename="EntityContextMenuPlugin" name="Entity context menu">
         <gz-gui>

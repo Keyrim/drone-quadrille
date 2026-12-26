@@ -357,9 +357,26 @@ shapes, and the sky is a texture installed with Gazebo: nothing is downloaded.
 The window shows the onboard view, and in a column on its right the panel that pushes the
 drone and the 3D view. Its first docked panel takes the width that the column leaves, and
 the last one of the column the height that the others leave: their order in the world is
-the layout. The 3D view follows the drone because the world asks for it, on the topic
-`/gui/track`: with gz-gui 10.2, the target set in the panel `CameraTracking` is read, but
-not followed. No panel sets the pose of the drone: the gyroscope does not see such a move.
+the layout. No panel sets the pose of the drone: the gyroscope does not see such a move.
+
+`ChaseCamera` ([chase_camera.hpp](../../../cpp/lib/sim/src/window/chase_camera.hpp)) keeps
+the camera of the 3D view behind the drone, as in a game.
+[Where it goes](../../../cpp/lib/sim/src/window/chase_view.hpp):
+
+- 1.5 m behind the drone and 0.6 m above, to see what is in front of it. It stays level,
+  and has the drone in the middle: the drone is seen to tilt, not the world;
+- it turns with the heading of the drone, in about 0.25 s. While the drone is on its back,
+  it keeps the last heading, which a flip would turn half round;
+- it takes about 0.1 s to follow a move, to show the drone gain speed. But the drone never
+  gets more than 0.7 m from the point that the camera follows: so no speed leaves the camera
+  behind, and after a reset of the world, it is there at the next image;
+- never less than 0.3 m above the ground.
+
+It moves just before an image, and only when Gazebo has moved the drone: between two poses,
+it would make the drone shake in the image. The `CameraTracking` of gz-gui follows from too
+far at speed, and takes long to come back after a reset. The world has neither it nor
+`InteractiveViewControl`, by which the mouse moves the camera: only one can move it. So
+the entries of the right click that move the camera, to follow for instance, do nothing.
 
 Over the bottom of the onboard view, `SticksPanel`
 ([sticks_panel.hpp](../../../cpp/lib/sim/src/window/sticks_panel.hpp)) shows

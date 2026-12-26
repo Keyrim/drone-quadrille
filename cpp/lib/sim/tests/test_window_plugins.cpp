@@ -10,9 +10,18 @@
 #include <QtCore/QString>
 #include <QtCore/QVariant>
 #include <gz/gui/Application.hh>
+#include <gz/gui/GuiEvents.hh>
 #include <gz/gui/MainWindow.hh>
 #include <gz/gui/Plugin.hh>
+#include <gz/math/Pose3.hh>
+#include <gz/math/Vector3.hh>
 #include <gz/msgs/joy.pb.h>
+#include <gz/rendering/Camera.hh> // NOLINT(misc-include-cleaner): completes CameraPtr
+#include <gz/rendering/RenderEngine.hh>
+#include <gz/rendering/RenderTypes.hh>
+#include <gz/rendering/RenderingIface.hh>
+#include <gz/rendering/Scene.hh>
+#include <gz/rendering/Visual.hh> // NOLINT(misc-include-cleaner): completes VisualPtr
 #include <gz/transport/Node.hh>
 #include <tinyxml2.h>
 
@@ -92,9 +101,14 @@ namespace
             {
                 return nullptr;
             }
-            auto *const window = TheApplication->findChild<gz::gui::MainWindow *>();
-            const auto plugins = window->findChildren<gz::gui::Plugin *>();
+            const auto plugins = Window()->findChildren<gz::gui::Plugin *>();
             return plugins.isEmpty() ? nullptr : plugins.last();
+        }
+
+        /** @return The window of Gazebo, once a plugin is loaded */
+        static gz::gui::MainWindow *Window()
+        {
+            return TheApplication->findChild<gz::gui::MainWindow *>();
         }
 
         /** @brief Take out of the window the plugin that Load() gave */
@@ -273,6 +287,75 @@ namespace
             RunUntil([this] { return !is("isLive"); }, 50ms);
             ASSERT_TRUE(is("isLive"));
         }
+    }
+
+    /** @brief The camera of the 3D view, loaded, and a scene as Gazebo makes it, drawn by a test */
+    class ChaseCameraTest : public WindowPluginsTest
+    {
+      protected:
+        void SetUp() override
+        {
+            m_plugin = Load("ChaseCamera",
+                            R"(<plugin filename="ChaseCamera"><target>quad</target></plugin>)");
+            ASSERT_NE(m_plugin, nullptr);
+        }
+
+        void TearDown() override
+        {
+            if (m_plugin != nullptr)
+            {
+                Unload(*m_plugin);
+            }
+        }
+
+        /** @brief Do what the 3D view does before it draws an image */
+        static void DrawAnImage()
+        {
+            gz::gui::events::PreRender event;
+            QCoreApplication::sendEvent(Window(), &event);
+        }
+
+        gz::gui::Plugin *m_plugin{nullptr}; ///< Owned by the window
+    };
+
+    TEST_F(ChaseCameraTest, WaitsForAScene)
+    {
+        EXPECT_NE(m_plugin->PluginItem(), nullptr);
+
+        // The first images come before the scene is made.
+        DrawAnImage();
+        DrawAnImage();
+    }
+
+    TEST_F(ChaseCameraTest, MovesTheCameraOfTheViewOnly)
+    {
+        gz::rendering::RenderEngine *const engine =
+            gz::rendering::engine("ogre2", {{"headless", "1"}});
+        ASSERT_NE(engine, nullptr);
+        const gz::rendering::ScenePtr scene = engine->CreateScene("scene");
+        ASSERT_NE(scene, nullptr);
+        const gz::rendering::CameraPtr onboard = scene->CreateCamera("onboard");
+        const gz::rendering::CameraPtr view = scene->CreateCamera("view");
+        scene->RootVisual()->AddChild(onboard);
+        scene->RootVisual()->AddChild(view);
+        // As MinimalScene marks its camera.
+        view->SetUserData("user-camera", true);
+        const gz::math::Pose3d start = view->WorldPose();
+        const gz::math::Vector3d place{3.0, 4.0, 2.0};
+        const gz::math::Vector3d behind{1.5, 4.0, 2.6};
+
+        // The drone is not there yet.
+        DrawAnImage();
+        EXPECT_EQ(view->WorldPose(), start);
+
+        const gz::rendering::VisualPtr drone = scene->CreateVisual("quad");
+        scene->RootVisual()->AddChild(drone);
+        drone->SetWorldPosition(place);
+        DrawAnImage();
+        EXPECT_NEAR(view->WorldPosition().Distance(behind), 0.0, 1e-3);
+        EXPECT_EQ(onboard->WorldPose(), start);
+
+        engine->DestroyScene(scene);
     }
 
 } // namespace
