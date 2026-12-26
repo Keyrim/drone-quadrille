@@ -1,6 +1,6 @@
-"""Tests of when scripts/fly.sh starts the simulated drone, and of how it ends.
+"""Tests of when scripts/fly.sh builds and starts the simulated drone, and of how it ends.
 
-Gazebo, its tools and the simulated drone are fakes: nothing flies.
+Gazebo, its tools, the build and the simulated drone are fakes: nothing is built, nothing flies.
 Run in the devcontainer: python3 -m unittest discover -s scripts/tests
 """
 
@@ -34,6 +34,15 @@ FAKE_PGREP = textwrap.dedent(
     """
 )
 
+# The build says how it was called, then gives the program its place.
+FAKE_BUILD = textwrap.dedent(
+    """\
+    #!/bin/sh
+    echo "$*" >> "$FAKE_BUILT"
+    mv "$FAKE_BUILT.program" "$FAKE_PROGRAM"
+    """
+)
+
 FAKE_PROGRAM = textwrap.dedent(
     """\
     #!/bin/sh
@@ -58,8 +67,11 @@ class FlyTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.started = self.root / "started"
+        self.built = self.root / "built"
         self.write("scripts/fly.sh", (SCRIPTS / "fly.sh").read_text())
-        self.write(PROGRAM, FAKE_PROGRAM)
+        self.write("scripts/build.sh", FAKE_BUILD)
+        self.write("built.program", FAKE_PROGRAM)
+        (self.root / PROGRAM).parent.mkdir(parents=True)
         self.write("bin/gz", FAKE_GZ)
         self.write("bin/pgrep", FAKE_PGREP)
 
@@ -76,6 +88,8 @@ class FlyTest(unittest.TestCase):
             PATH=f"{self.root}/bin:{os.environ['PATH']}",
             FAKE_GAZEBO=gazebo,
             FAKE_STARTED=str(self.started),
+            FAKE_BUILT=str(self.built),
+            FAKE_PROGRAM=str(self.root / PROGRAM),
         )
         with subprocess.Popen(
             [str(self.root / "scripts/fly.sh")],
@@ -91,19 +105,28 @@ class FlyTest(unittest.TestCase):
             _, errors = process.communicate(timeout=20)
         return process.returncode, errors
 
-    def test_starts_when_gazebo_runs(self):
+    def test_builds_then_starts_when_gazebo_runs(self):
         status, errors = self.fly()
         self.assertEqual(status, 0, errors)
+        self.assertEqual(self.built.read_text(), "linux flight-controller-sim\n")
         self.assertTrue(self.started.exists())
+
+    def test_a_failed_build_does_not_start_the_program_of_before(self):
+        self.write(PROGRAM, FAKE_PROGRAM)
+        self.write("scripts/build.sh", "#!/bin/sh\nexit 3\n")
+        status, _ = self.fly()
+        self.assertEqual(status, 3)
+        self.assertFalse(self.started.exists())
 
     def test_refuses_without_gazebo(self):
         status, errors = self.fly(gazebo="")
         self.assertEqual(status, 1)
         self.assertIn("ERROR: no Gazebo runs the world of the drone", errors)
+        self.assertFalse(self.built.exists())
         self.assertFalse(self.started.exists())
 
     def test_ends_with_a_program_that_gazebo_refuses(self):
-        self.write(PROGRAM, REFUSED_PROGRAM)
+        self.write("built.program", REFUSED_PROGRAM)
         status, errors = self.fly()
         self.assertEqual(status, 1)
         self.assertIn("another program has this drone", errors)

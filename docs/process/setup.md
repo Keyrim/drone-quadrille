@@ -154,7 +154,7 @@ start the program again.
 
 ```sh
 scripts/gazebo.sh [--headless]
-cpp/build/linux/app/backend/backend [<folder of the logs> [<YAML file of telemetry>]]
+scripts/backend.sh [<folder of the logs> [<YAML file of telemetry>]]
 cpp/build/linux/app/flight-controller/sim/flight-controller-sim [--filter simple|kalman]
 ```
 
@@ -180,6 +180,10 @@ the window:
 - **Start again**: the round arrow at the bottom left puts the world back at its start,
   paused. It ends a `flight-controller-sim` that runs
   ([time](../architecture/components/sim.md#time)): start it again.
+
+`scripts/backend.sh` builds the `backend`, then runs it. With no argument, the logs go to `logs/`
+at the root of the repository and the rates are those of the example, `cpp/config/telemetry.yaml`,
+whatever the folder it is started from.
 
 To fly the drone with nobody at the radio, from a file of stick moves, and record the flight:
 `scripts/play.sh`, which starts the three programs itself ([sequences](sequences.md#play)).
@@ -233,9 +237,8 @@ scripts/gazebo.sh
 scripts/fly.sh
 ```
 
-`scripts/fly.sh` runs `flight-controller-sim`, once it is built
-(`scripts/build.sh linux flight-controller-sim`). When another program has the drone, it
-says so, and ends. The `backend` is needed only to record the telemetry.
+`scripts/fly.sh` builds `flight-controller-sim`, then runs it. When another program has the
+drone, it says so, and ends. The `backend` is needed only to record the telemetry.
 
 - **Arm**: move a stick, as the radio says nothing until something moves. With the
   throttle down, put the arm switch, the switch A, off, then on
