@@ -1,13 +1,11 @@
 #include "attitude/services/kalman_filter.hpp"
 
-#include "attitude/constants/control_settings.hpp"
 #include "attitude/constants/filter_settings.hpp"
 #include "attitude/constants/kalman_settings.hpp"
 #include "attitude/models/filter_sample.hpp"
 #include "attitude/models/quaternion.hpp"
 #include "attitude/services/error_covariance.hpp"
 #include "attitude/types/field_result.hpp"
-#include "attitude/utilities/are_stopped.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/utilities/vector3_math.hpp"
 #include "motor/models/motor_thrusts.hpp"
@@ -31,14 +29,6 @@ namespace
     constexpr std::size_t OFFSET = ErrorCovariance::OFFSET;
     constexpr std::size_t SPEED = ErrorCovariance::SPEED;
     constexpr std::size_t AXES = 3;
-
-    /** @brief The mean of the four thrusts */
-    float meanOf(const motor::MotorThrusts &thrusts)
-    {
-        constexpr float MOTORS = 4.0F;
-        return (thrusts.frontRight + thrusts.rearLeft + thrusts.frontLeft + thrusts.rearRight) /
-               MOTORS;
-    }
 
     /** @brief The sum of the speeds of the four rotors, each as a share of the highest */
     float speedsOf(const motor::MotorThrusts &thrusts)
@@ -91,7 +81,8 @@ FieldResult KalmanFilter::start(const imu::Vector3 &acceleration,
     m_offset = {};
     m_speed = {};
     m_gathered = {};
-    m_hasTakenOff = false;
+    m_isFlying = false;
+    m_stillCorrections = 0;
     Row variances{};
     for (std::size_t axis = 0; axis < AXES; ++axis)
     {
@@ -105,9 +96,7 @@ FieldResult KalmanFilter::start(const imu::Vector3 &acceleration,
 
 void KalmanFilter::step(const FilterSample &sample)
 {
-    m_hasTakenOff = !areStopped(sample.thrusts) &&
-                    (m_hasTakenOff || meanOf(sample.thrusts) > TAKE_OFF_THROTTLE);
-
+    m_isFlying = sample.hasTakenOff;
     const imu::Vector3 rate = addScaled(sample.angularRate, -1.0F, m_offset);
     // What is measured less the gravity makes the speed, seen from axes that turn.
     const imu::Vector3 gravity = addScaled({}, GRAVITY, m_orientation.up());
@@ -196,8 +185,9 @@ bool KalmanFilter::measure(Errors &errors)
 {
     const float share = 1.0F / static_cast<float>(m_gathered.samples);
     const imu::Vector3 acceleration = addScaled({}, share, m_gathered.acceleration);
-    if (m_hasTakenOff)
+    if (m_isFlying)
     {
+        m_stillCorrections = 0;
         // Across the rotors, only their drag is measured, which the speed makes: that of the same
         // samples, as it goes around a drone that turns.
         const float drag = share * m_gathered.drag;
@@ -218,6 +208,12 @@ bool KalmanFilter::measure(Errors &errors)
     }
     if (std::fabs(norm(acceleration) - GRAVITY) >= GRAVITY_TOLERANCE * GRAVITY)
     {
+        m_stillCorrections = 0;
+        return false;
+    }
+    if (m_stillCorrections < REST_CORRECTIONS)
+    {
+        ++m_stillCorrections;
         return false;
     }
     const std::array<float, AXES> speeds{m_speed.x, m_speed.y, m_speed.z};

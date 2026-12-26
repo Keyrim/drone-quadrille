@@ -14,6 +14,8 @@ struct FilterSample
     float span{0};               ///< The time since the sample before, in seconds
     motor::MotorThrusts thrusts; ///< Those given to motor before the sample, which the motors
                                  ///< followed until it; four 0: the motors are cut
+    bool hasTakenOff{false};     ///< RateController::hasTakenOff() then: until it is so, the
+                                 ///< motors may turn, and the drone is on the ground
 };
 
 } // namespace quadrille::attitude

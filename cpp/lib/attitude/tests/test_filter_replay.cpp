@@ -30,6 +30,8 @@ namespace
     constexpr motor::MotorThrusts HALF{
         .frontRight = 0.5F, .rearLeft = 0.5F, .frontLeft = 0.5F, .rearRight = 0.5F};
 
+    constexpr float HALF_THROTTLE = 0.5F;
+
     constexpr float WHOLE_TURN = 360.0F; ///< In degrees
 
     /** @brief What a drone at rest measures, its nose to the north, level */
@@ -48,7 +50,10 @@ namespace
 
         /** @brief Rows a millisecond apart, that measure a still, level drone, from after the last
          *         one */
-        void rows(int count, const motor::MotorThrusts &thrusts, float height)
+        void rows(int count,
+                  const motor::MotorThrusts &thrusts,
+                  float height,
+                  float throttle = HALF_THROTTLE)
         {
             constexpr int COMPASS_EVERY = 14;
             for (int k = 0; k < count; ++k)
@@ -59,6 +64,7 @@ namespace
                                 .acceleration = LEVEL_UP,
                                 .field = {},
                                 .thrusts = thrusts,
+                                .throttle = throttle,
                                 .exact = orientationOf(Angles{}),
                                 .height = height};
                 if (m_rows.size() % COMPASS_EVERY == 0)
@@ -194,6 +200,27 @@ namespace
         EXPECT_FLOAT_EQ(filter.samples[last].span, 0.001F);
         // The rows 0 to 98 gather for the start: the last of their fields is given with it.
         EXPECT_EQ(filter.fields.size(), 7U);
+    }
+
+    TEST_F(FilterReplayTest, TheTakeOffIsThatOfTheThrottle)
+    {
+        rows(200, {}, 0.0F); // Cut: the throttle says nothing
+        rows(2, HALF, 0.0F, 0.0F);
+        rows(2, HALF, 1.0F, 0.2F);
+        rows(2, HALF, 1.0F, 0.0F);
+        rows(2, {}, 1.0F);
+        RecordingAttitudeFilter filter;
+
+        static_cast<void>(played(filter));
+
+        std::vector<bool> takenOff;
+        for (std::size_t k = filter.samples.size() - 8; k < filter.samples.size(); ++k)
+        {
+            takenOff.push_back(filter.samples[k].hasTakenOff);
+        }
+        // Each is given that of the row before.
+        const std::vector<bool> expected{false, false, false, true, true, true, true, false};
+        EXPECT_EQ(takenOff, expected);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

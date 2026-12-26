@@ -26,6 +26,7 @@ struct RecordedRow
     std::optional<imu::Vector3> field;          ///< `imu.mag`, in microtesla
     std::optional<motor::MotorThrusts> thrusts; ///< `attitude.thrusts`: given to motor in the turn
                                                 ///< of the row, so after its sample
+    std::optional<float> throttle;              ///< `attitude.setpoint.throttle`: that of this turn
     std::optional<Quaternion> exact;            ///< The orientation of `sim.angles`
     std::optional<float> height;                ///< `sim.position.z`, in m
 };

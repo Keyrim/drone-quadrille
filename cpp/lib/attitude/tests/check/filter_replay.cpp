@@ -1,5 +1,6 @@
 #include "filter_replay.hpp"
 
+#include "attitude/constants/control_settings.hpp"
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/models/quaternion.hpp"
 #include "attitude/services/abs_attitude_filter.hpp"
@@ -114,6 +115,7 @@ std::vector<FlightFigures> replay(AbsAttitudeFilter &filter,
     };
 
     motor::MotorThrusts before;
+    bool hasTakenOff = false; // As RateController::hasTakenOff(), which is not recorded
     for (const RecordedRow &row : rows)
     {
         if (row.angularRate.has_value() && row.acceleration.has_value())
@@ -122,7 +124,8 @@ std::vector<FlightFigures> replay(AbsAttitudeFilter &filter,
                 {.state = imu::ImuState::MEASURING,
                  .time = row.time,
                  .measures = {.angularRate = row.angularRate, .acceleration = row.acceleration}},
-                before);
+                before,
+                hasTakenOff);
         }
         if (row.field.has_value())
         {
@@ -131,6 +134,8 @@ std::vector<FlightFigures> replay(AbsAttitudeFilter &filter,
                                      .magneticField = row.field});
         }
         before = row.thrusts.value_or(motor::MotorThrusts{});
+        hasTakenOff =
+            !areStopped(before) && (hasTakenOff || row.throttle.value_or(0.0F) > TAKE_OFF_THROTTLE);
         if (areStopped(before))
         {
             endFlight();

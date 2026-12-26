@@ -33,13 +33,15 @@ namespace
                                 "imu.gyro.z [rad/s],attitude.thrusts.rear_right,"
                                 "attitude.thrusts.front_left,attitude.thrusts.rear_left,"
                                 "attitude.thrusts.front_right,sim.angles.roll [deg],"
-                                "sim.angles.pitch [deg],sim.angles.heading [deg]\n";
+                                "sim.angles.pitch [deg],sim.angles.heading [deg],"
+                                "attitude.setpoint.throttle\n";
 
     /** @brief A row with every value; its time is 1.002 s */
-    const std::string FULL = "3.5,1.002000,21,22,23,0.1,0.2,9.8,0,1,2,3,0.4,0.3,0.2,0.1,0,0,90\n";
+    const std::string FULL =
+        "3.5,1.002000,21,22,23,0.1,0.2,9.8,0,1,2,3,0.4,0.3,0.2,0.1,0,0,90,0.25\n";
 
     /** @brief A row with its time only, 1.003 s, and a measure half there */
-    const std::string BARE = ",1.003000,,,,0.1,,9.8,,,,,,,,,,,\n";
+    const std::string BARE = ",1.003000,,,,0.1,,9.8,,,,,,,,,,,,\n";
 
     /** @brief What came of a reading */
     struct Reading
@@ -83,6 +85,7 @@ namespace
         EXPECT_FLOAT_EQ(thrusts.rearLeft, 0.2F);
         EXPECT_FLOAT_EQ(thrusts.frontLeft, 0.3F);
         EXPECT_FLOAT_EQ(thrusts.rearRight, 0.4F);
+        EXPECT_FLOAT_EQ(full.throttle.value_or(0.0F), 0.25F);
         EXPECT_FLOAT_EQ(full.height.value_or(0.0F), 3.5F);
         EXPECT_NEAR(anglesOf(full.exact.value_or(Quaternion{})).heading, 90.0F, 0.01F);
     }
@@ -99,6 +102,7 @@ namespace
         EXPECT_FALSE(bare.acceleration.has_value());
         EXPECT_FALSE(bare.field.has_value());
         EXPECT_FALSE(bare.thrusts.has_value());
+        EXPECT_FALSE(bare.throttle.has_value());
         EXPECT_FALSE(bare.exact.has_value());
         EXPECT_FALSE(bare.height.has_value());
     }
@@ -125,7 +129,7 @@ namespace
 
     TEST(RecordedFlightTest, ALineWithAnotherCountOfCellsIsRefused)
     {
-        for (const std::string wrong : {"1.0,2.0\n", ",,,,,,,,,,,,,,,,,,,\n", "\n"})
+        for (const std::string wrong : {"1.0,2.0\n", ",,,,,,,,,,,,,,,,,,,,\n", "\n"})
         {
             const Reading reading =
                 read(std::string(COLUMNS).append(FULL).append(wrong).append(FULL));

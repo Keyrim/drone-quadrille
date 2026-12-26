@@ -82,8 +82,9 @@ class AttitudeEstimator : public act::foundation::AbsService
      * @param data The data of imu
      * @param thrusts Those given to motor before the sample, which the motors followed until it;
      *        four 0 when they are cut
+     * @param hasTakenOff Whether the drone had then taken off, as RateController has it
      */
-    void onImuData(const imu::ImuData &data, const motor::MotorThrusts &thrusts);
+    void onImuData(const imu::ImuData &data, const motor::MotorThrusts &thrusts, bool hasTakenOff);
 
     /**
      * @brief Take a turn of the compass: a field accepted corrects the heading, told at the next

@@ -194,7 +194,8 @@ of 4 KB. Its priority is just below the one of the object of `imu`
 A filter makes the orientation from the measures. It is behind an interface,
 `AbsAttitudeFilter`
 ([abs_attitude_filter.hpp](../../../cpp/lib/attitude/include/attitude/services/abs_attitude_filter.hpp)):
-it starts, takes each sample with the thrusts that the motors followed until it, takes each
+it starts, takes each sample with the thrusts that the motors followed until it and with
+whether the drone had then taken off, which [the control](#the-control) says, takes each
 field, and gives the orientation and the offset of the gyroscope that it learnt. The start and
 the compass are the same for every filter, in `TrackedOrientation`
 ([tracked_orientation.hpp](../../../cpp/lib/attitude/include/attitude/services/tracked_orientation.hpp)).
@@ -262,12 +263,12 @@ the accelerations measured is then compared with that of the drags calculated at
 samples: in a flip, the air turns around the drone between two corrections. What is measured
 depends on where the drone is:
 
-- **in flight**, from the first thrusts above the
-  [throttle of the take-off](#the-control) to the cut: the acceleration across the rotors is
-  that of their drag, which gives the speed across. Along the vertical nothing measures the
+- **in flight**, from the take-off to the cut: the acceleration across the rotors is that of
+  their drag, which gives the speed across. Along the vertical nothing measures the
   speed: it is taken for 0, but for a wide deviation;
-- **on the ground**, while the norm of the acceleration is near that of the gravity: the speed
-  is 0;
+- **on the ground**, once the norm of the acceleration has been near that of the gravity for
+  `REST_CORRECTIONS` in a row: the speed is 0. A drone cut in the air measures the gravity too,
+  for the moment that its rotors take to slow down;
 - **else**, in a fall with the motors cut for instance: nothing. The gyroscope alone turns the
   drone, and the errors grow.
 
@@ -376,7 +377,7 @@ motion gives an orientation that may be off by any angle, `READY` all the same.
 On the ground, the motors cut, the roll and the pitch are back within 2° after 6 s of
 rest, whenever the motion ends, and the heading within 3° after 15 s. Once the drone
 flies, what is left comes back at the slow speed: a third of it after 4 s, two thirds
-after 8 s.
+after 11 s.
 
 ### The state of the heading
 
@@ -469,24 +470,33 @@ None.
   of a GPS corrects it.
 - **A turn at the throttle of a hover.** The thrust then has the norm of the gravity
   whatever the tilt, and is taken for it, by up to 6° in a second. In simulation, two rolls
-  then two flips in a row leave the vertical within 2.3°, and the largest gap of the
-  [flights played](../../process/sequences.md) is 3.1°.
+  then two flips in a row leave the vertical within 2° for the simple filter.
+- **A drone armed too soon** flies with an offset left on its gyroscope: in flight, the simple
+  filter learns it slowly. In simulation, armed 1 s after the start, its tilt is up to 3.1° off,
+  the most of the [flights played](../../process/sequences.md), and 2.3° in a hover, which slides
+  by 16 m in 20 s. Armed after 15 s, it is 0.9° off at most once the drone rests level.
 - **A fast yaw starts and stops slowly** at a low throttle, as [the mix](#the-mix) keeps the drone
-  from climbing much: the torque around Z is then held at the one of `YAW_ROOM`. In simulation,
-  from a hover, the largest rate, 440 °/s, is reached to 90 % after 0.33 s, and stopped to 90 %
-  after 0.23 s. The drone still climbs a little, by 1.4 m/s for two such yaws and their stops.
+  from climbing much: the torque around Z is then held at the one of `YAW_ROOM`. In simulation, at
+  the throttle of a hover, the largest rate, 440 °/s, is reached to 90 % after 0.33 s, and stopped
+  to 90 % after 0.23 s. The drone still climbs a little, by 1.4 m/s for two such yaws and their
+  stops.
 - **The drag of the Kalman filter** must be that of the drone. In simulation, a drag taken for
   half of what it is leaves the tilt up to 19° off, and one taken for its double up to
   13°, against 3° with the exact one.
 - **The wind** is not known of the Kalman filter: it measures the speed in the air and takes it for
   that in the room. A gust is taken for a tilt, for a time. The simulation has no wind.
-- **A long fall on its back**, the motors on, misleads the Kalman filter, which counts on a drone
-  that climbs or falls for a while only. On a calculated drone, after 4 s at the throttle of a
-  hover, the tilt is up to 67° off, and still 36° off 20 s later. After 2 s on its side, it is back
-  within 2° in 5 s.
+- **The offset of the accelerometer** is not learnt by the Kalman filter. It is what makes its
+  largest gap in simulation, 3.1°, as the drone climbs fast, and an offset learnt wrong around the
+  vertical in quick changes of side: the drone then yaws by 0.9 °/s with none asked.
+- **A long fall**, the motors on, misleads the Kalman filter for a time, as it counts on a drone that
+  climbs or falls for a while only. On a calculated drone, 4 s on its side at the throttle of a
+  hover make a tilt 6° off, back within 2° in 5 s.
+- **A landing on a slope**, the motors left at the idle, is still a flight for the Kalman filter, up
+  to the cut: it takes the slope for a drag. On a calculated drone, a slope of 5° taken for a
+  flight makes a tilt 14° off.
 - **No filter takes over from the other**: one that goes wrong in flight keeps the drone.
 - **A turn at speed** is less exact, by the drag of the rotors: in simulation, at 13 m/s, a roll at
-  200 °/s goes 11 % past the rate asked, and its stop turns the pitch by 16 °/s for a moment.
+  200 °/s goes 11 % past the rate asked, and its stop makes the drone yaw by 16 °/s for a moment.
 - **A drone powered on in the hand**, then put down and armed at once, may be several
   degrees off, and nothing tells it ([the state](#the-state)).
 - **The vibrations of the motors** are not measured. They may take the acceleration

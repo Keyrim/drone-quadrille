@@ -37,4 +37,9 @@ inline constexpr float CLIMB_DEVIATION = 5.0F;
 /** @brief How fast a drone at rest on the ground moves, in m/s */
 inline constexpr float REST_DEVIATION = 0.02F;
 
+/** @brief The corrections in a row that must measure the gravity, the motors cut or before the
+ *         take-off, before the drone is taken for at rest: 0.1 s. Cut in the air, it measures the
+ *         gravity too for a moment, while its rotors slow down */
+inline constexpr std::uint32_t REST_CORRECTIONS = 10;
+
 } // namespace quadrille::attitude

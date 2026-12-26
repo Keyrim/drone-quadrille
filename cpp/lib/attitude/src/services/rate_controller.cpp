@@ -67,6 +67,11 @@ void RateController::reset()
     m_memory = {};
 }
 
+bool RateController::hasTakenOff() const
+{
+    return m_memory.hasTakenOff;
+}
+
 motor::MotorThrusts RateController::update(const RateSetpoint &setpoint,
                                            const imu::Vector3 &rate,
                                            act::os::Clock::time_point time)

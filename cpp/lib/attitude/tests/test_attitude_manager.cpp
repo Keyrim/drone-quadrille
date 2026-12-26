@@ -252,6 +252,7 @@ namespace
                         expected[i].thrusts.rearLeft,
                         expected[i].thrusts.frontLeft,
                         expected[i].thrusts.rearRight});
+            EXPECT_EQ(actual[i].hasTakenOff, expected[i].hasTakenOff);
         }
     }
 
@@ -956,6 +957,25 @@ namespace
         still(1);
 
         expectSame(m_filter.samples.back().thrusts, sent);
+    }
+
+    TEST_F(AttitudeManagerTest, TheFilterIsToldOfTheTakeOff)
+    {
+        // The throttle at 0, a yaw makes two motors push far more than at the take-off.
+        flying({.rate = {.x = 0.0F, .y = 0.0F, .z = 2.0F}, .throttle = 0.0F});
+        still(2);
+        ASSERT_GT(m_filter.samples.back().thrusts.frontLeft, 2.0F * TAKE_OFF_THROTTLE);
+        EXPECT_FALSE(m_filter.samples.back().hasTakenOff);
+
+        m_manager.setSetpoint(HALF_THROTTLE);
+        still(1); // given the turn before, still on the ground
+        EXPECT_FALSE(m_filter.samples.back().hasTakenOff);
+        still(1);
+        EXPECT_TRUE(m_filter.samples.back().hasTakenOff);
+
+        m_motor.cut();
+        still(2);
+        EXPECT_FALSE(m_filter.samples.back().hasTakenOff);
     }
 
     TEST_F(AttitudeManagerTest, TheBackupSendsTheSameAgain)

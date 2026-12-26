@@ -76,7 +76,9 @@ bool AttitudeEstimator::init()
     return true;
 }
 
-void AttitudeEstimator::onImuData(const imu::ImuData &data, const motor::MotorThrusts &thrusts)
+void AttitudeEstimator::onImuData(const imu::ImuData &data,
+                                  const motor::MotorThrusts &thrusts,
+                                  bool hasTakenOff)
 {
     if (m_imuState != data.state)
     {
@@ -108,7 +110,8 @@ void AttitudeEstimator::onImuData(const imu::ImuData &data, const motor::MotorTh
     const FilterSample sample{.angularRate = *data.measures.angularRate,
                               .acceleration = *data.measures.acceleration,
                               .span = span.count(),
-                              .thrusts = thrusts};
+                              .thrusts = thrusts,
+                              .hasTakenOff = hasTakenOff};
     m_filter.step(sample);
     if (m_observed != nullptr)
     {

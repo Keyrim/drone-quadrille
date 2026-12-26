@@ -36,7 +36,8 @@ namespace
     constexpr std::size_t ACCELERATION = RATE + 3;
     constexpr std::size_t FIELD = ACCELERATION + 3;
     constexpr std::size_t THRUSTS = FIELD + 3;
-    constexpr std::size_t EXACT = THRUSTS + 4;
+    constexpr std::size_t THROTTLE = THRUSTS + 4;
+    constexpr std::size_t EXACT = THROTTLE + 1;
     constexpr std::size_t HEIGHT = EXACT + 3;
     constexpr std::size_t COUNT = HEIGHT + 1;
 
@@ -55,6 +56,7 @@ namespace
                                                           "attitude.thrusts.rear_left",
                                                           "attitude.thrusts.front_left",
                                                           "attitude.thrusts.rear_right",
+                                                          "attitude.setpoint.throttle",
                                                           "sim.angles.roll",
                                                           "sim.angles.pitch",
                                                           "sim.angles.heading",
@@ -115,6 +117,7 @@ namespace
                         .acceleration = vectorOf(values, ACCELERATION),
                         .field = vectorOf(values, FIELD),
                         .thrusts = {},
+                        .throttle = {},
                         .exact = {},
                         .height = {}};
         const std::optional<imu::Vector3> three = vectorOf(values, THRUSTS);
@@ -130,6 +133,10 @@ namespace
         {
             row.exact =
                 orientationOf({.roll = angles->x, .pitch = angles->y, .heading = angles->z});
+        }
+        if (const std::optional<double> &throttle = values.at(THROTTLE); throttle.has_value())
+        {
+            row.throttle = static_cast<float>(*throttle);
         }
         if (const std::optional<double> &height = values.at(HEIGHT); height.has_value())
         {

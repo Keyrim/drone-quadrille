@@ -5,7 +5,8 @@ about: >
   for 3 s.
 expect: >
   The estimated tilt stays that of the drone while it leans, and is level when the drone is: what
-  an angle mode asks of it. The sticks are centered while it leans: the drone keeps its tilt.
+  an angle mode asks of it. The sticks are centered while it leans: the drone keeps its tilt, but
+  for a few degrees that the drag takes.
 steps:
   - {name: waits, ms: 15000}
   - {name: arms, ms: 500, arm: true}

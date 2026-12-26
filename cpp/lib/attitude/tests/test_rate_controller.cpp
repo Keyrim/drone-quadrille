@@ -287,6 +287,24 @@ namespace
         }
     }
 
+    TEST_F(RateControllerTest, TheThrottleAloneMakesTheTakeOff)
+    {
+        EXPECT_FALSE(m_controller.hasTakenOff());
+
+        // At the throttle of the take-off, a yaw makes two motors push far more.
+        const Vector3 yaw{.x = 0.0F, .y = 0.0F, .z = 1.0F};
+        static_cast<void>(samples(10, {.rate = yaw, .throttle = TAKE_OFF_THROTTLE}));
+        EXPECT_FALSE(m_controller.hasTakenOff());
+
+        static_cast<void>(samples(1, {.rate = {}, .throttle = TAKE_OFF_THROTTLE + 0.01F}));
+        EXPECT_TRUE(m_controller.hasTakenOff());
+        static_cast<void>(samples(10, {.rate = {}, .throttle = 0.0F}));
+        EXPECT_TRUE(m_controller.hasTakenOff());
+
+        m_controller.reset();
+        EXPECT_FALSE(m_controller.hasTakenOff());
+    }
+
     TEST_F(RateControllerTest, IntegralWaitsForTheTakeOff)
     {
         const Vector3 wanted = aroundX(1.0F);

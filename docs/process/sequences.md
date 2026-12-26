@@ -89,7 +89,7 @@ and what to expect of the drone, `expect`; what each one is for:
 | `rate-steps`     | How fast each axis reaches a rate from a hover, how far past it goes, and how it stops. |
 | `rate-ramps`     | Whether the rate follows a stick that moves slowly, with no jump and no lag.            |
 | `flips`          | What turns at the largest rate leave on the estimated tilt, and for how long.           |
-| `fast-forward`   | Turns at about 10 m/s, against those from a hover.                                      |
+| `fast-forward`   | Turns at 12 to 16 m/s, against those from a hover.                                      |
 | `lean-and-level` | The estimated tilt when the drone levels after a long lean.                             |
 | `zigzag`         | The same after quick changes of side, where the thrust averages to the gravity.         |
 

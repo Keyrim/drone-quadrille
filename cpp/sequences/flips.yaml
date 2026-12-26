@@ -9,7 +9,7 @@ about: >
 expect: >
   Turns two times around each axis at the rate asked, then stops turning, within 5 deg of level.
   During turns at the throttle of a hover, the thrust is taken for the gravity: the rest shows how
-  far off the estimated tilt is, a few degrees, and how it comes back.
+  far off the estimated tilt is, a few degrees, and whether it comes back.
 steps:
   - {name: waits, ms: 1000}
   - {name: arms, ms: 500, arm: true}

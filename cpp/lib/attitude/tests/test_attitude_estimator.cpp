@@ -65,19 +65,19 @@ namespace
         /** @brief A new state of the IMU */
         void imuIs(ImuState state)
         {
-            m_estimator.onImuData(m_imu.change(state), STOPS);
+            m_estimator.onImuData(m_imu.change(state), STOPS, false);
         }
 
         /** @brief A sample, a millisecond after the last one */
         void sample(const Vector3 &rate, const Vector3 &acceleration)
         {
-            m_estimator.onImuData(m_imu.sample(rate, acceleration), STOPS);
+            m_estimator.onImuData(m_imu.sample(rate, acceleration), STOPS, false);
         }
 
         /** @brief A sample whose read failed */
         void emptySample()
         {
-            m_estimator.onImuData(m_imu.emptySample(), STOPS);
+            m_estimator.onImuData(m_imu.emptySample(), STOPS, false);
         }
 
         /** @brief Samples whose rate, then whose acceleration, is not finite, or has a norm that

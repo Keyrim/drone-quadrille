@@ -5,8 +5,8 @@ about: >
 expect: >
   The drone holds its rates at speed as in a hover, or nearly: the drag of the rotors is known to
   take a turn at speed further than asked, and to make it slower to stop. While it gains speed,
-  the sticks are centered: it keeps its tilt, and any turn is a rate that the control does not
-  hold.
+  the sticks are centered: it keeps its tilt, but for a few degrees that the drag takes, and any
+  other turn is a rate that the control does not hold.
 steps:
   - {name: waits, ms: 1000}
   - {name: arms, ms: 500, arm: true}
@@ -25,6 +25,6 @@ steps:
   - {name: stops, ms: 301, yaw: 0}
   - {name: yaws left at speed, ms: 301, yaw: -0.52}
   - {name: stops, ms: 301, yaw: 0}
-  - {name: levels, ms: 126, pitch: -0.52, throttle: 0.143}
+  - {name: levels, ms: 224, pitch: -0.52, throttle: 0.143}
   - {name: glides, ms: 1000, pitch: 0}
   - {name: disarms, ms: 1000, arm: false}

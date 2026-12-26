@@ -59,7 +59,7 @@ class MadeUpFlight
     {
         GROUND, ///< Nothing moves it but push; the thrusts given are those of the test
         AIR,    ///< Its thrusts, which hold its height at any lean, against the drag of its rotors
-        FALL    ///< Nothing: no thrust, no drag
+        FALL    ///< Nothing: its motors are cut, and push less and less as they slow down
     };
 
     /**
@@ -163,6 +163,8 @@ class MadeUpFlight
     Where where{Where::GROUND};   ///< What holds the drone
     imu::Vector3 gyroscopeOffset; ///< What the calibration left on the gyroscope, in rad/s
     motor::MotorThrusts thrusts;  ///< Those the filter is given; four 0: on the ground, cut
+    std::optional<double> share;  ///< What each motor gives in the air, of its most, whatever the
+                                  ///< lean; none: what holds the height
     imu::Vector3 push;            ///< The acceleration of the drone, in the room, in m/s^2
     bool isThrustAlone{false};    ///< The altitude held: only the thrust is seen, along Z
     float fieldTurn{0.0F};        ///< What turns the field around the vertical, in radians
@@ -187,6 +189,7 @@ class MadeUpFlight
     static constexpr double MASS = 0.70;             ///< kg
     static constexpr double MOST_THRUST = 48.0;      ///< Of the four motors, in N
     static constexpr double LEAST_SHARE = 0.01;      ///< Of a motor that turns
+    static constexpr double SHARE_LEFT = 0.92;       ///< Of a thrust, a sample after the cut
     static constexpr double LEAST_LIFT = 0.3;        ///< Leaning more, the drone falls
     static constexpr int MOTORS = 4;
 
@@ -229,15 +232,14 @@ class MadeUpFlight
         m_filter.step({.angularRate = angularRate,
                        .acceleration = measured,
                        .span = span,
-                       .thrusts = thrusts});
+                       .thrusts = thrusts,
+                       .hasTakenOff = m_hasTakenOff});
+        m_hasTakenOff = where == Where::AIR;
         if (where != Where::GROUND)
         {
             // Those of the sample after: the filter is given the ones of the turn before.
-            const float share = where == Where::AIR ? static_cast<float>(m_share) : 0.0F;
-            thrusts = {.frontRight = share,
-                       .rearLeft = share,
-                       .frontLeft = share,
-                       .rearRight = share};
+            const float each = where == Where::AIR ? static_cast<float>(m_share) : 0.0F;
+            thrusts = {.frontRight = each, .rearLeft = each, .frontLeft = each, .rearRight = each};
         }
         ++m_samples;
         if (m_samples % FIELD_EVERY == 0 && !isCompassSilent)
@@ -255,16 +257,16 @@ class MadeUpFlight
             case Where::AIR:
                 return truth::toFloats(flown());
             case Where::FALL:
-                m_speed.z -= SPAN * GRAVITY_IN_ROOM.z;
-                return {};
+                m_share *= SHARE_LEFT;
+                return truth::toFloats(pushed());
             case Where::GROUND:
                 m_speed = {};
                 break;
         }
         if (isThrustAlone)
         {
-            const double share = seen(GRAVITY_IN_ROOM).z / GRAVITY_IN_ROOM.z;
-            return truth::toFloats({.x = 0.0, .y = 0.0, .z = GRAVITY_IN_ROOM.z / share});
+            const double upright = seen(GRAVITY_IN_ROOM).z / GRAVITY_IN_ROOM.z;
+            return truth::toFloats({.x = 0.0, .y = 0.0, .z = GRAVITY_IN_ROOM.z / upright});
         }
         return truth::toFloats(seen({.x = push.x, .y = push.y, .z = GRAVITY_IN_ROOM.z + push.z}));
     }
@@ -272,17 +274,30 @@ class MadeUpFlight
     /** @brief Move the drone by its thrusts and its drag, which are what it sees, in m/s^2 */
     [[nodiscard]] truth::Vector flown()
     {
-        const truth::Vector across = seen(m_speed);
-        const double drag = DRAG_OF_ROTORS * MOTORS * std::sqrt(m_share);
-        const truth::Vector dragged{.x = -drag * across.x, .y = -drag * across.y, .z = 0.0};
+        const truth::Vector dragged = draggedBack();
         const double lift = std::max(seen({.x = 0.0, .y = 0.0, .z = 1.0}).z, LEAST_LIFT);
         const double wanted = (GRAVITY_IN_ROOM.z - truth::turned(m_truth, dragged).z) / lift;
-        m_share = std::clamp(wanted * MASS / MOST_THRUST, LEAST_SHARE, 1.0);
+        m_share = share.value_or(std::clamp(wanted * MASS / MOST_THRUST, LEAST_SHARE, 1.0));
+        return pushed();
+    }
+
+    /** @brief What the drag of the rotors, at their speed, makes of its speed, in m/s^2 */
+    [[nodiscard]] truth::Vector draggedBack() const
+    {
+        const truth::Vector across = seen(m_speed);
+        const double drag = DRAG_OF_ROTORS * MOTORS * std::sqrt(m_share);
+        return {.x = -drag * across.x, .y = -drag * across.y, .z = 0.0};
+    }
+
+    /** @brief Move the drone by the thrust and the drag of its rotors, which are what it sees */
+    [[nodiscard]] truth::Vector pushed()
+    {
+        const truth::Vector dragged = draggedBack();
         const truth::Vector felt{.x = dragged.x, .y = dragged.y, .z = m_share * MOST_THRUST / MASS};
-        const truth::Vector pushed = truth::turned(m_truth, felt);
-        m_speed = {.x = m_speed.x + (SPAN * pushed.x),
-                   .y = m_speed.y + (SPAN * pushed.y),
-                   .z = m_speed.z + (SPAN * (pushed.z - GRAVITY_IN_ROOM.z))};
+        const truth::Vector push = truth::turned(m_truth, felt);
+        m_speed = {.x = m_speed.x + (SPAN * push.x),
+                   .y = m_speed.y + (SPAN * push.y),
+                   .z = m_speed.z + (SPAN * (push.z - GRAVITY_IN_ROOM.z))};
         return felt;
     }
 
@@ -309,6 +324,7 @@ class MadeUpFlight
      */
     double m_share{GRAVITY_IN_ROOM.z * MASS / MOST_THRUST};
     int m_samples{0};
+    bool m_hasTakenOff{false};
     // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a fixed seed, so that a run is reproducible
     std::mt19937 m_random{SEED};
 };

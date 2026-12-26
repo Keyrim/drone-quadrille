@@ -97,8 +97,10 @@ class KalmanFilter final : public AbsAttitudeFilter
     imu::Vector3 m_speed;  ///< In m/s, in the axes of the drone
     ErrorCovariance m_covariance;
     Gathered m_gathered;
-    /** @brief The thrusts were those of a flight since they were last all 0 */
-    bool m_hasTakenOff{false};
+    bool m_isFlying{false}; ///< Whether it had taken off at the last sample, and was not cut
+    /** @brief How many corrections in a row measured the gravity on the ground, up to
+     *         REST_CORRECTIONS */
+    std::uint32_t m_stillCorrections{0};
 };
 
 } // namespace quadrille::attitude

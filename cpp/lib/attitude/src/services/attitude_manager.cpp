@@ -198,8 +198,8 @@ void AttitudeManager::turn(bool isBackup)
     if (deposits.imu.has_value())
     {
         m_backup.startOnce(BACKUP_PERIOD);
-        // The thrusts of the turn before: control() did not write over them yet.
-        m_estimator.onImuData(*deposits.imu, m_thrusts);
+        // The thrusts and the take-off of the turn before: control() did not write over them yet.
+        m_estimator.onImuData(*deposits.imu, m_thrusts, m_controller.hasTakenOff());
     }
     else if (isBackup)
     {

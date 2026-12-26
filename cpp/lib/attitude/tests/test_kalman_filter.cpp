@@ -7,9 +7,12 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <numbers>
+#include <utility>
 
 namespace quadrille::attitude
 {
@@ -198,6 +201,60 @@ namespace
         }
     }
 
+    TEST(KalmanFilterTest, AYawAtTheIdleIsNoTakeOff)
+    {
+        // The throttle at 0, a stick of the yaw makes the motors push, as does a hand that turns
+        // the drone.
+        constexpr float IDLE = 0.01F;
+        constexpr float PUSH = 0.219F;
+        for (const float hand : {0.0F, 60.0F})
+        {
+            Flown flown;
+            flown.flight.place({.x = 5.0F * DEG, .y = 0.0F, .z = 0.0F});
+            flown.flight.start();
+            flown.flight.run(5.0F, turns::still);
+
+            flown.flight.thrusts = {.frontRight = IDLE,
+                                    .rearLeft = IDLE,
+                                    .frontLeft = PUSH,
+                                    .rearRight = PUSH};
+            flown.flight.run(1.0F, [hand](float /*time*/) {
+                return Vector3{.x = 0.0F, .y = 0.0F, .z = hand * DEG};
+            });
+            flown.flight.thrusts = {.frontRight = IDLE,
+                                    .rearLeft = IDLE,
+                                    .frontLeft = IDLE,
+                                    .rearRight = IDLE};
+            flown.flight.run(10.0F, turns::still);
+            EXPECT_LT(flown.flight.worstTilt, 0.5) << hand;
+
+            // The tilt that the take-off starts from.
+            flown.flight.where = Where::AIR;
+            flown.flight.run(5.0F, turns::still);
+            EXPECT_LT(flown.flight.worstTilt, 1.0) << hand;
+        }
+    }
+
+    TEST(KalmanFilterTest, ACutInTheAirIsNoRest)
+    {
+        // The cut at each place between two corrections: the mean of the samples before it and
+        // after may have the norm of the gravity.
+        for (std::uint32_t samples = 0; samples < UPDATE_SAMPLES; ++samples)
+        {
+            Flown flown;
+            flown.takeOff();
+            flown.turnTo(&Vector3::y, 30.0F);
+            flown.flight.run(3.0F, turns::still);
+            flown.flight.run(0.001F * static_cast<float>(samples), turns::still);
+            ASSERT_GT(flown.flight.speed().x, 5.0F);
+
+            flown.flight.where = Where::FALL;
+            flown.flight.run(1.0F, turns::still);
+
+            EXPECT_LT(flown.flight.worstTilt, 0.5) << samples;
+        }
+    }
+
     TEST(KalmanFilterTest, AFallSaysNothingOfTheTilt)
     {
         Flown flown;
@@ -249,17 +306,25 @@ namespace
         }
     }
 
-    TEST(KalmanFilterTest, AFallOnItsSideIsCaughtUp)
+    TEST(KalmanFilterTest, AFallOnItsSideOrItsBackIsCaughtUp)
     {
-        Flown flown;
-        flown.takeOff();
-        flown.turnTo(&Vector3::x, 90.0F);
-        flown.flight.run(2.0F, turns::still);
-        flown.turnTo(&Vector3::x, -90.0F);
+        constexpr std::array<std::pair<float, float>, 3> FALLS{
+            {{90.0F, 2.0F}, {90.0F, 4.0F}, {180.0F, 4.0F}}}; // Degrees, and seconds
+        for (const auto &[angle, held] : FALLS)
+        {
+            Flown flown;
+            flown.takeOff();
+            flown.flight.share = HOVER_THRUSTS.frontRight;
+            flown.turnTo(&Vector3::x, angle);
+            flown.flight.run(held, turns::still);
+            flown.turnTo(&Vector3::x, -angle);
+            EXPECT_LT(flown.flight.worstTilt, 7.0) << angle << " for " << held;
+            flown.flight.share.reset();
 
-        flown.flight.run(10.0F, turns::still);
+            flown.flight.run(5.0F, turns::still);
 
-        EXPECT_LT(flown.flight.tilt(), 2.0);
+            EXPECT_LT(flown.flight.tilt(), 2.0) << angle << " for " << held;
+        }
     }
 
     TEST(KalmanFilterTest, ASilenceOfTheImuIsCaughtUp)

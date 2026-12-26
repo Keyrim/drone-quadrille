@@ -55,6 +55,10 @@ class RateController : public act::foundation::AbsService
                                              const imu::Vector3 &rate,
                                              act::os::Clock::time_point time);
 
+    /** @return Whether the throttle was above TAKE_OFF_THROTTLE once since reset(): until then, the
+     *          drone is on the ground, whatever the thrusts are */
+    [[nodiscard]] bool hasTakenOff() const;
+
   private:
     /** @brief What is kept from a sample to the next; by default, on the ground, before the first
      */
