@@ -1,6 +1,6 @@
 """Plays flight sequences in Gazebo, one after the other, and leaves a folder for the run.
 
-Usage: python3 -I scripts/play_sequences.py [<limits>] [<sequence>...]
+Usage: python3 -I scripts/play_sequences.py [--filter simple|kalman] [<limits>] [<sequence>...]
 
 A sequence is a file of cpp/sequences/, named without its extension; without a name, all of them are
 played. For each one, it starts Gazebo, paused, then the backend, then flight-controller-scripted,
@@ -39,6 +39,7 @@ BACKEND = ROOT / "cpp/build/linux/app/backend/backend"
 DRONE = ROOT / "cpp/build/linux/app/flight-controller/scripted/flight-controller-scripted"
 
 SEED = 1  # of the noise of the sensors: the same for every run, to compare them
+FILTERS = ("simple", "kalman")  # of attitude: one flies, the other one is observed
 CONTROL = "/world/flight/control"  # the service that lets Gazebo go, there once the world is loaded
 RIVALS = "^gz-sim-|^backend$|^flight-controll$"  # Linux cuts the name of a program at 15 characters
 SLOWEST = 5  # s of real time, the most for each second of a sequence
@@ -135,10 +136,11 @@ class Program:
 class Player:
     """Plays sequences, until interrupt() is called."""
 
-    def __init__(self, run_folder, limits):
+    def __init__(self, run_folder, flying, limits):
         self.is_interrupted = False
         self.is_all_stopped = True  # what it started for the flights that are over
         self._run_folder = run_folder
+        self._filter = flying
         self._limits = limits
         plugins = filter(None, (str(PLUGINS), os.environ.get("GZ_SIM_SYSTEM_PLUGIN_PATH")))
         self._environment = dict(
@@ -225,7 +227,7 @@ class Player:
             raise NotPlayed("Gazebo did not start")
 
         flight.backend = start([BACKEND, folder / "ground", RATES], "ground/console.log")
-        drone = start([DRONE, folder / "sequence.yaml"], "drone.log")
+        drone = start([DRONE, folder / "sequence.yaml", "--filter", self._filter], "drone.log")
         if not self._wait(lambda: is_over() or find(READY, folder / "drone.log"), start_limit):
             raise NotPlayed(f"not ready after {start_limit:g} s")
         length = find(READY, folder / "drone.log")
@@ -371,6 +373,7 @@ class Parser(argparse.ArgumentParser):
 def read_arguments():
     parser = Parser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument("sequences", nargs="*", metavar="sequence", help="its name; all of them without one")
+    parser.add_argument("--filter", choices=FILTERS, default=FILTERS[0], help="of attitude, the one that flies")
     limits = parser.add_argument_group("limits, in seconds of real time")
     limits.add_argument("--start-limit", type=float, default=30, help="for Gazebo to start, then for the drone")
     limits.add_argument("--flight-margin", type=float, default=10, help=f"added to {SLOWEST} times the sequence")
@@ -400,6 +403,7 @@ def main():
         "is_modified": is_modified(),
         "date": f"{now:%Y-%m-%dT%H:%M:%SZ}",
         "seed": SEED,
+        "filter": arguments.filter,
         "sequences": {},
     }
     # In UTC too, for the runs of the CI and of the laptop to be in order.
@@ -407,7 +411,7 @@ def main():
     folder.mkdir(parents=True)
     write_run(folder, run)
 
-    player = Player(folder, arguments)
+    player = Player(folder, arguments.filter, arguments)
     for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, player.interrupt)
     for name in arguments.sequences:

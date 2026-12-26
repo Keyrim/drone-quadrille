@@ -142,7 +142,8 @@ second; its log of the ground says if the file is refused
 To run the simulation, in the devcontainer, start Gazebo, then the `backend`,
 then `flight-controller-sim`, each in a terminal of its own. The last one joins
 the drone of Gazebo, which then
-[waits for it at each step](../architecture/components/sim.md#the-step). It ends
+[waits for it at each step](../architecture/components/sim.md#the-step). `--filter` picks
+the [filter of attitude](../architecture/components/attitude.md#variants) that flies. It ends
 in failure when no Gazebo answers, when Gazebo is closed, when the world is
 reset, or when it answers a step too late
 ([joining and leaving](../architecture/components/sim.md#joining-and-leaving)).
@@ -153,7 +154,7 @@ start the program again.
 ```sh
 scripts/gazebo.sh [--headless]
 cpp/build/linux/app/backend/backend [<folder of the logs> [<YAML file of telemetry>]]
-cpp/build/linux/app/flight-controller/sim/flight-controller-sim
+cpp/build/linux/app/flight-controller/sim/flight-controller-sim [--filter simple|kalman]
 ```
 
 `scripts/gazebo.sh` builds the plugin of the drone, then opens the window of Gazebo on the

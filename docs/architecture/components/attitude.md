@@ -87,6 +87,11 @@ of the drone. The program gives it its thread, an
 [active object](#the-active-object), the timer managers of its clocks,
 `time::Clocks` ([time](time.md)), and [the filter](#the-filter), which it picks and owns.
 
+On the board, the filter is the simple one, and none is observed. The simulated drone has the
+two: the simple one flies by default and the Kalman filter is observed, or the other way with
+`--filter kalman` ([sequences](../../process/sequences.md#play)). The checks in simulation have
+the simple one alone.
+
 The program `flight-controller` runs `attitude` over `motor`, on the board and in
 simulation, and gives it a `NullAttitudeListener`: the attitude is published, and no
 component is told of it. In simulation, [flight](flight.md) gives the setpoint, and reads

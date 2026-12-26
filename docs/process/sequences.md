@@ -108,7 +108,7 @@ estimate has the time to learn the offset of the gyroscope. The others arm after
 In the devcontainer, from anywhere in the repository:
 
 ```sh
-scripts/play.sh [<sequence>...]
+scripts/play.sh [--filter simple|kalman] [<sequence>...]
 ```
 
 It builds what it needs, then plays the sequences named, or all those of
@@ -118,6 +118,9 @@ It builds what it needs, then plays the sequences named, or all those of
 - **Each sequence has its own Gazebo**, paused until the telemetry of the drone is configured: the
   whole flight is recorded, from the first step. The noise of the sensors has the same seed in every
   run, so two runs of a sequence start from the same instant with the same noise.
+- **One filter flies, the other one is observed**: `--filter` says which of the two
+  [filters of attitude](../architecture/components/attitude.md#the-filter) flies, `simple`
+  without it. The angles of the other one are recorded too.
 - **Every group is recorded at its natural rate**, but the counters of `datalink`: the rates are in
   [telemetry-sequences.yaml](../../cpp/config/telemetry-sequences.yaml). The
   [exact state](../architecture/components/sim.md#the-exact-state) and the attitude estimated are so
@@ -152,7 +155,8 @@ does not hold all of it: a file that git tracks had changes not committed, or a 
 new sequence for instance, was neither tracked nor ignored. `branch_commit` and `base_commit` are
 those of `QUADRILLE_BRANCH_COMMIT` and `QUADRILLE_BASE_COMMIT`, for a run that plays the merge of a
 branch in its base; without these variables, they are `commit`. Then come `date`, the start of the
-run, `seed`, and `sequences`, with these values for each sequence begun, `null` when not known:
+run, `seed`, `filter`, the one that flew, and `sequences`, with these values for each sequence
+begun, `null` when not known:
 
 | Value              | What it is                                                                                                                                                                                                                                    |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
