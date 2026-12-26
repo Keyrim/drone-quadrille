@@ -18,7 +18,8 @@ rc: 50
 # The node flight: the group state, whether the drone is armed (143 Hz at most). In simulation only:
 # the board logs that it names no node, and ignores it.
 flight: 50
-# The node attitude: the groups angles, rate, setpoint and thrusts (1000 Hz at most).
+# The node attitude: the groups angles, rate, setpoint and thrusts, and wanted.angles, published in
+# angle only (1000 Hz at most).
 attitude: 50
 # The node sim: the groups angles, rate, position and velocity, the exact state of the drone in
 # Gazebo (1000 Hz at most). At the rate of attitude, for both to be on the same rows. In simulation
