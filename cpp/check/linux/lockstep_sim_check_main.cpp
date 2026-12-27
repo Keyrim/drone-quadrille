@@ -8,8 +8,8 @@
 // turns of attitude without a sample. It asks the factor 1 again before it ends, whatever ends it,
 // then logs passed or FAILED, and returns 0 or 1. It fails when a sample is missing or written
 // over, when no step runs in a phase, when the link with Gazebo ends, or at SIGINT or SIGTERM.
-// Gazebo is started before it with scripts/gazebo.sh --headless (docs/process/tests.md). Its
-// figures are wrong when something else loads the laptop.
+// Gazebo is started before it with scripts/gazebo.sh --world flight --headless
+// (docs/process/tests.md). Its figures are wrong when something else loads the laptop.
 //
 // Usage: lockstep-sim-check [--seconds <n>]
 //   --seconds <n>  the length of each phase, in seconds of real time, 1 to 60; 10 by default

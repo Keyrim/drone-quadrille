@@ -153,12 +153,17 @@ breakpoint of more than 1 s ends the flight of the program, while Gazebo goes on
 start the program again.
 
 ```sh
-scripts/gazebo.sh [--headless]
+scripts/gazebo.sh --world <world> [--headless]
 scripts/backend.sh [<folder of the logs> [<YAML file of telemetry>]]
 cpp/build/linux/app/flight-controller/sim/flight-controller-sim [--filter simple|kalman]
 ```
 
-`scripts/gazebo.sh` builds the plugins of Gazebo, then opens its window on the
+Without `--world`, `scripts/gazebo.sh` prints the list of the worlds. `flight` is that of the
+checks below; [the others](../architecture/components/sim.md#the-other-worlds) are to fly in. The
+first start of one of those downloads it, and shows the progress. What is downloaded is kept in
+`cpp/.cache/gazebo/`, out of git: delete that folder to get the room back.
+
+The script builds the plugins of Gazebo, then opens its window on the
 [simulated drone](../architecture/components/sim.md#the-drone-and-the-world), or
 runs without it, with `--headless`: the onboard view is still drawn, with no display. In
 the window:
@@ -189,7 +194,7 @@ To fly the drone with nobody at the radio, from a file of stick moves, and recor
 `scripts/play.sh`, which starts the three programs itself ([sequences](sequences.md#play)).
 
 To see the attitude that the code of the drone estimates, next to the exact one, start
-Gazebo, then this, and move the drone:
+Gazebo on `flight`, then this, and move the drone:
 
 ```sh
 cpp/build/linux/check/linux/attitude-sim-check
@@ -203,14 +208,14 @@ cpp/build/linux/check/linux/attitude-replay-check logs/sequences/<run>/<sequence
 ```
 
 To cut the motors and turn each one by the code of the drone, and check the speeds of the
-rotors, start Gazebo, then this:
+rotors, start Gazebo on `flight`, then this:
 
 ```sh
 cpp/build/linux/check/linux/motor-sim-check
 ```
 
 To measure what the lockstep costs Gazebo, the code of the drone in the loop, start
-Gazebo with `--headless`, then this, on a laptop that does nothing else:
+Gazebo on `flight` with `--headless`, then this, on a laptop that does nothing else:
 
 ```sh
 cpp/build/linux/check/linux/lockstep-sim-check [--seconds <n>]
@@ -233,7 +238,7 @@ Switch the [FPV radio](#hardware) on, plug it into the laptop over USB, then run
 each in a terminal of its own:
 
 ```sh
-scripts/gazebo.sh
+scripts/gazebo.sh --world flight
 scripts/fly.sh
 ```
 

@@ -18,6 +18,7 @@ approval.
   - [Joining and leaving](#joining-and-leaving)
   - [What the lockstep costs](#what-the-lockstep-costs)
 - [The drone and the world](#the-drone-and-the-world)
+  - [The other worlds](#the-other-worlds)
 - [Rules not followed](#rules-not-followed)
 - [Risks](#risks)
 
@@ -355,7 +356,7 @@ hand, so that the magnetic north is exactly its Y axis. Its models, in the
   [the arming](flight.md#the-arming) allows.
 
 All but the lines can be hit, and none is within 5 m of the start. They are simple
-shapes, and the sky is a texture installed with Gazebo: nothing is downloaded.
+shapes, and the sky is a texture installed with Gazebo: nothing is downloaded for this world.
 
 The window shows the onboard view, and in a column on its right the panel that pushes the
 drone and the 3D view. Its first docked panel takes the width that the column leaves, and
@@ -372,8 +373,10 @@ the camera of the 3D view behind the drone, as in a game.
   it keeps the last heading, which a flip would turn half round;
 - it takes about 0.1 s to follow a move, to show the drone gain speed. But the drone never
   gets more than 0.7 m from the point that the camera follows: so no speed leaves the camera
-  behind, and after a reset of the world, it is there at the next image;
-- never less than 0.3 m above the ground.
+  behind, and after a reset of the world, it is there at the next image.
+
+It does not know the ground, which is not at the same height everywhere in
+[the other worlds](#the-other-worlds): a slope or a wall behind the drone hides it.
 
 It moves just before an image, and only when Gazebo has moved the drone: between two poses,
 it would make the drone shake in the image. The `CameraTracking` of gz-gui follows from too
@@ -390,6 +393,33 @@ no drone. A plugin of the window is a library of its own: gz-gui finds the QML o
 by the name of its library. What it calculates or writes is apart from it, tested with no
 window.
 
+### The other worlds
+
+[`gazebo_worlds.py`](../../../scripts/gazebo_worlds.py) holds the list of the worlds. `flight` is
+the one of the repository, for the checks, the sequences and the CI. The others are larger places
+to fly in for the pleasure of it, and are not in the repository: their models are downloaded the
+first time, from `models.gazebosim.org`, where the maintainers of Gazebo keep those of the former
+Gazebo. That server has no HTTPS, so the SHA-256 of each archive is in the list, and is checked.
+
+Each world is made from `flight` at each start: the same window, the same plugins and the same
+drone, with the models in the place of the ground and of the obstacles. The models are moved, not
+the drone: it starts at the origin, on the ground, facing east, and Gazebo calls each world
+`flight`. So what flies in one flies in the others, with nothing to tell it.
+
+The models are written again on the way, as this Gazebo does not read all of what the former one
+did:
+
+- the materials of Ogre 1: the leaves of the trees take their texture, cut by its transparency;
+- the textures of a relief, installed with the former Gazebo: two are made instead;
+- the position of a relief: Gazebo draws it where the `pos` of the relief says, and lets it be hit
+  where the model is. It draws it without the heading of the model, so the drone starts at the
+  heading 0 of a relief.
+
+`baylands` has no shadows: with them, the laptop does not hold the real time. Measured on 2026-12-27
+without the window, the onboard view read by a program, it went at 0.75 times the real time at most
+with them, and at 1.2 without. With the window, the flight of `flight-sim-check` went at 0.999 to
+1.000 times the real time in each world.
+
 ## Rules not followed
 
 - [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
@@ -403,6 +433,8 @@ window.
 - A push of the mouse that spins the drone above about 50 rad/s, faster than the
   gyroscope measures, can make the physics diverge at a step of 1 ms: Gazebo then stops
   with an error of ODE, and its window stays. Close it, and start Gazebo again.
+- The models of [the other worlds](#the-other-worlds) are on a server that nobody promises to keep:
+  without it, a world that is not downloaded yet does not start.
 - One thread hides the races between two components, which each have a thread on the
   board: [the tests of attitude](../../process/tests.md) look for one.
 - A breakpoint that holds a program for more than 1 s ends its flight
