@@ -14,9 +14,7 @@
 set -euo pipefail
 
 scripts=$(cd "$(dirname "$0")" && pwd)
-for target in quadrille-sim-plugin backend flight-controller-scripted; do
-    "$scripts/build.sh" linux "$target"
-done
+"$scripts/build.sh" linux quadrille-sim-plugin backend flight-controller-scripted
 
 # In the place of this script, which so gets no signal of its own.
 exec python3 -I "$scripts/play_sequences.py" "$@"

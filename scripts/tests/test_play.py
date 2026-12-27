@@ -227,7 +227,7 @@ class PlayTest(unittest.TestCase):
 
         targets = ("quadrille-sim-plugin", "backend", "flight-controller-scripted")
         builds = [line for line in self.events_file.read_text().splitlines() if line.startswith("build ")]
-        self.assertEqual(builds, [f"build linux {target}" for target in targets])
+        self.assertEqual(builds, [f"build linux {' '.join(targets)}"])
 
         events = self.events()
         self.assertEqual(len(events), 14, events)

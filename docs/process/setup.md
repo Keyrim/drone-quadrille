@@ -76,12 +76,12 @@ from the compile commands.
 One command each, in the devcontainer, from anywhere in the repository.
 Each builds what it needs first.
 
-| Action | Command                                | Nodes                                  |
-| ------ | -------------------------------------- | -------------------------------------- |
-| Build  | `scripts/build.sh <preset> [<target>]` | Every preset.                          |
-| Test   | `ctest --preset linux`, from `cpp/`    | Laptop.                                |
-| Flash  | `scripts/flash.sh <preset> <target>`   | Flight controller board, Wi-Fi module. |
-| Debug  | `scripts/debug.sh <preset> <target>`   | Laptop, flight controller board.       |
+| Action | Command                                   | Nodes                                  |
+| ------ | ----------------------------------------- | -------------------------------------- |
+| Build  | `scripts/build.sh <preset> [<target>...]` | Every preset.                          |
+| Test   | `ctest --preset linux`, from `cpp/`       | Laptop.                                |
+| Flash  | `scripts/flash.sh <preset> <target>`      | Flight controller board, Wi-Fi module. |
+| Debug  | `scripts/debug.sh <preset> <target>`      | Laptop, flight controller board.       |
 
 `scripts/build.sh` runs the [commands](build.md#commands) of the build,
 with the environment of ESP-IDF loaded for `esp32c3`; with `--list`, it

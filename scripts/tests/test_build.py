@@ -1,4 +1,4 @@
-"""Tests of scripts/build.sh when several scripts that build are started together.
+"""Tests of the targets that scripts/build.sh builds, and of several builds started together.
 
 CMake is a fake: nothing is built.
 Run in the devcontainer: python3 -m unittest discover -s scripts/tests
@@ -20,6 +20,7 @@ FAKE_CMAKE = textwrap.dedent(
     """\
     #!/bin/sh
     echo "$NAME starts" >> "$FAKE/events"
+    [ "$1" != --build ] || printf '%s\\n' "$@" > "$FAKE/arguments"
     [ "$1" != --build ] || until [ -e "$FAKE/go" ]; do sleep 0.01; done
     echo "$NAME ends" >> "$FAKE/events"
     """
@@ -43,11 +44,11 @@ class BuildTest(unittest.TestCase):
         path.write_text(text)
         path.chmod(0o755)
 
-    def start(self, name, preset):
+    def start(self, name, preset, *targets):
         path = f"{self.root}/bin:{os.environ['PATH']}"
         with open(self.root / f"{name}.log", "wb") as log:
             process = subprocess.Popen(
-                [str(self.root / "scripts/build.sh"), preset, "target"],
+                [str(self.root / "scripts/build.sh"), preset, *targets],
                 env=dict(os.environ, PATH=path, FAKE=str(self.root), NAME=name),
                 stdout=log,
                 stderr=log,
@@ -68,6 +69,19 @@ class BuildTest(unittest.TestCase):
 
     def wait_for_events(self, count):
         self.wait_for(lambda: len(self.events()) >= count)
+
+    def test_builds_the_targets_asked_in_one_build(self):
+        (self.root / "go").touch()
+        for targets in ((), ("one",), ("one", "two")):
+            options = ["--target", *targets] if targets else []
+            with self.subTest(targets):
+                (self.root / "events").unlink(missing_ok=True)
+
+                self.assertEqual(self.start("build", "linux", *targets).wait(20), 0)
+
+                self.assertEqual(self.events(), [f"build {event}" for event in ALONE])
+                arguments = (self.root / "arguments").read_text().splitlines()
+                self.assertEqual(arguments, ["--build", "--preset", "linux", *options])
 
     def test_a_second_build_of_a_preset_waits_for_the_first(self):
         first = self.start("first", "linux")
