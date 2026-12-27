@@ -1,13 +1,20 @@
 #include "attitude/services/attitude_manager.hpp"
 
+#include "attitude/constants/angle_channels.hpp"
+#include "attitude/constants/control_settings.hpp"
 #include "attitude/constants/loop_timings.hpp"
+#include "attitude/models/angle_setpoint.hpp"
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
+#include "attitude/models/quaternion.hpp"
 #include "attitude/models/rate_setpoint.hpp"
+#include "attitude/models/setpoint.hpp"
+#include "attitude/services/abs_attitude_filter.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
+#include "attitude/utilities/rates_towards.hpp"
 #include "imu/models/compass_data.hpp"
 #include "imu/models/imu_data.hpp"
 #include "imu/models/vector3.hpp"
@@ -25,6 +32,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -35,24 +43,15 @@ namespace quadrille::attitude
 namespace
 {
 
-    /** @brief The rate of the turns that tell an attitude, one a sample of the IMU, in Hz */
-    constexpr std::uint16_t SAMPLE_HZ = 1000;
-
-    /** @brief The value of a count of an angle, in degrees */
-    constexpr float ANGLE_SCALE = 0.01F;
-
     /** @brief The value of a count of a rate, in rad/s: as that of the gyroscope of imu */
     constexpr float RATE_SCALE = 0.0011F;
 
     /** @brief The value of a count of a throttle or of a thrust, a share of the most of a motor */
     constexpr float SHARE_SCALE = 0.0001F;
 
-    // Kept by the groups, not copied: static. The heading, from 0 to under 360, is counted from
-    // 180, so that a count holds it.
-    constexpr std::array<telemetry::ChannelSpec, 3> ANGLE_CHANNELS{
-        {{.name = "roll", .unit = "deg", .scale = ANGLE_SCALE},
-         {.name = "pitch", .unit = "deg", .scale = ANGLE_SCALE},
-         {.name = "heading", .unit = "deg", .scale = ANGLE_SCALE, .offset = 180.0F}}};
+    constexpr float DEGREES_PER_RADIAN = 180.0F / std::numbers::pi_v<float>;
+
+    // Kept by the groups, not copied: static.
     constexpr std::array<telemetry::ChannelSpec, 3> RATE_CHANNELS{
         {{.name = "x", .unit = "rad/s", .scale = RATE_SCALE},
          {.name = "y", .unit = "rad/s", .scale = RATE_SCALE},
@@ -81,17 +80,21 @@ AttitudeManager::AttitudeManager(time::Clocks clocks,
                                  diag::DiagManager &diag,
                                  telemetry::TelemetryNode &parent,
                                  motor::MotorManager &motor,
+                                 AbsAttitudeFilter &filter,
                                  act::ao::AbsActiveObject<AttitudeEvent> &events,
-                                 AbsAttitudeListener &listener)
+                                 AbsAttitudeListener &listener,
+                                 AbsAttitudeFilter *observed)
     : m_motor(motor),
       m_events(events),
       m_listener(listener),
-      m_estimator(diag, *this),
+      m_estimator(diag, filter, *this, observed),
       m_node(parent.createNode("attitude")),
       m_angles(m_node.createGroup("angles", SAMPLE_HZ, ANGLE_CHANNELS)),
       m_rate(m_node.createGroup("rate", SAMPLE_HZ, RATE_CHANNELS)),
       m_setpointGroup(m_node.createGroup("setpoint", SAMPLE_HZ, SETPOINT_CHANNELS)),
       m_thrustsGroup(m_node.createGroup("thrusts", SAMPLE_HZ, THRUST_CHANNELS)),
+      m_wanted(m_node.createNode("wanted")),
+      m_wantedAngles(m_wanted.createGroup("angles", SAMPLE_HZ, LEAN_CHANNELS)),
       m_backup(clocks.logical, [this](act::timer::Timer::StartId start) {
           // Out of the assertion, whose condition a build without assertions does not
           // evaluate.
@@ -99,6 +102,11 @@ AttitudeManager::AttitudeManager(time::Clocks clocks,
           ACT_OS_ASSERT(isAccepted && "the queue of attitude holds every event that can wait");
       })
 {
+    // After the other groups, whose columns then stay in their places.
+    if (observed != nullptr)
+    {
+        m_observed.emplace(m_node);
+    }
 }
 
 bool AttitudeManager::init()
@@ -142,7 +150,7 @@ void AttitudeManager::onCompassData(const imu::CompassData &data)
     m_deposits.compass = data;
 }
 
-void AttitudeManager::setSetpoint(const RateSetpoint &setpoint)
+void AttitudeManager::setSetpoint(const Setpoint &setpoint)
 {
     const std::lock_guard lock(m_section);
     m_setpoint = setpoint;
@@ -199,7 +207,8 @@ void AttitudeManager::turn(bool isBackup)
     if (deposits.imu.has_value())
     {
         m_backup.startOnce(BACKUP_PERIOD);
-        m_estimator.onImuData(*deposits.imu);
+        // The thrusts and the take-off of the turn before: control() did not write over them yet.
+        m_estimator.onImuData(*deposits.imu, m_thrusts, m_controller.hasTakenOff());
     }
     else if (isBackup)
     {
@@ -211,7 +220,7 @@ void AttitudeManager::turn(bool isBackup)
     {
         m_estimator.onCompassData(*deposits.compass);
     }
-    const RateSetpoint setpoint = control();
+    const Asked asked = control();
     if (m_told.has_value())
     {
         {
@@ -219,35 +228,60 @@ void AttitudeManager::turn(bool isBackup)
             m_lastAttitude = *m_told;
         }
         m_listener.onAttitude(*m_told);
-        publish(*m_told, setpoint);
+        publish(*m_told, asked);
         m_told.reset();
     }
 }
 
-RateSetpoint AttitudeManager::control()
+AttitudeManager::Asked AttitudeManager::control()
 {
     // The cut before the setpoint: a turn that sees a release sees the setpoint given before it
     // too, and not the one of the flight before.
     const bool isCut = m_motor.isCut();
-    const RateSetpoint setpoint = lastSetpoint();
+    const Setpoint setpoint = lastSetpoint();
     const AttitudeState state = m_told.has_value() ? m_told->state : m_lastAttitude.state;
-    if (isCut || state != AttitudeState::READY)
+    const bool isStopped = isCut || state != AttitudeState::READY;
+    if (isStopped)
     {
         // Held at its start: the first thrusts of a flight owe nothing to the one before.
         m_controller.reset();
         m_thrusts = {};
     }
-    else if (m_told.has_value() && m_told->angularRate.has_value())
+    // After the reset: a drone whose motors are stopped has not taken off.
+    const RateSetpoint rates = ratesOf(setpoint);
+    if (!isStopped && m_told.has_value() && m_told->angularRate.has_value())
     {
-        m_thrusts = m_controller.update(setpoint, *m_told->angularRate, m_told->time);
+        // Landed, the throttle down, the drone cannot turn to the angles asked: the integral would
+        // speed its motors up until they are cut.
+        const bool mayBeLanded =
+            std::holds_alternative<AngleSetpoint>(setpoint) && rates.throttle <= TAKE_OFF_THROTTLE;
+        m_thrusts = m_controller.update(rates, *m_told->angularRate, m_told->time, mayBeLanded);
     }
     // Else no new rate to control from: the same thrusts again, so that the hold of esc goes on
     // until imu says that it is lost. What fails is logged by esc (CPP-18).
     static_cast<void>(m_motor.apply(m_thrusts));
-    return setpoint;
+    return {.setpoint = setpoint, .rates = rates};
 }
 
-void AttitudeManager::publish(const AttitudeData &data, const RateSetpoint &setpoint)
+RateSetpoint AttitudeManager::ratesOf(const Setpoint &setpoint) const
+{
+    if (const auto *const rates = std::get_if<RateSetpoint>(&setpoint))
+    {
+        return *rates;
+    }
+    const auto *const angles = std::get_if<AngleSetpoint>(&setpoint);
+    if (angles == nullptr || !m_told.has_value() || !m_told->orientation.has_value() ||
+        !m_told->angularRate.has_value())
+    {
+        return {};
+    }
+    return ratesTowards(*angles,
+                        *m_told->orientation,
+                        *m_told->angularRate,
+                        m_controller.hasTakenOff());
+}
+
+void AttitudeManager::publish(const AttitudeData &data, const Asked &asked)
 {
     // The angles are calculated only for a group that is on: the loop runs at each sample.
     if (data.orientation.has_value() && m_angles.appliedHz() != 0)
@@ -255,18 +289,30 @@ void AttitudeManager::publish(const AttitudeData &data, const RateSetpoint &setp
         const Angles angles = anglesOf(*data.orientation);
         m_angles.publish(data.time, {angles.roll, angles.pitch, angles.heading});
     }
+    const std::optional<Quaternion> observed = m_estimator.observedOrientation();
+    if (m_observed.has_value() && observed.has_value())
+    {
+        m_observed->publish(data.time, *observed);
+    }
     if (data.angularRate.has_value())
     {
         m_rate.publish(data.time, {data.angularRate->x, data.angularRate->y, data.angularRate->z});
     }
     if (data.state == AttitudeState::READY)
     {
-        m_setpointGroup.publish(
-            data.time,
-            {setpoint.rate.x, setpoint.rate.y, setpoint.rate.z, setpoint.throttle});
+        const RateSetpoint &rates = asked.rates;
+        m_setpointGroup.publish(data.time,
+                                {rates.rate.x, rates.rate.y, rates.rate.z, rates.throttle});
         m_thrustsGroup.publish(
             data.time,
             {m_thrusts.frontRight, m_thrusts.rearLeft, m_thrusts.frontLeft, m_thrusts.rearRight});
+        if (const auto *const angles = std::get_if<AngleSetpoint>(&asked.setpoint))
+        {
+            // Around Y, the nose goes down; a pitch counts it up, as in anglesOf().
+            m_wantedAngles.publish(
+                data.time,
+                {angles->aroundX * DEGREES_PER_RADIAN, -angles->aroundY * DEGREES_PER_RADIAN});
+        }
     }
 }
 
@@ -276,7 +322,7 @@ AttitudeManager::Deposits AttitudeManager::takeDeposits()
     return std::exchange(m_deposits, {});
 }
 
-RateSetpoint AttitudeManager::lastSetpoint() const
+Setpoint AttitudeManager::lastSetpoint() const
 {
     const std::lock_guard lock(m_section);
     return m_setpoint;

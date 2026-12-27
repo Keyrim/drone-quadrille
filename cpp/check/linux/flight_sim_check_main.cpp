@@ -14,6 +14,7 @@
 //
 // Usage: flight-sim-check
 
+#include "attitude/services/complementary_filter.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
@@ -411,7 +412,8 @@ int main()
     RecordingEscBackend motors{sim.escBackend(),
                                sim.logicalTimers(),
                                quadrille::sim::MOST_ROTOR_SPEED};
-    FlightComponents components{clocks, diag, sim, motors, radio, *watches.recorder};
+    quadrille::attitude::ComplementaryFilter filter;
+    FlightComponents components{clocks, diag, sim, motors, radio, filter, *watches.recorder};
     if (components.start(telemetry.root()) != FlightComponents::StartResult::OK)
     {
         stopProgram();

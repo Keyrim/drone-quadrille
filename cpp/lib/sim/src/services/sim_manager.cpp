@@ -11,6 +11,7 @@
 #include "sim/models/step_frame.hpp"
 #include "sim/models/step_hello.hpp"
 #include "sim/models/step_welcome.hpp"
+#include "sim/models/sticks.hpp"
 #include "sim/services/abs_step_queue.hpp"
 #include "sim/services/abs_step_transport.hpp"
 #include "sim/services/step_channel.hpp"
@@ -116,6 +117,12 @@ baro::AbsBaroBackend &SimManager::baroBackend()
 esc::AbsEscBackend &SimManager::escBackend()
 {
     return m_escBackend;
+}
+
+void SimManager::setSticks(const Sticks &sticks)
+{
+    // The mutex is held by the step, or by the emptying of the queues, that calls this.
+    m_sticks = sticks;
 }
 
 void SimManager::startTelemetry(telemetry::TelemetryNode &parent)
@@ -266,6 +273,7 @@ LinkState SimManager::takeFrame(const StepFrame &frame)
             answer.hasSpeeds = true;
             answer.speeds = *speeds;
         }
+        answer.sticks = m_sticks;
     }
     // When Gazebo is gone, the next receive() tells it, after the reason that it may have given.
     return m_channel->send(answer) == StepChannel::SendResult::FAILED ? LinkState::FAILED

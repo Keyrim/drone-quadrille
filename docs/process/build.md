@@ -143,6 +143,7 @@ nine, of the `linux` preset, built with every target, run by hand as
 - `attitude-sim-check` and `motor-sim-check`, the checks of
   [attitude](../architecture/components/attitude.md) and of
   [motor](../architecture/components/motor.md) on the drone of Gazebo;
+- `attitude-replay-check`, which gives each filter of `attitude` a recorded flight again;
 - `lockstep-sim-check`, the measure of what
   [the lockstep](../architecture/components/sim.md#the-link-with-gazebo) costs
   Gazebo;

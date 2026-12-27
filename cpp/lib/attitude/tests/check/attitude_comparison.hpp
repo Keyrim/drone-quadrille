@@ -16,8 +16,18 @@ struct AttitudeGap
     Quaternion estimated; ///< The estimated orientation
     Quaternion exact;     ///< The exact one
     float tilt{0};        ///< The angle between the two directions of up, from 0 to 180 degrees
-    float heading{0};     ///< The estimated heading less the exact one, from -180 to 180 degrees
+    /** @brief The estimated heading less the exact one, from -180 to 180 degrees: the part around
+     * the vertical of the turn between the two, right when the nose is at the vertical too */
+    float heading{0};
 };
+
+/**
+ * @brief Compare an estimated orientation with the exact one
+ * @param estimated The estimated one, of norm 1
+ * @param exact The exact one of the same time, of norm 1
+ * @return The gap; its heading is not a number when an orientation is not
+ */
+[[nodiscard]] AttitudeGap gapOf(const Quaternion &estimated, const Quaternion &exact);
 
 /**
  * @brief Compares the estimated orientations of a drone with the exact ones, each with the one of

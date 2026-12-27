@@ -1,5 +1,6 @@
 #include "flight_components.hpp"
 
+#include "attitude/services/abs_attitude_filter.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_manager.hpp"
 #include "baro/services/baro_manager.hpp"
@@ -28,13 +29,18 @@ FlightComponents::FlightComponents(time::Clocks clocks,
                                    sim::SimManager &sim,
                                    esc::AbsEscBackend &motors,
                                    rc::AbsRcBackend &radio,
-                                   attitude::AbsAttitudeListener &listener)
+                                   attitude::AbsAttitudeFilter &filter,
+                                   attitude::AbsAttitudeListener &listener,
+                                   attitude::AbsAttitudeFilter *observed)
     : m_clocks(clocks),
       m_diag(diag),
       m_sim(sim),
       m_motors(motors),
       m_radio(radio),
-      m_attitudeListener(listener)
+      m_filter(filter),
+      m_attitudeListener(listener),
+      m_observed(observed),
+      m_stickRelay(sim)
 {
 }
 
@@ -59,8 +65,14 @@ FlightComponents::StartResult FlightComponents::start(telemetry::TelemetryNode &
     }
 
     // attitude before imu, whose listener it is.
-    attitude::AttitudeManager &attitude =
-        m_attitude.emplace(m_clocks, m_diag, parent, motor, m_attitudeEvents, m_attitudeListener);
+    attitude::AttitudeManager &attitude = m_attitude.emplace(m_clocks,
+                                                             m_diag,
+                                                             parent,
+                                                             motor,
+                                                             m_filter,
+                                                             m_attitudeEvents,
+                                                             m_attitudeListener,
+                                                             m_observed);
     if (!attitude.init())
     {
         logger.error() << "attitude did not start: no attitude, no sensor, no flight, no rc";
@@ -103,7 +115,7 @@ FlightComponents::StartResult FlightComponents::start(telemetry::TelemetryNode &
 
     // The last one: its init() starts the backend of the radio, which calls rc from then on, from
     // another thread.
-    m_rcListeners = {&flight};
+    m_rcListeners = {&flight, &m_stickRelay};
     rc::RcManager &rc = m_rc.emplace(m_clocks, m_diag, parent, m_rcEvents, m_radio, m_rcListeners);
     if (!rc.init())
     {

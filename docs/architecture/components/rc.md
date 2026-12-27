@@ -55,6 +55,7 @@ each other. Each listener receives one model, `RcData`
     stick to the right, forward, to the right;
   - throttle, from 0, stick down, to 1, stick up;
   - the arm switch: armed or not;
+  - the mode switch: angle or acro;
 - the 14 channels as received, in µs, channel 1 first, empty with the
   commands.
 
@@ -78,10 +79,12 @@ The commands are made from the channels of a frame by
 - throttle: (µs − 1000) / 1000;
 - each held within its range, as a radio may go past its ends;
 - the arm switch armed strictly above 1500 µs: a switch in the center is
-  not armed.
+  not armed;
+- the mode switch in angle strictly above 1500 µs, else in acro: an input
+  that is missing reads 1000 µs, so acro, the mode that needs no attitude.
 
 No dead band and no expo: they are choices of the flight, not of the
-radio. The channels, their ends and the arm threshold are constants of
+radio. The channels, their ends and the two thresholds are constants of
 [rc_constants.hpp](../../../cpp/lib/rc/include/rc/constants/rc_constants.hpp)
 until `params` exists ([debt](#debt)):
 
@@ -89,11 +92,13 @@ until `params` exists ([debt](#debt)):
 | ------------------------------------------------------------------ | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `ROLL_CHANNEL`, `PITCH_CHANNEL`, `THROTTLE_CHANNEL`, `YAW_CHANNEL` | 1, 2, 3, 4                    | The order of FlySky by default.                                                          |
 | `ARM_CHANNEL`                                                      | 5                             | The arm switch, switch A of the radio.                                                   |
+| `MODE_CHANNEL`                                                     | 6                             | The mode switch, switch B of the radio.                                                  |
 | `CHANNEL_MIN_US`, `CHANNEL_CENTER_US`, `CHANNEL_MAX_US`            | 1000, 1500, 2000 µs           | The ends of the sticks of the radio, as set.                                             |
 | `ARM_THRESHOLD_US`                                                 | 1500 µs, armed strictly above | The center: a switch in the center is not armed.                                         |
+| `MODE_THRESHOLD_US`                                                | 1500 µs, angle strictly above | The center: a switch in the center asks for acro.                                        |
 | `LOSS_TIMEOUT`                                                     | 200 ms, on the system clock   | The loss timeout of the [failsafe](../../specs/scenarios/failsafe.md#prerequisite-lost). |
 
-The order of the sticks, their signs and the channel of the arm switch are
+The order of the sticks, their signs and the channels of the switches are
 checked on the bench ([tests](../../process/tests.md#manual-tests)). A
 stick that goes the wrong way is reversed on the radio, as FPV radios are
 set, not in `rc`: the settings of the radio that `rc` expects are in
@@ -186,7 +191,7 @@ comes about every 7 ms:
 | 30, 31  | The checksum, low byte first: `0xFFFF` minus the sum of the 30 bytes before it.              |
 
 Some receivers send the channels 15 to 18 in the 4 high bits of the
-channels, as Betaflight reads them: `rc` ignores them, as it needs 5 of
+channels, as Betaflight reads them: `rc` ignores them, as it needs 6 of
 the 14.
 
 `IbusDecoder`
@@ -275,7 +280,8 @@ in the order of the numbers of the devices. It takes the first one that:
   gamepad, nothing that is touched;
 - has each input that the map below gives to the sticks and to the arm
   switch: another joystick is refused, rather than flown with a stick that is
-  missing;
+  missing. The input of the mode switch is not asked for: a radio without it
+  flies in acro;
 - declares, for each of its axes to which the map gives a travel, the range on
   which that travel was measured, 0 to 254 for the FS-i6S. This tells the radio
   from a gamepad, which has the same axes, of another range: read with the travel
@@ -311,10 +317,24 @@ other.
 `rc` is `LOST` after `LOSS_TIMEOUT`, as with the receiver. A radio plugged in
 again, or freed by another program, is taken at the next look. A program that
 starts with no radio, or with one that is taken, runs: `rc` stays `STARTING`.
-TBD: what comes of a radio switched off while its cable stays plugged in; blocked by
-the [flight with the radio](../../process/tests.md#manual-tests). If Linux keeps its
-device, each beat gives its last state again, for ever: `rc` never loses the link,
-and an armed drone stays armed.
+
+**The silence.** A radio switched off while its cable stays plugged in is not
+gone at once: Linux keeps its device for seconds
+([hardware](../../hardware/hardware.md#rc-receiver-and-fpv-radio)), and goes on
+giving its last state, which would hold the link of an armed drone. Its reports
+do not tell it from a radio whose sticks are still: Linux tells a report only
+when it changes something. The count of its USB transfers does, which Linux keeps
+in `/sys`: the radio makes some all the time, its sticks still or not. So
+`UsbSilenceWatch`
+([usb_silence_watch.hpp](../../../cpp/lib/rc/include/rc/linux/usb_silence_watch.hpp))
+looks at that count at each beat. Unchanged for `SILENCE`, 300 ms, the radio is
+silent: no frame is given, and `rc` is `LOST` after `LOSS_TIMEOUT`, half a second
+in all after the last transfer. The radio stays held, and its frames start again
+after three transfers in a row: a single one, which a radio makes as it is switched
+off or on, would bring back the old state of its sticks. It is the same for a radio
+just taken. A beat that comes late, on a laptop that hiccups, finds a count that
+moved: the link is not lost for it. With no count to read, a radio held is taken as
+one that sends.
 
 **The first report.** Linux keeps the state of a device from its reports, and
 starts with each axis at 0. Read at once, a radio plugged in with its arm
@@ -323,7 +343,9 @@ gesture that arms, which the pilot did not make. So what Linux kept is never
 given as a frame: until the radio held has reported something, `take()` gives
 nothing, and waits for nothing. `rc` stays `STARTING` meanwhile, or `LOST`. A
 radio whose inputs are all where Linux knew them reports nothing: its first
-frame comes once something moves, a stick or the arm switch, and is true.
+frame comes once something moves, a stick or the arm switch, and is true. The two
+waits add up: a radio gives its first frame once it has reported something, and
+sends.
 
 ### The scripted radio
 
@@ -407,6 +429,7 @@ frame. A change of state publishes nothing.
 | ------------- | ---------------------------------- | ---- | ------------ | ------ | ------ |
 | `rc.commands` | `roll`, `pitch`, `yaw`, `throttle` | None | 143 Hz       | 0.0001 | 0      |
 | `rc.commands` | `armed`, 1 when armed, else 0      | None | 143 Hz       | 1      | 0      |
+| `rc.commands` | `angle`, 1 in angle, 0 in acro     | None | 143 Hz       | 1      | 0      |
 
 ### The logs
 
@@ -431,6 +454,8 @@ none at each look for a radio:
 | No radio is there, or none that the user of the program may open | One warning: `no radio: no joystick that this user may open is one`.                     |
 | Another program holds the radio                                  | One warning: `taken by another program`.                                                 |
 | A radio is held                                                  | One info: `radio found`, with its name, and what to do if it stays silent: move a stick. |
+| The radio held sent, and sends nothing any more                  | One warning: `radio silent`.                                                             |
+| It sends again                                                   | One info: `radio sends again`.                                                           |
 | The radio held is unplugged                                      | One warning: `radio gone`.                                                               |
 
 A run of dropped frames starts each time `rc` enters `RECEIVING`: at its
@@ -470,6 +495,9 @@ once too, as a noisy line at power-up is a failure. The state is named by
   ([tests](../../process/tests.md#manual-tests)). A failsafe set on a
   channel of the radio could make the receiver go on sending: its frames
   would never stop, and `rc` would never lose the link.
+- The silence of the USB radio rests on transfers that come with its sticks still,
+  seen on the FS-i6S only. A radio that would send only when something moves would
+  be lost each time its sticks are still.
 - A lap of the receive ring by the DMA before the thread takes it is
   counted in `laps`, but for a lap by less than half the ring
   ([uart](uart.md#risks)), which shows only as frames dropped or missing.

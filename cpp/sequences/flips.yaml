@@ -1,23 +1,22 @@
 # The lengths of the turns were found by trying, for the drone to rest about level. That of the
 # flips makes up for how the control stops: once the stick is released, the drone turns back by
-# about 25 deg, at up to 89 deg/s while 0 is asked. With a control that stops better, the drone
-# would rest leaning: the length is then to be found again.
+# about 8 deg, at up to 61 deg/s while 0 is asked. With another control, or another drone, it
+# would rest leaning: the lengths are then to be found again.
 about: >
   From a high hover, two full rolls then two full flips at 670 deg/s, the most of the sticks, with
   no pause between them. The drone falls meanwhile: it catches itself with the throttle, then
   rests for 5 s, the sticks centered.
 expect: >
-  Turns two times around each axis at the rate asked, then stops turning, about level. The
-  estimated tilt is known to go wrong during turns at the throttle of a hover, as the thrust is
-  taken for the gravity, and the logs may say that the heading drifts: the rest shows how far off
-  it is, and how long it takes to come back.
+  Turns two times around each axis at the rate asked, then stops turning, within 5 deg of level.
+  During turns at the throttle of a hover, the thrust is taken for the gravity: the rest shows how
+  far off the estimated tilt is, a few degrees, and whether it comes back.
 steps:
   - {name: waits, ms: 1000}
   - {name: arms, ms: 500, arm: true}
   - {name: climbs, ms: 2000, throttle: 0.30}
   - {name: slows down, ms: 2350, throttle: 0}
   - {name: hovers, ms: 700, throttle: 0.143}
-  - {name: two rolls to the right, ms: 1043, roll: 1}
+  - {name: two rolls to the right, ms: 1092, roll: 1}
   - {name: two flips forward, ms: 1085, roll: 0, pitch: 1}
   - {name: stops, ms: 301, pitch: 0}
   - {name: catches the fall, ms: 863, throttle: 0.40}

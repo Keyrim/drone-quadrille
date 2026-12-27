@@ -1,4 +1,5 @@
 #include "gazebo/pressure_at.hpp"
+#include "gazebo/sticks_message.hpp"
 #include "sim/constants/gazebo_model.hpp"
 #include "sim/constants/sim_timings.hpp"
 #include "sim/constants/step_link.hpp"
@@ -7,11 +8,13 @@
 #include "sim/models/step_frame.hpp"
 #include "sim/models/step_hello.hpp"
 #include "sim/models/step_welcome.hpp"
+#include "sim/models/sticks.hpp"
 #include "sim/services/abs_step_transport.hpp"
 #include "sim/services/step_channel.hpp"
 #include "sim/services/unix_step_transport.hpp"
 #include "sim/types/join_result.hpp"
 #include "sim/types/step_frame_kind.hpp"
+#include "sim/types/sticks_state.hpp"
 #include "sim/utilities/step_socket_name.hpp"
 
 #include <gtest/gtest.h>
@@ -22,6 +25,7 @@
 #include <gz/msgs/fluid_pressure.pb.h>
 #include <gz/msgs/header.pb.h>
 #include <gz/msgs/imu.pb.h>
+#include <gz/msgs/joy.pb.h>
 #include <gz/msgs/vector3d.pb.h>
 #include <gz/sim/Entity.hh>
 #include <gz/sim/EntityComponentManager.hh>
@@ -107,6 +111,16 @@ namespace
     const std::string BAROMETER_TOPIC{
         "/world/test/model/quad/link/body/sensor/barometer/air_pressure"};
 
+    /** @brief The topic of the sticks of the pilot */
+    const std::string STICKS_TOPIC{"/quad/sticks"};
+
+    /** @brief The sticks of a pilot */
+    constexpr Sticks STICKS{.state = SticksState::RECEIVING,
+                            .roll = 0.4F,
+                            .pitch = 0.32F,
+                            .yaw = -0.12F,
+                            .throttle = 0.14F};
+
     /** @brief The world flight of gazebo/ without its window, as fast as it can: the drone falls a
      *         few centimetres at most */
     const std::string WORLD{R"(<?xml version="1.0"?>
@@ -170,6 +184,12 @@ namespace
     {
         answer.hasSpeeds = true;
         answer.speeds = {TILT_SPEED, 0.0, 0.0, 0.0};
+    }
+
+    /** @brief A program that gives STICKS */
+    void giveSticks(const StepFrame & /*frame*/, StepAnswer &answer)
+    {
+        answer.sticks = STICKS;
     }
 
     /** @brief The program of a drone, in a thread: it joins, answers some frames, then leaves */
@@ -289,6 +309,62 @@ namespace
         }};
         gz::transport::Node m_node; ///< The last: it calls m_keep until it is destroyed
     };
+
+    /** @brief The sticks published, in the order they come */
+    class SticksListener final
+    {
+      public:
+        /** @brief Listen to their topic */
+        SticksListener()
+        {
+            EXPECT_TRUE(m_node.Subscribe(STICKS_TOPIC, m_keep));
+        }
+
+        /**
+         * @brief Wait until the last sticks published are the ones expected, PATIENCE at most
+         * @return The last ones; NO_DRONE when none came
+         */
+        Sticks last(const Sticks &expected)
+        {
+            std::unique_lock lock{m_mutex};
+            m_came.wait_for(lock, PATIENCE, [this, &expected] {
+                return !m_sticks.empty() && m_sticks.back() == expected;
+            });
+            return m_sticks.empty() ? Sticks{.state = SticksState::NO_DRONE} : m_sticks.back();
+        }
+
+        /** @return All those that came so far */
+        std::vector<Sticks> all()
+        {
+            const std::scoped_lock lock{m_mutex};
+            return m_sticks;
+        }
+
+        /** @brief Forget those that came so far */
+        void clear()
+        {
+            const std::scoped_lock lock{m_mutex};
+            m_sticks.clear();
+        }
+
+      private:
+        std::mutex m_mutex;
+        std::condition_variable m_came;
+        std::vector<Sticks> m_sticks;
+        const std::function<void(const gz::msgs::Joy &)> m_keep{
+            [this](const gz::msgs::Joy &message) {
+                const std::scoped_lock lock{m_mutex};
+                m_sticks.push_back(sticksOf(message));
+                m_came.notify_one();
+            }};
+        gz::transport::Node m_node; ///< The last: it calls m_keep until it is destroyed
+    };
+
+    /** @brief The sticks of a state that has none */
+    constexpr Sticks sticksOfState(SticksState state)
+    {
+        return {.state = state};
+    }
 
     /**
      * @brief Get the configuration of a server of Gazebo that finds the drone and its plugin, and
@@ -733,6 +809,135 @@ namespace
         EXPECT_NEAR(second.frames().back().exact.position.at(2),
                     seen().back().pose.Pos().Z(),
                     1e-5);
+    }
+
+    TEST_F(LockstepPluginTest, WithNoDroneTheSticksSaySo)
+    {
+        SticksListener sticks;
+        run(1);
+        ASSERT_EQ(sticks.last(sticksOfState(SticksState::NO_DRONE)),
+                  sticksOfState(SticksState::NO_DRONE));
+        EXPECT_FALSE(sticks.all().empty());
+    }
+
+    TEST_F(LockstepPluginTest, TheSticksOfAnAnswerArePublished)
+    {
+        constexpr std::size_t FRAMES = 10;
+        SticksListener sticks;
+        const Drone drone{FRAMES, giveSticks};
+        run(FRAMES);
+        ASSERT_EQ(sticks.last(STICKS), STICKS);
+        // Before the first answer, nothing is known of the radio of the drone.
+        EXPECT_EQ(sticks.all().front(), sticksOfState(SticksState::NO_RADIO));
+    }
+
+    TEST_F(LockstepPluginTest, ALostRadioIsPublished)
+    {
+        constexpr std::size_t FRAMES = 20;
+        SticksListener sticks;
+        const Drone drone{FRAMES, [](const StepFrame &frame, StepAnswer &answer) {
+                              answer.sticks = frame.number < FRAMES / 2
+                                                  ? STICKS
+                                                  : sticksOfState(SticksState::LOST);
+                          }};
+        run(FRAMES);
+        EXPECT_EQ(sticks.last(sticksOfState(SticksState::LOST)), sticksOfState(SticksState::LOST));
+        const std::vector<Sticks> all = sticks.all();
+        EXPECT_NE(std::ranges::find(all, STICKS), all.end());
+    }
+
+    TEST_F(LockstepPluginTest, APauseIsPublished)
+    {
+        constexpr std::size_t FRAMES = 20;
+        SticksListener sticks;
+        const Drone drone{FRAMES, giveSticks};
+        run(FRAMES / 2);
+        ASSERT_EQ(sticks.last(STICKS), STICKS);
+        pause();
+        EXPECT_EQ(sticks.last(sticksOfState(SticksState::PAUSED)),
+                  sticksOfState(SticksState::PAUSED));
+        run(FRAMES / 2);
+        EXPECT_EQ(sticks.last(STICKS), STICKS);
+    }
+
+    TEST_F(LockstepPluginTest, TheStateIsRepeatedInAPause)
+    {
+        constexpr std::size_t SOME = 4;
+        constexpr std::chrono::milliseconds PERIOD{50};
+        const Drone drone{2, giveSticks};
+        run(1);
+        pause();
+        // As a window opened once the world is paused: the state still comes.
+        SticksListener sticks;
+        const auto start = std::chrono::steady_clock::now();
+        while (sticks.all().size() < SOME && std::chrono::steady_clock::now() < start + PATIENCE)
+        {
+            ASSERT_TRUE(server().RunOnce(true));
+            std::this_thread::sleep_for(1ms);
+        }
+        const std::chrono::nanoseconds time = std::chrono::steady_clock::now() - start;
+        const std::vector<Sticks> all = sticks.all();
+        EXPECT_GE(all.size(), SOME);
+        // Twenty times a second at most: between the first and the last, a period each.
+        EXPECT_GE(time, (SOME - 2) * PERIOD);
+        EXPECT_EQ(std::ranges::count(all, sticksOfState(SticksState::PAUSED)), all.size());
+        run(1); // the last frame of the drone
+    }
+
+    TEST_F(LockstepPluginTest, ADroneThatLeavesTakesItsSticks)
+    {
+        constexpr std::size_t FRAMES = 20;
+        SticksListener sticks;
+        Drone drone{FRAMES, giveSticks};
+        run(FRAMES);
+        ASSERT_EQ(sticks.last(STICKS), STICKS);
+        EXPECT_EQ(drone.frames().size(), FRAMES);
+        run(2);
+        EXPECT_EQ(sticks.last(sticksOfState(SticksState::NO_DRONE)),
+                  sticksOfState(SticksState::NO_DRONE));
+    }
+
+    TEST_F(LockstepPluginTest, ANewDroneHasNoSticksYet)
+    {
+        constexpr std::size_t FRAMES = 20;
+        SticksListener sticks;
+        Drone first{FRAMES, giveSticks};
+        run(FRAMES);
+        ASSERT_EQ(sticks.last(STICKS), STICKS);
+        EXPECT_EQ(first.frames().size(), FRAMES);
+        run(1); // its frame does not leave: the first drone is gone, which the next step says
+        // Long enough for the next step to publish sticks of the same state again.
+        std::this_thread::sleep_for(100ms);
+        sticks.clear();
+        // It joins at that same step.
+        const Drone second{FRAMES};
+        run(FRAMES);
+        EXPECT_EQ(sticks.last(sticksOfState(SticksState::NO_RADIO)),
+                  sticksOfState(SticksState::NO_RADIO));
+        const std::vector<Sticks> all = sticks.all();
+        EXPECT_EQ(std::ranges::find(all, STICKS), all.end());
+    }
+
+    TEST_F(LockstepPluginTest, AResetTakesTheSticksAway)
+    {
+        constexpr std::size_t FRAMES = 20;
+        SticksListener sticks;
+        Drone first{FRAMES + STEPS_TO_RESET, giveSticks};
+        run(FRAMES);
+        ASSERT_EQ(sticks.last(STICKS), STICKS);
+        server().ResetAll();
+        run(STEPS_TO_RESET);
+        EXPECT_EQ(first.frames().back().kind, StepFrameKind::WORLD_RESET);
+        EXPECT_EQ(sticks.last(sticksOfState(SticksState::NO_DRONE)),
+                  sticksOfState(SticksState::NO_DRONE));
+        sticks.clear();
+
+        const Drone second{FRAMES};
+        run(FRAMES);
+        EXPECT_EQ(sticks.last(sticksOfState(SticksState::NO_RADIO)),
+                  sticksOfState(SticksState::NO_RADIO));
+        const std::vector<Sticks> all = sticks.all();
+        EXPECT_EQ(std::ranges::find(all, STICKS), all.end());
     }
 
     /**

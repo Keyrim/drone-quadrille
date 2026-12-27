@@ -1,7 +1,8 @@
-#include "attitude/services/attitude_filter.hpp"
+#include "attitude/services/tracked_orientation.hpp"
 
 #include "attitude/constants/filter_settings.hpp"
 #include "attitude/models/quaternion.hpp"
+#include "attitude/types/field_result.hpp"
 #include "attitude/utilities/rotations.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/utilities/vector3_math.hpp"
@@ -15,8 +16,6 @@ namespace quadrille::attitude
 
 namespace
 {
-
-    using FieldResult = AttitudeFilter::FieldResult;
 
     /** @brief The nose of the drone, in its axes */
     constexpr imu::Vector3 NOSE{.x = 1.0F, .y = 0.0F, .z = 0.0F};
@@ -59,16 +58,10 @@ namespace
                                                                   : FieldResult::OK;
     }
 
-    /** @brief A value held within MOST_OFFSET, on either side */
-    float held(float offset)
-    {
-        return std::clamp(offset, -MOST_OFFSET, MOST_OFFSET);
-    }
-
 } // namespace
 
-AttitudeFilter::FieldResult AttitudeFilter::start(const imu::Vector3 &acceleration,
-                                                  const std::optional<imu::Vector3> &field)
+FieldResult TrackedOrientation::start(const imu::Vector3 &acceleration,
+                                      const std::optional<imu::Vector3> &field)
 {
     const imu::Vector3 up = unit(acceleration);
     const FieldResult result = field.has_value() ? judge(*field, up) : FieldResult::NONE;
@@ -88,47 +81,21 @@ AttitudeFilter::FieldResult AttitudeFilter::start(const imu::Vector3 &accelerati
         }
     }
     m_orientation = fromUpAndNorth(up, unit(north));
-    m_offset = {};
-    m_steps = 0;
     m_spanSinceField = 0.0F;
     return result;
 }
 
-void AttitudeFilter::step(const imu::Vector3 &angularRate,
-                          const imu::Vector3 &acceleration,
-                          float span)
+void TrackedOrientation::turn(const imu::Vector3 &rotation, float span)
 {
-    const bool isFirst = m_steps < FIRST_STEPS;
-    if (isFirst)
-    {
-        ++m_steps;
-    }
     m_spanSinceField += span;
-
-    imu::Vector3 rate = addScaled(angularRate, -1.0F, m_offset);
-    const float strength = norm(acceleration);
-    if (std::fabs(strength - GRAVITY) < GRAVITY_TOLERANCE * GRAVITY)
-    {
-        const imu::Vector3 up = rotate(inverse(m_orientation), VERTICAL);
-        const imu::Vector3 measured = addScaled({}, 1.0F / strength, acceleration);
-        // The turn that takes up to the measured one, as an axis times the sine of its angle.
-        const imu::Vector3 gap = cross(measured, up);
-        if (dot(measured, up) > LEAST_LEARNING_COS)
-        {
-            const float gain = isFirst ? FIRST_OFFSET_GAIN : OFFSET_GAIN;
-            const imu::Vector3 offset = addScaled(m_offset, -gain * span, gap);
-            m_offset = {.x = held(offset.x), .y = held(offset.y), .z = held(offset.z)};
-        }
-        rate = addScaled(rate, isFirst ? FIRST_GRAVITY_GAIN : GRAVITY_GAIN, gap);
-    }
-    m_orientation = normalized(product(m_orientation, fromRotation(addScaled({}, span, rate))));
+    m_orientation = normalized(product(m_orientation, fromRotation(rotation)));
 }
 
-AttitudeFilter::FieldResult AttitudeFilter::takeField(const imu::Vector3 &field)
+FieldResult TrackedOrientation::takeField(const imu::Vector3 &field)
 {
     const float span = std::min(m_spanSinceField, MOST_FIELD_SPAN);
     m_spanSinceField = 0.0F;
-    const FieldResult result = judge(field, rotate(inverse(m_orientation), VERTICAL));
+    const FieldResult result = judge(field, up());
     if (result != FieldResult::OK)
     {
         return result;
@@ -143,17 +110,17 @@ AttitudeFilter::FieldResult AttitudeFilter::takeField(const imu::Vector3 &field)
     return FieldResult::OK;
 }
 
-Quaternion AttitudeFilter::orientation() const
+imu::Vector3 TrackedOrientation::up() const
+{
+    return rotate(inverse(m_orientation), VERTICAL);
+}
+
+Quaternion TrackedOrientation::orientation() const
 {
     return m_orientation;
 }
 
-imu::Vector3 AttitudeFilter::learntOffset() const
-{
-    return m_offset;
-}
-
-bool AttitudeFilter::hasNorth() const
+bool TrackedOrientation::hasNorth() const
 {
     return m_hasNorth;
 }

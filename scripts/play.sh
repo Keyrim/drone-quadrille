@@ -10,6 +10,7 @@
 # Usage, in the devcontainer, from anywhere in the repository:
 #   scripts/play.sh                    every sequence of cpp/sequences/
 #   scripts/play.sh <sequence>...      those named, without folder nor extension: hover
+#   scripts/play.sh --filter kalman    the same, flown by the Kalman filter, and not by the simple one
 set -euo pipefail
 
 scripts=$(cd "$(dirname "$0")" && pwd)

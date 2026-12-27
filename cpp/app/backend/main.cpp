@@ -114,7 +114,8 @@ int main(int argc, char **argv)
 
     const std::uint64_t id = quadrille::datalink::drawRandomNumber();
 
-    // The logs of every node, this one included, are written to one file of the folder.
+    // The logs of every node, this one included, are written to one file of the folder. The console
+    // shows those of this node only.
     const std::span<char *> args{argv, static_cast<std::size_t>(argc)};
     const std::filesystem::path folder{args.size() > 1 ? args[1] : DEFAULT_LOG_FOLDER};
     std::error_code error;
@@ -134,7 +135,7 @@ int main(int argc, char **argv)
         diag.rootLogger().error() << "cannot open the log file " << path;
         return EXIT_FAILURE;
     }
-    quadrille::diag::GroundLogWriter writer{clocks, time, "backend", id, file, console};
+    quadrille::diag::GroundLogWriter writer{clocks, time, "backend", id, file};
     if (diag.addSink(writer) != quadrille::diag::DiagManager::AddSinkResult::OK)
     {
         return EXIT_FAILURE;

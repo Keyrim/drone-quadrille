@@ -86,7 +86,8 @@ Each builds what it needs first.
 `scripts/build.sh` runs the [commands](build.md#commands) of the build,
 with the environment of ESP-IDF loaded for `esp32c3`; with `--list`, it
 lists the programs of the preset, which `flash.sh` and `debug.sh` offer
-to pick from when no target is given. Each script says in
+to pick from when no target is given. Started while another one builds the
+same preset, it waits for it. Each script says in
 its header how it does the rest. The Wi-Fi module is not debugged
 step by step: the gateway does not need it today.
 
@@ -142,7 +143,8 @@ second; its log of the ground says if the file is refused
 To run the simulation, in the devcontainer, start Gazebo, then the `backend`,
 then `flight-controller-sim`, each in a terminal of its own. The last one joins
 the drone of Gazebo, which then
-[waits for it at each step](../architecture/components/sim.md#the-step). It ends
+[waits for it at each step](../architecture/components/sim.md#the-step). `--filter` picks
+the [filter of attitude](../architecture/components/attitude.md#variants) that flies. It ends
 in failure when no Gazebo answers, when Gazebo is closed, when the world is
 reset, or when it answers a step too late
 ([joining and leaving](../architecture/components/sim.md#joining-and-leaving)).
@@ -152,23 +154,36 @@ start the program again.
 
 ```sh
 scripts/gazebo.sh [--headless]
-cpp/build/linux/app/backend/backend [<folder of the logs> [<YAML file of telemetry>]]
-cpp/build/linux/app/flight-controller/sim/flight-controller-sim
+scripts/backend.sh [<folder of the logs> [<YAML file of telemetry>]]
+cpp/build/linux/app/flight-controller/sim/flight-controller-sim [--filter simple|kalman]
 ```
 
-`scripts/gazebo.sh` builds the plugin of the drone, then opens the window of Gazebo on the
+`scripts/gazebo.sh` builds the plugins of Gazebo, then opens its window on the
 [simulated drone](../architecture/components/sim.md#the-drone-and-the-world), or
 runs without it, with `--headless`: the onboard view is still drawn, with no display. In
 the window:
 
 - **See from the drone**: the large view on the left is that of its camera. It grows with
   the window.
+- **Read the sticks**: over the bottom of that view, two squares show the sticks of the
+  radio: the throttle and the yaw on the left, the pitch and the roll on the right. The
+  throttle goes from 0 to 100, the others from -50 to 50. Without sticks, it says why:
+  - `RADIO LOST`: the radio is off, unplugged or silent. The drone has cut its motors;
+  - `NO RADIO: MOVE A STICK`: none has said anything since the program started. A radio
+    that is on says nothing before something moves;
+  - `NO DRONE`: no program flies the drone: start [one](#fly-with-the-radio);
+  - `PAUSED`: Gazebo is paused: the arrow at the bottom left starts it.
 - **Push the drone**: in the 3D view, at the bottom right, hold Ctrl and drag it, with the
-  right button to move it, with the left one to turn it. This view follows the drone, so
-  the drone keeps moving as long as the mouse pulls it.
+  right button to move it, with the left one to turn it. This view stays behind the drone,
+  so the drone keeps moving as long as the mouse pulls it, and the mouse does not move the
+  view.
 - **Start again**: the round arrow at the bottom left puts the world back at its start,
   paused. It ends a `flight-controller-sim` that runs
   ([time](../architecture/components/sim.md#time)): start it again.
+
+`scripts/backend.sh` builds the `backend`, then runs it. With no argument, the logs go to `logs/`
+at the root of the repository and the rates are those of the example, `cpp/config/telemetry.yaml`,
+whatever the folder it is started from.
 
 To fly the drone with nobody at the radio, from a file of stick moves, and record the flight:
 `scripts/play.sh`, which starts the three programs itself ([sequences](sequences.md#play)).
@@ -178,6 +193,13 @@ Gazebo, then this, and move the drone:
 
 ```sh
 cpp/build/linux/check/linux/attitude-sim-check
+```
+
+To give the filter of the attitude a recorded flight again, without Gazebo, after a change of
+its settings for instance:
+
+```sh
+cpp/build/linux/check/linux/attitude-replay-check logs/sequences/<run>/<sequence>/telemetry.csv
 ```
 
 To cut the motors and turn each one by the code of the drone, and check the speeds of the
@@ -201,9 +223,9 @@ find each other by the beacons each broadcasts to the port of the
 discovery, `QUADRILLE_DATALINK_PORT` of
 [default.cmake](../../cpp/config/default.cmake)
 ([datalink](../architecture/components/datalink.md#the-transports)). The
-simulated drone logs `heartbeat <n>` every second, so that its lines keep
-reaching the file while the `backend` is away. TBD: whether this line
-stays; blocked by the owner's choice.
+simulated drone logs from info up: its debug lines, `heartbeat <n>` every
+second among them, show once the level is changed in
+[simulated_drone.cpp](../../cpp/app/flight-controller/sim/simulated_drone.cpp).
 
 ### Fly with the radio
 
@@ -215,9 +237,8 @@ scripts/gazebo.sh
 scripts/fly.sh
 ```
 
-`scripts/fly.sh` runs `flight-controller-sim`, once it is built
-(`scripts/build.sh linux flight-controller-sim`). When another program has the drone, it
-says so, and ends. The `backend` is needed only to record the telemetry.
+`scripts/fly.sh` builds `flight-controller-sim`, then runs it. When another program has the
+drone, it says so, and ends. The `backend` is needed only to record the telemetry.
 
 - **Arm**: move a stick, as the radio says nothing until something moves. With the
   throttle down, put the arm switch, the switch A, off, then on
@@ -225,8 +246,8 @@ says so, and ends. The `backend` is needed only to record the telemetry.
 - **Fly**: the [sticks](../architecture/components/flight.md#the-sticks) are those of
   acro: the drone does not level itself. It hovers at about 14 % of the throttle. The
   switch off cuts the motors.
-- **If nothing moves**: Gazebo may be paused, and no log says so. A program started then logs
-  `attitude: starting`, and no `ready` until Gazebo goes on.
+- **If nothing moves**: Gazebo may be paused, which its window says, and no log does. A
+  program started then logs `attitude: starting`, and no `ready` until Gazebo goes on.
 - **After a crash**: press Enter. The program stops, the drone is put back at its
   start once it rests, and a new program starts: arm it again.
 - **End**: Ctrl-C stops the program, and the motors with it.

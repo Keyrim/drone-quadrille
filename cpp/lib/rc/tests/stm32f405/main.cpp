@@ -190,8 +190,8 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
         }
     }
 
-    /** @brief Log the 14 channels of a frame, then, on a line of their own, its sticks and arm
-     *         switch (its commands): together they are over diag::LINE_SIZE */
+    /** @brief Log the 14 channels of a frame, then, on a line of their own, its sticks and its
+     *         two switches (its commands): together they are over diag::LINE_SIZE */
     void logValues(const RcData &data, const quadrille::rc::RcCommands &commands)
     {
         {
@@ -211,7 +211,8 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
         } // the line is written here
         m_logger.info() << "rc: roll " << commands.roll << " pitch " << commands.pitch << " yaw "
                         << commands.yaw << " throttle " << commands.throttle << ", "
-                        << (commands.armed ? "armed" : "disarmed");
+                        << (commands.armed ? "armed" : "disarmed") << ", "
+                        << (commands.angle ? "angle" : "acro");
     }
 
     const act::timer::AbsTimerManager &m_clock;

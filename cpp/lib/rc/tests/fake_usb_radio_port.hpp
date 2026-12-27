@@ -5,6 +5,7 @@
 #include "rc/linux/usb_radio_state.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -57,6 +58,11 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         return m_isHeld ? std::string_view{radioName} : std::string_view{};
     }
 
+    [[nodiscard]] std::optional<std::uint32_t> transfers() const override
+    {
+        return m_isHeld ? transferCount : std::nullopt;
+    }
+
     /** @brief Plug a radio in, free, which reports at once, or move the inputs of the one plugged
      *         in, which reports them */
     void plug(const UsbRadioState &state)
@@ -90,6 +96,8 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
     std::string radioName{"Radio of the test"}; ///< The name of the radio
     std::size_t opens{0};                       ///< How many times open() was called
     UsbRadioMap lastMap{};                      ///< The map last given to open()
+    /** @brief The transfers of the radio; none by default, as a radio whose count is not known */
+    std::optional<std::uint32_t> transferCount;
 
   private:
     std::optional<UsbRadioState> m_plugged; ///< The state of the radio; empty when none is there

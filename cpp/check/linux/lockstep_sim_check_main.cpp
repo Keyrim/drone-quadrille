@@ -15,8 +15,10 @@
 //   --seconds <n>  the length of each phase, in seconds of real time, 1 to 60; 10 by default
 
 #include "attitude/models/attitude_data.hpp"
+#include "attitude/models/rate_setpoint.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/complementary_filter.hpp"
 #include "attitude/types/attitude_event.hpp"
 #include "baro/models/baro_data.hpp"
 #include "baro/services/abs_baro_listener.hpp"
@@ -498,7 +500,8 @@ int main(int argc, char *argv[])
     }
     // The managers are given their node; nothing is sent.
     quadrille::telemetry::SilentTelemetry telemetry{diag};
-    AttitudeManager attitude{clocks, diag, telemetry.root(), motor, attitudeEvents, unused};
+    quadrille::attitude::ComplementaryFilter filter;
+    AttitudeManager attitude{clocks, diag, telemetry.root(), motor, filter, attitudeEvents, unused};
     if (!attitude.init())
     {
         logger.error() << "attitude did not start";
@@ -533,7 +536,7 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
     // The first thrusts after the release are those of this setpoint.
-    attitude.setSetpoint({.throttle = THROTTLE});
+    attitude.setSetpoint(quadrille::attitude::RateSetpoint{.throttle = THROTTLE});
     motor.release();
     imuEvents.start(imu);
     baroEvents.start(baro);

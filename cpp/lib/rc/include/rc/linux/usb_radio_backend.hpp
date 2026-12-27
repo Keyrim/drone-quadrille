@@ -2,6 +2,7 @@
 
 #include "diag/services/logger.hpp"
 #include "rc/linux/usb_radio_map.hpp"
+#include "rc/linux/usb_silence_watch.hpp"
 #include "rc/models/rc_backend_counters.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_backend_listener.hpp"
@@ -35,8 +36,10 @@ class AbsUsbRadioPort;
  *
  * No radio, or one that another program holds, is not a failure: no frame is given, and the backend
  * looks for one again each RETRY. A radio held that has reported nothing yet gives no frame either:
- * where its inputs are is not known until one moves. The backend logs each change once: no radio, a
- * radio taken, found, gone.
+ * where its inputs are is not known until one moves. Nor does a radio held that sends nothing any
+ * more, as one switched off with its cable plugged in: it stays held, and its frames start again
+ * once it sends, as UsbSilenceWatch tells. The backend logs each change once: no radio, a radio
+ * taken, found, silent, that sends again, gone.
  */
 class UsbRadioBackend final : public AbsRcBackend
 {
@@ -71,7 +74,7 @@ class UsbRadioBackend final : public AbsRcBackend
 
     /**
      * @brief Look for a radio if none is held and RETRY has passed, then give a frame if one is
-     *        held, and has reported something
+     *        held, has reported something, and still sends
      * @note Called in the thread of rc, once start() returned.
      */
     void take() override;
@@ -100,6 +103,12 @@ class UsbRadioBackend final : public AbsRcBackend
     /** @brief Look for a radio, unless RETRY has not passed since the last look */
     void look();
 
+    /**
+     * @brief Tell whether the radio held still sends, and log when that changes
+     * @return Whether it does
+     */
+    [[nodiscard]] bool isSending();
+
     act::timer::AbsTimerManager &m_timers; ///< The system clock
     diag::Logger m_logger;
     AbsUsbRadioPort &m_port;
@@ -110,6 +119,9 @@ class UsbRadioBackend final : public AbsRcBackend
     Radio m_radio{Radio::UNKNOWN};
     std::optional<act::os::Clock::time_point> m_lastLook; ///< Empty before the first one
     std::uint32_t m_frames{0};                            ///< The frames given
+    UsbSilenceWatch m_silence;                            ///< Of the radio held
+    bool m_wasSending{false};   ///< Whether the radio held sent something at the last beat
+    bool m_isSaidSilent{false}; ///< Whether the radio held was logged as silent
 
     // Last: destroyed first, waiting for its call in progress, before what the call uses.
     std::optional<act::timer::Timer> m_beat; ///< Empty when the beat is not started, or ended

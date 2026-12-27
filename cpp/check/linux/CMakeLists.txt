@@ -39,6 +39,11 @@ target_link_libraries(attitude-sim-check PRIVATE
     quadrille-attitude quadrille-time-linux quadrille-diag-linux telemetry-test-support
     gz-msgs::gz-msgs gz-transport::gz-transport)
 
+# A simulated flight that was recorded, given again to the filter of attitude, without Gazebo.
+quadrille_linux_executable(attitude-replay-check attitude_replay_check_main.cpp)
+target_link_libraries(attitude-replay-check PRIVATE
+    attitude-check quadrille-attitude quadrille-diag-linux)
+
 # Each motor of the drone of Gazebo turned by its place, and the motor cut, checked on the speeds
 # of the rotors.
 quadrille_linux_executable(motor-sim-check motor_sim_check_main.cpp rotor_watch.cpp)

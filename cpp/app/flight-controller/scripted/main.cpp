@@ -8,8 +8,11 @@
 // configured in time, when there is no Gazebo or when the link with it ends, or at a SIGINT or a
 // SIGTERM before the end.
 //
-// Usage: flight-controller-scripted <sequence file>
+// Usage: flight-controller-scripted <sequence file> [--filter simple|kalman]
+//   --filter  the filter of attitude that flies, simple when it is not given; the other one is
+//             observed, its angles published only
 
+#include "flying_filter.hpp"
 #include "rc/linux/rc_sequence.hpp"
 #include "rc/linux/rc_sequence_yaml.hpp"
 #include "scripted_pilot.hpp"
@@ -62,10 +65,13 @@ std::optional<std::string> textOf(const std::string &path)
 
 int main(int argc, char **argv)
 {
-    const std::span<char *> args{argv, static_cast<std::size_t>(argc)};
-    if (args.size() != 2)
+    // Its name, then the file, then the option.
+    const std::span<char *const> args{argv, static_cast<std::size_t>(argc)};
+    const std::optional<quadrille::FlyingFilter> flying =
+        args.size() < 2 ? std::nullopt : quadrille::flyingFilterOf(args.subspan(2));
+    if (!flying.has_value())
     {
-        std::cerr << "usage: " << PROGRAM << " <sequence file>\n";
+        std::cerr << "usage: " << PROGRAM << " <sequence file> [--filter simple|kalman]\n";
         return EXIT_FAILURE;
     }
     const std::string path{args[1]};
@@ -85,6 +91,7 @@ int main(int argc, char **argv)
 
     const quadrille::RunResult result = quadrille::runSimulatedDrone(
         PROGRAM,
+        *flying,
         [&sequence](quadrille::time::Clocks clocks, quadrille::diag::DiagManager &diag) {
             return std::make_unique<quadrille::ScriptedPilot>(clocks, diag, sequence.steps);
         });

@@ -1,0 +1,22 @@
+# The leans last a whole number of beats of the radio, 7 ms: one and the one back are as long.
+about: >
+  Waits for 15 s, as a real drone does, and arms in angle. Turns a quarter to the right, away from
+  the gates, leans forward by 30 deg, and yaws at 90 deg/s for 4 s, then at 200 deg/s for 1.8 s, the
+  lean held. Then releases the sticks for 11 s.
+expect: >
+  The lean stays at 30 deg while the nose turns: the drone flies in circles. Released, it is level,
+  and keeps its speed but for the drag; what the estimate is off shows as a drift.
+steps:
+  - {name: waits, ms: 15000, mode: angle}
+  - {name: arms, ms: 500, arm: true}
+  - {name: climbs, ms: 1400, throttle: 0.30}
+  - {name: slows down, ms: 1660, throttle: 0}
+  - {name: hovers, ms: 504, throttle: 0.143}
+  - {name: turns a quarter right, ms: 476, yaw: 0.52}
+  - {name: stops, ms: 1001, yaw: 0}
+  - {name: leans forward by 30 deg, ms: 1001, pitch: 0.545, throttle: 0.165}
+  - {name: yaws at 90 deg/s, ms: 3997, yaw: 0.333}
+  - {name: yaws at 200 deg/s, ms: 1806, yaw: 0.52}
+  - {name: releases, ms: 1001, pitch: 0, yaw: 0, throttle: 0.143}
+  - {name: holds level, ms: 10003}
+  - {name: disarms, ms: 1000, arm: false}

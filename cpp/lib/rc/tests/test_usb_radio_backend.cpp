@@ -46,11 +46,15 @@ namespace
     constexpr milliseconds ONE_MS{1};
     constexpr milliseconds A_WHILE{100};
     constexpr milliseconds HUNDRED_BEATS{700};
+    /** @brief The time between two transfers of a radio that is on */
+    constexpr milliseconds TRANSFER_PERIOD{100};
     constexpr milliseconds ONE_SECOND{1000};
     constexpr milliseconds FIVE_SECONDS{5000};
     constexpr milliseconds TEN_SECONDS{10000};
     /** @brief The loss timeout of the spec: pinned here, not read from the constant */
     constexpr milliseconds LOSS{200};
+    /** @brief The time without a transfer after which a radio is silent, pinned here too */
+    constexpr milliseconds SILENCE{300};
 
     /** @brief The high end of the range of each axis of the radio of the tests */
     constexpr std::int32_t MOST{254};
@@ -146,6 +150,18 @@ namespace
             return m_sink.linesWith({" rc: "});
         }
 
+        /** @brief Have the radio make its transfers: called at each millisecond of a radio that is
+         *         on */
+        void send(milliseconds passed)
+        {
+            if (passed % TRANSFER_PERIOD == milliseconds{0})
+            {
+                m_port.transferCount = m_port.transferCount.value_or(0) + 1;
+                m_lastTransfer = m_timers.now();
+            }
+        }
+
+        act::os::Clock::time_point m_lastTransfer; ///< Of send()
         act::timer::ManualTimerManager m_timers;
         time::Clocks m_clocks{.system = m_timers, .logical = m_timers};
         diag::CaptureLogSink m_sink;
@@ -169,6 +185,16 @@ namespace
                 {
                     m_backend.take();
                 }
+            }
+        }
+
+        /** @brief The same, with a radio that sends */
+        void runSending(milliseconds duration)
+        {
+            for (milliseconds passed{0}; passed < duration; passed += ONE_MS)
+            {
+                send(passed);
+                run(ONE_MS);
             }
         }
 
@@ -318,6 +344,76 @@ namespace
         EXPECT_FALSE(m_listener.frames.empty());
     }
 
+    TEST_F(UsbRadioBackendAloneTest, ASilentRadioGivesNoFrame)
+    {
+        constexpr std::size_t BEATS_OF_A_SILENCE{43};
+        m_port.plug(radioState());
+        start();
+        runSending(ONE_SECOND);
+        const std::size_t before = m_listener.frames.size();
+        ASSERT_GT(before, 0U);
+
+        // Switched off, its cable plugged in: Linux still gives where its inputs were.
+        run(ONE_SECOND);
+
+        const std::size_t silent = m_listener.frames.size();
+        EXPECT_LE(silent - before, BEATS_OF_A_SILENCE);
+
+        run(FIVE_SECONDS);
+
+        EXPECT_EQ(m_listener.frames.size(), silent);
+        EXPECT_EQ(m_sink.linesWith({"radio silent"}), 1U);
+        // Still held: it is not gone.
+        EXPECT_EQ(m_port.opens, 1U);
+
+        runSending(ONE_SECOND);
+
+        EXPECT_GT(m_listener.frames.size(), silent);
+        EXPECT_EQ(m_sink.linesWith({"radio sends again"}), 1U);
+        EXPECT_EQ(lines(), 3U);
+        EXPECT_EQ(m_port.opens, 1U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, ARadioJustTakenIsNotSaidSilent)
+    {
+        m_port.transferCount = 0;
+        m_port.plug(radioState());
+        start();
+
+        run(ONE_SECOND);
+
+        EXPECT_TRUE(m_listener.frames.empty());
+        EXPECT_EQ(m_sink.linesWith({"radio silent"}), 0U);
+        EXPECT_EQ(lines(), 1U);
+
+        runSending(ONE_SECOND);
+
+        EXPECT_FALSE(m_listener.frames.empty());
+        // It was never said silent: it does not send again.
+        EXPECT_EQ(lines(), 1U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, ARadioThatComesBackStartsAnew)
+    {
+        m_port.plug(radioState());
+        start();
+        runSending(ONE_SECOND);
+        m_port.unplug();
+        run(ONE_SECOND);
+        const std::size_t before = m_listener.frames.size();
+
+        // Back, with a report and no transfer that follows: what Linux knows of it may be old.
+        m_port.plug(armedState());
+        run(FIVE_SECONDS);
+
+        EXPECT_EQ(m_listener.frames.size(), before);
+        EXPECT_EQ(m_sink.linesWith({"radio silent"}), 0U);
+
+        runSending(ONE_SECOND);
+
+        EXPECT_GT(m_listener.frames.size(), before);
+    }
+
     TEST_F(UsbRadioBackendAloneTest, TheChannelsFollowTheMapGiven)
     {
         UsbRadioMap map{};
@@ -409,6 +505,16 @@ namespace
             }
         }
 
+        /** @brief The same, with a radio that sends */
+        void runSending(milliseconds duration)
+        {
+            for (milliseconds passed{0}; passed < duration; passed += ONE_MS)
+            {
+                send(passed);
+                run(ONE_MS);
+            }
+        }
+
         act::ao::ManualActiveObject<RcEvent> m_events{RcManager::QUEUE_CAPACITY};
         telemetry::SilentTelemetry m_telemetry{m_diag};
         RecordingRcListener m_listener;
@@ -444,6 +550,31 @@ namespace
         ASSERT_GT(m_listener.data.size(), before + 2);
         EXPECT_EQ(m_listener.data.at(before + 1).state, RcState::RECEIVING);
         EXPECT_FALSE(m_listener.data.at(before + 1).commands.has_value());
+        EXPECT_EQ(m_listener.data.back().state, RcState::RECEIVING);
+        EXPECT_TRUE(m_listener.data.back().commands.has_value());
+    }
+
+    TEST_F(UsbRadioBackendInRcTest, ASilentRadioIsLostByRc)
+    {
+        // A beat, at which the transfer is seen, then another, at which the silence is.
+        constexpr milliseconds TWO_BEATS{14};
+        m_port.plug(radioState());
+        ASSERT_TRUE(m_manager.init());
+        m_events.start(m_manager);
+        runSending(ONE_SECOND);
+        ASSERT_FALSE(m_listener.data.empty());
+        ASSERT_EQ(m_listener.data.back().state, RcState::RECEIVING);
+
+        run(ONE_SECOND);
+
+        EXPECT_EQ(m_listener.data.back().state, RcState::LOST);
+        EXPECT_FALSE(m_listener.data.back().commands.has_value());
+        const auto lost = m_listener.data.back().time - m_lastTransfer;
+        EXPECT_LE(lost, SILENCE + LOSS + TWO_BEATS);
+        EXPECT_GE(lost, SILENCE + LOSS - TWO_BEATS);
+
+        runSending(ONE_SECOND);
+
         EXPECT_EQ(m_listener.data.back().state, RcState::RECEIVING);
         EXPECT_TRUE(m_listener.data.back().commands.has_value());
     }

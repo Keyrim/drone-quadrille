@@ -1,8 +1,11 @@
 #include "attitude/services/attitude_estimator.hpp"
 
+#include "attitude/models/filter_sample.hpp"
+#include "attitude/models/quaternion.hpp"
+#include "attitude/services/abs_attitude_filter.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
-#include "attitude/services/attitude_filter.hpp"
 #include "attitude/types/attitude_state.hpp"
+#include "attitude/types/field_result.hpp"
 #include "attitude/types/heading_state.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "imu/models/compass_data.hpp"
@@ -10,11 +13,13 @@
 #include "imu/models/vector3.hpp"
 #include "imu/types/imu_state.hpp"
 #include "imu/utilities/vector3_math.hpp"
+#include "motor/models/motor_thrusts.hpp"
 
 #include <act_os/clock.hpp>
 
 #include <chrono>
 #include <cmath>
+#include <optional>
 #include <string_view>
 
 namespace quadrille::attitude
@@ -23,13 +28,18 @@ namespace quadrille::attitude
 namespace
 {
 
-    using FieldResult = AttitudeFilter::FieldResult;
-
     /** @brief Whether a vector can be calculated with: its norm, which overflows first, is finite
      */
     bool isFinite(const imu::Vector3 &vector)
     {
         return std::isfinite(norm(vector));
+    }
+
+    /** @brief The same of an orientation */
+    bool isFinite(const Quaternion &orientation)
+    {
+        return std::isfinite(orientation.w) && std::isfinite(orientation.x) &&
+               std::isfinite(orientation.y) && std::isfinite(orientation.z);
     }
 
     /** @brief Why no field is accepted, as the end of a line of the logs */
@@ -50,9 +60,14 @@ namespace
 
 } // namespace
 
-AttitudeEstimator::AttitudeEstimator(diag::DiagManager &diag, AbsAttitudeListener &listener)
+AttitudeEstimator::AttitudeEstimator(diag::DiagManager &diag,
+                                     AbsAttitudeFilter &filter,
+                                     AbsAttitudeListener &listener,
+                                     AbsAttitudeFilter *observed)
     : m_logger(diag.createLogger("attitude")),
-      m_listener(listener)
+      m_filter(filter),
+      m_listener(listener),
+      m_observed(observed)
 {
 }
 
@@ -61,7 +76,9 @@ bool AttitudeEstimator::init()
     return true;
 }
 
-void AttitudeEstimator::onImuData(const imu::ImuData &data)
+void AttitudeEstimator::onImuData(const imu::ImuData &data,
+                                  const motor::MotorThrusts &thrusts,
+                                  bool hasTakenOff)
 {
     if (m_imuState != data.state)
     {
@@ -90,7 +107,17 @@ void AttitudeEstimator::onImuData(const imu::ImuData &data)
     // A measure, not a timeout: the span that the rate turned the drone for.
     const std::chrono::duration<float> span = data.time - m_lastTime;
     m_lastTime = data.time;
-    m_filter.step(*data.measures.angularRate, *data.measures.acceleration, span.count());
+    const FilterSample sample{.angularRate = *data.measures.angularRate,
+                              .acceleration = *data.measures.acceleration,
+                              .span = span.count(),
+                              .thrusts = thrusts,
+                              .hasTakenOff = hasTakenOff};
+    m_filter.step(sample);
+    if (m_observed != nullptr)
+    {
+        m_observed->step(sample);
+        lookAtObserved();
+    }
     tellOrientation(*data.measures.angularRate, data.time);
 }
 
@@ -106,6 +133,11 @@ void AttitudeEstimator::onCompassData(const imu::CompassData &data)
         return;
     }
     const FieldResult result = m_filter.takeField(*data.magneticField);
+    if (m_observed != nullptr)
+    {
+        // Its answer changes nothing: the state of the heading is that of the filter that flies.
+        static_cast<void>(m_observed->takeField(*data.magneticField));
+    }
     if (result != FieldResult::OK)
     {
         m_refusal = result;
@@ -123,6 +155,11 @@ void AttitudeEstimator::onCompassData(const imu::CompassData &data)
 imu::Vector3 AttitudeEstimator::learntOffset() const
 {
     return m_filter.learntOffset();
+}
+
+std::optional<Quaternion> AttitudeEstimator::observedOrientation() const
+{
+    return m_observedOrientation;
 }
 
 void AttitudeEstimator::takeImuState(imu::ImuState state, act::os::Clock::time_point time)
@@ -188,6 +225,12 @@ void AttitudeEstimator::gather(const imu::Vector3 &angularRate,
         return;
     }
     const FieldResult field = m_filter.start(mean, m_field);
+    if (m_observed != nullptr)
+    {
+        static_cast<void>(m_observed->start(mean, m_field));
+        m_isNoNumberLogged = false;
+        lookAtObserved();
+    }
     m_refusal = field == FieldResult::OK ? FieldResult::NONE : field;
     m_heading = m_filter.hasNorth() ? HeadingState::CORRECTED : HeadingState::DRIFTING;
     m_samplesWithoutField = 0;
@@ -202,6 +245,22 @@ void AttitudeEstimator::gather(const imu::Vector3 &angularRate,
         m_logger.info() << "ready, the heading drifts: no field accepted, " << reasonOf(m_refusal);
     }
     tellOrientation(angularRate, time);
+}
+
+void AttitudeEstimator::lookAtObserved()
+{
+    const Quaternion orientation = m_observed->orientation();
+    if (isFinite(orientation))
+    {
+        m_observedOrientation = orientation;
+        return;
+    }
+    m_observedOrientation.reset();
+    if (!m_isNoNumberLogged)
+    {
+        m_isNoNumberLogged = true;
+        m_logger.warning() << "the observed filter gives no number: its angles are not published";
+    }
 }
 
 void AttitudeEstimator::countWithoutField()
@@ -227,6 +286,7 @@ void AttitudeEstimator::tellState(AttitudeState state, act::os::Clock::time_poin
     }
     m_state = state;
     m_heading = HeadingState::DRIFTING;
+    m_observedOrientation.reset();
     if (state == AttitudeState::LOST)
     {
         m_logger.warning() << "lost, with the IMU";

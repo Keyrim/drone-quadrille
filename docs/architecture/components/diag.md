@@ -85,8 +85,9 @@ between the targets.
   to the ground as a group of [telemetry](telemetry.md#the-counters-of-datalink).
   It is made and added once `datalink` is started.
 - On the laptop: a `FileLogSink` opened on the file, and a `GroundLogWriter`,
-  which writes the lines of the laptop to the file, and the lines of the
-  other nodes to the file and to the console.
+  which writes to it the lines of the laptop and those of the other nodes.
+  The console of the `backend` shows its own lines only: those of a node are
+  read on the node, or in the file.
 - On the `backend`: a `LogReceiver`, which receives the records of
   `LogLine` through a `ReliableReceiver` of `datalink`, over a stream per
   node of the table of the `backend` its program gives, and gives each

@@ -48,20 +48,21 @@ void UsbRadioBackend::take()
         return;
     }
     UsbRadioState state;
-    switch (m_port.read(state))
+    const AbsUsbRadioPort::ReadResult result = m_port.read(state);
+    if (result == AbsUsbRadioPort::ReadResult::GONE)
     {
-        case AbsUsbRadioPort::ReadResult::OK:
-            ++m_frames;
-            m_listener->onFrame(channelsOf(state, m_map));
-            break;
-        case AbsUsbRadioPort::ReadResult::WAITING:
-            // No frame, rather than one that is not true: rc then has no link.
-            break;
-        case AbsUsbRadioPort::ReadResult::GONE:
-            m_radio = Radio::NONE;
-            m_logger.warning() << "radio gone";
-            break;
+        m_radio = Radio::NONE;
+        m_logger.warning() << "radio gone";
+        return;
     }
+    // Asked at each beat, a state read or not: a silence is told by what comes between two beats.
+    const bool isStateTrue = isSending();
+    if (result == AbsUsbRadioPort::ReadResult::OK && isStateTrue)
+    {
+        ++m_frames;
+        m_listener->onFrame(channelsOf(state, m_map));
+    }
+    // Else no frame, rather than one that is not true: rc then has no link.
 }
 
 RcBackendCounters UsbRadioBackend::counters() const
@@ -92,6 +93,9 @@ void UsbRadioBackend::look()
     {
         case AbsUsbRadioPort::OpenResult::OK:
             m_radio = Radio::HELD;
+            m_silence.restart();
+            m_wasSending = false;
+            m_isSaidSilent = false;
             m_logger.info() << "radio found, move a stick if it stays silent: " << m_port.name();
             break;
         case AbsUsbRadioPort::OpenResult::NONE:
@@ -111,6 +115,24 @@ void UsbRadioBackend::look()
             }
             break;
     }
+}
+
+bool UsbRadioBackend::isSending()
+{
+    const bool isSending = m_silence.isSending(m_port.transfers(), m_timers.now());
+    // A radio just taken is not said silent: it did not send yet.
+    if (m_wasSending && !isSending)
+    {
+        m_isSaidSilent = true;
+        m_logger.warning() << "radio silent: it sends nothing any more, is it switched off?";
+    }
+    else if (isSending && m_isSaidSilent)
+    {
+        m_isSaidSilent = false;
+        m_logger.info() << "radio sends again";
+    }
+    m_wasSending = isSending;
+    return isSending;
 }
 
 } // namespace quadrille::rc

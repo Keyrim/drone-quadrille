@@ -1,0 +1,38 @@
+# The turns last a whole number of beats of the radio, 7 ms: a turn and the one back are as long.
+about: >
+  Waits for 15 s, as a real drone does. Leans by 30 deg to the right, then from one side to the
+  other nine times, a second each, levels, and rests for 3 s.
+expect: >
+  The estimated tilt follows that of the drone from one side to the other, and is level when the
+  drone is, though the thrust averages to the gravity meanwhile. The drone stays about in its place.
+steps:
+  - {name: waits, ms: 15000}
+  - {name: arms, ms: 500, arm: true}
+  - {name: climbs, ms: 1400, throttle: 0.30}
+  - {name: slows down, ms: 1660, throttle: 0}
+  - {name: hovers, ms: 504, throttle: 0.143}
+  - {name: turns a quarter right, ms: 476, yaw: 0.52}
+  - {name: stops, ms: 399, yaw: 0}
+  - {name: leans right, ms: 154, roll: 0.52, throttle: 0.158}
+  - {name: holds right, ms: 700, roll: 0}
+  - {name: swings left, ms: 301, roll: -0.52}
+  - {name: holds left, ms: 700, roll: 0}
+  - {name: swings right, ms: 301, roll: 0.52}
+  - {name: holds right, ms: 700, roll: 0}
+  - {name: swings left, ms: 301, roll: -0.52}
+  - {name: holds left, ms: 700, roll: 0}
+  - {name: swings right, ms: 301, roll: 0.52}
+  - {name: holds right, ms: 700, roll: 0}
+  - {name: swings left, ms: 301, roll: -0.52}
+  - {name: holds left, ms: 700, roll: 0}
+  - {name: swings right, ms: 301, roll: 0.52}
+  - {name: holds right, ms: 700, roll: 0}
+  - {name: swings left, ms: 301, roll: -0.52}
+  - {name: holds left, ms: 700, roll: 0}
+  - {name: swings right, ms: 301, roll: 0.52}
+  - {name: holds right, ms: 700, roll: 0}
+  - {name: swings left, ms: 301, roll: -0.52}
+  - {name: holds left, ms: 700, roll: 0}
+  - {name: levels, ms: 154, roll: 0.52, throttle: 0.143}
+  - {name: rests, ms: 3010, roll: 0}
+  - {name: disarms, ms: 1000, arm: false}

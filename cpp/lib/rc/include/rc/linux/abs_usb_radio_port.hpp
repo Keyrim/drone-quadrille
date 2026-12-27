@@ -4,6 +4,7 @@
 #include "rc/linux/usb_radio_state.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace quadrille::rc
@@ -50,6 +51,13 @@ class AbsUsbRadioPort
      * @return The name, valid until the next call of open() or of read(); empty when none is held
      */
     [[nodiscard]] virtual std::string_view name() const = 0;
+
+    /**
+     * @brief Tell how many USB transfers the radio held has made since it was plugged in: more of
+     *        them say that it still sends, which read() does not say
+     * @return The count; none when no radio is held, or when it is not known
+     */
+    [[nodiscard]] virtual std::optional<std::uint32_t> transfers() const = 0;
 
   protected:
     /** @brief Not destroyed through this interface */

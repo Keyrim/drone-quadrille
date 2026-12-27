@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Runs flight-controller-sim in a Gazebo already started (scripts/gazebo.sh), to fly again after a
-# crash: at each Enter, it stops the program, puts the drone back at its start, and starts the
-# program again (docs/process/setup.md). Ctrl-C ends it, and the program with it.
+# Builds flight-controller-sim, then runs it in a Gazebo already started (scripts/gazebo.sh), to fly
+# again after a crash: at each Enter, it stops the program, puts the drone back at its start, and
+# starts the program again (docs/process/setup.md). Ctrl-C ends it, and the program with it.
+#
+# It builds once, before the first start: an Enter starts the same program again.
 #
 # A new program each time: the gyroscope does not see the drone being moved.
 #
@@ -18,11 +20,8 @@ set -euo pipefail
 usage="usage: scripts/fly.sh"
 [ $# -eq 0 ] || { echo "$usage" >&2; exit 1; }
 
-program=$(cd "$(dirname "$0")/.." && pwd)/cpp/build/linux/app/flight-controller/sim/flight-controller-sim
-[ -x "$program" ] || {
-    echo "ERROR: flight-controller-sim is not built: scripts/build.sh linux flight-controller-sim" >&2
-    exit 1
-}
+root=$(cd "$(dirname "$0")/.." && pwd)
+program=$root/cpp/build/linux/app/flight-controller/sim/flight-controller-sim
 
 # The world of the drone, in this partition: its service that moves the drone has a provider.
 set_pose=/world/flight/set_pose
@@ -31,6 +30,8 @@ if ! mapfile -t gazebo < <(pgrep '^gz-sim-') || [ ${#gazebo[@]} -eq 0 ] ||
     echo "ERROR: no Gazebo runs the world of the drone: start it first, with scripts/gazebo.sh" >&2
     exit 1
 fi
+
+"$root/scripts/build.sh" linux flight-controller-sim
 
 pid=
 

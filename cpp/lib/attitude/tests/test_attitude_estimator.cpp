@@ -1,6 +1,7 @@
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
 #include "attitude/services/attitude_estimator.hpp"
+#include "attitude/services/complementary_filter.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/types/heading_state.hpp"
 #include "capture_log_sink.hpp"
@@ -9,6 +10,7 @@
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_state.hpp"
 #include "made_up_imu.hpp"
+#include "motor/models/motor_thrusts.hpp"
 #include "recording_attitude_listener.hpp"
 
 #include <gtest/gtest.h>
@@ -40,6 +42,9 @@ namespace
     constexpr Vector3 SIDE_UP{.x = 0.0F, .y = 9.81F, .z = 0.0F};
     constexpr Vector3 SIDE_FIELD{.x = 21.0F, .y = -43.0F, .z = 0.0F};
 
+    /** @brief The motors cut */
+    constexpr motor::MotorThrusts STOPS{};
+
     /** @brief How far a heading is from another one, in degrees */
     float between(float a, float b)
     {
@@ -60,19 +65,19 @@ namespace
         /** @brief A new state of the IMU */
         void imuIs(ImuState state)
         {
-            m_estimator.onImuData(m_imu.change(state));
+            m_estimator.onImuData(m_imu.change(state), STOPS, false);
         }
 
         /** @brief A sample, a millisecond after the last one */
         void sample(const Vector3 &rate, const Vector3 &acceleration)
         {
-            m_estimator.onImuData(m_imu.sample(rate, acceleration));
+            m_estimator.onImuData(m_imu.sample(rate, acceleration), STOPS, false);
         }
 
         /** @brief A sample whose read failed */
         void emptySample()
         {
-            m_estimator.onImuData(m_imu.emptySample());
+            m_estimator.onImuData(m_imu.emptySample(), STOPS, false);
         }
 
         /** @brief Samples whose rate, then whose acceleration, is not finite, or has a norm that
@@ -192,7 +197,8 @@ namespace
         diag::CaptureLogSink m_sink;
         diag::DiagManager m_diag{{.system = m_clock, .logical = m_clock}, m_sink};
         RecordingAttitudeListener m_listener;
-        AttitudeEstimator m_estimator{m_diag, m_listener};
+        ComplementaryFilter m_filter;
+        AttitudeEstimator m_estimator{m_diag, m_filter, m_listener};
         MadeUpImu m_imu;
     };
 

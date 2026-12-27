@@ -12,6 +12,7 @@ approval.
 - [The step](#the-step)
 - [The simulated sensors](#the-simulated-sensors)
 - [The simulated ESC](#the-simulated-esc)
+- [The sticks](#the-sticks)
 - [The exact state](#the-exact-state)
 - [The link with Gazebo](#the-link-with-gazebo)
   - [Joining and leaving](#joining-and-leaving)
@@ -25,7 +26,8 @@ approval.
 [`cpp/lib/sim`](../../../cpp/lib/sim). It has two ends, joined by
 [a link](#the-link-with-gazebo): `SimManager` and its backends, in the program of
 a drone, and a plugin of Gazebo, in [`src/gazebo/`](../../../cpp/lib/sim/src/gazebo),
-which the model of the drone names. The files that Gazebo loads are in
+which the model of the drone names. The plugins of the window of Gazebo are in
+[`src/window/`](../../../cpp/lib/sim/src/window). The files that Gazebo loads are in
 `gazebo/`; [setup](../../process/setup.md#simulation) says how to start it.
 
 ## Time
@@ -90,7 +92,7 @@ a frame before it takes the next one:
 4. The queues are emptied, in the order that the program gave them, and again
    until none has a message.
 5. The answer leaves, with [the speeds of the rotors](#the-simulated-esc) when
-   there are some.
+   there are some, and [the sticks](#the-sticks).
 
 So a drone that is slow makes Gazebo slow, and loses no sample, up to
 [the limit of an answer](#joining-and-leaving).
@@ -170,6 +172,32 @@ Gazebo keeps the last speeds for ever. So the four rotors are stopped:
   answer carries four stops. It stands still while Gazebo is paused;
 - by the plugin, when a program that gave speeds leaves, however it leaves.
 
+## The sticks
+
+What the pilot does, and whether the radio is there, is seen next to the drone that it
+flies. The sticks go to Gazebo by the link that is there already, so that they are those
+that the drone flew the step with: `StickRelay`
+([stick_relay.hpp](../../../cpp/app/flight-controller/sim/stick_relay.hpp)), of the
+program, listens to [rc](rc.md#what-it-gives) and gives them to `setSticks()`, and each
+answer carries the last ones
+([sticks.hpp](../../../cpp/lib/sim/include/sim/models/sticks.hpp)). Neither `sim` nor `rc`
+knows the other.
+
+The plugin publishes them for the window, on the topic `/<drone>/sticks`: 20 times a second
+of real time, in a pause too, and at once when the state changes. The message is a
+`gz.msgs.Joy`, its axes the roll, the pitch, the yaw and the throttle, as `rc` scales them.
+Its header holds a state, under the key `state`, the first of these that is true:
+
+| State       | When                                                              | Said by |
+| ----------- | ----------------------------------------------------------------- | ------- |
+| `no drone`  | No program has joined.                                            | Gazebo  |
+| `paused`    | Gazebo is paused: the drone is asked nothing, its sticks are old. | Gazebo  |
+| `no radio`  | No frame of the radio came since the program started.             | Drone   |
+| `lost`      | The radio is lost.                                                | Drone   |
+| `receiving` | The sticks are those of the last frame.                           | Drone   |
+
+Only `receiving` has axes: old sticks are never taken for those of now.
+
 ## The exact state
 
 The exact state
@@ -218,12 +246,12 @@ other its dependencies. Each message is a struct sent as its bytes, for one
 machine and one compiler
 ([models](../../../cpp/lib/sim/include/sim/models)):
 
-| Message       | Way             | What it says                                                        |
-| ------------- | --------------- | ------------------------------------------------------------------- |
-| `StepHello`   | Drone to Gazebo | A program asks to join.                                             |
-| `StepWelcome` | Gazebo to drone | Whether it is welcome, the time and the length of a step.           |
-| `StepFrame`   | Gazebo to drone | A step, with its sensors and the exact state, or why the link ends. |
-| `StepAnswer`  | Drone to Gazebo | The frame it answers, and the speeds of the rotors when there are.  |
+| Message       | Way             | What it says                                                               |
+| ------------- | --------------- | -------------------------------------------------------------------------- |
+| `StepHello`   | Drone to Gazebo | A program asks to join.                                                    |
+| `StepWelcome` | Gazebo to drone | Whether it is welcome, the time and the length of a step.                  |
+| `StepFrame`   | Gazebo to drone | A step, with its sensors and the exact state, or why the link ends.        |
+| `StepAnswer`  | Drone to Gazebo | The frame it answers, the speeds of the rotors when there are, the sticks. |
 
 A change of one of them raises the version of the protocol
 ([step_link.hpp](../../../cpp/lib/sim/include/sim/constants/step_link.hpp)). A
@@ -321,17 +349,46 @@ hand, so that the magnetic north is exactly its Y axis. Its models, in the
 - lines on the ground, one every 5 m, tell the speed and the height;
 - five gates, open on 2.5 m, make a loop of about 100 m to the left, the first one 15 m in
   front of the drone;
-- three posts, of 2, 4 and 8 m, tell the height too.
+- three posts, of 2, 4 and 8 m, tell the height too;
+- three slopes, of 10, 20 and 30°, 4 m by 4 m, are to land on and to arm from. They are behind the
+  drone, from 8 m on, and climb to the west. The last one is steeper than
+  [the arming](flight.md#the-arming) allows.
 
-The gates and the posts can be hit, and none is within 5 m of the start. They are simple
+All but the lines can be hit, and none is within 5 m of the start. They are simple
 shapes, and the sky is a texture installed with Gazebo: nothing is downloaded.
 
 The window shows the onboard view, and in a column on its right the panel that pushes the
 drone and the 3D view. Its first docked panel takes the width that the column leaves, and
 the last one of the column the height that the others leave: their order in the world is
-the layout. The 3D view follows the drone because the world asks for it, on the topic
-`/gui/track`: with gz-gui 10.2, the target set in the panel `CameraTracking` is read, but
-not followed. No panel sets the pose of the drone: the gyroscope does not see such a move.
+the layout. No panel sets the pose of the drone: the gyroscope does not see such a move.
+
+`ChaseCamera` ([chase_camera.hpp](../../../cpp/lib/sim/src/window/chase_camera.hpp)) keeps
+the camera of the 3D view behind the drone, as in a game.
+[Where it goes](../../../cpp/lib/sim/src/window/chase_view.hpp):
+
+- 1.5 m behind the drone and 0.6 m above, to see what is in front of it. It stays level,
+  and has the drone in the middle: the drone is seen to tilt, not the world;
+- it turns with the heading of the drone, in about 0.25 s. While the drone is on its back,
+  it keeps the last heading, which a flip would turn half round;
+- it takes about 0.1 s to follow a move, to show the drone gain speed. But the drone never
+  gets more than 0.7 m from the point that the camera follows: so no speed leaves the camera
+  behind, and after a reset of the world, it is there at the next image;
+- never less than 0.3 m above the ground.
+
+It moves just before an image, and only when Gazebo has moved the drone: between two poses,
+it would make the drone shake in the image. The `CameraTracking` of gz-gui follows from too
+far at speed, and takes long to come back after a reset. The world has neither it nor
+`InteractiveViewControl`, by which the mouse moves the camera: only one can move it. So
+the entries of the right click that move the camera, to follow for instance, do nothing.
+
+Over the bottom of the onboard view, `SticksPanel`
+([sticks_panel.hpp](../../../cpp/lib/sim/src/window/sticks_panel.hpp)) shows
+[the sticks](#the-sticks) as two squares, those of a radio, with their numbers. In any
+state but `receiving`, it shows no stick, and says why in large letters: in red when the
+radio is lost. With no message for 1 s, as when Gazebo has stopped, it says that there is
+no drone. A plugin of the window is a library of its own: gz-gui finds the QML of a plugin
+by the name of its library. What it calculates or writes is apart from it, tested with no
+window.
 
 ## Rules not followed
 

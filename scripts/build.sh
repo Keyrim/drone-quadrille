@@ -29,6 +29,15 @@ fi
 # The file API of CMake answers this query at each configure: cmake_programs.py reads its reply.
 mkdir -p "$build/.cmake/api/v1/query"
 touch "$build/.cmake/api/v1/query/codemodel-v2"
+
+# One build of a preset at a time: gazebo.sh, backend.sh and fly.sh each build, and two CMake in one
+# folder break each other. The lock goes with the script and its CMake, however they end.
+exec {lock}> "$build/.lock"
+flock --nonblock "$lock" || {
+    echo "build.sh waits for another build of $preset" >&2
+    flock "$lock"
+}
+
 cmake --preset "$preset" > /dev/null 2>> "$log" || { [[ $log == /dev/stderr ]] || cat "$log" >&2; exit 1; }
 
 if [[ $target == --list ]]; then

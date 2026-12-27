@@ -4,6 +4,7 @@
 #include "rc/linux/usb_radio_channels.hpp"
 #include "rc/linux/usb_radio_map.hpp"
 #include "rc/linux/usb_radio_state.hpp"
+#include "rc/linux/usb_transfers.hpp"
 
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
@@ -22,6 +23,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -40,6 +42,9 @@ namespace
 
     /** @brief What the name of an event device starts with, before its number */
     constexpr std::string_view EVENT_DEVICE = "event";
+
+    /** @brief Where Linux describes its input devices, by the same names */
+    constexpr std::string_view DESCRIPTIONS = "/sys/class/input";
 
     /** @brief The bits of a word in which the kernel gives which inputs a device has */
     constexpr std::size_t WORD_BITS = std::numeric_limits<unsigned long>::digits;
@@ -231,8 +236,8 @@ AbsUsbRadioPort::OpenResult EvdevRadioPort::open(const UsbRadioMap &map)
     bool isTaken = false;
     for (const unsigned number : deviceNumbers())
     {
-        const std::string path =
-            std::string{FOLDER} + '/' + std::string{EVENT_DEVICE} + std::to_string(number);
+        const std::string file = std::string{EVENT_DEVICE} + std::to_string(number);
+        const std::string path = std::string{FOLDER} + '/' + file;
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open() is variadic
         const int device = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (device < 0)
@@ -247,6 +252,8 @@ AbsUsbRadioPort::OpenResult EvdevRadioPort::open(const UsbRadioMap &map)
             m_device = device;
             m_axes = inputs.axes;
             m_name = nameOf(device);
+            m_transfersFile =
+                transfersFileOf(std::filesystem::path{DESCRIPTIONS} / file / "device");
             return OpenResult::OK;
         }
         isTaken = isTaken || held == HoldResult::TAKEN;
@@ -281,6 +288,11 @@ std::string_view EvdevRadioPort::name() const
     return m_name;
 }
 
+std::optional<std::uint32_t> EvdevRadioPort::transfers() const
+{
+    return transfersIn(m_transfersFile);
+}
+
 void EvdevRadioPort::close()
 {
     if (m_device < 0)
@@ -293,6 +305,7 @@ void EvdevRadioPort::close()
     m_hasReported = false;
     m_axes.reset();
     m_name.clear();
+    m_transfersFile.clear();
 }
 
 } // namespace quadrille::rc

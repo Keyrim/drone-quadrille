@@ -7,6 +7,9 @@
 #include <linux/input-event-codes.h>
 
 #include <bitset>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -57,14 +60,18 @@ class EvdevRadioPort final : public AbsUsbRadioPort
     /** @copydoc AbsUsbRadioPort::name */
     [[nodiscard]] std::string_view name() const override;
 
+    /** @copydoc AbsUsbRadioPort::transfers */
+    [[nodiscard]] std::optional<std::uint32_t> transfers() const override;
+
   private:
     /** @brief Close the radio held, if any */
     void close();
 
-    int m_device{-1};            ///< Of the radio held; -1 when none is
-    bool m_hasReported{false};   ///< Whether it reported something since it was opened
-    std::bitset<ABS_CNT> m_axes; ///< The axes that it has
-    std::string m_name;          ///< Its name
+    int m_device{-1};                      ///< Of the radio held; -1 when none is
+    bool m_hasReported{false};             ///< Whether it reported something since it was opened
+    std::bitset<ABS_CNT> m_axes;           ///< The axes that it has
+    std::string m_name;                    ///< Its name
+    std::filesystem::path m_transfersFile; ///< Where Linux counts its transfers; empty with none
 };
 
 } // namespace quadrille::rc

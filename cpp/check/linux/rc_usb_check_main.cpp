@@ -84,12 +84,13 @@ std::string lineOf(const UsbRadioState &state)
     }
     const quadrille::rc::RcCommands commands = quadrille::rc::scaling::commandsOf(channels);
     std::format_to(out,
-                   " | roll {:.2f} pitch {:.2f} throttle {:.2f} yaw {:.2f} {}\n",
+                   " | roll {:.2f} pitch {:.2f} throttle {:.2f} yaw {:.2f} {}, {}\n",
                    commands.roll,
                    commands.pitch,
                    commands.throttle,
                    commands.yaw,
-                   commands.armed ? "armed" : "not armed");
+                   commands.armed ? "armed" : "not armed",
+                   commands.angle ? "angle" : "acro");
     return line;
 }
 

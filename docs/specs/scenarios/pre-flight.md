@@ -18,13 +18,16 @@ From the ground, the drone disarmed:
 - Tunes the parameters of the drone. Among them the motor cap, 100 %: no
   motor command goes above it, whatever happens. A tuned parameter
   survives a power-up.
-- Chooses the flight mode, among those of [flight](flight.md). The mode is
-  chosen here and the pilot cannot change it in flight. Reason: changing
-  mode in flight is a source of pilot error and of complexity that nothing
-  justifies.
+- Chooses the flight mode, among those of [flight](flight.md): acro or
+  angle, by a switch of the radio, read as the drone arms. The mode is
+  chosen here and the pilot cannot change it in flight: the switch does
+  nothing then. Reason: changing mode in flight is a source of pilot error
+  and of complexity that nothing justifies.
 - For an automatic flight, prepares the flight plan.
 - Reads a recorded flight back: what the drone measured, what it was
   asked, its errors.
+
+TBD: how the other modes are chosen; blocked by the first of them.
 
 TBD: what a flight plan holds, and whether it is prepared entirely here or
 given order by order during the flight; blocked by the work on automatic

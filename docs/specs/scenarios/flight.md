@@ -26,6 +26,10 @@ The pilot already flies acro, FPV style: the default limits of acro are
 those of that practice. TBD: their values; blocked by the reading of the
 rates the pilot flies today.
 
+In angle, the drone leans by 55° at most, the roll and the pitch together.
+The yaw turns the nose around the vertical, and not around the drone: it
+does not change the lean.
+
 In automatic, the flight plan takes the drone off, to its points, and lands
 it. A stick moved beyond 20 % of its travel gives the drone back to the
 pilot, in position + altitude, until the landing.

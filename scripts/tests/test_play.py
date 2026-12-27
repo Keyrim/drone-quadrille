@@ -237,7 +237,7 @@ class PlayTest(unittest.TestCase):
             backend, program = sorted(flight[1:3], key=lambda event: int(event.split()[2]))
             rates = self.root / "cpp/config/telemetry-sequences.yaml"
             self.assertRegex(backend, rf"^backend starts \d+ {folder / name}/ground {rates}$")
-            self.assertRegex(program, rf"^program starts \d+ {folder / name}/sequence.yaml$")
+            self.assertRegex(program, rf"^program starts \d+ {folder / name}/sequence.yaml --filter simple$")
             self.assertEqual(flight[3:], ["let go", "program ends", "backend ends", "gazebo ends"])
 
             files = {path.name: path.read_text() for path in (folder / name).iterdir()}
@@ -264,6 +264,7 @@ class PlayTest(unittest.TestCase):
                 "base_commit": self.commit,
                 "is_modified": False,
                 "seed": 1,
+                "filter": "simple",
                 "sequences": {"hover": played, "arming": played},
             },
         )
@@ -272,6 +273,21 @@ class PlayTest(unittest.TestCase):
         status, _, errors = self.play()
         self.assertEqual(status, 0, errors)
         self.assertEqual(list(self.read_run()["sequences"]), ["arming", "hover"])
+
+    def test_plays_with_the_filter_asked(self):
+        status, _, errors = self.play("--filter", "kalman", "hover")
+        self.assertEqual(status, 0, errors)
+        (program,) = [event for event in self.events() if event.startswith("program starts ")]
+        self.assertRegex(program, rf"^program starts \d+ {self.run_folder()}/hover/sequence.yaml --filter kalman$")
+        self.assertEqual(self.read_run()["filter"], "kalman")
+
+    def test_refuses_an_unknown_filter(self):
+        status, _, errors = self.play("--filter", "kalmann", "hover")
+        self.assertEqual(status, 1)
+        self.assertIn("ERROR: ", errors)
+        self.assertIn("kalmann", errors)
+        self.assertEqual(self.events(), [])
+        self.assertFalse((self.root / "logs").exists())
 
     def test_tells_the_commits_and_the_changes(self):
         self.write("cpp/config/telemetry-sequences.yaml", "root: 500\n")

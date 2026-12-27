@@ -81,6 +81,31 @@ TEST(RcScaling, TheArmThresholdIsStrict)
     EXPECT_TRUE(scaling::commandsOf(channels).armed);
 }
 
+TEST(RcScaling, TheModeThresholdIsStrict)
+{
+    RcChannels channels = restingChannels();
+    channels.at(5) = 1000;
+    EXPECT_FALSE(scaling::commandsOf(channels).angle);
+    channels.at(5) = 1500;
+    EXPECT_FALSE(scaling::commandsOf(channels).angle);
+    channels.at(5) = 1501;
+    EXPECT_TRUE(scaling::commandsOf(channels).angle);
+    channels.at(5) = 2000;
+    EXPECT_TRUE(scaling::commandsOf(channels).angle);
+}
+
+TEST(RcScaling, EachSwitchHasItsChannel)
+{
+    RcChannels channels = restingChannels();
+    channels.at(4) = 2000; // arm, channel 5
+    EXPECT_TRUE(scaling::commandsOf(channels).armed);
+    EXPECT_FALSE(scaling::commandsOf(channels).angle);
+    channels.at(4) = 1000;
+    channels.at(5) = 2000; // mode, channel 6
+    EXPECT_FALSE(scaling::commandsOf(channels).armed);
+    EXPECT_TRUE(scaling::commandsOf(channels).angle);
+}
+
 TEST(RcScaling, EachCommandTakesItsChannel)
 {
     RcChannels channels = restingChannels();

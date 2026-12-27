@@ -44,13 +44,8 @@ namespace
         act::timer::ManualTimerManager m_logical;
         time::TimeManager m_time;
         CaptureLogSink m_file;
-        CaptureLogSink m_console;
-        GroundLogWriter m_writer{{.system = m_system, .logical = m_logical},
-                                 m_time,
-                                 "backend",
-                                 SELF_ID,
-                                 m_file,
-                                 m_console};
+        GroundLogWriter m_writer{
+            {.system = m_system, .logical = m_logical}, m_time, "backend", SELF_ID, m_file};
     };
 
     TEST_F(GroundLogWriterTest, StartsTheFile)
@@ -68,10 +63,9 @@ namespace
             m_file.lines,
             std::vector<std::string>{
                 "1765000001.500000 backend 00000000000000b1 1.500000 0.000000 INFO: started\n"});
-        EXPECT_TRUE(m_console.lines.empty());
     }
 
-    TEST_F(GroundLogWriterTest, PrefixesAReceivedLineAndWritesItToBoth)
+    TEST_F(GroundLogWriterTest, PrefixesAReceivedLine)
     {
         const time::DisplayTime displayTime{act::os::Clock::duration{1765000002s} + 250'000us};
 
@@ -84,7 +78,6 @@ namespace
         const std::vector<std::string> expected{
             "1765000002.250000 flight deadbeef12345678 2.250000 2.250000 WARN: low\n"};
         EXPECT_EQ(m_file.lines, expected);
-        EXPECT_EQ(m_console.lines, expected);
     }
 
     TEST_F(GroundLogWriterTest, WritesPlusAndTheSystemTimeWithNoDisplayTime)
@@ -92,7 +85,6 @@ namespace
         m_writer.writeReceived("flight", 0x1, std::nullopt, 1'500'000us, "x\n");
 
         EXPECT_EQ(m_file.lines, std::vector<std::string>{"+1.500000 flight 0000000000000001 x\n"});
-        EXPECT_EQ(m_console.lines, m_file.lines);
     }
 
     TEST_F(GroundLogWriterTest, KeepsTheWholeNameOfTheLongestType)
@@ -114,7 +106,6 @@ namespace
             "+1.500000 " + std::string(GroundLogWriter::MAX_TYPE_SIZE, 't') + " 0000000000000001 ";
         ASSERT_EQ(m_file.lines.size(), 1U);
         EXPECT_EQ(m_file.lines.front(), prefix + std::string(LINE_SIZE, 'a'));
-        EXPECT_EQ(m_console.lines, m_file.lines);
     }
 
     TEST_F(GroundLogWriterTest, WritesANegativeDisplayTime)

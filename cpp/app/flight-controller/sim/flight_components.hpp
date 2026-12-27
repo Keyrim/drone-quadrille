@@ -13,6 +13,7 @@
 #include "rc/services/rc_manager.hpp"
 #include "rc/types/rc_event.hpp"
 #include "sim/services/step_active_object.hpp"
+#include "stick_relay.hpp"
 #include "time/types/clocks.hpp"
 
 #include <array>
@@ -21,6 +22,7 @@
 
 namespace quadrille::attitude
 {
+class AbsAttitudeFilter;
 class AbsAttitudeListener;
 } // namespace quadrille::attitude
 
@@ -55,8 +57,8 @@ namespace quadrille
 
 /**
  * @brief The components of the simulated drone: esc and motor, which turn its motors, imu, baro and
- *        attitude, which take its sensors, flight, which arms it, and rc, which takes the radio,
- *        with their objects, which the steps of the simulation run
+ *        attitude, which take its sensors, flight, which arms it, and rc, which takes the radio
+ *        and whose sticks Gazebo shows, with their objects, which the steps of the simulation run
  * @note It must be destroyed before the tree of telemetry, where its managers hold groups, and only
  *       once SimManager::stop() returned and the backend of the radio tells rc nothing more: the
  *       steps, and the thread of that backend, call what it owns.
@@ -85,14 +87,19 @@ class FlightComponents
      * @param motors Where esc sends its commands: SimManager::escBackend(), or what passes them on
      *        to it; must outlive the components
      * @param radio Where rc takes its frames; must outlive the components
+     * @param filter What makes the orientation of the drone; must outlive the components
      * @param listener Told each attitude, in a step; must outlive the components
+     * @param observed A second filter, whose angles are published only; nullptr for none, else it
+     *        must outlive the components
      */
     FlightComponents(time::Clocks clocks,
                      diag::DiagManager &diag,
                      sim::SimManager &sim,
                      esc::AbsEscBackend &motors,
                      rc::AbsRcBackend &radio,
-                     attitude::AbsAttitudeListener &listener);
+                     attitude::AbsAttitudeFilter &filter,
+                     attitude::AbsAttitudeListener &listener,
+                     attitude::AbsAttitudeFilter *observed = nullptr);
 
     /**
      * @brief Start esc, then motor, which have no object, then attitude, then its object, then
@@ -124,7 +131,9 @@ class FlightComponents
     sim::SimManager &m_sim;
     esc::AbsEscBackend &m_motors;
     rc::AbsRcBackend &m_radio;
+    attitude::AbsAttitudeFilter &m_filter;
     attitude::AbsAttitudeListener &m_attitudeListener;
+    attitude::AbsAttitudeFilter *m_observed; ///< nullptr for none
 
     // The queues before the managers, which post to them until they are destroyed.
     sim::StepActiveObject<rc::RcEvent, rc::RcManager::QUEUE_CAPACITY> m_rcEvents;
@@ -142,7 +151,9 @@ class FlightComponents
     std::optional<imu::ImuManager> m_imu;
     std::optional<baro::BaroManager> m_baro;
     std::optional<flight::FlightManager> m_flight;
-    std::array<rc::AbsRcListener *, 1> m_rcListeners{}; ///< flight, set once it started
+    StickRelay m_stickRelay;
+    std::array<rc::AbsRcListener *, 2> m_rcListeners{}; ///< flight, set once it started, first: the
+                                                        ///< sticks are shown after they fly
     std::optional<rc::RcManager> m_rc;
 };
 

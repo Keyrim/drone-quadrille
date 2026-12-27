@@ -5,7 +5,8 @@
 # One Gazebo at a time: of two with one GZ_PARTITION, only the first lets the program of the drone
 # join.
 #
-# It first builds the plugin of the drone, which Gazebo loads.
+# It first builds the plugin of the drone, which Gazebo loads, and with its window, the plugins of
+# the window.
 #
 # Usage, in the devcontainer, from anywhere in the repository:
 #   scripts/gazebo.sh                 with its window, on the display of the host
@@ -43,6 +44,12 @@ fi
 "$(dirname "$0")/build.sh" linux quadrille-sim-plugin
 plugin_dir=$(cd "$(dirname "$0")/../cpp/build/linux/lib/sim" && pwd)
 export GZ_SIM_SYSTEM_PLUGIN_PATH=$plugin_dir${GZ_SIM_SYSTEM_PLUGIN_PATH:+:$GZ_SIM_SYSTEM_PLUGIN_PATH}
+if [ -z "$headless" ]; then
+    for target in quadrille-sim-chase-camera quadrille-sim-sticks-panel; do
+        "$(dirname "$0")/build.sh" linux "$target"
+    done
+    export GZ_GUI_PLUGIN_PATH=$plugin_dir${GZ_GUI_PLUGIN_PATH:+:$GZ_GUI_PLUGIN_PATH}
+fi
 
 world_dir=$(cd "$(dirname "$0")/../cpp/lib/sim/gazebo" && pwd)
 export GZ_SIM_RESOURCE_PATH=$world_dir
