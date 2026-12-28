@@ -69,11 +69,19 @@ The test programs of `esc` are `esc-board-check`, which turns the
 ### The frame
 
 The frame is the one of the [contract](../../specs/context.md#outside-elements)
-of the ESC, without the request of its telemetry. A command of 0 is the value 0;
+of the ESC, the request of its telemetry included. A command of 0 is the value 0;
 one above 0 is a value from 48 to 2047, in proportion. The values from 1 to 47 are
 orders to the ESC, as to turn the other way: `dshotValueOf()`
 ([dshot_frame.hpp](../../../cpp/lib/esc/include/esc/utilities/dshot_frame.hpp))
 never gives one.
+
+A request
+([abs_esc_requester.hpp](../../../cpp/lib/esc/include/esc/services/abs_esc_requester.hpp))
+asks one output for its telemetry: it sets the telemetry bit of that output, and
+the checksum with it, in the next frame that leaves, and in that one only. The
+same frame sent again asks nothing. It is no command: the value sent to the motor
+stays, no frame starts for it, and [the hold](#the-hold) does not restart. Only
+the backend of the board takes one.
 
 TIM3 makes the bits of the four outputs. At each bit, one request to the DMA
 writes its four compare registers: the four frames leave together, with one
@@ -179,6 +187,11 @@ A failure that repeats is logged when it starts and when it ends, never at each
   Betaflight has 7/20 and 14/20.
 - **The cut of a late frame**, or an error of the DMA, sets TIM3 up again from its
   reset. No check makes either happen.
+- **The request of the telemetry** changes two bits of a burst in the
+  interrupts of the frames: it sets them before a frame starts, and takes them back
+  once it is over, or just before a late one is cut, which the DMA may still be
+  reading. The frames that ask are not seen on the lines. TBD: their bits; blocked
+  by a measurement of the lines on the bench.
 - `quadrille-esc-stm32f405` defines the handlers of DMA 1 stream 7 and of TIM6 in
   every program that makes the backend. A later user of one of them, in such a
   program, gets a link error.

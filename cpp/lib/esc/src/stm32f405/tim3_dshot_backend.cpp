@@ -6,6 +6,7 @@
 #include "esc/models/esc_commands.hpp"
 #include "esc/services/abs_esc_backend.hpp"
 #include "esc/services/dshot_pacer.hpp"
+#include "esc/services/dshot_request.hpp"
 #include "esc/utilities/dshot_frame.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
@@ -249,6 +250,13 @@ std::uint32_t Tim3DshotBackend::silences() const
     return silences;
 }
 
+void Tim3DshotBackend::request(std::size_t output)
+{
+    taskENTER_CRITICAL();
+    m_request.ask(output);
+    taskEXIT_CRITICAL();
+}
+
 std::uint32_t Tim3DshotBackend::lateFrames() const
 {
     taskENTER_CRITICAL();
@@ -282,6 +290,8 @@ void Tim3DshotBackend::onDmaInterrupt()
         ++m_dmaErrors;
         resetBitTimer();
     }
+    // Before the pacer, which may make another burst the current one.
+    m_request.onOver();
     startFrame(m_pacer.onFrameEnd());
 }
 
@@ -293,6 +303,8 @@ void Tim3DshotBackend::onBeatInterrupt()
         return;
     }
     LL_TIM_ClearFlag_UPDATE(tim6());
+    // A late frame that asked is cut by the start that follows.
+    m_request.onOver();
     startFrame(m_pacer.onBeat());
 }
 
@@ -330,12 +342,14 @@ void Tim3DshotBackend::startFrame(DshotPacer::Frame frame)
     dma1()->HIFCR = ALL_FLAGS;
     NVIC_ClearPendingIRQ(DMA1_Stream7_IRQn);
 
-    const DshotBurst &burst = burstOf(frame);
+    DshotBurst &burst = burstOf(frame);
     LL_DMA_SetMemoryAddress(dma1(), STREAM, chip::dmaAddressOf(burst.data()));
     LL_DMA_SetDataLength(dma1(), STREAM, burst.size());
     // A whole turn of TIM3 from here to its next request: no write of the four registers runs
     // across the end of a turn, which would load some of them a bit before the others.
     LL_TIM_SetCounter(tim3(), 0U);
+    // With the stream off, so that the DMA reads no burst while it changes.
+    m_request.onStart(burst);
     // The burst is in memory before the DMA reads it.
     __DMB();
     LL_DMA_EnableStream(dma1(), STREAM);
