@@ -13,6 +13,7 @@ approval.
   - [The frame](#the-frame)
   - [The rate of the frames](#the-rate-of-the-frames)
   - [The hold](#the-hold)
+  - [The reports](#the-reports)
   - [The logs](#the-logs)
 - [Debt](#debt)
 - [Rules not followed](#rules-not-followed)
@@ -21,7 +22,8 @@ approval.
 ## Code
 
 [`cpp/lib/esc`](../../../cpp/lib/esc): the commands of the four motors, sent
-to the ESC. A component uses it through `EscManager`
+to the ESC, and what the ESC reports of them. A component uses it through
+`EscManager`
 ([esc_manager.hpp](../../../cpp/lib/esc/include/esc/services/esc_manager.hpp)).
 
 `send()` takes `EscCommands`
@@ -40,6 +42,13 @@ stopped until the first one.
 
 `init()` returns `false` when the backend does not start.
 
+`reports()` gives the last report of each output, `EscReports`
+([esc_report.hpp](../../../cpp/lib/esc/include/esc/models/esc_report.hpp)). An
+output has no report, and not a report of zeros, until it gave an answer, when
+its last answer was [dropped](#the-reports), and when the reports are not
+started. `answerCounts()` counts, for each output, the requests and how their
+answers were judged.
+
 ## Variants
 
 `esc` is made of two layers, so that the ESC can change with nothing above it
@@ -56,9 +65,15 @@ changing:
 | `SimEscBackend`    | The ESC of a simulated drone, in [sim](sim.md#the-simulated-esc).                                                                 |
 
 Only the backend of the board knows DShot: no frame is seen in simulation.
-What needs no register, the [frame](#the-frame) and
-[which one leaves](#the-rate-of-the-frames), builds on every node and is
-tested on the laptop.
+What needs no register, the [frame](#the-frame),
+[which one leaves](#the-rate-of-the-frames) and [the reports](#the-reports),
+builds on every node and is tested on the laptop.
+
+The reports come by a third piece, `EscReportLine`
+([esc_report_line.hpp](../../../cpp/lib/esc/include/esc/services/esc_report_line.hpp)),
+made over a [UART port](uart.md) and what takes the requests, and given to
+`EscManager`. A manager made without one has no report: so it is in simulation,
+where the ESC has no telemetry line.
 
 The test programs of `esc` are `esc-board-check`, which turns the
 [motors on the bench](../../process/tests.md#motors-on-the-bench), and
@@ -132,6 +147,38 @@ hold is counted in frames sent, not in time: it stands still while none leaves.
 | A debugger halts the processor, then lets it go on | Nothing, then the same command again                                                                  | As above during the halt. Then they turn again: the hold and the program go on from where they were. |
 | The board is reset, or flashed                     | Nothing, until `init()`: the four pins are floating inputs, and the board does not hold the lines low | TBD: what the ESC makes of lines that float; blocked by a measurement on the bench.                  |
 
+### The reports
+
+The ESC answers on one line, its telemetry line, in the bytes of its
+[contract](../../specs/context.md#outside-elements). A turn, made by
+`turnReports()` every 25 ms, judges the bytes received since the turn before as
+the answer of the output asked then, and [asks](#the-frame) the next output: the
+four in turn, each every 100 ms. `esc` waits for no answer: the time between two
+turns is what the ESC has to give it.
+
+An answer is judged by the first of these that applies, as in
+[esc_answer_decoder.hpp](../../../cpp/lib/esc/include/esc/utilities/esc_answer_decoder.hpp):
+
+| Bytes received                             | The answer                                  |
+| ------------------------------------------ | ------------------------------------------- |
+| None                                       | Dropped.                                    |
+| Fewer or more than the ten of an answer    | Dropped.                                    |
+| The last is not the checksum of the others | Dropped.                                    |
+| Ten at 0                                   | Dropped.                                    |
+| Any other ten                              | Kept: it is the report of the output asked. |
+
+Ten bytes at 0 have a right checksum, as that of nine bytes at 0 is 0: they
+would make a report of 0 V, from an ESC that has to be powered to answer. A
+dropped answer takes the report of its output away: while the turns go on, a
+report is never older than one round of the four.
+
+`startReports()` starts the line, apart from `init()`: a line that does not
+start leaves the motors running, with no report.
+
+`turnReports()` and `send()` may come from two threads. In `EscManager`, they
+share nothing that changes; the backend of the board takes a request of the line
+from any thread, beside a `send()`.
+
 ### The logs
 
 A failure that repeats is logged when it starts and when it ends, never at each
@@ -141,15 +188,14 @@ A failure that repeats is logged when it starts and when it ends, never at each
 | What                                                          | Logged                                                                          |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `init()` fails                                                | One error: the backend is busy, or has no output.                               |
+| `startReports()` fails                                        | One error: there is no telemetry line, or it is busy.                           |
+| An answer of the ESC is dropped                               | Nothing: `answerCounts()` counts it.                                            |
 | A hold ended                                                  | One warning, at the next `send()`.                                              |
 | A command is not finite                                       | One error for the first one of a run, then one info at its end, with its count. |
 | Frames were lost, before the commands of a `send()` or theirs | The same.                                                                       |
 
 ## Debt
 
-- What the ESC reports, its telemetry and the battery voltage, is not read. TBD;
-  blocked by `power`, which does not exist yet. USART2 and DMA 1 stream 5, which
-  it needs, are left free.
 - The backend of the board is written from documents. On the
   [bench](../../process/tests.md#manual-tests), the frames that the chip reads on its own
   pins are those of this page, and the ESC follows them. TBD: the lines during a reset and a
@@ -158,11 +204,17 @@ A failure that repeats is logged when it starts and when it ends, never at each
 ## Rules not followed
 
 - [CPP-18](../../../rules/coding-rules/cpp.md#cpp-18-a-failure-is-logged-where-it-is-detected):
-  the backends log nothing. They return their failure, or count it in an
-  interrupt, where nothing can be logged; the manager logs it.
+  the backends and `EscReportLine` log nothing. They return their failure, which
+  the manager logs, or count it: in an interrupt, where nothing can be logged, or
+  for a dropped answer, which may repeat at each turn.
 
 ## Risks
 
+- **An answer names no output.** The bytes received between two turns are taken
+  for the answer of the output asked at the first. One that comes more than a turn
+  late goes to the next output: alone, it is kept as the report of that one; with
+  the answer of that one, both are dropped, as their size is wrong. TBD: how long the ESC
+  takes to answer; blocked by a measurement on the bench.
 - **A stuck processor** sends no frame. The reset that the
   [failsafe](../../specs/scenarios/failsafe.md#other-triggers) asks for then does not
   exist yet: no watchdog of the chip is started. Until it does, only the ESC can stop

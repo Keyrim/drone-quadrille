@@ -1,7 +1,10 @@
 #pragma once
 
 #include "diag/services/logger.hpp"
+#include "esc/models/esc_answer_counts.hpp"
 #include "esc/models/esc_commands.hpp"
+#include "esc/models/esc_report.hpp"
+#include "esc/services/esc_report_line.hpp"
 
 #include <act_foundation/services/abs_manager.hpp>
 
@@ -20,11 +23,14 @@ class AbsEscBackend;
 
 /**
  * @brief The ESC: a backend started, the commands of the four motors limited and given to it, what
- *        fails counted and logged
+ *        fails counted and logged; with a telemetry line, the reports of the four outputs
  * @note After a silence of the backend, the commands of the next send() are not given: stops are
  *       sent in their place, once, and SILENT is returned.
  * @note A run of failures, and a run of faulty commands, are each logged when they start and when
  *       they end, with their count, never at each send().
+ * @note The manager has no thread. turnReports() and send() may be called from two threads: they
+ *       share no member that changes, and the request of the line is safe from any thread
+ *       (AbsEscRequester), beside the send() of a backend that takes it.
  */
 class EscManager : public act::foundation::AbsManager
 {
@@ -40,13 +46,29 @@ class EscManager : public act::foundation::AbsManager
         SILENT
     };
 
+    /** @brief The outcome of startReports() */
+    enum class StartReportsResult : std::uint8_t
+    {
+        OK,
+        NO_LINE ///< No telemetry line was given, or its line did not start
+    };
+
   public:
     /**
-     * @brief Constructor
+     * @brief Constructor of a manager with no telemetry line: it has no report
      * @param diag The logs; must outlive the manager
      * @param backend What carries the commands; must outlive the manager
      */
     EscManager(diag::DiagManager &diag, AbsEscBackend &backend);
+
+    /**
+     * @brief Constructor of a manager with a telemetry line
+     * @param diag The logs; must outlive the manager
+     * @param backend What carries the commands; must outlive the manager
+     * @param line The telemetry line, not started, whose requests go to this backend; must outlive
+     *        the manager
+     */
+    EscManager(diag::DiagManager &diag, AbsEscBackend &backend, EscReportLine &line);
 
     /** @brief Nothing special */
     ~EscManager() override = default;
@@ -75,6 +97,35 @@ class EscManager : public act::foundation::AbsManager
      */
     [[nodiscard]] SendResult send(const EscCommands &commands);
 
+    /**
+     * @brief Start the telemetry line, apart from init(): the motors run without it
+     * @note Called once, once init() succeeded, before the first turnReports().
+     * @return OK, or NO_LINE, the reason logged
+     */
+    [[nodiscard]] StartReportsResult startReports();
+
+    /**
+     * @brief Make a turn of the reports: judge the answer of the output asked at the last turn, and
+     *        ask the next one; never waits
+     * @note From one thread, every 25 ms. Does nothing with no line started.
+     */
+    void turnReports();
+
+    /**
+     * @brief The last report of each output
+     * @note From any thread; the four are of the same moment.
+     * @return One report per output, none for an output with no answer kept; none at all with no
+     *         line
+     */
+    [[nodiscard]] EscReports reports() const;
+
+    /**
+     * @brief The requests of telemetry and their answers counted
+     * @note From any thread; the four are of the same moment.
+     * @return The counts of each output; at 0 with no line
+     */
+    [[nodiscard]] EscCounts answerCounts() const;
+
   private:
     /**
      * @brief Log a silence of the backend since the last send()
@@ -97,6 +148,8 @@ class EscManager : public act::foundation::AbsManager
   private:
     diag::Logger m_logger;
     AbsEscBackend &m_backend;
+    /** @brief The telemetry line; null with none. Set at construction only */
+    EscReportLine *m_line{nullptr};
 
     /** @brief The silences of the backend at the last send(); none before the first */
     std::optional<std::uint32_t> m_silences;

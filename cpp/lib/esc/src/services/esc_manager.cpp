@@ -2,8 +2,11 @@
 
 #include "diag/services/diag_manager.hpp"
 #include "esc/constants/esc_timings.hpp"
+#include "esc/models/esc_answer_counts.hpp"
 #include "esc/models/esc_commands.hpp"
+#include "esc/models/esc_report.hpp"
 #include "esc/services/abs_esc_backend.hpp"
+#include "esc/services/esc_report_line.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -17,6 +20,12 @@ EscManager::EscManager(diag::DiagManager &diag, AbsEscBackend &backend)
     : m_logger(diag.createLogger("esc")),
       m_backend(backend)
 {
+}
+
+EscManager::EscManager(diag::DiagManager &diag, AbsEscBackend &backend, EscReportLine &line)
+    : EscManager(diag, backend)
+{
+    m_line = &line;
 }
 
 bool EscManager::init()
@@ -64,6 +73,39 @@ EscManager::SendResult EscManager::send(const EscCommands &commands)
         return SendResult::NOT_FINITE;
     }
     return isSent ? SendResult::OK : SendResult::FAILED;
+}
+
+EscManager::StartReportsResult EscManager::startReports()
+{
+    if (m_line == nullptr)
+    {
+        m_logger.error() << "reports not started: no telemetry line";
+        return StartReportsResult::NO_LINE;
+    }
+    if (m_line->start() != EscReportLine::StartResult::OK)
+    {
+        m_logger.error() << "reports not started: the telemetry line is busy";
+        return StartReportsResult::NO_LINE;
+    }
+    return StartReportsResult::OK;
+}
+
+void EscManager::turnReports()
+{
+    if (m_line != nullptr)
+    {
+        m_line->turn();
+    }
+}
+
+EscReports EscManager::reports() const
+{
+    return m_line != nullptr ? m_line->reports() : EscReports{};
+}
+
+EscCounts EscManager::answerCounts() const
+{
+    return m_line != nullptr ? m_line->counts() : EscCounts{};
 }
 
 bool EscManager::followSilences()
