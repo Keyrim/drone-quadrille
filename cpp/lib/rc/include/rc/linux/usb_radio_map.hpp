@@ -59,10 +59,9 @@ inline constexpr UsbAxisTravel FS_I6S_TRAVEL{
 
 /**
  * @brief The inputs of the FlySky FS-i6S; the channels 7 to 14 have none
- * @note Measured on 24 December 2026, the radio plugged into the laptop, read with rc-usb-check:
- *       the input and the direction of each stick and of switch A, and the travel. Not measured:
- *       channel 6, whose input did not move; the low end of the roll, of the pitch and of the yaw,
- *       taken to be that of the throttle.
+ * @note Measured on 24 and 28 December 2026, the radio plugged into the laptop, read with
+ *       rc-usb-check: the input and the direction of each stick and of the switches A and B, and
+ *       the travel, that of the throttle and of the switches, which the other sticks come close to.
  */
 inline constexpr UsbRadioMap FS_I6S_MAP{{UsbRadioInput{.code = ABS_X, .travel = FS_I6S_TRAVEL},
                                          UsbRadioInput{.code = ABS_Y, .travel = FS_I6S_TRAVEL},
@@ -80,16 +79,16 @@ inline constexpr UsbAxisTravel XBOX_TRIGGER_TRAVEL{
     .min = 0, .max = 1023, .range = {.min = 0, .max = 1023}};
 
 /** @brief The dead zone of the sticks of the Xbox Series gamepad: 10 % of the half of their travel,
- *         as they were read up to 1472 away from 0 when released */
+ *         as they were read up to 1955 away from 0 when released */
 inline constexpr std::int32_t XBOX_DEAD_ZONE{3277};
 
 /**
  * @brief The inputs of the Xbox Series gamepad: the right stick for the roll and the pitch, the
  *        right trigger for the throttle, the left stick for the yaw, LB for the arm switch, Y for
  *        the mode switch; the channels 7 to 14 have none
- * @note The ranges, and where the sticks are when released, were read on the gamepad of the owner
- *       on 28 December 2026, plugged into the laptop. The codes of the buttons and the direction of
- *       the pitch come from xpad, the driver of Linux.
+ * @note Measured on 28 December 2026 on the gamepad of the owner, plugged into the laptop, read
+ *       with rc-usb-check: the input, the direction and the range of each stick and of the trigger,
+ *       the codes of the buttons, and where the sticks are when released.
  */
 inline constexpr UsbRadioMap XBOX_MAP{
     {UsbRadioInput{.code = ABS_RX, .travel = XBOX_STICK_TRAVEL, .deadZone = XBOX_DEAD_ZONE},

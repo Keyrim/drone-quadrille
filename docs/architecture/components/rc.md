@@ -380,17 +380,15 @@ buttons, and would hide one that is held. So the port has Linux keep it from the
 **The maps.** The map of the FS-i6S is `FS_I6S_MAP`
 ([usb_radio_map.hpp](../../../cpp/lib/rc/include/rc/linux/usb_radio_map.hpp)):
 its inputs, their directions and their travel are measured
-([hardware](../../hardware/hardware.md#rc-receiver-and-fpv-radio)), but for
-channel 6, whose input was not moved, and for the low end of the roll, of the
-pitch and of the yaw. The radio gives 211 steps from one end of a stick to the
-other.
+([hardware](../../hardware/hardware.md#rc-receiver-and-fpv-radio)). The radio
+gives 211 steps from one end of a stick to the other.
 
 That of the gamepad is `XBOX_MAP`, in the same file: the right stick for the roll and the pitch, the
 left one for the yaw, the right trigger for the throttle, which is 0 released, LB for the arm switch
 and Y for the mode switch, 2 positions each. LB cuts the motors with no thumb leaving a stick. The
 three stick axes have a dead zone, `XBOX_DEAD_ZONE`, 10 % of their half travel: released, they stop
-up to 4.5 % away from the center, about 4 °/s in acro. The ranges are measured, the rest comes from
-the driver of Linux ([hardware](../../hardware/hardware.md#gamepad)).
+up to 6 % away from the center, about 6 °/s in acro. The inputs, their directions and their ranges
+are measured ([hardware](../../hardware/hardware.md#gamepad)).
 
 **The loss.** Once the radio is unplugged, a read fails and no frame is given:
 `rc` is `LOST` after `LOSS_TIMEOUT`, as with the receiver, or as soon as another
@@ -587,7 +585,7 @@ once too, as a noisy line at power-up is a failure. The state is named by
 - A gamepad that stops sending with its cable in is not seen: `rc` goes on giving its
   last sticks, and LB cannot cut then. To stop the program does.
 - LB pressed by mistake in flight cuts the motors, as switch A does.
-- The dead zone of the gamepad comes from its sticks as they were released once: one that
+- The dead zone of the gamepad comes from the sticks of one gamepad, released several times: one that
   stops farther from its center turns the drone slowly, its stick released.
 - A lap of the receive ring by the DMA before the thread takes it is
   counted in `laps`, but for a lap by less than half the ring
