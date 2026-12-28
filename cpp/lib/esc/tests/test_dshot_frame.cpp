@@ -27,7 +27,18 @@ namespace
         return static_cast<std::uint16_t>(frame);
     }
 
-    /** A request on one output of a command changes nothing else, and is taken back whole */
+    /** The frame of a value that asks, by the contract of the ESC: the value, the telemetry bit at
+     *  1, then the exclusive or of the three groups of 4 bits of these 12 */
+    std::uint16_t askingFrameOf(std::uint16_t value)
+    {
+        const unsigned data = (static_cast<unsigned>(value) << 1U) | 1U;
+        // NOLINTNEXTLINE(*-magic-numbers): the groups of 4 bits
+        const unsigned checksum = (data ^ (data >> 4U) ^ (data >> 8U)) & 0xFU;
+        return static_cast<std::uint16_t>((data << 4U) | checksum);
+    }
+
+    /** A request on one output of a command gives its frame that asks, changes nothing else, and
+     *  is taken back whole */
     void expectOnlyARequest(std::size_t output, float command)
     {
         DshotBurst first{};
@@ -35,8 +46,8 @@ namespace
         DshotBurst asking = first;
         setRequest(asking, output, true);
 
-        // NOLINTNEXTLINE(*-magic-numbers): the value is above the telemetry bit and the checksum
-        EXPECT_EQ(frameIn(asking, output) >> 5, dshotValueOf(command));
+        EXPECT_EQ(frameIn(asking, output), askingFrameOf(dshotValueOf(command)))
+            << "output " << output + 1 << ", command " << command;
         for (std::size_t other = 0; other < ESC_OUTPUTS; ++other)
         {
             if (other != output)
