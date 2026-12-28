@@ -249,6 +249,24 @@ namespace
         EXPECT_GT(commands.yaw, 0.95F);
     }
 
+    TEST(UsbRadioChannels, TheSticksOfTheFsI6sHaveNoDeadZone)
+    {
+        // The center of its travel, 21 to 232, is between 126 and 127.
+        UsbRadioState below;
+        UsbRadioState above;
+        for (const std::size_t code : SIX_AXES)
+        {
+            below.axes.at(code) = {.value = 126, .min = 0, .max = 254};
+            above.axes.at(code) = {.value = 127, .min = 0, .max = 254};
+        }
+
+        for (std::size_t stick = 0; stick < 4; ++stick)
+        {
+            EXPECT_EQ(channelsOf(below, FS_I6S_MAP).at(stick), 1498) << stick;
+            EXPECT_EQ(channelsOf(above, FS_I6S_MAP).at(stick), 1502) << stick;
+        }
+    }
+
     TEST(UsbRadioChannels, AnAxisGoesFromItsRangeToTheOneOfAChannel)
     {
         EXPECT_EQ(widthOf({.value = 0, .min = 0, .max = 2047}), 1000);

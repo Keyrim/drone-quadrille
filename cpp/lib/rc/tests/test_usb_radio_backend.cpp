@@ -555,7 +555,7 @@ namespace
         run(TEN_SECONDS);
 
         // A frame at each beat, from the first one: nothing is waited for.
-        EXPECT_GT(m_listener.told, 0U);
+        ASSERT_FALSE(m_listener.frames.empty());
         EXPECT_EQ(m_listener.frames.size(), m_listener.told);
         EXPECT_EQ(m_listener.frames.back(), channelsOf(gamepadState(), XBOX_MAP));
         EXPECT_EQ(m_sink.linesWith({"radio silent"}), 0U);
@@ -730,6 +730,23 @@ namespace
 
         EXPECT_EQ(m_listener.frames.back(), channelsOf(gamepadState(), XBOX_MAP));
         EXPECT_EQ(m_listener.sources, 4U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, ANewerRadioIsNotTakenToSendBecauseTheOldOneDid)
+    {
+        m_port.plug(radioState());
+        start();
+        runSending(ONE_SECOND);
+        ASSERT_FALSE(m_listener.frames.empty());
+
+        // The next look comes less than SILENCE after the last transfer of the old one, and the
+        // new one makes none.
+        m_port.plugNewer(armedState(), FS_I6S);
+        run(A_WHILE);
+        ASSERT_EQ(m_listener.sources, 2U);
+        run(ONE_SECOND);
+
+        EXPECT_EQ(m_listener.frames.size(), m_listener.framesBefore.back());
     }
 
     TEST_F(UsbRadioBackendAloneTest, StopEndsTheBeat)
