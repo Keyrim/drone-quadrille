@@ -373,6 +373,10 @@ follows it. The port tells whether the radio has reported, `hasReported()`, and 
 reads the state: what comes between the two is not a press either. The cost: LB or Y pressed before
 anything else has moved does not count, and is pressed again.
 
+The Xbox button has a report of its own in the driver `xpad`, which tells nothing of the other
+buttons, and would hide one that is held. So the port has Linux keep it from the program, by
+`EVIOCSMASK`: it is never the first report.
+
 **The maps.** The map of the FS-i6S is `FS_I6S_MAP`
 ([usb_radio_map.hpp](../../../cpp/lib/rc/include/rc/linux/usb_radio_map.hpp)):
 its inputs, their directions and their travel are measured
@@ -583,10 +587,6 @@ once too, as a noisy line at power-up is a failure. The state is named by
 - A gamepad that stops sending with its cable in is not seen: `rc` goes on giving its
   last sticks, and LB cannot cut then. To stop the program does.
 - LB pressed by mistake in flight cuts the motors, as switch A does.
-- The Xbox button has a report of its own in `xpad`, which tells nothing of the other
-  buttons. LB held as the gamepad is plugged in, then the Xbox button pressed before
-  anything else moves: LB counts as pressed once a stick moves. Read in the source of
-  `xpad`, not seen.
 - The dead zone of the gamepad comes from its sticks as they were released once: one that
   stops farther from its center turns the drone slowly, its stick released.
 - A lap of the receive ring by the DMA before the thread takes it is

@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <bit>
 #include <bitset>
 #include <cerrno>
 #include <charconv>
@@ -59,8 +60,8 @@ namespace
     /**
      * @brief Ask something of a device
      * @param device The device, open
-     * @param request One of the EVIOCG of linux/input.h
-     * @param answer Where the kernel writes the answer
+     * @param request One of the EVIOCG or EVIOCS of linux/input.h
+     * @param answer Where the kernel writes the answer, or reads what is asked
      * @return As ioctl(): less than 0 when it failed
      */
     template <typename T>
@@ -175,6 +176,24 @@ namespace
             return UsbRadioChoice::Attempt::OK;
         }
         return errno == EBUSY ? UsbRadioChoice::Attempt::TAKEN : UsbRadioChoice::Attempt::REFUSED;
+    }
+
+    /**
+     * @brief Have the kernel keep the reports of the Xbox button from this program
+     * @note The driver xpad gives that button a report of its own, which tells nothing of the other
+     *       buttons. Taken for the first report, it would have a button held since before the
+     *       opening read as up, then as down: a press that nobody made. Where that button is can
+     *       still be asked. When the kernel refuses, nothing else changes.
+     */
+    void hideXboxButton(int device)
+    {
+        KernelBits<KEY_CNT> shown{};
+        shown.fill(~0UL);
+        shown.at(BTN_MODE / WORD_BITS) &= ~(1UL << (BTN_MODE % WORD_BITS));
+        const input_mask mask{.type = EV_KEY,
+                              .codes_size = sizeof(shown),
+                              .codes_ptr = std::bit_cast<std::uintptr_t>(shown.data())};
+        static_cast<void>(ask(device, EVIOCSMASK, &mask));
     }
 
     /** @brief The first profile that a device fits; null when it is not a radio known */
@@ -339,6 +358,10 @@ UsbRadioChoice::Attempt EvdevRadioPort::tryToHold(const UsbInputDevice &device,
     {
         ::close(opened);
         return attempt;
+    }
+    if (!profile->needsFirstReport)
+    {
+        hideXboxButton(opened);
     }
     Radio radio{.device = opened,
                 .profile = profile,
