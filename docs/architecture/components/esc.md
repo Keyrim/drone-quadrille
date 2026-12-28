@@ -187,11 +187,12 @@ A failure that repeats is logged when it starts and when it ends, never at each
   Betaflight has 7/20 and 14/20.
 - **The cut of a late frame**, or an error of the DMA, sets TIM3 up again from its
   reset. No check makes either happen.
-- **The request of the telemetry** changes two bits of a burst in the
-  interrupts of the frames: it sets them before a frame starts, and takes them back
-  once it is over, or just before a late one is cut, which the DMA may still be
-  reading. The frames that ask are not seen on the lines. TBD: their bits; blocked
-  by a measurement of the lines on the bench.
+- **The request of the telemetry** changes two bits of a burst: they are set
+  before its frame starts, by an interrupt of the frames or by `send()` in its
+  critical section, and taken back in an interrupt once the frame is over, or just
+  before a late one is cut, which the DMA may still be reading. The frames that
+  ask are not seen on the lines. TBD: their bits; blocked by a measurement of the
+  lines on the bench.
 - `quadrille-esc-stm32f405` defines the handlers of DMA 1 stream 7 and of TIM6 in
   every program that makes the backend. A later user of one of them, in such a
   program, gets a link error.

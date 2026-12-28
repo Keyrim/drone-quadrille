@@ -19,6 +19,7 @@
 #include <task.h>
 
 #include <array>
+#include <cassert>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -252,6 +253,9 @@ std::uint32_t Tim3DshotBackend::silences() const
 
 void Tim3DshotBackend::request(std::size_t output)
 {
+    // Out of the critical section, so that a wrong output stops the program with the interrupts on:
+    // they go on, and the hold sends the stops.
+    assert(output < ESC_OUTPUTS);
     taskENTER_CRITICAL();
     m_request.ask(output);
     taskEXIT_CRITICAL();
@@ -343,13 +347,14 @@ void Tim3DshotBackend::startFrame(DshotPacer::Frame frame)
     NVIC_ClearPendingIRQ(DMA1_Stream7_IRQn);
 
     DshotBurst &burst = burstOf(frame);
+    // With the stream off, so that the DMA reads no burst while it changes; and before the reset of
+    // TIM3 below, whose turn is for the start of the stream only.
+    m_request.onStart(burst);
     LL_DMA_SetMemoryAddress(dma1(), STREAM, chip::dmaAddressOf(burst.data()));
     LL_DMA_SetDataLength(dma1(), STREAM, burst.size());
     // A whole turn of TIM3 from here to its next request: no write of the four registers runs
     // across the end of a turn, which would load some of them a bit before the others.
     LL_TIM_SetCounter(tim3(), 0U);
-    // With the stream off, so that the DMA reads no burst while it changes.
-    m_request.onStart(burst);
     // The burst is in memory before the DMA reads it.
     __DMB();
     LL_DMA_EnableStream(dma1(), STREAM);

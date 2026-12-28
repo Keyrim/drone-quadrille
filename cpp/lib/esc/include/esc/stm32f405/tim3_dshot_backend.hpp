@@ -102,13 +102,15 @@ class Tim3DshotBackend final : public AbsEscBackend, public AbsEscRequester
     void startFrame(DshotPacer::Frame frame);
 
   private:
+    // The three bursts of the frames. Besides the writer of each, m_request changes two slots of
+    // any of them: when its frame starts, and back once that frame is over.
     DshotBurst m_stops{};  ///< Written by start()
     DshotBurst m_first{};  ///< Written by send(), when m_pacer gives it
     DshotBurst m_second{}; ///< Written by send(), when m_pacer gives it
 
-    DshotPacer m_pacer;            ///< Guarded by a critical section, as the two below
-    DshotRequest m_request;        ///< The telemetry request, set in the bursts as they leave
-    std::uint32_t m_dmaErrors{0};  ///< The frames cut by an error of the DMA
+    DshotPacer m_pacer;           ///< Guarded by a critical section, as the two below
+    DshotRequest m_request;       ///< The telemetry request: set as a frame leaves, then taken back
+    std::uint32_t m_dmaErrors{0}; ///< The frames cut by an error of the DMA
     std::uint32_t m_lostFrames{0}; ///< The late frames and the errors, at the last send()
 };
 
