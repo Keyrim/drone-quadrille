@@ -14,11 +14,12 @@
 //   w  the sequence of `s`, the telemetry asked as in `v`
 //
 // At the end of each second of `v` and of `w`, the check logs a table: for each output its report,
-// then its requests and how their answers were judged, counted since the key. The outputs are
-// logged one by one, in the last 100 ms of the second, so that a table of `w` is that of the phase
-// that ends. The end of a test logs no table: the last one is that of its last whole second, or of
-// the outputs already logged, when a key stops it in the last 100 ms of a second. A telemetry line
-// that does not start is logged by `esc` at the start: the other keys work.
+// then its requests and how their answers were judged, counted since the key, and after the
+// fourth, what the port of the telemetry counted since the key. The outputs are logged one by one,
+// in the last 100 ms of the second, so that a table of `w` is that of the phase that ends. The end
+// of a test logs no table: the last one is that of its last whole second, or of the outputs already
+// logged, when a key stops it in the last 100 ms of a second. A telemetry line that does not start
+// is logged by `esc` at the start: the other keys work.
 //
 // A motor turns at a command of 0.08 but in `c`. A test starts only by its key, from its start:
 // alone in its millisecond, ends of line apart, and after one second at rest with no key at all.
@@ -56,6 +57,8 @@
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
+#include "uart/models/uart_counters.hpp"
+#include "uart/services/abs_uart_port.hpp"
 #include "uart/stm32f405/usart_id.hpp"
 #include "uart/stm32f405/usart_port.hpp"
 
@@ -173,13 +176,16 @@ class Bench
      * @param diag The logs; must outlive the bench
      * @param esc Where the commands go, and what reads the reports; must outlive the bench
      * @param backend What counts the frames lost, the backend of esc; must outlive the bench
+     * @param reportPort The port of the telemetry line, for its counts; must outlive the bench
      */
     Bench(quadrille::diag::DiagManager &diag,
           quadrille::esc::EscManager &esc,
-          const quadrille::esc::Tim3DshotBackend &backend)
+          const quadrille::esc::Tim3DshotBackend &backend,
+          const quadrille::uart::AbsUartPort &reportPort)
         : m_logger(diag.rootLogger().createSubLogger("esc-check")),
           m_esc(esc),
-          m_backend(backend)
+          m_backend(backend),
+          m_reportPort(reportPort)
     {
     }
 
@@ -305,6 +311,7 @@ class Bench
         if (m_turn == 0)
         {
             m_countsAtKey = counts;
+            m_portCountsAtKey = m_reportPort.counters();
         }
         const std::uint32_t turnOfSecond = m_turn % TURNS_PER_SECOND;
         if (turnOfSecond >= FIRST_LOG_TURN)
@@ -312,6 +319,10 @@ class Bench
             const std::size_t output = (turnOfSecond - FIRST_LOG_TURN) / REPORT_EVERY;
             logReport(OUTPUT_NAMES.at(output), m_esc.reports().at(output));
             logCounts(OUTPUT_NAMES.at(output), counts.at(output), m_countsAtKey.at(output));
+            if (output == ESC_OUTPUTS - 1)
+            {
+                logPortCounts();
+            }
         }
     }
 
@@ -341,6 +352,16 @@ class Bench
                         << (wrongSize != 0 ? now.lastWrongSize : 0U) << "), "
                         << now.wrongChecksum - atKey.wrongChecksum << " wrong checksum, "
                         << now.allZero - atKey.allZero << " all zero";
+    }
+
+    /** @brief Log what the port of the telemetry counted since the key: a wrong baud rate or noise
+     *         show there */
+    void logPortCounts()
+    {
+        const quadrille::uart::UartCounters now = m_reportPort.counters();
+        m_logger.info() << "telemetry port: " << now.overruns - m_portCountsAtKey.overruns
+                        << " overruns, " << now.lineErrors - m_portCountsAtKey.lineErrors
+                        << " line errors, " << now.laps - m_portCountsAtKey.laps << " laps";
     }
 
     /** @return The commands to send in this turn, if any */
@@ -483,6 +504,7 @@ class Bench
     quadrille::diag::Logger m_logger;
     quadrille::esc::EscManager &m_esc;
     const quadrille::esc::Tim3DshotBackend &m_backend;
+    const quadrille::uart::AbsUartPort &m_reportPort;
     const quadrille::esc::MotorSequence m_sequence =
         quadrille::esc::sequenceOf(OUTPUT_NAMES, LEVEL, 0.0F);
     BenchKeys m_keys{TEST_KEYS};
@@ -492,6 +514,7 @@ class Bench
     std::uint32_t m_lateFrames{0}; ///< The late frames logged last
     std::uint32_t m_dmaErrors{0};  ///< The errors of the DMA logged last
     EscCounts m_countsAtKey{};     ///< The counts at the start of the test that reads the reports
+    quadrille::uart::UartCounters m_portCountsAtKey{}; ///< Those of the port, at the same turn
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
@@ -517,7 +540,7 @@ quadrille::uart::UsartPort reportPort{quadrille::uart::UsartId::USART_2,
                                       std::span<std::uint8_t>{}};
 quadrille::esc::EscReportLine reportLine{reportPort, backend};
 quadrille::esc::EscManager escManager{diagManager, backend, reportLine};
-Bench bench{diagManager, escManager, backend};
+Bench bench{diagManager, escManager, backend, reportPort};
 std::array<StackType_t, CHECK_STACK_DEPTH> checkStack{};
 StaticTask_t checkTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)

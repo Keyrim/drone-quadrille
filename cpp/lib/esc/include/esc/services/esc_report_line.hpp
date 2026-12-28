@@ -95,10 +95,20 @@ class EscReportLine final : private uart::AbsUartListener
     /** @brief Nothing to do, from the interrupt of the port: turn() reads the ring */
     void onReceivedFromInterrupt() override;
 
-    /** Takes the bytes of the ring, and judges them as one answer */
+    /**
+     * @brief Takes the bytes of the ring, and judges them as one answer
+     * @param size Filled with how many bytes were taken
+     * @return The answer as judged
+     */
     [[nodiscard]] DecodedEscAnswer takeAnswer(std::size_t &size);
 
-    /** Keeps the report of an answer and counts it; the mutex is held */
+    /**
+     * @brief Keeps the report of an answer and counts it
+     * @note The mutex is held.
+     * @param output The output that was asked
+     * @param decoded The answer as judged
+     * @param size How many bytes it had
+     */
     void keep(std::size_t output, const DecodedEscAnswer &decoded, std::size_t size);
 
   private:

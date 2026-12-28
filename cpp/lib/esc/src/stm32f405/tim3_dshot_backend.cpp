@@ -253,8 +253,8 @@ std::uint32_t Tim3DshotBackend::silences() const
 
 void Tim3DshotBackend::request(std::size_t output)
 {
-    // Out of the critical section, so that a wrong output stops the program with the interrupts on:
-    // they go on, and the hold sends the stops.
+    // Out of the critical section, so that a wrong output stops the calling thread only: the
+    // interrupts and the frames go on.
     assert(output < ESC_OUTPUTS);
     taskENTER_CRITICAL();
     m_request.ask(output);
