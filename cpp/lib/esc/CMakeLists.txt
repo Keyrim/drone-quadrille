@@ -57,14 +57,15 @@ if(QUADRILLE_NODE STREQUAL "stm32f405")
         PRIVATE quadrille-chip-stm32f405 stm32f405-device freertos_kernel quadrille-warnings
     )
 
-    # The test program of the board: each output of the ESC turned by a key, on RTT, which gives
-    # the keys too.
+    # The test program of the board: each output of the ESC turned by a key, and its telemetry
+    # read, on RTT, which gives the keys too.
     quadrille_stm32f405_executable(esc-board-check tests/stm32f405/main.cpp)
     target_link_libraries(esc-board-check
         PRIVATE
             quadrille-esc-stm32f405
             esc-check
             quadrille-time-stm32f405
+            quadrille-uart-stm32f405
             quadrille-diag-stm32f405
             segger-rtt
             stm32f405-device

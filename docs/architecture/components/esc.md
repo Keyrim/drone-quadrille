@@ -227,13 +227,14 @@ A failure that repeats is logged when it starts and when it ends, never at each
   ends.
 - **The other streams of the DMA** may delay the write of the four registers,
   which must be done within a bit: the stream works in direct mode, without the
-  FIFO. The one that [receives the radio](uart.md#variants) has the same priority,
-  and wins a tie, as its number is lower. `flight-controller`, which runs `esc` with the
-  sensors and the radio, and logs the frames lost, lost none on the
-  [bench](../../process/tests.md#manual-tests); but a write that comes late between two bits
-  is not counted. TBD: the bits of the frames under that load; blocked by a measurement of
-  the lines on the bench. If they suffer from it, the radio gives its stream up
-  and is read by interrupts: decided by the owner.
+  FIFO. Those that [receive](uart.md#variants) the radio and the telemetry of the
+  ESC have the same priority, and win a tie, as their numbers are lower.
+  `flight-controller`, which runs `esc` with the sensors and the radio, and logs
+  the frames lost, lost none on the [bench](../../process/tests.md#manual-tests);
+  but a write that comes late between two bits is not counted. TBD: the bits of the
+  frames under that load; blocked by a measurement of the lines on the bench. If
+  they suffer from it, the radio gives its stream up and is read by interrupts:
+  decided by the owner.
 - **The high part of a bit** is not the same in the two codes of the
   [contract](../../specs/context.md#outside-elements), and neither gives a tolerance.
   `esc` has the default one of ArduPilot, 3/8 of the bit for a 0 and 6/8 for a 1;
