@@ -173,6 +173,19 @@ void RcManager::onFrameDropped()
     }
 }
 
+void RcManager::onSourceChanged()
+{
+    if (m_state != RcState::RECEIVING)
+    {
+        return;
+    }
+    // Not left to the timer: the frames of the new radio would start it again, and what the old one
+    // told would be taken for a move of the switches of the new one.
+    m_lossTimer.stop();
+    m_logger.warning() << "lost: another radio takes over";
+    change(RcState::LOST);
+}
+
 void RcManager::change(RcState state)
 {
     m_state = state;

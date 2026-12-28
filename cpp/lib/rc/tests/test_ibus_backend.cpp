@@ -40,6 +40,11 @@ namespace
             ++dropped;
         }
 
+        void onSourceChanged() override
+        {
+            ADD_FAILURE() << "a receiver is always the same";
+        }
+
         int interrupts{0};
         int dropped{0};
         std::vector<RcChannels> frames;

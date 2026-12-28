@@ -5,6 +5,7 @@
 #include "rc/services/abs_rc_backend_listener.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace quadrille::rc
@@ -36,13 +37,17 @@ class FakeRcBackend : public AbsRcBackend
         items.swap(m_pending);
         for (const Item &item : items)
         {
-            if (item.dropped)
+            switch (item.kind)
             {
-                m_listener->onFrameDropped();
-            }
-            else
-            {
-                m_listener->onFrame(item.channels);
+                case Item::Kind::FRAME:
+                    m_listener->onFrame(item.channels);
+                    break;
+                case Item::Kind::DROPPED:
+                    m_listener->onFrameDropped();
+                    break;
+                case Item::Kind::SOURCE_CHANGED:
+                    m_listener->onSourceChanged();
+                    break;
             }
         }
     }
@@ -55,14 +60,22 @@ class FakeRcBackend : public AbsRcBackend
     /** @brief Give a valid frame, and tell that bytes came */
     void receive(const RcChannels &channels)
     {
-        m_pending.push_back({.channels = channels, .dropped = false});
+        m_pending.push_back({.kind = Item::Kind::FRAME, .channels = channels});
         m_listener->onReceivedFromInterrupt();
     }
 
     /** @brief Give a frame dropped, and tell that bytes came */
     void receiveDropped()
     {
-        m_pending.push_back({.channels = {}, .dropped = true});
+        m_pending.push_back({.kind = Item::Kind::DROPPED, .channels = {}});
+        m_listener->onReceivedFromInterrupt();
+    }
+
+    /** @brief Have the frames to come be of another radio, and tell that there is something to
+     *         take */
+    void changeSource()
+    {
+        m_pending.push_back({.kind = Item::Kind::SOURCE_CHANGED, .channels = {}});
         m_listener->onReceivedFromInterrupt();
     }
 
@@ -71,11 +84,19 @@ class FakeRcBackend : public AbsRcBackend
     std::size_t takes{0};                     ///< How many times take() was called
 
   private:
-    /** @brief A frame waiting for take() */
+    /** @brief A call of the listener waiting for take() */
     struct Item
     {
+        /** @brief Which call */
+        enum class Kind : std::uint8_t
+        {
+            FRAME,         ///< A valid frame
+            DROPPED,       ///< A frame dropped
+            SOURCE_CHANGED ///< The next frames are of another radio
+        };
+
+        Kind kind;           ///< Which call
         RcChannels channels; ///< The channels, of a valid frame
-        bool dropped;        ///< A frame dropped, no channels
     };
 
     AbsRcBackendListener *m_listener{nullptr};

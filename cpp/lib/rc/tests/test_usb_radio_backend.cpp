@@ -105,9 +105,15 @@ namespace
             ++dropped;
         }
 
+        void onSourceChanged() override
+        {
+            ++sources;
+        }
+
         std::size_t told{0};            ///< How many times it was told there is something to take
         std::vector<RcChannels> frames; ///< The frames, in order
         std::size_t dropped{0};         ///< The frames dropped
+        std::size_t sources{0};         ///< How many times the radio changed
     };
 
     /** @brief A listener that takes its time at each beat, in the thread of real timers */
@@ -128,6 +134,10 @@ namespace
         }
 
         void onFrameDropped() override
+        {
+        }
+
+        void onSourceChanged() override
         {
         }
 
