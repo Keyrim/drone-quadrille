@@ -1,7 +1,6 @@
 #include "power/services/power_manager.hpp"
 
 #include "diag/services/diag_manager.hpp"
-#include "diag/services/log_stream.hpp"
 #include "esc/models/esc_answer_counts.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "power/constants/power_timings.hpp"
@@ -38,6 +37,23 @@ namespace
     // Kept by the group, not copied: static.
     constexpr std::array<telemetry::ChannelSpec, 1> BATTERY_CHANNELS{
         {{.name = "voltage", .unit = "V", .scale = 0.01F}}};
+
+    /**
+     * @brief Append the answers dropped from a count to a later one, by reason
+     * @note Templates: a log below the minimum level compiled has a stream of another type, and the
+     *       type of the counts, private to PowerManager, is not named here.
+     * @param line The line of log they end
+     * @param now The later count
+     * @param before The earlier count
+     */
+    template <typename Stream, typename Drops>
+    void appendDrops(Stream &line, const Drops &now, const Drops &before)
+    {
+        line << "; dropped: none came " << now.none - before.none << ", wrong size "
+             << now.wrongSize - before.wrongSize << ", wrong checksum "
+             << now.wrongChecksum - before.wrongChecksum << ", all zero "
+             << now.allZero - before.allZero;
+    }
 
 } // namespace
 
@@ -208,27 +224,20 @@ void PowerManager::onNoVoltage()
     if (m_state == PowerState::STARTING && m_silentRounds == ROUNDS_BEFORE_NO_ANSWER)
     {
         // A line that only gives wrong answers is told from an ESC that is not powered.
-        diag::LogStream line = m_logger.info();
+        // With no voltage yet, m_dropsAtVoltage is at 0: the drops since the start.
+        auto line = m_logger.info();
         line << "no voltage from the ESC yet: is it powered?";
-        appendDrops(line);
+        appendDrops(line, m_drops, m_dropsAtVoltage);
     }
     else if (m_state == PowerState::MEASURING && m_silentRounds == ROUNDS_BEFORE_LOSS)
     {
         m_state = PowerState::LOST;
         const auto silence = std::chrono::duration_cast<std::chrono::milliseconds>(
             TURN_PERIOD * (ROUNDS_BEFORE_LOSS * TURNS_PER_ROUND));
-        diag::LogStream line = m_logger.warning();
+        auto line = m_logger.warning();
         line << "lost: no voltage for " << silence.count() << " ms, last " << m_lastVoltage << " V";
-        appendDrops(line);
+        appendDrops(line, m_drops, m_dropsAtVoltage);
     }
-}
-
-void PowerManager::appendDrops(diag::LogStream &line) const
-{
-    line << "; dropped: none came " << m_drops.none - m_dropsAtVoltage.none << ", wrong size "
-         << m_drops.wrongSize - m_dropsAtVoltage.wrongSize << ", wrong checksum "
-         << m_drops.wrongChecksum - m_dropsAtVoltage.wrongChecksum << ", all zero "
-         << m_drops.allZero - m_dropsAtVoltage.allZero;
 }
 
 } // namespace quadrille::power

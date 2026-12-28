@@ -23,7 +23,6 @@
 namespace quadrille::diag
 {
 class DiagManager;
-class LogStream;
 } // namespace quadrille::diag
 
 namespace quadrille::esc
@@ -142,13 +141,6 @@ class PowerManager : public act::foundation::AbsManager,
     /** @brief Log the first answer dropped since MEASURING was entered, with its reason and its
      *         output */
     void logFirstDrop();
-
-    /**
-     * @brief Append the answers dropped, by reason, since the last round with a voltage, or since
-     *        the start with none
-     * @param line The line of log they end
-     */
-    void appendDrops(diag::LogStream &line) const;
 
     /** @brief Publish the voltage of the round, if it has one, and follow the state */
     void endRound();

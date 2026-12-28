@@ -199,9 +199,9 @@ A failure that repeats is logged when it starts and when it ends, never at each
 
 - The backend of the board is written from documents. On the
   [bench](../../process/tests.md#manual-tests), the frames that the chip reads on its own
-  pins are those of this page, but those that ask, never seen, and the ESC follows them. TBD:
-  the frames that ask, and the lines during a reset and a flash, and once the processor is
-  stuck; blocked by a logic analyser on the bench.
+  pins are those of this page, and the ESC follows them. The frames that ask were never
+  seen. TBD: those frames, and the lines during a reset and a flash, and once the processor
+  is stuck; blocked by a logic analyser on the bench.
 
 ## Rules not followed
 
