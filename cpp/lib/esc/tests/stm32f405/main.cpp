@@ -13,8 +13,11 @@
 //   v  stops, and the telemetry of the ESC asked, one output each 25 ms, for 10 s
 //   w  the sequence of `s`, the telemetry asked as in `v`
 //
-// Each second of `v` and of `w`, and at their end, the check logs for each output its report,
-// then its requests and how their answers were judged, counted since the key. A telemetry line
+// At the end of each second of `v` and of `w`, the check logs a table: for each output its report,
+// then its requests and how their answers were judged, counted since the key. The outputs are
+// logged one by one, in the last 100 ms of the second, so that a table of `w` is that of the phase
+// that ends. The end of a test logs no table: the last one is that of its last whole second, or of
+// the outputs already logged, when a key stops it in the last 100 ms of a second. A telemetry line
 // that does not start is logged by `esc` at the start: the other keys work.
 //
 // A motor turns at a command of 0.08 but in `c`. A test starts only by its key, from its start:
@@ -130,8 +133,13 @@ constexpr std::uint32_t REPORT_EVERY = 25;
 /** @brief The turns of the reports alone */
 constexpr std::uint32_t REPORTS_END = 10 * TURNS_PER_SECOND;
 
-// The reports are logged on a turn of theirs, each second.
+/** @brief The turn of each second that logs the output 1; each next turn of the reports logs the
+ *         next output */
+constexpr std::uint32_t FIRST_LOG_TURN = 900;
+
+// The four outputs are logged on turns of the reports, the last one on that which ends the second.
 static_assert(TURNS_PER_SECOND % REPORT_EVERY == 0);
+static_assert(FIRST_LOG_TURN + (ESC_OUTPUTS * REPORT_EVERY) == TURNS_PER_SECOND);
 
 /** @brief The time the loop that measures the share of the processor runs */
 constexpr act::os::Clock::duration LOAD_WINDOW = std::chrono::milliseconds{20};
@@ -249,18 +257,12 @@ class Bench
         m_turn = 0;
     }
 
-    /** @brief End a test: stop the motors, and log the frames lost, then the reports if the test
-     *         read them */
+    /** @brief End a test: stop the motors, and log the frames lost */
     void stop()
     {
-        const bool hasReports = m_mode == Mode::REPORTS || m_mode == Mode::SEQUENCE_REPORTS;
         enter(Mode::STOPPED);
         m_logger.info() << "stopped";
         logLostFrames();
-        if (hasReports)
-        {
-            logReports();
-        }
     }
 
     /** @brief Log how many frames were lost since the start, by each of the two causes */
@@ -283,9 +285,10 @@ class Bench
         }
     }
 
-    /** @brief One turn in REPORT_EVERY, make a turn of the reports, and keep the counts: the
-     *         requests made before this turn, and their answers, the last one judged by it. The
-     *         first turn of a test gives where its counts start */
+    /** @brief One turn in REPORT_EVERY, make a turn of the reports; on the last ones of each
+     *         second, log an output, its counts being the requests made before this turn, and
+     *         their answers, the last one judged by it. The first turn of a test gives where
+     *         they start */
     void readReports()
     {
         if (m_turn % REPORT_EVERY != 0)
@@ -294,39 +297,26 @@ class Bench
         }
         const EscCounts before = m_esc.answerCounts();
         m_esc.turnReports();
-        m_counts = m_esc.answerCounts();
+        EscCounts counts = m_esc.answerCounts();
         for (std::size_t output = 0; output < ESC_OUTPUTS; ++output)
         {
-            m_counts.at(output).requests = before.at(output).requests;
+            counts.at(output).requests = before.at(output).requests;
         }
         if (m_turn == 0)
         {
-            m_countsAtKey = m_counts;
+            m_countsAtKey = counts;
         }
-    }
-
-    /** @brief Log the reports, each second of a test that reads them */
-    void logReportsEachSecond()
-    {
-        if (m_turn != 0 && m_turn % TURNS_PER_SECOND == 0)
+        const std::uint32_t turnOfSecond = m_turn % TURNS_PER_SECOND;
+        if (turnOfSecond >= FIRST_LOG_TURN)
         {
-            logReports();
+            const std::size_t output = (turnOfSecond - FIRST_LOG_TURN) / REPORT_EVERY;
+            logReport(OUTPUT_NAMES.at(output), m_esc.reports().at(output));
+            logCounts(OUTPUT_NAMES.at(output), counts.at(output), m_countsAtKey.at(output));
         }
     }
 
-    /** @brief Log the report of each output, then its counts since the key: two lines, as one is
-     *         longer than a line of log */
-    void logReports()
-    {
-        const quadrille::esc::EscReports reports = m_esc.reports();
-        for (std::size_t output = 0; output < ESC_OUTPUTS; ++output)
-        {
-            logReport(OUTPUT_NAMES.at(output), reports.at(output));
-            logCounts(OUTPUT_NAMES.at(output), m_counts.at(output), m_countsAtKey.at(output));
-        }
-    }
-
-    /** @brief Log the report of an output; its whole values without decimals */
+    /** @brief Log the report of an output, its whole values without decimals; its counts make a
+     *         second line, as both are longer than a line of log */
     void logReport(std::string_view name, const std::optional<EscReport> &report)
     {
         if (!report.has_value())
@@ -406,10 +396,6 @@ class Bench
         {
             stop();
         }
-        else
-        {
-            logReportsEachSecond();
-        }
         return STOPS;
     }
 
@@ -417,13 +403,7 @@ class Bench
     EscCommands sequenceWithReports()
     {
         readReports();
-        const EscCommands commands = sequence();
-        // At its end, the sequence stops the test, which logs the reports itself.
-        if (m_mode != Mode::STOPPED)
-        {
-            logReportsEachSecond();
-        }
-        return commands;
+        return sequence();
     }
 
     /** @return The output 1, at each turn, then one turn in SLOW_EVERY, then nothing */
@@ -511,7 +491,6 @@ class Bench
     std::size_t m_phase{0};        ///< The phase of the sequence logged last
     std::uint32_t m_lateFrames{0}; ///< The late frames logged last
     std::uint32_t m_dmaErrors{0};  ///< The errors of the DMA logged last
-    EscCounts m_counts{};          ///< The counts at the last turn of the reports
     EscCounts m_countsAtKey{};     ///< The counts at the start of the test that reads the reports
 };
 

@@ -114,10 +114,10 @@ USARTs are described:
 
 The connectors are in [hardware](../../hardware/hardware.md#wiring), and
 the frequency of each bus too. None of these streams is the one of
-[i2c](i2c.md#a-transfer), DMA 1 stream 0. The connector `esc` has PA3 only: PA2
-is not connected, so a port of USART2 only receives. PA0 to PA3 are also
-channels of TIM5, whose compare channels [time](time.md#inside) uses without a
-pin.
+[i2c](i2c.md#a-transfer), DMA 1 stream 0. Of the two pins of USART2, the connector
+`esc` has PA3 only: PA2 is not connected, so a port of USART2 only receives. PA0
+to PA3 are also channels of TIM5, whose compare channels
+[time](time.md#inside) uses without a pin.
 Another USART is one more entry of the table, and its handlers
 ([The interrupts](#the-interrupts)).
 

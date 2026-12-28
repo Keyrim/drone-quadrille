@@ -76,8 +76,9 @@ made over a [UART port](uart.md) and what takes the requests, and given to
 where the ESC has no telemetry line.
 
 The test programs of `esc` are `esc-board-check`, which turns the
-[motors on the bench](../../process/tests.md#motors-on-the-bench), and
-`motor-sim-check`, in [simulation](../../process/setup.md#simulation).
+[motors on the bench](../../process/tests.md#motors-on-the-bench) and reads the
+telemetry of the ESC, and `motor-sim-check`, in
+[simulation](../../process/setup.md#simulation).
 
 ## Inside
 
@@ -211,10 +212,10 @@ A failure that repeats is logged when it starts and when it ends, never at each
 ## Risks
 
 - **An answer names no output.** The bytes received between two turns are taken
-  for the answer of the output asked at the first. One that comes more than a turn
-  late goes to the next output: alone, it is kept as the report of that one; with
-  the answer of that one, both are dropped, as their size is wrong. An ESC always late by
-  one to two turns shifts every report by one output, with every answer counted valid.
+  for the answer of the output asked at the first. One that arrives more than one
+  turn after its request goes to the next output: alone, it is kept as the report of
+  that one; with the answer of that one, both are dropped, as their size is wrong. An
+  ESC always late by one to two turns shifts every report by one output, with every answer counted valid.
   TBD: how long the ESC takes to answer; blocked by a measurement on the bench.
 - **A stuck processor** sends no frame. The reset that the
   [failsafe](../../specs/scenarios/failsafe.md#other-triggers) asks for then does not
