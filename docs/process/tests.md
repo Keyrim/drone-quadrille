@@ -345,7 +345,8 @@ were measured ([hardware](../hardware/hardware.md#esc)).
 
 The program reads no key. To stop the motors, put the arm switch off; if they do not stop, cut
 the power of the ESC. Keep a hand on it. With the radio off, the arm switch does nothing: cut
-the power of the ESC.
+the power of the ESC. If the motors stop with nobody stopping them, put the arm switch off at
+once: they may turn again as the link comes back.
 
 **The ESC not powered.** The drone is still free, and turned by hand. Switch B of the radio is
 the [mode switch](../architecture/components/rc.md#the-scaling), acro or angle: `angle` of
@@ -363,12 +364,13 @@ gesture of the arm switch, off then on.
    reason. After each, put the radio or the GY-86 back: nothing arms before a new gesture of the
    arm switch, off then on. Put the arm switch off before the radio is switched on again.
 4. **The link back.** The radio on, arm, keep the throttle down, and leave the arm switch on.
-   Unplug the RC receiver, plug it back, wait for `rc: receiving again`, and look for `armed` in
-   the log. Then, the arm switch still on, reset the board: end `scripts/logs.sh stm32f405` by
-   Ctrl-C, and run it again. Look for `armed` again. No `armed` comes before a new gesture, and
-   no `not armed` either: it tells a gesture that nobody made too. **If one of them appears, do
-   not power the ESC**: the drone may arm with no gesture, and its motors turn as the link comes
-   back. Stop the test.
+   Unplug the RC receiver, plug it back, wait for `rc: receiving again`, then 10 s more, as the
+   true commands may come late, and look for `armed in` after it in the log. Then, the arm switch
+   still on, reset the board: end `scripts/logs.sh stm32f405` by Ctrl-C, and run it again. Wait
+   for `rc: receiving`, then 10 s more, and look for `armed in` again. None comes before a new
+   gesture, and no `not armed` either: it tells a gesture that nobody made too. **If one of them
+   appears, put the arm switch off, and do not power the ESC**: the drone may arm with no
+   gesture, and its motors turn as the link comes back. Stop the test.
 
 If one point of this first part fails, do not power the ESC.
 
