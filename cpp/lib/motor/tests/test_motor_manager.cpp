@@ -7,6 +7,7 @@
 #include "esc/services/abs_esc_backend.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "motor/models/motor_config.hpp"
+#include "motor/models/motor_spin.hpp"
 #include "motor/models/motor_thrusts.hpp"
 #include "motor/services/motor_manager.hpp"
 #include "time/types/clocks.hpp"
@@ -210,6 +211,14 @@ namespace
 
         EXPECT_EQ(sentFor(m_manager, FULL), STOPS);
         EXPECT_EQ(lines(), 0U);
+    }
+
+    TEST_F(MotorManagerTest, TellsTheWayOfItsSettings)
+    {
+        EXPECT_EQ(MotorManager(m_diag, m_esc, MotorConfig{}).spin(),
+                  MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE);
+        EXPECT_EQ(MotorManager(m_diag, m_esc, {.spin = MotorSpin::FRONT_RIGHT_CLOCKWISE}).spin(),
+                  MotorSpin::FRONT_RIGHT_CLOCKWISE);
     }
 
     TEST_F(MotorManagerTest, EachPlaceOnItsOutput)

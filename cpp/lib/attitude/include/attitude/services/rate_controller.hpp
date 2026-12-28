@@ -2,6 +2,7 @@
 
 #include "attitude/models/rate_setpoint.hpp"
 #include "imu/models/vector3.hpp"
+#include "motor/models/motor_spin.hpp"
 #include "motor/models/motor_thrusts.hpp"
 
 #include <act_foundation/services/abs_service.hpp>
@@ -21,6 +22,12 @@ namespace quadrille::attitude
 class RateController : public act::foundation::AbsService
 {
   public:
+    /**
+     * @brief Constructor
+     * @param spin The way that the motors turn
+     */
+    explicit RateController(motor::MotorSpin spin);
+
     /** @brief Nothing special */
     ~RateController() override = default;
 
@@ -78,6 +85,7 @@ class RateController : public act::foundation::AbsService
         bool wasReduced{false};  ///< The demand before did not fit
     };
 
+    motor::MotorSpin m_motorSpin;
     Memory m_memory;
 };
 

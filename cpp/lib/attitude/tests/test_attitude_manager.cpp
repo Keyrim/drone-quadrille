@@ -26,6 +26,7 @@
 #include "imu/types/compass_state.hpp"
 #include "imu/types/imu_state.hpp"
 #include "made_up_imu.hpp"
+#include "motor/models/motor_spin.hpp"
 #include "motor/models/motor_thrusts.hpp"
 #include "motor/services/motor_manager.hpp"
 #include "recording_attitude_filter.hpp"
@@ -275,10 +276,14 @@ namespace
         /**
          * @param capacity The most events the object of attitude holds, the one handled included
          * @param observed A second filter, observed; nullptr for none
+         * @param spin The way that the motors turn
          */
-        explicit AttitudeManagerTest(std::size_t capacity = AttitudeManager::QUEUE_CAPACITY,
-                                     AbsAttitudeFilter *observed = nullptr)
-            : m_events(capacity),
+        explicit AttitudeManagerTest(
+            std::size_t capacity = AttitudeManager::QUEUE_CAPACITY,
+            AbsAttitudeFilter *observed = nullptr,
+            motor::MotorSpin spin = motor::MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE)
+            : m_motor(m_diag, m_esc, {.curve = 0.0F, .spin = spin}),
+              m_events(capacity),
               m_manager({.system = m_system, .logical = m_logical},
                         m_diag,
                         m_telemetry.root(),
@@ -439,7 +444,7 @@ namespace
         esc::EscManager m_esc{m_diag, m_backend};
         /** @brief On the curve 0, a command is a thrust; the places are in the order of the
          *         outputs */
-        motor::MotorManager m_motor{m_diag, m_esc, {.curve = 0.0F}};
+        motor::MotorManager m_motor;
         act::ao::ManualActiveObject<AttitudeEvent> m_events;
         RecordingAttitudeFilter m_filter;
         AttitudeManager m_manager;
@@ -471,6 +476,18 @@ namespace
         /** @brief A second filter is observed */
         AttitudeManagerObservingTest()
             : AttitudeManagerTest(AttitudeManager::QUEUE_CAPACITY, &observed)
+        {
+        }
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
+    class AttitudeManagerOtherWayTest : public AttitudeManagerTest
+    {
+      protected:
+        /** @brief The motors turn the other way than those of the simulated drone */
+        AttitudeManagerOtherWayTest()
+            : AttitudeManagerTest(
+                  AttitudeManager::QUEUE_CAPACITY, nullptr, motor::MotorSpin::FRONT_RIGHT_CLOCKWISE)
         {
         }
     };
@@ -1313,6 +1330,24 @@ namespace
         expectPublished(before + 1);
         expectSetpoint(lastPublished(SETPOINT), last(), EVERY_AXIS);
         expectThrusts(lastPublished(THRUSTS), last(), sent);
+    }
+
+    TEST_F(AttitudeManagerTest, YawsByTheMotorsThatTurnClockwise)
+    {
+        flying(RateSetpoint{.rate = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .throttle = 0.5F});
+        still(1);
+        const esc::EscCommands sent = lastSent();
+        EXPECT_GT(sent.at(2), sent.at(0) + NEAR);
+        EXPECT_GT(sent.at(3), sent.at(1) + NEAR);
+    }
+
+    TEST_F(AttitudeManagerOtherWayTest, YawsByTheMotorsThatTurnClockwise)
+    {
+        flying(RateSetpoint{.rate = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .throttle = 0.5F});
+        still(1);
+        const esc::EscCommands sent = lastSent();
+        EXPECT_GT(sent.at(0), sent.at(2) + NEAR);
+        EXPECT_GT(sent.at(1), sent.at(3) + NEAR);
     }
 
     TEST_F(AttitudeManagerTest, MakesNoObservedGroupWithoutAFilter)

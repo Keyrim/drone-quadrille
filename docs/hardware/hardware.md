@@ -151,27 +151,33 @@ Sources: the
 and the manual of its firmware, in its
 [contract](../specs/context.md#outside-elements).
 
-Its four outputs are the channels of TIM3:
+Its four outputs are the channels of TIM3. The motor that each one turns, and which way, seen
+from above, come from the [bench](../process/tests.md#manual-tests):
 
-| Output | Channel  | Pin of the chip | Pin of `esc` |
-| ------ | -------- | --------------- | ------------ |
-| 1      | TIM3 CH1 | PA6 (AF2)       | 6            |
-| 2      | TIM3 CH2 | PA7 (AF2)       | 5            |
-| 3      | TIM3 CH3 | PB0 (AF2)       | 4            |
-| 4      | TIM3 CH4 | PB1 (AF2)       | 3            |
+| Output | Channel  | Pin of the chip | Pin of `esc` | Motor       | It turns         |
+| ------ | -------- | --------------- | ------------ | ----------- | ---------------- |
+| 1      | TIM3 CH1 | PA6 (AF2)       | 6            | Rear right  | Counterclockwise |
+| 2      | TIM3 CH2 | PA7 (AF2)       | 5            | Front right | Clockwise        |
+| 3      | TIM3 CH3 | PB0 (AF2)       | 4            | Rear left   | Clockwise        |
+| 4      | TIM3 CH4 | PB1 (AF2)       | 3            | Front left  | Counterclockwise |
 
 DMA 1 stream 7, by its channel 5, takes the request of TIM3 CH3: table 1 of
 [AN4031](https://www.st.com/resource/en/application_note/dm00046011-using-the-stm32f2-stm32f4-and-stm32f7-series-dma-controller-stmicroelectronics.pdf)
 of ST, which gives it for the STM32F427 and the STM32F429.
 
-TBD, all blocked by a measurement on the bench:
+The control is told this way by a
+[setting](../architecture/components/motor.md#the-place-of-each-motor).
 
-- the motor that each output turns, and which way, seen from above: the right one is in
-  [motor](../architecture/components/motor.md#the-place-of-each-motor);
-- the lowest command at which each motor starts, and holds;
-- whether the ESC stops the motors by itself when no frame comes, and how long
-  after. Its manual gives 320 ms, but 30 ms in the first 5 s of running since the
-  revision 32.10 of the firmware: that of the ESC is not known.
+On a 4S battery, with no propeller, each motor starts at a command of about 0.02. When no
+frame comes any more, the ESC stops the motor by itself, at once to the eye, after 2 s of
+running.
+
+TBD, blocked by a measurement on the bench:
+
+- the lowest command at which each motor starts, and holds, on the 6S battery;
+- how long the ESC takes to stop a motor that has run for more than 5 s. Its manual gives
+  320 ms, but 30 ms in the first 5 s of running since the revision 32.10 of the firmware:
+  that of the ESC is not known.
 
 ## RC receiver and FPV radio
 
@@ -250,12 +256,12 @@ joined.
 | RX         | PB7 (AF7)               | GPIO3        |
 
 The 5 V of the board comes from a buck converter fed by the battery. It is
-on no PCB: it is wired loose between the ESC and the board. The battery that
-feeds the board powers the ESC too.
+on no PCB: it is wired loose between the ESC and the pin 1 of `power_board`, `5Vin`. The
+battery that feeds the board powers the ESC too.
 
 On the bench, with no battery, a USB port feeds the board alone: its 5 V comes in
 by the `+5` pin of a UART connector. The board then runs while the ESC is not powered.
 
-TBD: whether the USB may go on feeding the board once the battery powers the ESC,
-and the buck converter with it; blocked by the pin of the board that the buck
-converter is wired to.
+The USB may go on feeding the board once the battery powers the ESC, and the buck converter
+with it. The `+5` pins come after the diode D1 of `5Vin`, so the USB does not feed the
+converter; and the converter gives no more than 5 V, so it does not feed the USB.
