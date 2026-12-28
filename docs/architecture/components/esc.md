@@ -119,7 +119,7 @@ counted in frames sent, not in time: it stands still while none leaves.
 | What happens                                       | What the ESC gets                                                                                     | The motors stop                                                                                      |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | The thread that sends the commands is stuck        | Stops, from the interrupt                                                                             | After `COMMAND_HOLD`.                                                                                |
-| The interrupts, or the whole processor, are stuck  | Nothing                                                                                               | TBD, in [hardware](../../hardware/hardware.md#esc).                                                  |
+| The interrupts, or the whole processor, are stuck  | Nothing                                                                                               | By the ESC itself, once no frame comes ([hardware](../../hardware/hardware.md#esc)).                 |
 | A debugger halts the processor, then lets it go on | Nothing, then the same command again                                                                  | As above during the halt. Then they turn again: the hold and the program go on from where they were. |
 | The board is reset, or flashed                     | Nothing, until `init()`: the four pins are floating inputs, and the board does not hold the lines low | TBD: what the ESC makes of lines that float; blocked by a measurement on the bench.                  |
 
@@ -141,12 +141,10 @@ A failure that repeats is logged when it starts and when it ends, never at each
 - What the ESC reports, its telemetry and the battery voltage, is not read. TBD;
   blocked by `power`, which does not exist yet. USART2 and DMA 1 stream 5, which
   it needs, are left free.
-- The motor that each output turns, and which way: TBD, in
-  [hardware](../../hardware/hardware.md#esc).
-- The backend of the board is written from documents, and was not tried on the
-  board. TBD: that its frames are those of this page, that the ESC follows them,
-  and the share of the processor they take; blocked by the
-  [bench](../../process/tests.md#manual-tests).
+- The backend of the board is written from documents. On the
+  [bench](../../process/tests.md#manual-tests), the frames that the chip reads on its own
+  pins are those of this page, and the ESC follows them. TBD: the lines during a reset and a
+  flash, and once the processor is stuck; blocked by a logic analyser on the bench.
 
 ## Rules not followed
 
@@ -159,13 +157,16 @@ A failure that repeats is logged when it starts and when it ends, never at each
 - **A stuck processor** sends no frame. The reset that the
   [failsafe](../../specs/scenarios/failsafe.md#other-triggers) asks for then does not
   exist yet: no watchdog of the chip is started. Until it does, only the ESC can stop
-  the motors, and after how long is not known ([the hold](#the-hold)).
+  the motors ([the hold](#the-hold)): how long it takes is a TBD of
+  [hardware](../../hardware/hardware.md#esc).
 - **The other streams of the DMA** may delay the write of the four registers,
   which must be done within a bit: the stream works in direct mode, without the
   FIFO. The one that [receives the radio](uart.md#variants) has the same priority,
-  and wins a tie, as its number is lower. TBD: the frames under that load; blocked by
-  a measurement on the bench of `flight-controller`, which runs `esc` with the sensors and
-  the radio, and logs the frames lost. If they suffer from it, the radio gives its stream up
+  and wins a tie, as its number is lower. `flight-controller`, which runs `esc` with the
+  sensors and the radio, and logs the frames lost, lost none on the
+  [bench](../../process/tests.md#manual-tests); but a write that comes late between two bits
+  is not counted. TBD: the bits of the frames under that load; blocked by a measurement of
+  the lines on the bench. If they suffer from it, the radio gives its stream up
   and is read by interrupts: decided by the owner.
 - **The high part of a bit** is not the same in the two codes of the
   [contract](../../specs/context.md#outside-elements), and neither gives a tolerance.

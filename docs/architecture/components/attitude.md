@@ -392,9 +392,11 @@ shares the throttle `t` and the demands `x`, `y` and `z`, around the three
 
 - Around X, a positive demand takes the right side down: the left motors push more.
 - Around Y, it takes the nose down: the rear motors push more.
-- Around Z, it takes the nose to the left: the two motors that
-  [turn clockwise](motor.md#the-place-of-each-motor) push more, as the drone is turned the
-  other way than its propellers.
+- Around Z, it takes the nose to the left: the two motors that turn clockwise push more, as
+  the drone is turned the other way than its propellers. Which two is a
+  [setting of the motors](motor.md#the-place-of-each-motor), `MotorSpin`. The table has the
+  signs of `z` of the simulated drone, whose front right motor turns counterclockwise; the
+  drone has the opposite ones.
 
 Each thrust stays between the **idle**, `IDLE_THRUST`, and the
 [motor cap](../../specs/glossary.md#domain-terms), `MOTOR_CAP`, both in the settings of the
@@ -499,11 +501,6 @@ no gravity. So is an observed filter that gives no number, once for each start.
   flights. The torque of the spin, `SPIN_GAINS`, is that of the inertias and of the motors of the
   simulated drone, and `DRAG`, of the Kalman filter, that of its rotors. TBD: those of a flight;
   blocked by a drone that flies.
-- The longest turn of the loop and the stack left in its thread were not measured on
-  the board with the control. TBD: both; blocked by the
-  [bench](../../process/tests.md#manual-tests). `attitude-board-check` logs them, but
-  without the frames of the ESC, which only `flight-controller-board` starts from that
-  thread.
 
 ## Rules not followed
 

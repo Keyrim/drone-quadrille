@@ -7,6 +7,7 @@
 #include "imu/models/vector3.hpp"
 #include "imu/utilities/vector3_math.hpp"
 #include "made_up_drone.hpp"
+#include "motor/models/motor_spin.hpp"
 
 #include <gtest/gtest.h>
 
@@ -225,7 +226,7 @@ namespace
       private:
         static constexpr float SPAN = 0.001F; ///< Between two samples, in seconds
 
-        RateController m_controller;
+        RateController m_controller{motor::MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE};
         MadeUpDrone m_drone{m_controller, 3};
         Quaternion m_orientation;
     };

@@ -2,6 +2,7 @@
 
 #include "attitude/constants/control_settings.hpp"
 #include "imu/models/vector3.hpp"
+#include "motor/models/motor_spin.hpp"
 #include "motor/models/motor_thrusts.hpp"
 
 #include <algorithm>
@@ -10,7 +11,7 @@
 namespace quadrille::attitude
 {
 
-MixResult mix(float throttle, const imu::Vector3 &demand)
+MixResult mix(float throttle, const imu::Vector3 &demand, motor::MotorSpin spin)
 {
     constexpr float RANGE = MOTOR_CAP - IDLE_THRUST;
 
@@ -38,12 +39,15 @@ MixResult mix(float throttle, const imu::Vector3 &demand)
     // The rounding may leave a hair under zero.
     const float fitting = std::max((RANGE - a - b) / 2.0F, 0.0F);
     const float mostZ = std::min(fitting, std::max(YAW_ROOM, left));
-    const float z = std::clamp(demand.z, -mostZ, mostZ);
+    const float held = std::clamp(demand.z, -mostZ, mostZ);
+    // What the front right and the rear left get of it: the drone is turned the other way than its
+    // propellers.
+    const float z = spin == motor::MotorSpin::FRONT_RIGHT_CLOCKWISE ? held : -held;
 
-    const motor::MotorThrusts turn{.frontRight = -x - y - z,
-                                   .rearLeft = x + y - z,
-                                   .frontLeft = x - y + z,
-                                   .rearRight = -x + y + z};
+    const motor::MotorThrusts turn{.frontRight = -x - y + z,
+                                   .rearLeft = x + y + z,
+                                   .frontLeft = x - y - z,
+                                   .rearRight = -x + y - z};
     const auto [lowest, highest] =
         std::minmax({turn.frontRight, turn.rearLeft, turn.frontLeft, turn.rearRight});
     // Not std::clamp(): the rounding may cross the two limits, which are the same when the demand

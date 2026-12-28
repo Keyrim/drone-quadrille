@@ -1,6 +1,7 @@
 #include "attitude/constants/control_settings.hpp"
 #include "attitude/utilities/mix.hpp"
 #include "imu/models/vector3.hpp"
+#include "motor/models/motor_spin.hpp"
 #include "motor/models/motor_thrusts.hpp"
 
 #include <gtest/gtest.h>
@@ -13,6 +14,7 @@ namespace
 {
 
     using imu::Vector3;
+    using motor::MotorSpin;
     using motor::MotorThrusts;
 
     constexpr float NEAR = 1e-5F;
@@ -21,9 +23,10 @@ namespace
     void expectMix(float throttle,
                    const Vector3 &demand,
                    const MotorThrusts &expected,
-                   bool isReduced)
+                   bool isReduced,
+                   MotorSpin spin = MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE)
     {
-        const MixResult result = mix(throttle, demand);
+        const MixResult result = mix(throttle, demand, spin);
 
         const testing::Message about = testing::Message()
                                        << "throttle " << throttle << ", demand " << demand.x << ' '
@@ -58,6 +61,32 @@ namespace
                   {.x = 0.0F, .y = 0.0F, .z = 0.1F},
                   {.frontRight = 0.4F, .rearLeft = 0.4F, .frontLeft = 0.6F, .rearRight = 0.6F},
                   false);
+    }
+
+    TEST(MixTest, OnlyTheYawChangesWithTheWayOfTheMotors)
+    {
+        constexpr MotorSpin OTHER_WAY = MotorSpin::FRONT_RIGHT_CLOCKWISE;
+        expectMix(0.5F,
+                  {.x = 0.1F, .y = 0.0F, .z = 0.0F},
+                  {.frontRight = 0.4F, .rearLeft = 0.6F, .frontLeft = 0.6F, .rearRight = 0.4F},
+                  false,
+                  OTHER_WAY);
+        expectMix(0.5F,
+                  {.x = 0.0F, .y = 0.1F, .z = 0.0F},
+                  {.frontRight = 0.4F, .rearLeft = 0.6F, .frontLeft = 0.4F, .rearRight = 0.6F},
+                  false,
+                  OTHER_WAY);
+        expectMix(0.5F,
+                  {.x = 0.0F, .y = 0.0F, .z = 0.1F},
+                  {.frontRight = 0.6F, .rearLeft = 0.6F, .frontLeft = 0.4F, .rearRight = 0.4F},
+                  false,
+                  OTHER_WAY);
+        // Reduced as the other: the yaw first.
+        expectMix(0.5F,
+                  {.x = 0.4F, .y = 0.0F, .z = 0.3F},
+                  {.frontRight = 0.2F, .rearLeft = 1.0F, .frontLeft = 0.81F, .rearRight = 0.01F},
+                  true,
+                  OTHER_WAY);
     }
 
     TEST(MixTest, TheEndsOfTheThrottle)
@@ -151,7 +180,10 @@ namespace
             const float y = demands(random);
             const float z = demands(random);
 
-            const MotorThrusts thrusts = mix(throttle, {.x = x, .y = y, .z = z}).thrusts;
+            const MotorSpin spin = draw % 2 == 0 ? MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE
+                                                 : MotorSpin::FRONT_RIGHT_CLOCKWISE;
+
+            const MotorThrusts thrusts = mix(throttle, {.x = x, .y = y, .z = z}, spin).thrusts;
 
             ASSERT_TRUE(isWithinLimits(thrusts.frontRight) && isWithinLimits(thrusts.rearLeft) &&
                         isWithinLimits(thrusts.frontLeft) && isWithinLimits(thrusts.rearRight))

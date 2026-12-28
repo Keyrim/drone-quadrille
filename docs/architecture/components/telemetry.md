@@ -382,9 +382,9 @@ The figures of the board, measured by `telemetry-board-check`, run as
   lowest, and that of the task of the check that publishes, 2 KB too,
   302 words.
 
-In `flight-controller-board`, with every component started but `esc` and
-`motor`, the thread of `telemetry` keeps 335 words of its 768 free, and the
-start-up task 667 of its 1 024.
+In `flight-controller-board`, with every component started, the thread of
+`telemetry` keeps 339 words of its 768 free, and the start-up task 628 of its
+1 024.
 
 ## The ground
 

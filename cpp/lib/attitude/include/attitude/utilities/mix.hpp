@@ -1,6 +1,7 @@
 #pragma once
 
 #include "imu/models/vector3.hpp"
+#include "motor/models/motor_spin.hpp"
 #include "motor/models/motor_thrusts.hpp"
 
 namespace quadrille::attitude
@@ -24,8 +25,10 @@ struct MixResult
  * @pre The throttle and the demand are finite.
  * @param throttle The thrust of each motor before any turn, from 0 to 1
  * @param demand What each motor adds or takes off to turn the drone around X, Y and Z, in its axes
+ * @param spin The way that the motors turn: with the other one, the drone turns around Z away from
+ *        the demand
  * @return The thrusts, and whether the demand was reduced
  */
-[[nodiscard]] MixResult mix(float throttle, const imu::Vector3 &demand);
+[[nodiscard]] MixResult mix(float throttle, const imu::Vector3 &demand, motor::MotorSpin spin);
 
 } // namespace quadrille::attitude

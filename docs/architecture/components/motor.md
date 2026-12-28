@@ -64,12 +64,12 @@ None: the same code runs on every node, and is tested on the laptop. It knows ne
 ESC nor whether the drone is simulated: that is the [backend](esc.md#variants) of `esc`.
 What changes with the drone is its settings, which the program gives, `MotorConfig`
 ([motor_config.hpp](../../../cpp/lib/motor/include/motor/models/motor_config.hpp)): the
-place of each motor, and the thrust curve.
+place of each motor, the way that they turn, and the thrust curve.
 
-| Drone                                                 | Settings                                                                                                               | The places                                         | The curve                                                  |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------- |
-| The drone                                             | `DRONE_MOTOR_CONFIG` ([drone_motor_config.hpp](../../../cpp/lib/motor/include/motor/stm32f405/drone_motor_config.hpp)) | [TBD](#debt): neutral, in the order of the outputs | 0.55, [not measured](#debt)                                |
-| The drone of [Gazebo](sim.md#the-drone-and-the-world) | `MotorConfig{}`, the values by default                                                                                 | In the order of the outputs, as its rotors are     | 1, exact: a command is [a speed](sim.md#the-simulated-esc) |
+| Drone                                                 | Settings                                                                                                               | The front right motor turns                 | The places                                                          | The curve                                                  |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
+| The drone                                             | `DRONE_MOTOR_CONFIG` ([drone_motor_config.hpp](../../../cpp/lib/motor/include/motor/stm32f405/drone_motor_config.hpp)) | [Clockwise](../../hardware/hardware.md#esc) | Those of the [outputs](../../hardware/hardware.md#esc) of the drone | 0.55, [not measured](#debt)                                |
+| The drone of [Gazebo](sim.md#the-drone-and-the-world) | `MotorConfig{}`, the values by default                                                                                 | Counterclockwise, as its rotor              | In the order of the outputs, as its rotors are                      | 1, exact: a command is [a speed](sim.md#the-simulated-esc) |
 
 The program `flight-controller` starts `esc`, then `motor`, before `attitude` and the
 sensors, on the board and in simulation. [The loop](attitude.md#the-loop) of `attitude` gives
@@ -132,19 +132,20 @@ Neither sees two motors swapped: each output is still used once. Only
 [the bench](../../process/tests.md#manual-tests) tells whether the motor that turns is at the
 place named.
 
-The right way for each motor to turn, seen from above:
+The way that each motor turns, seen from above, for the two values of `MotorSpin`
+([motor_spin.hpp](../../../cpp/lib/motor/include/motor/models/motor_spin.hpp)):
 
-| Place       | The motor turns  |
-| ----------- | ---------------- |
-| Front right | Counterclockwise |
-| Rear left   | Counterclockwise |
-| Front left  | Clockwise        |
-| Rear right  | Clockwise        |
+| Place       | `FRONT_RIGHT_COUNTERCLOCKWISE` | `FRONT_RIGHT_CLOCKWISE` |
+| ----------- | ------------------------------ | ----------------------- |
+| Front right | Counterclockwise               | Clockwise               |
+| Rear left   | Counterclockwise               | Clockwise               |
+| Front left  | Clockwise                      | Counterclockwise        |
+| Rear right  | Clockwise                      | Counterclockwise        |
 
 The two motors of a diagonal turn the same way, the other two the other way, so that their
-torques cancel out. The rotors of [Gazebo](sim.md#the-drone-and-the-world) turn so. `motor`
-does not see the way that a motor turns, and does not set it ([debt](#debt)): only the bench
-tells it.
+torques cancel out. `motor` turns none by this setting: it gives it to
+[the mix](attitude.md#the-mix), by `spin()`. Nothing checks it: with the wrong one, the drone
+spins faster and faster. Only the bench tells the way that a motor turns.
 
 ### The motor cut
 
@@ -178,11 +179,6 @@ The cut of the start is no change: it is not logged.
 
 ## Debt
 
-- The order of `DRONE_MOTOR_CONFIG` is neutral, not that of the drone. TBD: the output that
-  each place is on; blocked by a measurement on the bench, the motor that each output turns
-  ([hardware](../../hardware/hardware.md#esc)).
-- TBD: whether a motor that does not turn [the right way](#the-place-of-each-motor) is set
-  right on the ESC, by its wires, or in the control; blocked by the same measurement.
 - The curve of the drone is not measured: 0.55 is the one that ArduPilot gives to propellers
   of 5 inches, for want of a measurement. TBD: its value; blocked by a measurement of the
   thrust, on a stand or in the first flights. It is lower if the ESC already straightens its
@@ -190,8 +186,9 @@ The cut of the start is no change: it is not logged.
   one end of the throttle than at the other.
 - The idle of an [armed](../../specs/scenarios/arming.md#what-the-pilot-sees) drone, in
   [attitude](attitude.md#the-mix), is not measured: a thrust of 0.01, which the curve of the
-  drone makes a command of 0.022. TBD: whether each motor holds at it; blocked by the lowest
-  command at which each one does ([hardware](../../hardware/hardware.md#esc)).
+  drone makes a command of 0.022. On a 4S battery, with no propeller, each motor starts at it,
+  with little to spare. TBD: the same on the 6S battery of the drone; blocked by the lowest
+  command at which each one starts on it ([hardware](../../hardware/hardware.md#esc)).
 
 ## Rules not followed
 
