@@ -3,20 +3,21 @@
 # esp32c3, loads the environment of ESP-IDF first, which the preset needs.
 #
 # Usage, in the devcontainer, from anywhere in the repository:
-#   scripts/build.sh <preset>             build every target of the preset
-#   scripts/build.sh <preset> <target>    build one target
-#   scripts/build.sh <preset> --list     configure only, and list the programs of the preset
+#   scripts/build.sh <preset>                build every target of the preset
+#   scripts/build.sh <preset> <target>...    build these targets, at once
+#   scripts/build.sh <preset> --list         configure only, and list the programs of the preset
 set -euo pipefail
 
-preset=${1:?usage: scripts/build.sh <preset> [<target>|--list]}
-target=${2:-}
+preset=${1:?usage: scripts/build.sh <preset> [<target>...|--list]}
+shift
+targets=("$@")
 
 cd "$(dirname "$0")/../cpp"
 build="build/$preset"
 
 # --list prints the programs only: what ESP-IDF and CMake say goes away, unless they fail.
 log=/dev/stderr
-if [[ $target == --list ]]; then
+if [[ ${targets[*]} == --list ]]; then
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
 fi
@@ -40,9 +41,11 @@ flock --nonblock "$lock" || {
 
 cmake --preset "$preset" > /dev/null 2>> "$log" || { [[ $log == /dev/stderr ]] || cat "$log" >&2; exit 1; }
 
-if [[ $target == --list ]]; then
+if [[ ${targets[*]} == --list ]]; then
     python3 -I ../scripts/cmake_programs.py "$build"
     exit 0
 fi
 
-cmake --build --preset "$preset" ${target:+--target "$target"}
+# Without a target, every one of the preset.
+[[ ${#targets[@]} -eq 0 ]] || targets=(--target "${targets[@]}")
+cmake --build --preset "$preset" "${targets[@]}"

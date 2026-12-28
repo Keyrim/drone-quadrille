@@ -273,17 +273,20 @@ namespace
         EXPECT_LT(apart(cameraHeading(), -START), 1.0);
     }
 
-    TEST_F(ChaseViewTest, StaysAboveTheGround)
+    TEST_F(ChaseViewTest, StaysAboveTheDroneOnTheGround)
     {
-        constexpr double LOWEST = 0.3;
         const Quaterniond onItsBack = turn(Vector3d::UnitX, HALF_ROUND);
         const Vector3d landed{0.0, 0.0, 0.03};
         rest({landed, onItsBack}, A_SECOND);
-        EXPECT_GE(m_camera.Pos().Z(), LOWEST);
-        // As when it falls through the ground.
-        const Vector3d fallen{0.0, 0.0, -1.0};
-        rest({fallen, onItsBack}, A_SECOND);
-        EXPECT_NEAR(m_camera.Pos().Z(), LOWEST, EXACT);
+        EXPECT_NEAR(m_camera.Pos().Z(), landed.Z() + ABOVE, EXACT);
+    }
+
+    TEST_F(ChaseViewTest, FollowsLowerThanTheStart)
+    {
+        // In a hollow of a world whose ground is not flat.
+        const Vector3d hollow{40.0, 10.0, -12.0};
+        rest({hollow, Quaterniond::Identity}, A_SECOND);
+        EXPECT_LT(m_camera.Pos().Distance(placeOf(hollow)), A_CENTIMETRE);
     }
 
     TEST_F(ChaseViewTest, IsThereAfterAJump)

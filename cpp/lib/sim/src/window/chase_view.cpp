@@ -5,7 +5,6 @@
 #include <gz/math/Quaternion.hh>
 #include <gz/math/Vector3.hh>
 
-#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <optional>
@@ -21,9 +20,6 @@ namespace
 
     /** @brief How far it is above, in metres */
     constexpr double ABOVE = 0.6;
-
-    /** @brief Its least height, in metres: the ground is at 0 */
-    constexpr double LOWEST = 0.3;
 
     /** @brief How far the drone gets from the point at most, in metres, whatever its speed */
     constexpr double FARTHEST = 0.7;
@@ -111,10 +107,9 @@ std::optional<gz::math::Pose3d> ChaseView::update(const gz::math::Pose3d &drone,
 
 gz::math::Pose3d ChaseView::PoseOf(const State &state)
 {
-    gz::math::Vector3d place =
+    const gz::math::Vector3d place =
         state.point +
         gz::math::Vector3d{-BEHIND * std::cos(state.turn), -BEHIND * std::sin(state.turn), ABOVE};
-    place.Z(std::max(place.Z(), LOWEST));
     const gz::math::Vector3d sight = state.drone.Pos() - place;
     const double pitch = std::atan2(-sight.Z(), std::hypot(sight.X(), sight.Y()));
     const double yaw = std::atan2(sight.Y(), sight.X());

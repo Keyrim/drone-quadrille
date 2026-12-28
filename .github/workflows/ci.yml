@@ -147,6 +147,7 @@ jobs:
               - 'cpp/config/message-ids.txt'
               - 'scripts/build.sh'
               - 'scripts/lint-cpp.sh'
+              - 'scripts/gazebo*'
               - 'scripts/play*'
               - 'scripts/clang_tidy_cache.py'
               - 'scripts/tests/**'
