@@ -143,10 +143,10 @@ A failure that repeats is logged when it starts and when it ends, never at each
   it needs, are left free.
 - The motor that each output turns, and which way: TBD, in
   [hardware](../../hardware/hardware.md#esc).
-- The backend of the board is written from documents, and was not tried on the
-  board. TBD: that its frames are those of this page, that the ESC follows them,
-  and the share of the processor they take; blocked by the
-  [bench](../../process/tests.md#manual-tests).
+- The backend of the board is written from documents. It runs on the board and loses
+  no frame, but its lines were not looked at. TBD: that its frames are those of this
+  page, that the ESC follows them, and the share of the processor they take; blocked
+  by the [bench](../../process/tests.md#manual-tests).
 
 ## Rules not followed
 
@@ -163,9 +163,11 @@ A failure that repeats is logged when it starts and when it ends, never at each
 - **The other streams of the DMA** may delay the write of the four registers,
   which must be done within a bit: the stream works in direct mode, without the
   FIFO. The one that [receives the radio](uart.md#variants) has the same priority,
-  and wins a tie, as its number is lower. TBD: the frames under that load; blocked by
-  a measurement on the bench of `flight-controller`, which runs `esc` with the sensors and
-  the radio, and logs the frames lost. If they suffer from it, the radio gives its stream up
+  and wins a tie, as its number is lower. `flight-controller`, which runs `esc` with the
+  sensors and the radio, and logs the frames lost, lost none on the
+  [bench](../../process/tests.md#manual-tests); but a write that comes late between two bits
+  is not counted. TBD: the bits of the frames under that load; blocked by a measurement of
+  the lines on the bench. If they suffer from it, the radio gives its stream up
   and is read by interrupts: decided by the owner.
 - **The high part of a bit** is not the same in the two codes of the
   [contract](../../specs/context.md#outside-elements), and neither gives a tolerance.
