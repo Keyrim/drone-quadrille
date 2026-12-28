@@ -40,6 +40,7 @@ using DshotBurst = std::array<std::uint16_t, DSHOT_SLOTS * ESC_OUTPUTS>;
 
 /**
  * @brief The DShot frame of a value, with no telemetry request
+ * @details setRequest() puts the request in the frame of a burst.
  * @param value The value, from 0 to 2047
  * @return The 16 bits of the frame, sent from the most significant: the value, the telemetry bit at
  *         0, the checksum
@@ -47,10 +48,19 @@ using DshotBurst = std::array<std::uint16_t, DSHOT_SLOTS * ESC_OUTPUTS>;
 [[nodiscard]] std::uint16_t dshotFrameOf(std::uint16_t value);
 
 /**
- * @brief Writes the frames of four commands
+ * @brief Writes the frames of four commands, none with a telemetry request
  * @param commands The commands, each finite, from 0 to 1
  * @param burst The burst to write, every slot of it
  */
 void writeBurst(const EscCommands &commands, DshotBurst &burst);
+
+/**
+ * @brief Sets or takes back the telemetry request of one frame of a burst, its value unchanged
+ * @param burst A burst written by writeBurst(); only the telemetry bit and the checksum of the
+ *              output change
+ * @param output The output, from 0 to ESC_OUTPUTS - 1
+ * @param isAsking Whether the frame asks for the telemetry
+ */
+void setRequest(DshotBurst &burst, std::size_t output, bool isAsking);
 
 } // namespace quadrille::esc

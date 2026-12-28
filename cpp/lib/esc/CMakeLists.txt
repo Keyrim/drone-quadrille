@@ -5,6 +5,7 @@
 
 add_library(quadrille-esc STATIC
     src/services/dshot_pacer.cpp
+    src/services/dshot_request.cpp
     src/services/esc_manager.cpp
     src/utilities/dshot_frame.cpp
 )
@@ -34,6 +35,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_bench_keys.cpp
             tests/test_dshot_frame.cpp
             tests/test_dshot_pacer.cpp
+            tests/test_dshot_request.cpp
             tests/test_esc_manager.cpp
             tests/test_motor_sequence.cpp
         LIBS quadrille-esc esc-check quadrille-diag-linux

@@ -11,6 +11,45 @@
 namespace quadrille::esc
 {
 
+namespace
+{
+
+    /** The frame of an output, read back from the slots of a burst: 210 for a 1, 105 for a 0 */
+    std::uint16_t frameIn(const DshotBurst &burst, std::size_t output)
+    {
+        unsigned frame{0};
+        for (std::size_t slot = 0; slot < 16; ++slot) // NOLINT(*-magic-numbers): the bits
+        {
+            const std::uint16_t ticks = burst.at((slot * ESC_OUTPUTS) + output);
+            EXPECT_TRUE(ticks == DSHOT_ONE_TICKS || ticks == DSHOT_ZERO_TICKS) << "slot " << slot;
+            frame = (frame << 1U) | (ticks == DSHOT_ONE_TICKS ? 1U : 0U);
+        }
+        return static_cast<std::uint16_t>(frame);
+    }
+
+    /** A request on one output of a command changes nothing else, and is taken back whole */
+    void expectOnlyARequest(std::size_t output, float command)
+    {
+        DshotBurst first{};
+        writeBurst({command, command, command, command}, first);
+        DshotBurst asking = first;
+        setRequest(asking, output, true);
+
+        // NOLINTNEXTLINE(*-magic-numbers): the value is above the telemetry bit and the checksum
+        EXPECT_EQ(frameIn(asking, output) >> 5, dshotValueOf(command));
+        for (std::size_t other = 0; other < ESC_OUTPUTS; ++other)
+        {
+            if (other != output)
+            {
+                EXPECT_EQ(frameIn(asking, other), frameIn(first, other)) << "other " << other + 1;
+            }
+        }
+        setRequest(asking, output, false);
+        EXPECT_EQ(asking, first);
+    }
+
+} // namespace
+
 // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the commands,
 // their DShot values and frames, and the ticks and slots of the bursts
 
@@ -75,6 +114,49 @@ TEST(DshotFrameTest, EachOutputItsOwnFrame)
                 << "output " << output + 1 << ", slot " << slot;
         }
     }
+}
+
+TEST(DshotFrameTest, KnownFramesWithARequest)
+{
+    // The commands of the values 48, 0, 2047 and 1046
+    DshotBurst burst{};
+    writeBurst({1e-6F, 0.0F, 1.0F, 0.4992F}, burst);
+    for (std::size_t output = 0; output < ESC_OUTPUTS; ++output)
+    {
+        setRequest(burst, output, true);
+    }
+    EXPECT_EQ(frameIn(burst, 0), 0x0617);
+    EXPECT_EQ(frameIn(burst, 1), 0x0011);
+    EXPECT_EQ(frameIn(burst, 2), 0xFFFF);
+    EXPECT_EQ(frameIn(burst, 3), 0x82D7);
+}
+
+TEST(DshotFrameTest, ARequestChangesNoValueAndNoOtherOutput)
+{
+    for (std::size_t output = 0; output < ESC_OUTPUTS; ++output)
+    {
+        for (int i = 0; i <= 2047; ++i)
+        {
+            expectOnlyARequest(output, static_cast<float>(i) / 2047.0F);
+            ASSERT_FALSE(HasFailure()) << "output " << output + 1 << ", command " << i;
+        }
+    }
+}
+
+TEST(DshotFrameTest, ARequestSetTwiceIsSetOnce)
+{
+    DshotBurst first{};
+    writeBurst({0.0F, 0.25F, 0.5F, 1.0F}, first);
+
+    DshotBurst once = first;
+    setRequest(once, 1, true);
+    DshotBurst twice = once;
+    setRequest(twice, 1, true);
+    EXPECT_EQ(twice, once);
+
+    DshotBurst none = first;
+    setRequest(none, 1, false);
+    EXPECT_EQ(none, first);
 }
 
 // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

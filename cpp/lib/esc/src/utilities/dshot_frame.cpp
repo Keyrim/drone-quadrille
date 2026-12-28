@@ -20,6 +20,17 @@ namespace
     constexpr unsigned CHECKSUM_BITS{4};
     constexpr unsigned CHECKSUM_MASK{0xF};
 
+    /** The slot of the telemetry bit, after the 11 bits of the value */
+    constexpr std::size_t REQUEST_SLOT{11};
+    /** The slot of the last bit of the checksum, the one that the telemetry bit changes */
+    constexpr std::size_t REQUEST_CHECKSUM_SLOT{FRAME_BITS - 1};
+
+    /** Turns the 1 of a slot into a 0, and back */
+    void flip(std::uint16_t &ticks)
+    {
+        ticks = ticks == DSHOT_ONE_TICKS ? DSHOT_ZERO_TICKS : DSHOT_ONE_TICKS;
+    }
+
 } // namespace
 
 std::uint16_t dshotValueOf(float command)
@@ -54,6 +65,18 @@ void writeBurst(const EscCommands &commands, DshotBurst &burst)
             burst.at((slot * ESC_OUTPUTS) + output) = one ? DSHOT_ONE_TICKS : DSHOT_ZERO_TICKS;
         }
     }
+}
+
+void setRequest(DshotBurst &burst, std::size_t output, bool isAsking)
+{
+    std::uint16_t &request = burst.at((REQUEST_SLOT * ESC_OUTPUTS) + output);
+    if ((request == DSHOT_ONE_TICKS) == isAsking)
+    {
+        return;
+    }
+    // The telemetry bit is the bit 0 of the data: it changes the bit 0 of the checksum only
+    flip(request);
+    flip(burst.at((REQUEST_CHECKSUM_SLOT * ESC_OUTPUTS) + output));
 }
 
 } // namespace quadrille::esc
