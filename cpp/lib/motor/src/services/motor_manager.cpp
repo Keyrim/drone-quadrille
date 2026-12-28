@@ -39,7 +39,7 @@ esc::EscManager::SendResult MotorManager::apply(const MotorThrusts &thrusts)
 {
     // Read once: the four commands are all cut, or none is. With settings that are not checked,
     // nothing turns, and no output of the order is used
-    const bool isCutNow = !m_isReady || m_isCut.load();
+    bool isCutNow = !m_isReady || m_isCut.load();
     // Stops, unless the motors are released
     esc::EscCommands commands{};
     if (!isCutNow)
@@ -55,6 +55,13 @@ esc::EscManager::SendResult MotorManager::apply(const MotorThrusts &thrusts)
         commands.at(m_config.order.rearRight) = commandOf(thrusts.rearRight);
     }
     const esc::EscManager::SendResult result = m_esc.send(commands);
+    if (result == esc::EscManager::SendResult::SILENT)
+    {
+        // The motors were stopped: only a release() may turn them again. esc has sent stops in
+        // the place of these commands.
+        cut();
+        isCutNow = true;
+    }
 
     // Once sent, so that the log does not delay the stops of a cut
     if (isCutNow != m_wasCut)
