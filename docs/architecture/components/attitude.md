@@ -499,11 +499,6 @@ no gravity. So is an observed filter that gives no number, once for each start.
   flights. The torque of the spin, `SPIN_GAINS`, is that of the inertias and of the motors of the
   simulated drone, and `DRAG`, of the Kalman filter, that of its rotors. TBD: those of a flight;
   blocked by a drone that flies.
-- The longest turn of the loop and the stack left in its thread were not measured on
-  the board with the control. TBD: both; blocked by the
-  [bench](../../process/tests.md#manual-tests). `attitude-board-check` logs them, but
-  without the frames of the ESC, which only `flight-controller-board` starts from that
-  thread.
 
 ## Rules not followed
 
