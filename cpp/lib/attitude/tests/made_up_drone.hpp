@@ -18,7 +18,8 @@
 namespace quadrille::attitude
 {
 
-/** @brief What four thrusts ask around each axis of the drone, as a demand given to mix() */
+/** @brief What four thrusts ask around each axis of the drone, as a demand given to mix(), with the
+ *         front right motor that turns counterclockwise */
 inline imu::Vector3 demandOf(const motor::MotorThrusts &thrusts)
 {
     constexpr float MOTORS = 4.0F;

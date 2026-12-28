@@ -4,6 +4,7 @@
 #include "esc/models/esc_commands.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "motor/models/motor_config.hpp"
+#include "motor/models/motor_spin.hpp"
 #include "motor/models/motor_thrusts.hpp"
 #include "motor/utilities/thrust_curve.hpp"
 
@@ -77,6 +78,11 @@ void MotorManager::release()
 bool MotorManager::isCut() const
 {
     return m_isCut.load();
+}
+
+MotorSpin MotorManager::spin() const
+{
+    return m_config.spin;
 }
 
 } // namespace quadrille::motor

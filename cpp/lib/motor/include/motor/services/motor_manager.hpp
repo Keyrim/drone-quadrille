@@ -3,6 +3,7 @@
 #include "diag/services/logger.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "motor/models/motor_config.hpp"
+#include "motor/models/motor_spin.hpp"
 #include "motor/models/motor_thrusts.hpp"
 
 #include <act_foundation/services/abs_manager.hpp>
@@ -84,6 +85,13 @@ class MotorManager : public act::foundation::AbsManager
      * @return true while the motors are cut
      */
     [[nodiscard]] bool isCut() const;
+
+    /**
+     * @brief The way that the motors turn, for what mixes the thrusts
+     * @note From any thread; that of the settings, which never changes.
+     * @return The way given to the constructor
+     */
+    [[nodiscard]] MotorSpin spin() const;
 
   private:
     diag::Logger m_logger;

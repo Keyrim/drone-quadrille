@@ -4,6 +4,7 @@
 #include "imu/models/vector3.hpp"
 #include "imu/utilities/vector3_math.hpp"
 #include "made_up_drone.hpp"
+#include "motor/models/motor_spin.hpp"
 #include "motor/models/motor_thrusts.hpp"
 
 #include <gtest/gtest.h>
@@ -122,7 +123,7 @@ namespace
             expectNear(sample(good), addScaled(before, 1.0F, A_SAMPLE_LATER), NEAR_SAMPLE);
         }
 
-        RateController m_controller;
+        RateController m_controller{motor::MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE};
         /** @brief Far from zero: the logical clock has no origin */
         act::os::Clock::time_point m_time{std::chrono::hours{1}};
     };
@@ -451,7 +452,7 @@ namespace
      */
     Response respond(float Vector3::*axis, float rate, float throttle, std::size_t delay)
     {
-        RateController controller;
+        RateController controller{motor::MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE};
         EXPECT_TRUE(controller.init());
         MadeUpDrone drone(controller, delay);
         drone.run(SECOND / 5, {.rate = {}, .throttle = 0.14F});
@@ -516,7 +517,7 @@ namespace
     TEST(RateLoopTest, TurnsAroundTwoAxesAtOnce)
     {
         constexpr float RATE = 440.0F * DEG;
-        RateController controller;
+        RateController controller{motor::MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE};
         ASSERT_TRUE(controller.init());
         MadeUpDrone drone(controller, 10);
         drone.yawFriction = 0.0F; // The torque of the spin alone.
@@ -533,7 +534,7 @@ namespace
     {
         // What the integral holds against the friction of the yaw is not carried onto the pitch.
         constexpr float RATE = 200.0F * DEG;
-        RateController controller;
+        RateController controller{motor::MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE};
         ASSERT_TRUE(controller.init());
         MadeUpDrone drone(controller, 10);
         drone.run(SECOND / 5, {.rate = {}, .throttle = 0.14F});
@@ -549,7 +550,7 @@ namespace
     void expectFullSticksFollowed(std::size_t delay)
     {
         constexpr float FULL = 670.0F * DEG;
-        RateController controller;
+        RateController controller{motor::MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE};
         ASSERT_TRUE(controller.init());
         MadeUpDrone drone(controller, delay);
         drone.run(SECOND / 5, {.rate = {}, .throttle = 0.14F});

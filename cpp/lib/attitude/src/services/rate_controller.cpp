@@ -6,6 +6,7 @@
 #include "attitude/utilities/rotations.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/utilities/vector3_math.hpp"
+#include "motor/models/motor_spin.hpp"
 #include "motor/models/motor_thrusts.hpp"
 
 #include <act_os/clock.hpp>
@@ -55,6 +56,11 @@ namespace
     }
 
 } // namespace
+
+RateController::RateController(motor::MotorSpin spin)
+    : m_motorSpin(spin)
+{
+}
 
 bool RateController::init()
 {
@@ -129,7 +135,7 @@ motor::MotorThrusts RateController::update(const RateSetpoint &setpoint,
         addScaled(pushed, -1.0F, amplified(DERIVATIVE_GAINS, m_memory.derivative));
     const imu::Vector3 spin{.x = rate.y * rate.z, .y = rate.z * rate.x, .z = rate.x * rate.y};
     const MixResult result =
-        mix(wanted.throttle, addScaled(damped, 1.0F, amplified(SPIN_GAINS, spin)));
+        mix(wanted.throttle, addScaled(damped, 1.0F, amplified(SPIN_GAINS, spin)), m_motorSpin);
     m_memory.wasReduced = result.isReduced;
     return result.thrusts;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "esc/models/esc_commands.hpp"
+#include "motor/models/motor_spin.hpp"
 
 #include <array>
 #include <cstddef>
@@ -19,7 +20,8 @@ struct MotorOrder
 
 /**
  * @brief The settings of the motors
- * @note With no value given, the places are in the order of the outputs, and a command is a speed.
+ * @note With no value given, the places are in the order of the outputs, a command is a speed, and
+ *       the front right motor turns counterclockwise.
  */
 struct MotorConfig
 {
@@ -27,6 +29,8 @@ struct MotorConfig
     /** @brief The thrust curve, from 0, a command in a straight line with the thrust, to 1, its
      *         square root */
     float curve{1.0F};
+    /** @brief The way that the motors turn: that of the real ones, which nothing checks */
+    MotorSpin spin{MotorSpin::FRONT_RIGHT_COUNTERCLOCKWISE};
 };
 
 /**
