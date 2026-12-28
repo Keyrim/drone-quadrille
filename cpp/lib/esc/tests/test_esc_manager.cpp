@@ -180,14 +180,14 @@ namespace
         EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
 
         m_backend.silenceCount = 1;
-        EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
+        EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::SILENT);
         EXPECT_EQ(m_sink.linesWith({"WARN", " esc: ", "no command for 30 ms"}), 1U);
 
         EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
         EXPECT_EQ(lines(), 1U);
 
         m_backend.silenceCount = 3;
-        EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
+        EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::SILENT);
         EXPECT_EQ(m_sink.linesWith({"WARN", " esc: ", "no command for 30 ms"}), 2U);
         EXPECT_EQ(lines(), 2U);
     }
@@ -200,6 +200,34 @@ namespace
         EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
 
         EXPECT_EQ(lines(), 0U);
+    }
+
+    TEST_F(EscManagerTest, SendsStopsOnceAfterASilence)
+    {
+        ASSERT_TRUE(m_manager.init());
+        EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
+
+        m_backend.silenceCount = 1;
+        EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::SILENT);
+        EXPECT_EQ(m_backend.sent.back(), STOPS);
+
+        EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
+        EXPECT_EQ(m_backend.sent.back(), COMMANDS);
+    }
+
+    TEST_F(EscManagerTest, ASilenceComesBeforeTheOtherResults)
+    {
+        ASSERT_TRUE(m_manager.init());
+        EXPECT_EQ(m_manager.send(COMMANDS), EscManager::SendResult::OK);
+
+        m_backend.silenceCount = 1;
+        m_backend.sendResult = AbsEscBackend::SendResult::FAILED;
+        EXPECT_EQ(m_manager.send({NOT_A_NUMBER, 0.0F, 0.0F, 0.0F}),
+                  EscManager::SendResult::SILENT);
+
+        // The two others are logged all the same.
+        EXPECT_EQ(m_sink.linesWith({" esc: ", "command not finite"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({" esc: ", "send failed"}), 1U);
     }
 
 } // namespace

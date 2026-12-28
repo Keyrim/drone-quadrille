@@ -113,8 +113,9 @@ The two times of `esc` are constants of
 ### The hold
 
 A command holds until the next one, for `COMMAND_HOLD` at most. Then the four
-motors are stopped, and a new command is taken as before. On the board, the hold is
-counted in frames sent, not in time: it stands still while none leaves.
+motors are stopped. The first `send()` after it sends stops in the place of its
+commands, and answers `SILENT`; the next one is taken as before. On the board, the
+hold is counted in frames sent, not in time: it stands still while none leaves.
 
 | What happens                                       | What the ESC gets                                                                                     | The motors stop                                                                                      |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
