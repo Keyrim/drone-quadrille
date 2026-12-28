@@ -22,8 +22,10 @@ if(QUADRILLE_NODE STREQUAL "linux")
         src/linux/evdev_radio_port.cpp
         src/linux/rc_sequence_yaml.cpp
         src/linux/scripted_rc_backend.cpp
+        src/linux/usb_plugging.cpp
         src/linux/usb_radio_backend.cpp
         src/linux/usb_radio_channels.cpp
+        src/linux/usb_radio_choice.cpp
         src/linux/usb_silence_watch.cpp
         src/linux/usb_switches.cpp
         src/linux/usb_transfers.cpp
@@ -41,8 +43,10 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_rc_scaling.cpp
             tests/test_rc_sequence_yaml.cpp
             tests/test_scripted_rc_backend.cpp
+            tests/test_usb_plugging.cpp
             tests/test_usb_radio_backend.cpp
             tests/test_usb_radio_channels.cpp
+            tests/test_usb_radio_choice.cpp
             tests/test_usb_silence_watch.cpp
             tests/test_usb_switches.cpp
             tests/test_usb_transfers.cpp
