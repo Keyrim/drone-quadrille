@@ -263,8 +263,9 @@ changes nothing.
 
 - **Arm**: with the radio, move a stick, as it says nothing until something moves. With the
   throttle down, put the arm switch off, then on: with the gamepad, which starts with it off,
-  press LB ([the arming](../architecture/components/flight.md#the-arming)). When the drone
-  refuses to arm, the switch is on all the same: press LB twice to try again.
+  move a stick, then press LB ([the arming](../architecture/components/flight.md#the-arming)). LB
+  pressed before anything else has moved does not count: press it again. When the drone refuses
+  to arm, the switch is on all the same: press LB twice to try again.
 - **Fly**: the [sticks](../architecture/components/flight.md#the-sticks) are those of the mode
   in which the drone was armed. In acro, it does not level itself. It hovers at about 14 % of
   the throttle. The arm switch off cuts the motors.

@@ -282,13 +282,14 @@ only `validFrames` counts: the kernel gives neither bytes nor a checksum.
 then the Xbox gamepad. A profile is the map of a radio, below, and two facts, which say when what
 Linux gives of it is true:
 
-| Fact                                                  | FS-i6S | Gamepad | Why the gamepad differs                                                     |
-| ----------------------------------------------------- | ------ | ------- | --------------------------------------------------------------------------- |
-| It sends while nothing moves: its silence is a loss   | Yes    | No      | Still, it sends almost nothing: it would be lost each time it is not moved. |
-| What Linux knows before its first report may be false | Yes    | No      | It has no switch that stays on, so nothing that Linux could give as off.    |
+| Fact                                                | FS-i6S | Gamepad | Why the gamepad differs                                                                                     |
+| --------------------------------------------------- | ------ | ------- | ----------------------------------------------------------------------------------------------------------- |
+| It sends while nothing moves: its silence is a loss | Yes    | No      | Still, it sends almost nothing: it would be lost each time it is not moved.                                 |
+| It gives no frame before its first report           | Yes    | No      | No input of its map puts a switch on by where it is: only a press does, and none counts before that report. |
 
-So the gamepad gives a frame at each beat from the moment it is taken, and its first press counts.
-It is lost once it is unplugged only. A device is the first profile whose map it fits.
+So the gamepad gives a frame at each beat from the moment it is taken; only its presses wait for its
+first report, below. It is lost once it is unplugged only. A device is the first profile whose map
+it fits.
 
 **The radio taken.** While none is held, `take()` looks for one each second, from
 the last one plugged in to the first. It takes the first one that:
@@ -327,9 +328,9 @@ device is tried, and in which order:
 - While a radio is held, `take()` also looks each second, whether that radio gives frames or not,
   at the devices plugged in after it. One that is a radio, and free, is held first, then the old one
   is freed.
-- Else the radio held goes on, and its link is not lost. A device that is not a radio, or that another
-  program holds, is not opened again as long as a radio is held, as to open one may stop `rc`
-  ([risks](#risks)). One that the user may not open is tried again: Linux gives the access to a
+- Else the radio held goes on, and its link is not lost. A device that is not a radio, or that
+  another program holds, is not opened again as long as a radio is held, as to open one may stop
+  `rc` ([risks](#risks)). One that the user may not open is tried again: Linux gives the access to a
   device a little after the device appears.
 - Once the radio held is unplugged, the next look takes the last one plugged in of those that
   remain. The FS-i6S switched on is a device plugged in for Linux, so it takes over; switched off
@@ -357,14 +358,20 @@ no step. An input that is missing reads 1000 µs: the arm switch off, the thrott
 down. A button is the exception: one that the device does not have reads as not
 pressed, so 2000 µs when the map reverses it.
 
-**The buttons that play a switch.** A gamepad has no switch: in its map, the channel of a switch
-is a button and a number of positions, 2 or 3, from 1000 µs for the first to 2000 µs for the last.
-Each press goes to the next position, and after the last one, back to the first. A press is the
-button up at one frame and down at the next one: held, it moves once. `UsbSwitches`
+**The buttons that play a switch.** A gamepad has no switch: in its map, the channel of a switch is
+a button and a number of positions, 2 or 3, from 1000 µs for the first to 2000 µs for the last. Each
+press goes to the next position, and after the last one, back to the first. A press is the button up
+at one frame and down at the next one: held, it moves once. `UsbSwitches`
 ([usb_switches.hpp](../../../cpp/lib/rc/include/rc/linux/usb_switches.hpp)) keeps the positions
-between two frames. Each time a radio is taken, they are back to the first, disarmed and in acro, and
-a button already down is not a press. As a true switch, it stays on when the arming is refused: the
-button is pressed twice to try again.
+between two frames. Each time a radio is taken, they are back to the first, disarmed and in acro,
+and a button already down is not a press. As a true switch, it stays on when the arming is refused:
+the button is pressed twice to try again.
+
+Before the first report of a radio, Linux gives a button held as up: LB held as the gamepad is
+plugged in would go down at that report, and arm. So the presses are told from the first state that
+follows it. The port tells whether the radio has reported, `hasReported()`, and asks it before it
+reads the state: what comes between the two is not a press either. The cost: LB or Y pressed before
+anything else has moved does not count, and is pressed again.
 
 **The maps.** The map of the FS-i6S is `FS_I6S_MAP`
 ([usb_radio_map.hpp](../../../cpp/lib/rc/include/rc/linux/usb_radio_map.hpp)):
@@ -412,7 +419,7 @@ gamepad, is not watched.
 starts with each axis at 0. Read at once, an FS-i6S plugged in with its arm
 switch on would give a frame with the switch off, then one with it on: the
 gesture that arms, which the pilot did not make. So what Linux kept is not
-given as a frame when the profile of the radio says that it may be false: until the
+given as a frame when the profile of the radio asks for it: until the
 radio held has reported something, `take()` gives nothing, and waits for nothing.
 `rc` stays `STARTING` meanwhile, or `LOST`. A radio whose inputs are all where
 Linux knew them reports nothing: its first frame comes once something moves, a
@@ -576,6 +583,10 @@ once too, as a noisy line at power-up is a failure. The state is named by
 - A gamepad that stops sending with its cable in is not seen: `rc` goes on giving its
   last sticks, and LB cannot cut then. To stop the program does.
 - LB pressed by mistake in flight cuts the motors, as switch A does.
+- The Xbox button has a report of its own in `xpad`, which tells nothing of the other
+  buttons. LB held as the gamepad is plugged in, then the Xbox button pressed before
+  anything else moves: LB counts as pressed once a stick moves. Read in the source of
+  `xpad`, not seen.
 - The dead zone of the gamepad comes from its sticks as they were released once: one that
   stops farther from its center turns the drone slowly, its stick released.
 - A lap of the receive ring by the DMA before the thread takes it is
@@ -586,5 +597,5 @@ once too, as a noisy line at power-up is a failure. The state is named by
   `rc`, which runs the steps in simulation, so Gazebo waits meanwhile: once when the
   radio is found, and at each look, each second, for another joystick that `rc` refuses.
   While a radio is held, it is once for each joystick plugged in after it, in flight too.
-  The Xbox gamepad has a driver of its own, and opens in about 1 ms, measured on
-  2026-12-28.
+  The Xbox gamepad has a driver of its own, and opens in about 1 ms the first time. To
+  close it and open it again takes 33 to 42 ms. Both were measured on 2026-12-28.
