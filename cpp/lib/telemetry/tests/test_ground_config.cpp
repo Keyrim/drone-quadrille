@@ -125,6 +125,7 @@ namespace
                                                                           {"imu", 250},
                                                                           {"baro", 50},
                                                                           {"rc", 50},
+                                                                          {"power", 10},
                                                                           {"flight", 50},
                                                                           {"attitude", 50},
                                                                           {"sim", 50},

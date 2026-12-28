@@ -1,10 +1,11 @@
 // flight-controller, board variant: the flight software on the flight controller board. Its logs
 // go to RTT, and to the backend through the Wi-Fi module, by the reliable delivery, and so does its
 // telemetry. imu reads the GY-86 and baro the BMP581 on the I2C1 bus they share, rc listens to the
-// iBUS receiver on UART4, attitude takes the samples of imu; each publishes to telemetry. At each
-// sample, attitude gives four thrusts to motor, which esc sends by DShot. flight takes the commands
-// of rc: THE ARM SWITCH OF THE RADIO TURNS THE MOTORS, as it arms the drone. Disarmed, motor keeps
-// them cut, and esc sends only stops.
+// iBUS receiver on UART4, attitude takes the samples of imu, power reads the voltage of the battery
+// in the telemetry of the ESC, on USART2; each publishes to telemetry. At each sample, attitude
+// gives four thrusts to motor, which esc sends by DShot. flight takes the commands of rc: THE ARM
+// SWITCH OF THE RADIO TURNS THE MOTORS, as it arms the drone. Disarmed, motor keeps them cut, and
+// esc sends only stops.
 
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/services/complementary_filter.hpp"
@@ -32,6 +33,7 @@
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
 #include "esc/services/esc_manager.hpp"
+#include "esc/services/esc_report_line.hpp"
 #include "esc/stm32f405/tim3_dshot_backend.hpp"
 #include "flight/services/flight_manager.hpp"
 #include "i2c/services/i2c_bus_port.hpp"
@@ -44,6 +46,8 @@
 #include "imu/types/imu_event.hpp"
 #include "motor/services/motor_manager.hpp"
 #include "motor/stm32f405/drone_motor_config.hpp"
+#include "power/services/power_manager.hpp"
+#include "power/types/power_event.hpp"
 #include "rc/services/abs_rc_listener.hpp"
 #include "rc/services/ibus_backend.hpp"
 #include "rc/services/rc_manager.hpp"
@@ -145,6 +149,13 @@ constexpr UBaseType_t BARO_PRIORITY = configMAX_PRIORITIES - 4U;
 /** @brief The size of the stack of the object of baro, in bytes */
 constexpr std::size_t BARO_STACK_BYTES = 4096;
 
+/** @brief The priority of the object of power: below datalink, as telemetry. The voltage is
+ *         watched, nothing flies by it */
+constexpr UBaseType_t POWER_PRIORITY = configMAX_PRIORITIES - 5U;
+
+/** @brief The size of the stack of the object of power, in bytes */
+constexpr std::size_t POWER_STACK_BYTES = 4096;
+
 /** @brief The priority of the object of telemetry: below datalink, which its passes send
  *         through */
 constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 5U;
@@ -154,8 +165,8 @@ constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 5U;
 constexpr std::size_t TELEMETRY_STACK_BYTES = 3072;
 
 /** @brief The depth of the stack of the start-up task, in words: 4 KB. It starts datalink,
- *         telemetry, esc, motor, imu, baro, flight, rc and attitude: about 1.6 KB used, measured on
- *         the board with all of them */
+ *         telemetry, esc, motor, imu, baro, flight, rc, attitude and power: about 1.6 KB used,
+ *         measured on the board with all of them but power */
 constexpr std::size_t START_STACK_DEPTH = 1024;
 
 /** @brief The priority of the start-up task: below the object of datalink, which may run its first
@@ -205,6 +216,17 @@ std::optional<quadrille::telemetry::TelemetryManager> telemetryManager;
 std::optional<quadrille::telemetry::DatalinkTelemetry> datalinkTelemetry;
 std::optional<quadrille::telemetry::TelemetryConfigReceiver> configReceiver;
 quadrille::esc::Tim3DshotBackend escBackend;
+static_assert(0 < quadrille::esc::EscReportLine::RECEIVE_RING_SIZE &&
+                  quadrille::esc::EscReportLine::RECEIVE_RING_SIZE <=
+                      quadrille::uart::UsartPort::MAX_RING_SIZE,
+              "the receive ring of a port is not empty, and moved by one transfer of the DMA");
+std::array<std::uint8_t, quadrille::esc::EscReportLine::RECEIVE_RING_SIZE> escReceiveRing{};
+// An empty send ring: the telemetry line is only listened to.
+quadrille::uart::UsartPort escPort{quadrille::uart::UsartId::USART_2,
+                                   quadrille::esc::EscReportLine::BAUD,
+                                   escReceiveRing,
+                                   std::span<std::uint8_t>{}};
+quadrille::esc::EscReportLine escReportLine{escPort, escBackend};
 /** @brief Made by the start-up task, first of the components, as motor */
 std::optional<quadrille::esc::EscManager> escManager;
 std::optional<quadrille::motor::MotorManager> motorManager;
@@ -256,6 +278,10 @@ quadrille::rc::IbusBackend rcBackend{rcPort};
 act::ao::ActiveObject<quadrille::rc::RcEvent, quadrille::rc::RcManager::QUEUE_CAPACITY> rcThread;
 act::os::ThreadStack<RC_STACK_BYTES> rcStack;
 std::optional<quadrille::rc::RcManager> rcManager;
+act::ao::ActiveObject<quadrille::power::PowerEvent, quadrille::power::PowerManager::QUEUE_CAPACITY>
+    powerThread;
+act::os::ThreadStack<POWER_STACK_BYTES> powerStack;
+std::optional<quadrille::power::PowerManager> powerManager;
 std::array<StackType_t, START_STACK_DEPTH> startStack{};
 StaticTask_t startTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -267,25 +293,26 @@ const std::array<quadrille::datalink::LinkConfig, 1> links{
 /** @brief What startComponents() answers */
 enum class StartComponentsResult : std::uint8_t
 {
-    OK,          ///< The bus is set up, and the seven managers and the four objects are started
-    NO_ESC,      ///< esc did not start: neither did motor, attitude, imu, baro, flight and rc
-    NO_MOTOR,    ///< motor did not start: neither did attitude, imu, baro, flight and rc
-    NO_I2C_BUS,  ///< The I2C1 bus is not set up: attitude, imu, baro, flight and rc did not start
-    NO_ATTITUDE, ///< attitude did not start: neither did imu, baro, flight and rc
-    NO_IMU,      ///< imu did not start: neither did baro, flight and rc
-    NO_BARO,     ///< baro did not start: neither did flight and rc
-    NO_FLIGHT,   ///< flight did not start: neither did rc
-    NO_RC,       ///< rc did not start
+    OK,          ///< The bus is set up, and the eight managers and the five objects are started
+    NO_ESC,      ///< esc did not start, nor did motor, attitude, imu, baro, flight, rc and power
+    NO_MOTOR,    ///< motor did not start, nor did attitude, imu, baro, flight, rc and power
+    NO_I2C_BUS,  ///< The I2C1 bus is not set up: no attitude, imu, baro, flight, rc and power
+    NO_ATTITUDE, ///< attitude did not start, nor did imu, baro, flight, rc and power
+    NO_IMU,      ///< imu did not start, nor did baro, flight, rc and power
+    NO_BARO,     ///< baro did not start, nor did flight, rc and power
+    NO_FLIGHT,   ///< flight did not start, nor did rc and power
+    NO_RC,       ///< rc did not start, nor did power
+    NO_POWER,    ///< power did not start: everything else did
 };
 
 /**
  * @brief Start esc, then motor, which have no object, set the I2C1 bus up, then start attitude,
  *        then its object, then imu and baro the same way, then flight, which has no object, then
- *        rc and its object, each once the one before succeeded (CPP-21)
- * @note A sensor or a radio that does not answer is no failure: its component watches it from its
- *       thread.
- * @param parent The node of telemetry that attitude, imu, baro, flight and rc make their nodes
- *        under, before the first configuration of telemetry is applied
+ *        rc and its object, then power the same way, each once the one before succeeded (CPP-21)
+ * @note A sensor, a radio or an ESC that does not answer is no failure: its component watches it
+ *       from its thread.
+ * @param parent The node of telemetry that attitude, imu, baro, flight, rc and power make their
+ *        nodes under, before the first configuration of telemetry is applied
  * @return OK, or the first step that failed, its reason logged; what started before runs on
  */
 [[nodiscard]] StartComponentsResult startComponents(quadrille::telemetry::TelemetryNode &parent)
@@ -293,7 +320,7 @@ enum class StartComponentsResult : std::uint8_t
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
 
     // The motors first: their lines are held at stop before a sensor or the radio can fail.
-    quadrille::esc::EscManager &esc = escManager.emplace(diagManager, escBackend);
+    quadrille::esc::EscManager &esc = escManager.emplace(diagManager, escBackend, escReportLine);
     if (!esc.init())
     {
         logger.error() << "esc did not start: no esc, no motor, no attitude, no sensor, "
@@ -375,6 +402,16 @@ enum class StartComponentsResult : std::uint8_t
         return StartComponentsResult::NO_RC;
     }
     rcThread.start(rc, {.name = "rc", .priority = RC_PRIORITY, .stack = rcStack});
+
+    // Last: what cannot start for the voltage stops nothing that flies.
+    quadrille::power::PowerManager &power =
+        powerManager.emplace(clocks, diagManager, parent, powerThread, esc);
+    if (!power.init())
+    {
+        logger.error() << "power did not start: no battery voltage";
+        return StartComponentsResult::NO_POWER;
+    }
+    powerThread.start(power, {.name = "power", .priority = POWER_PRIORITY, .stack = powerStack});
     return StartComponentsResult::OK;
 }
 
@@ -384,8 +421,9 @@ enum class StartComponentsResult : std::uint8_t
  *        (startComponents()), then receive the configuration of telemetry, each once the one
  *        before succeeded (CPP-21)
  * @note On a failure, logs on RTT what stays on the board. datalink, then its object, are stopped
- *       when the sink or telemetry is not started. When a component is not started, what started
- *       runs on, and the configuration of telemetry is not received.
+ *       when the sink or telemetry is not started. When a component other than power is not
+ *       started, what started runs on, and the configuration of telemetry is not received. Without
+ *       power, the program starts, with no voltage of the battery.
  */
 void startProgram()
 {
@@ -449,7 +487,9 @@ void startProgram()
         {.name = "telemetry", .priority = TELEMETRY_PRIORITY, .stack = telemetryStack});
     // The groups are made before the configuration can come, which refuses a group made after.
     datalinkTelemetry.emplace(telemetry.root(), links.size());
-    if (startComponents(telemetry.root()) != StartComponentsResult::OK)
+    const StartComponentsResult started = startComponents(telemetry.root());
+    // Without power, only the voltage is missing: the rest is sent.
+    if (started != StartComponentsResult::OK && started != StartComponentsResult::NO_POWER)
     {
         // With no receiver of the configuration, no group is ever turned on.
         logger.error() << "the configuration of telemetry is not received: no telemetry is sent";
