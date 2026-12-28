@@ -39,6 +39,23 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         return OpenResult::OK;
     }
 
+    [[nodiscard]] OpenResult openNewer(std::span<const UsbRadioProfile> profiles) override
+    {
+        ++newerLooks;
+        lastProfiles = profiles;
+        if (!m_newer.has_value())
+        {
+            return OpenResult::NONE;
+        }
+        // The one held before is freed, and no more there for the test.
+        const Newer newer = *m_newer;
+        m_newer.reset();
+        plug(newer.state);
+        profileIndex = newer.profile;
+        m_isHeld = true;
+        return OpenResult::OK;
+    }
+
     [[nodiscard]] ReadResult read(UsbRadioState &state) override
     {
         // As the real one: a radio gone is closed, and one not held gives nothing.
@@ -98,6 +115,17 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         m_isTaken = true;
     }
 
+    /**
+     * @brief Plug another radio in, free, which reports at once, while one is held: the next
+     *        openNewer() holds it in the place of that one
+     * @param state Where its inputs are
+     * @param profile The profile that it fits
+     */
+    void plugNewer(const UsbRadioState &state, std::size_t profile)
+    {
+        m_newer = {.state = state, .profile = profile};
+    }
+
     /** @brief Unplug the radio */
     void unplug()
     {
@@ -106,12 +134,21 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
 
     std::string radioName{"Radio of the test"};    ///< The name of the radio
     std::size_t opens{0};                          ///< How many times open() was called
+    std::size_t newerLooks{0};                     ///< How many times openNewer() was called
     std::size_t profileIndex{0};                   ///< The profile that the radio plugged in fits
-    std::span<const UsbRadioProfile> lastProfiles; ///< The profiles last given to open()
+    std::span<const UsbRadioProfile> lastProfiles; ///< The profiles last given
     /** @brief The transfers of the radio; none by default, as a radio whose count is not known */
     std::optional<std::uint32_t> transferCount;
 
   private:
+    /** @brief A radio plugged in after the one held */
+    struct Newer
+    {
+        UsbRadioState state;   ///< Where its inputs are
+        std::size_t profile{}; ///< The profile that it fits
+    };
+
+    std::optional<Newer> m_newer;           ///< Empty when none is there, or once it is held
     std::optional<UsbRadioState> m_plugged; ///< The state of the radio; empty when none is there
     bool m_isTaken{false};                  ///< Whether another program holds it
     bool m_isHeld{false};                   ///< Whether open() took it, until it is gone

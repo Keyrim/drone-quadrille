@@ -1,14 +1,14 @@
 // rc-usb-check: the radio plugged into the laptop by USB, as the backend of rc reads it, to tell
 // which input each stick, each switch and each button moves. It holds the radio that rc would take,
 // one of USB_RADIO_PROFILES, or with none the last joystick plugged in that is free, whatever its
-// inputs, and says that rc does not take it. It then writes a line ten times a second: each axis
-// with its code, its value and its range, the codes of the buttons pressed, the 14 channels that rc
-// makes of them, in microseconds, and the commands that it makes of the channels. Those of a
-// joystick that rc does not take are made with FS_I6S_MAP. The codes are those of
-// linux/input-event-codes.h. The lines start once the radio has reported something, when what Linux
-// knows of it before may be false. It says when it waits for that, when there is no radio, when
-// another program holds it and when it is gone; it runs until SIGINT or SIGTERM
-// (docs/process/tests.md).
+// inputs, and says that rc does not take it. As rc, it goes to a radio plugged in after that,
+// within a second. It writes a line ten times a second: each axis with its code, its value and its
+// range, the codes of the buttons pressed, the 14 channels that rc makes of them, in microseconds,
+// and the commands that it makes of the channels. Those of a joystick that rc does not take are
+// made with FS_I6S_MAP. The codes are those of linux/input-event-codes.h. The lines start once the
+// radio has reported something, when what Linux knows of it before may be false. It says when it
+// waits for that, when there is no radio, when another program holds it and when it is gone; it
+// runs until SIGINT or SIGTERM (docs/process/tests.md).
 //
 // Usage: rc-usb-check
 
@@ -109,7 +109,7 @@ std::string lineOf(const UsbRadioState &state, const quadrille::rc::RcChannels &
     return line;
 }
 
-/** @brief The radio read, looked for as long as none is held */
+/** @brief The radio read, looked for as long as none is held, then a newer one */
 class RadioReader
 {
   public:
@@ -125,14 +125,15 @@ class RadioReader
     {
     }
 
-    /** @brief Read the radio if one is held, and write a line once in LINE_PERIODS; else look for
-     *         one, once in LOOK_PERIODS */
+    /** @brief Look for a radio, or for a newer one, once in LOOK_PERIODS; read the one held, and
+     *         write a line once in LINE_PERIODS */
     void onPeriod()
     {
-        if (m_last != OpenResult::OK)
+        if (m_periods % LOOK_PERIODS == 0)
         {
             look();
         }
+        ++m_periods;
         if (m_last != OpenResult::OK)
         {
             return;
@@ -173,13 +174,17 @@ class RadioReader
         ++m_reads;
     }
 
-    /** @brief Look for a radio, once in LOOK_PERIODS, and tell what changed since the last look */
+    /** @brief Look for a radio, or for a newer one than what is held, and tell what changed since
+     *         the last look */
     void look()
     {
-        const bool isTime = m_periods % LOOK_PERIODS == 0;
-        ++m_periods;
-        if (!isTime)
+        if (m_last == OpenResult::OK)
         {
+            // What is held goes on when there is none.
+            if (m_port.openNewer(quadrille::rc::USB_RADIO_PROFILES) == OpenResult::OK)
+            {
+                onFound(true);
+            }
             return;
         }
         // The radio first, as rc looks for it.
@@ -195,18 +200,7 @@ class RadioReader
         switch (result)
         {
             case OpenResult::OK:
-                m_isWaitTold = false;
-                m_switches.restart();
-                m_reads = 0;
-                if (isRadio)
-                {
-                    m_logger.info() << "radio found: " << m_port.name();
-                }
-                else
-                {
-                    m_logger.warning()
-                        << "no radio, but a joystick that rc does not take: " << m_port.name();
-                }
+                onFound(isRadio);
                 break;
             case OpenResult::NONE:
                 m_logger.warning() << "no radio: no joystick that this user may open; waiting";
@@ -219,12 +213,33 @@ class RadioReader
         }
     }
 
+    /**
+     * @brief A joystick is held: forget the one before, and tell which one it is
+     * @param isRadio Whether it is a radio that rc takes
+     */
+    void onFound(bool isRadio)
+    {
+        m_isRadio = isRadio;
+        m_isWaitTold = false;
+        m_reads = 0;
+        m_switches.restart();
+        if (isRadio)
+        {
+            m_logger.info() << "radio found: " << m_port.name();
+        }
+        else
+        {
+            m_logger.warning() << "no radio, but a joystick that rc does not take: "
+                               << m_port.name();
+        }
+    }
+
     const quadrille::diag::Logger &m_logger;
     quadrille::diag::StdoutLogSink &m_console;
     EvdevRadioPort m_port;
     std::optional<OpenResult> m_last;      ///< What was last told; empty before the first look
     bool m_isRadio{false};                 ///< Whether it was told of the radio, not of a joystick
-    unsigned m_periods{0};                 ///< The periods spent with no radio held
+    unsigned m_periods{0};                 ///< The periods passed
     bool m_isWaitTold{false};              ///< Whether the wait of the radio held was told
     unsigned m_reads{0};                   ///< The states read of the radio held
     quadrille::rc::UsbSwitches m_switches; ///< Those that the buttons of the radio held play

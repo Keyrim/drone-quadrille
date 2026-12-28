@@ -12,6 +12,7 @@
 #include "rc/linux/usb_radio_state.hpp"
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
+#include "rc/models/rc_data.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_backend_listener.hpp"
 #include "rc/services/abs_rc_listener.hpp"
@@ -29,6 +30,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -46,6 +48,8 @@ namespace
     using std::chrono::milliseconds;
 
     constexpr milliseconds ONE_MS{1};
+    /** @brief The time between two frames */
+    constexpr milliseconds A_BEAT{7};
     constexpr milliseconds A_WHILE{100};
     constexpr milliseconds HUNDRED_BEATS{700};
     /** @brief The time between two transfers of a radio that is on */
@@ -88,7 +92,8 @@ namespace
         return state;
     }
 
-    /** @brief The profile of the gamepad in USB_RADIO_PROFILES */
+    // The profiles of USB_RADIO_PROFILES.
+    constexpr std::size_t FS_I6S{0};
     constexpr std::size_t XBOX{1};
 
     /** @brief The gamepad, its sticks and its triggers released, as read on a true one */
@@ -581,6 +586,91 @@ namespace
         EXPECT_EQ(m_listener.framesBefore, (std::vector<std::size_t>{0U, before}));
     }
 
+    TEST_F(UsbRadioBackendAloneTest, ANewerRadioTakesOverWithinASecond)
+    {
+        m_port.plug(radioState());
+        start();
+        run(A_WHILE);
+        ASSERT_FALSE(m_listener.frames.empty());
+        EXPECT_EQ(m_listener.frames.back(), channelsOf(radioState(), FS_I6S_MAP));
+
+        m_port.plugNewer(gamepadState(), XBOX);
+        run(ONE_SECOND + A_BEAT);
+
+        EXPECT_EQ(m_listener.frames.back(), channelsOf(gamepadState(), XBOX_MAP));
+        // No beat went without a frame.
+        EXPECT_EQ(m_listener.frames.size(), m_listener.told);
+        EXPECT_EQ(m_listener.sources, 2U);
+        EXPECT_EQ(m_sink.linesWith({"radio found"}), 2U);
+        EXPECT_EQ(lines(), 2U);
+        EXPECT_EQ(m_port.opens, 1U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, TheOneHeldUnpluggedGivesWayToTheOther)
+    {
+        m_port.plug(armedState());
+        start();
+        run(A_WHILE);
+        ASSERT_FALSE(m_listener.frames.empty());
+        EXPECT_EQ(m_listener.frames.back(), channelsOf(armedState(), FS_I6S_MAP));
+
+        // What is left is the gamepad, which was there before.
+        m_port.profileIndex = XBOX;
+        m_port.unplug();
+        run(A_BEAT);
+        m_port.plugSilent(gamepadState());
+        run(ONE_SECOND);
+
+        EXPECT_EQ(m_sink.linesWith({"radio gone"}), 1U);
+        EXPECT_EQ(m_listener.frames.back(), channelsOf(gamepadState(), XBOX_MAP));
+        EXPECT_EQ(m_listener.sources, 2U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, TheRadioHeldGoesOnWhileNothingNewerIsTaken)
+    {
+        m_port.plug(radioState());
+        start();
+
+        run(FIVE_SECONDS);
+
+        EXPECT_GT(m_listener.told, 0U);
+        EXPECT_EQ(m_listener.frames.size(), m_listener.told);
+        EXPECT_GE(m_port.newerLooks, 4U);
+        EXPECT_LE(m_port.newerLooks, 5U);
+        EXPECT_EQ(m_port.lastProfiles.data(), USB_RADIO_PROFILES.data());
+        EXPECT_EQ(m_port.opens, 1U);
+        EXPECT_EQ(m_listener.sources, 1U);
+        EXPECT_EQ(lines(), 1U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, ANewerRadioTakesOverOneThatGivesNothing)
+    {
+        // One that waits for its first report.
+        m_port.plugSilent();
+        start();
+        run(A_WHILE);
+        ASSERT_TRUE(m_listener.frames.empty());
+
+        m_port.plugNewer(gamepadState(), XBOX);
+        run(ONE_SECOND + A_BEAT);
+
+        ASSERT_FALSE(m_listener.frames.empty());
+        EXPECT_EQ(m_listener.frames.front(), channelsOf(gamepadState(), XBOX_MAP));
+
+        // One that was switched off with its cable plugged in.
+        m_port.plugNewer(radioState(), FS_I6S);
+        runSending(2 * ONE_SECOND);
+        run(ONE_SECOND);
+        ASSERT_EQ(m_sink.linesWith({"radio silent"}), 1U);
+        ASSERT_EQ(m_listener.frames.back(), channelsOf(radioState(), FS_I6S_MAP));
+
+        m_port.plugNewer(gamepadState(), XBOX);
+        run(ONE_SECOND + A_BEAT);
+
+        EXPECT_EQ(m_listener.frames.back(), channelsOf(gamepadState(), XBOX_MAP));
+        EXPECT_EQ(m_listener.sources, 4U);
+    }
+
     TEST_F(UsbRadioBackendAloneTest, StopEndsTheBeat)
     {
         m_port.plug(radioState());
@@ -727,6 +817,32 @@ namespace
 
         EXPECT_EQ(m_listener.data.back().state, RcState::RECEIVING);
         EXPECT_TRUE(m_listener.data.back().commands.has_value());
+    }
+
+    TEST_F(UsbRadioBackendInRcTest, ANewerRadioWithItsSwitchOnIsNotTheGesture)
+    {
+        m_port.profileIndex = XBOX;
+        m_port.plugSilent(gamepadState());
+        ASSERT_TRUE(m_manager.init());
+        m_events.start(m_manager);
+        run(ONE_SECOND);
+        ASSERT_FALSE(m_listener.data.empty());
+        ASSERT_EQ(m_listener.data.back().state, RcState::RECEIVING);
+
+        m_port.plugNewer(armedState(), FS_I6S);
+        run(2 * ONE_SECOND);
+
+        // Between the last frame with the switch off and the first one with it on, the link was
+        // lost.
+        const auto isArmed = [](const RcData &data) {
+            return data.commands.has_value() && data.commands->armed;
+        };
+        const auto armed = std::ranges::find_if(m_listener.data, isArmed);
+        ASSERT_NE(armed, m_listener.data.end());
+        ASSERT_GE(armed - m_listener.data.begin(), 2);
+        EXPECT_EQ((armed - 1)->state, RcState::RECEIVING);
+        EXPECT_FALSE((armed - 1)->commands.has_value());
+        EXPECT_EQ((armed - 2)->state, RcState::LOST);
     }
 
     TEST_F(UsbRadioBackendInRcTest, StaysStartingBeforeTheFirstReport)

@@ -37,8 +37,9 @@ class AbsUsbRadioPort;
  * only tells the listener: the radio is looked for, held and read in take(), in the thread of rc.
  *
  * It knows several radios, each by its profile, and reads one: the last one plugged in that is
- * free. Each time it takes one, it tells the listener that the source of the frames changes, and
- * the switches that its buttons play are back to their first position.
+ * free. While one is held, it looks each RETRY for one plugged in after it, which takes its place.
+ * Each time it takes a radio, it tells the listener that the source of the frames changes, and the
+ * switches that its buttons play are back to their first position.
  *
  * No radio, or one that another program holds, is not a failure: no frame is given, and the backend
  * looks for one again each RETRY. A radio held gives no frame either in two cases, when its profile
@@ -52,7 +53,7 @@ class UsbRadioBackend final : public AbsRcBackend
   public:
     /** @brief The time between two frames: the one of iBUS */
     static constexpr act::os::Clock::duration BEAT{std::chrono::milliseconds{7}};
-    /** @brief The time between two looks for a radio, while none is held */
+    /** @brief The time between two looks for a radio, or for a newer one while one is held */
     static constexpr act::os::Clock::duration RETRY{std::chrono::seconds{1}};
 
     /**
@@ -79,7 +80,7 @@ class UsbRadioBackend final : public AbsRcBackend
     [[nodiscard]] StartResult start(AbsRcBackendListener &listener) override;
 
     /**
-     * @brief Look for a radio if none is held and RETRY has passed, then give a frame if one is
+     * @brief Look for a radio, or for a newer one, if RETRY has passed, then give a frame if one is
      *        held and its state is true: it has reported something, and still sends, when its
      *        profile asks for it
      * @note Called in the thread of rc, once start() returned.
@@ -107,8 +108,12 @@ class UsbRadioBackend final : public AbsRcBackend
         HELD     ///< Held, and read at each beat
     };
 
-    /** @brief Look for a radio, unless RETRY has not passed since the last look */
+    /** @brief Look for a radio, or for a newer one than the one held, unless RETRY has not passed
+     *         since the last look */
     void look();
+
+    /** @brief Look for a radio while none is held, and log what changed */
+    void lookForAny();
 
     /** @brief A radio was just taken: forget the one before, tell the listener, and log it */
     void onTaken();

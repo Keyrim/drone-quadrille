@@ -57,6 +57,12 @@ class EvdevRadioPort final : public AbsUsbRadioPort
      */
     [[nodiscard]] OpenResult open(std::span<const UsbRadioProfile> profiles) override;
 
+    /**
+     * @copydoc AbsUsbRadioPort::openNewer
+     * @note The same 50 ms, for each device that is tried.
+     */
+    [[nodiscard]] OpenResult openNewer(std::span<const UsbRadioProfile> profiles) override;
+
     /** @copydoc AbsUsbRadioPort::read */
     [[nodiscard]] ReadResult read(UsbRadioState &state) override;
 

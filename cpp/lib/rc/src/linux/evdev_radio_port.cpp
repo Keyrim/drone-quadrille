@@ -262,13 +262,20 @@ AbsUsbRadioPort::OpenResult EvdevRadioPort::open(std::span<const UsbRadioProfile
     });
 }
 
+AbsUsbRadioPort::OpenResult EvdevRadioPort::openNewer(std::span<const UsbRadioProfile> profiles)
+{
+    return m_choice.chooseNewer(inputDevices(), [this, profiles](const UsbInputDevice &device) {
+        return tryToHold(device, profiles);
+    });
+}
+
 AbsUsbRadioPort::ReadResult EvdevRadioPort::read(UsbRadioState &state)
 {
     if (!m_radio.has_value())
     {
         return ReadResult::GONE;
     }
-    // Asked until it has reported, and never again before the next open(): a radio that is still
+    // Asked until it has reported, and never again as long as it is held: a radio that is still
     // reports nothing.
     const bool isStateTrue = m_radio->hasReported || !m_radio->profile->needsFirstReport;
     ReadResult result = isStateTrue ? ReadResult::OK : firstReport(m_radio->device);

@@ -43,6 +43,16 @@ class AbsUsbRadioPort
     [[nodiscard]] virtual OpenResult open(std::span<const UsbRadioProfile> profiles) = 0;
 
     /**
+     * @brief Look for a radio plugged in after the one held, and hold it in its place
+     * @note Called while a radio is held. The one held is freed only once the new one is held; when
+     *       none is, it goes on, and what was refused or taken is not tried again as long as it is
+     *       held.
+     * @param profiles The radios known, as for open()
+     * @return OK when a newer radio is held; else why none is, the one held before still held
+     */
+    [[nodiscard]] virtual OpenResult openNewer(std::span<const UsbRadioProfile> profiles) = 0;
+
+    /**
      * @brief Read where the inputs of the radio held are; it never waits for the radio
      * @param state Set to the state of the radio, only when it is OK
      * @return OK, or why there is no state
@@ -51,13 +61,15 @@ class AbsUsbRadioPort
 
     /**
      * @brief Tell which radio is held
-     * @return The first of the profiles given to open() that it fits; null when none is held
+     * @return The first one that it fits, of the profiles given when it was looked for; null when
+     *         none is held
      */
     [[nodiscard]] virtual const UsbRadioProfile *profile() const = 0;
 
     /**
      * @brief Tell the name of the radio held, as its device gives it
-     * @return The name, valid until the next call of open() or of read(); empty when none is held
+     * @return The name, valid until the next call of open(), of openNewer() or of read(); empty
+     *         when none is held
      */
     [[nodiscard]] virtual std::string_view name() const = 0;
 

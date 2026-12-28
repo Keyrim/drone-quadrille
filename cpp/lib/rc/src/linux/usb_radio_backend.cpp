@@ -41,10 +41,7 @@ AbsRcBackend::StartResult UsbRadioBackend::start(AbsRcBackendListener &listener)
 
 void UsbRadioBackend::take()
 {
-    if (m_radio != Radio::HELD)
-    {
-        look();
-    }
+    look();
     if (m_radio != Radio::HELD)
     {
         return;
@@ -92,7 +89,19 @@ void UsbRadioBackend::look()
         return;
     }
     m_lastLook = now;
+    if (m_radio != Radio::HELD)
+    {
+        lookForAny();
+    }
+    else if (m_port.openNewer(m_profiles) == AbsUsbRadioPort::OpenResult::OK)
+    {
+        onTaken();
+    }
+    // Else the one held goes on, whatever kept a newer one from being held: nothing changed.
+}
 
+void UsbRadioBackend::lookForAny()
+{
     const Radio before = m_radio;
     switch (m_port.open(m_profiles))
     {
