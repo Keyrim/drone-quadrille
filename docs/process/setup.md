@@ -132,8 +132,8 @@ tool; a file is written as the rows come, so it may be opened while the
 `backend` runs. Which groups are sent, and at what rate, is the YAML file,
 `telemetry.yaml` in the working directory of the `backend`, or the path given as
 its second argument: `cpp/config/telemetry.yaml` is the example, which turns on the
-groups of the sensors, of the radio, on the board only of the voltage of the battery, of
-`flight`, of the attitude and, in simulation, of the
+groups of the sensors, of the radio, of `flight` and of the attitude, with, on the board only,
+that of the voltage of the battery and, in simulation only, those of the
 [exact state](../architecture/components/sim.md#the-exact-state).
 Save the file, and the `backend` sends the new rates to every drone within a
 second; its log of the ground says if the file is refused
