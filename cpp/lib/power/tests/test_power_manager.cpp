@@ -5,6 +5,7 @@
 #include "recording_telemetry.hpp"
 
 #include "diag/services/diag_manager.hpp"
+#include "esc/models/esc_commands.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "esc/services/esc_report_line.hpp"
 #include "esc/utilities/esc_answer_decoder.hpp"
@@ -16,6 +17,7 @@
 
 #include <act_ao/manual_active_object.hpp>
 #include <act_timer/manual_timer_manager.hpp>
+#include <act_timer/timer.hpp>
 
 #include <gtest/gtest.h>
 
@@ -58,6 +60,27 @@ namespace
     /** @brief The samples of ten seconds, one a round */
     constexpr std::size_t SAMPLES_IN_TEN_SECONDS{100};
 
+    /** @brief A voltage for each output, which tell the mean from any one of them, in V */
+    constexpr std::array<float, esc::ESC_OUTPUTS> VOLTAGES{16.0F, 16.25F, 16.5F, 16.75F};
+
+    /** @brief The mean of the four, in V */
+    constexpr float MEAN{16.375F};
+
+    /** @brief The mean of the first three, the only ones asked by the end of the first round */
+    constexpr float MEAN_OF_THE_FIRST_ROUND{16.25F};
+
+    /** @brief The mean of the four but the third, in V */
+    constexpr float MEAN_WITHOUT_THE_THIRD{16.333F};
+
+    /** @brief How far the logical clock is ahead of the system clock, where they differ */
+    constexpr milliseconds AHEAD{1000000};
+
+    /** @brief From the start to the end of the first round */
+    constexpr milliseconds FIRST_ROUND_END{5075};
+
+    /** @brief A number that no start of the timer has reached */
+    constexpr act::timer::Timer::StartId ANOTHER_START{1000};
+
     /** @brief The temperature the ESC answers, in degC */
     constexpr float TEMPERATURE{30.0F};
 
@@ -73,13 +96,17 @@ namespace
         return esc::answerOf({.temperature = TEMPERATURE, .voltage = voltage});
     }
 
-    /** @brief Check that each sample holds the voltage, one round after the one before */
-    void expectEachRound(const std::vector<telemetry::PublishedSample> &published)
+    /** @brief Check that each sample, from an index on, holds a voltage, one round after the one
+     *         before */
+    void expectEachRound(const std::vector<telemetry::PublishedSample> &published,
+                         std::size_t from,
+                         float voltage)
     {
-        for (std::size_t i = 0; i < published.size(); ++i)
+        for (std::size_t i = from; i < published.size(); ++i)
         {
+            SCOPED_TRACE(i);
             ASSERT_EQ(published[i].values.size(), 1U);
-            EXPECT_NEAR(published[i].values[0], VOLTAGE, SCALE);
+            EXPECT_NEAR(published[i].values[0], voltage, SCALE);
             if (i > 0)
             {
                 EXPECT_EQ(published[i].time - published[i - 1].time, ROUND);
@@ -124,6 +151,15 @@ namespace
         void answerAll(float voltage)
         {
             m_answering.answers.fill(answerAt(voltage));
+        }
+
+        /** @brief Each output answers a voltage of its own */
+        void answerEach()
+        {
+            for (std::size_t output = 0; output < VOLTAGES.size(); ++output)
+            {
+                m_answering.answers.at(output) = answerAt(VOLTAGES.at(output));
+            }
         }
 
         /** @brief No output answers any more */
@@ -216,13 +252,40 @@ namespace
 
     TEST_F(PowerManagerTest, PublishesTheMeanOfEachRound)
     {
+        answerEach();
         start();
 
         runFor(BOOT + TEN_ROUNDS_AFTER_BOOT);
 
         const std::vector<telemetry::PublishedSample> published = samples();
         ASSERT_EQ(published.size(), 10U);
-        expectEachRound(published);
+        // The fourth output is asked at the last turn of the first round: it has no report yet.
+        EXPECT_NEAR(published[0].values.at(0), MEAN_OF_THE_FIRST_ROUND, SCALE);
+        expectEachRound(published, 1, MEAN);
+    }
+
+    TEST_F(PowerManagerTest, ASampleIsAtTheLogicalTime)
+    {
+        m_logical.advance(AHEAD);
+        start();
+
+        runFor(FIRST_ROUND_END);
+
+        const std::vector<telemetry::PublishedSample> published = samples();
+        ASSERT_EQ(published.size(), 1U);
+        EXPECT_EQ(published[0].time, m_logical.now());
+    }
+
+    TEST_F(PowerManagerTest, ACallOfAnotherStartMakesNoTurn)
+    {
+        start();
+        runFor(BOOT);
+        ASSERT_EQ(m_answering.requests.size(), 1U);
+
+        ASSERT_TRUE(m_events.postEvent(PowerTurnDue{ANOTHER_START}));
+        m_events.runUntilIdle();
+
+        EXPECT_EQ(m_answering.requests.size(), 1U);
     }
 
     TEST_F(PowerManagerTest, TheGroupIsTheOneOfTheSpec)
@@ -345,13 +408,16 @@ namespace
 
     TEST_F(PowerManagerTest, OneMotorSilentDoesNotLoseTheVoltage)
     {
+        answerEach();
         measuring();
         const std::size_t published = samples().size();
         m_answering.answers[2].clear();
 
         runFor(TEN_SECONDS);
 
-        EXPECT_EQ(samples().size(), published + SAMPLES_IN_TEN_SECONDS);
+        ASSERT_EQ(samples().size(), published + SAMPLES_IN_TEN_SECONDS);
+        // Its report is gone at the end of the first round after its silence.
+        expectEachRound(samples(), published, MEAN_WITHOUT_THE_THIRD);
         EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
         EXPECT_EQ(m_sink.linesWith({"answer dropped"}), 1U);
         EXPECT_EQ(m_sink.linesWith({"WARN", "answer dropped: none came"}), 1U);

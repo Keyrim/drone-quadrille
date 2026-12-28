@@ -152,10 +152,10 @@ hold is counted in frames sent, not in time: it stands still while none leaves.
 
 The ESC answers on one line, its telemetry line, in the bytes of its
 [contract](../../specs/context.md#outside-elements). A turn, made by
-`turnReports()` every 25 ms, judges the bytes received since the turn before as
-the answer of the output asked then, and [asks](#the-frame) the next output: the
-four in turn, each every 100 ms. `esc` waits for no answer: the time between two
-turns is what the ESC has to give it.
+`turnReports()`, judges the bytes received since the turn before as the answer
+of the output asked then, and [asks](#the-frame) the next output: the four in
+turn. `esc` waits for no answer: the time between two turns is what the ESC has
+to give it.
 
 An answer is judged by the first of these that applies, as in
 [esc_answer_decoder.hpp](../../../cpp/lib/esc/include/esc/utilities/esc_answer_decoder.hpp):

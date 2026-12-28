@@ -121,8 +121,6 @@ As built, in
 - No voltage in simulation: the simulated drone has none. TBD; blocked by the
   condition of the [arming](../../specs/scenarios/arming.md#what-the-drone-does)
   on the battery.
-- The temperature, the current, the consumption and the speed of the reports
-  are not published.
 
 ## Rules not followed
 
@@ -132,4 +130,5 @@ None.
 
 - Each ESC measures with its own error: when one does not answer, the mean
   moves a little.
-- The voltage has not been compared with an instrument.
+- The voltage may be off from that of the battery. TBD: by how much; blocked
+  by a measurement on the bench.
