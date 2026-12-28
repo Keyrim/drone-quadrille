@@ -182,7 +182,8 @@ namespace
             return m_telemetry.samplesOf(BATTERY);
         }
 
-        /** @brief One output answers these bytes while measuring: one line, with this reason */
+        /** @brief The third output answers these bytes while measuring: one line, with this reason
+         *         and this output */
         void expectDropLogged(const std::vector<std::uint8_t> &bytes, std::string_view reason)
         {
             measuring();
@@ -191,7 +192,7 @@ namespace
             runFor(SECOND);
 
             EXPECT_EQ(m_sink.linesWith({"answer dropped"}), 1U);
-            EXPECT_EQ(m_sink.linesWith({"WARN", "answer dropped", reason}), 1U);
+            EXPECT_EQ(m_sink.linesWith({"WARN", "answer dropped", reason, ", output 3;"}), 1U);
         }
 
         act::timer::ManualTimerManager m_system;
@@ -342,8 +343,28 @@ namespace
         EXPECT_EQ(m_sink.linesWith({"power"}), 0U);
 
         runFor(REST_OF_HALF_A_MINUTE);
-        EXPECT_EQ(m_sink.linesWith({"INFO", "no voltage from the ESC yet: is it powered?"}), 1U);
+        // 50 rounds of 4 turns, the first turn judging no answer.
+        EXPECT_EQ(m_sink.linesWith({"INFO",
+                                    "no voltage from the ESC yet: is it powered?; dropped: none "
+                                    "came 199, wrong size 0, wrong checksum 0, all zero 0"}),
+                  1U);
         // Nothing else: the answers dropped before MEASURING are not logged.
+        EXPECT_EQ(m_sink.linesWith({"power"}), 1U);
+    }
+
+    TEST_F(PowerManagerTest, AnswersOfAWrongSizeFromTheStartAreCounted)
+    {
+        std::vector<std::uint8_t> bytes = answerAt(VOLTAGE);
+        bytes.push_back(0);
+        m_answering.answers.fill(bytes);
+        start();
+
+        runFor(HALF_A_MINUTE);
+
+        EXPECT_EQ(m_sink.linesWith({"INFO",
+                                    "no voltage from the ESC yet: is it powered?; dropped: none "
+                                    "came 0, wrong size 199, wrong checksum 0, all zero 0"}),
+                  1U);
         EXPECT_EQ(m_sink.linesWith({"power"}), 1U);
     }
 
@@ -420,7 +441,10 @@ namespace
         expectEachRound(samples(), published, MEAN_WITHOUT_THE_THIRD);
         EXPECT_EQ(m_sink.linesWith({"lost"}), 0U);
         EXPECT_EQ(m_sink.linesWith({"answer dropped"}), 1U);
-        EXPECT_EQ(m_sink.linesWith({"WARN", "answer dropped: none came"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"WARN",
+                                    "answer dropped: none came, output 3; the next ones are not "
+                                    "logged"}),
+                  1U);
     }
 
     TEST_F(PowerManagerTest, ADroppedAnswerThatNeverCameIsLoggedOnce)

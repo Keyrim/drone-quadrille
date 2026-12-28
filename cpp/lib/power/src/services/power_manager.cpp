@@ -1,6 +1,7 @@
 #include "power/services/power_manager.hpp"
 
 #include "diag/services/diag_manager.hpp"
+#include "diag/services/log_stream.hpp"
 #include "esc/models/esc_answer_counts.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "power/constants/power_timings.hpp"
@@ -19,6 +20,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -131,8 +133,20 @@ void PowerManager::take(const PowerTurnDue &turnDue)
 
 void PowerManager::logFirstDrop()
 {
-    const Drops drops = DropsOf(m_esc.answerCounts());
-    // One turn judges one answer: one reason at most has grown.
+    const esc::EscCounts counts = m_esc.answerCounts();
+    const Drops drops = DropsOf(counts);
+    // One turn judges one answer: one reason at most has grown, of one output.
+    std::size_t droppedOutput{0};
+    for (std::size_t output = 0; output < counts.size(); ++output)
+    {
+        const esc::EscAnswerCounts &of = counts.at(output);
+        const std::uint32_t dropped = of.none + of.wrongSize + of.wrongChecksum + of.allZero;
+        if (dropped != m_droppedOf.at(output))
+        {
+            droppedOutput = output;
+            m_droppedOf.at(output) = dropped;
+        }
+    }
     std::string_view reason;
     if (drops.none != m_drops.none)
     {
@@ -157,7 +171,9 @@ void PowerManager::logFirstDrop()
     if (!reason.empty() && m_state == PowerState::MEASURING && !m_isDropLogged)
     {
         m_isDropLogged = true;
-        m_logger.warning() << "answer dropped: " << reason << "; the next ones are not logged";
+        // The outputs are counted from 1, as on the board.
+        m_logger.warning() << "answer dropped: " << reason << ", output " << droppedOutput + 1
+                           << "; the next ones are not logged";
     }
 }
 
@@ -191,20 +207,28 @@ void PowerManager::onNoVoltage()
     ++m_silentRounds;
     if (m_state == PowerState::STARTING && m_silentRounds == ROUNDS_BEFORE_NO_ANSWER)
     {
-        m_logger.info() << "no voltage from the ESC yet: is it powered?";
+        // A line that only gives wrong answers is told from an ESC that is not powered.
+        diag::LogStream line = m_logger.info();
+        line << "no voltage from the ESC yet: is it powered?";
+        appendDrops(line);
     }
     else if (m_state == PowerState::MEASURING && m_silentRounds == ROUNDS_BEFORE_LOSS)
     {
         m_state = PowerState::LOST;
         const auto silence = std::chrono::duration_cast<std::chrono::milliseconds>(
             TURN_PERIOD * (ROUNDS_BEFORE_LOSS * TURNS_PER_ROUND));
-        m_logger.warning() << "lost: no voltage for " << silence.count() << " ms, last "
-                           << m_lastVoltage << " V; dropped: none came "
-                           << m_drops.none - m_dropsAtVoltage.none << ", wrong size "
-                           << m_drops.wrongSize - m_dropsAtVoltage.wrongSize << ", wrong checksum "
-                           << m_drops.wrongChecksum - m_dropsAtVoltage.wrongChecksum
-                           << ", all zero " << m_drops.allZero - m_dropsAtVoltage.allZero;
+        diag::LogStream line = m_logger.warning();
+        line << "lost: no voltage for " << silence.count() << " ms, last " << m_lastVoltage << " V";
+        appendDrops(line);
     }
+}
+
+void PowerManager::appendDrops(diag::LogStream &line) const
+{
+    line << "; dropped: none came " << m_drops.none - m_dropsAtVoltage.none << ", wrong size "
+         << m_drops.wrongSize - m_dropsAtVoltage.wrongSize << ", wrong checksum "
+         << m_drops.wrongChecksum - m_dropsAtVoltage.wrongChecksum << ", all zero "
+         << m_drops.allZero - m_dropsAtVoltage.allZero;
 }
 
 } // namespace quadrille::power

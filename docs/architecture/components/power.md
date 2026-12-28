@@ -104,14 +104,14 @@ logical time taken then. A round with none publishes nothing.
 As built, in
 [power_manager.cpp](../../../cpp/lib/power/src/services/power_manager.cpp):
 
-| What                                        | Logged                                                                                                     |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `MEASURING` is entered                      | One info, with the voltage.                                                                                |
-| No voltage yet after 50 rounds, 5 s         | One info, once: the ESC does not answer, is it powered?                                                    |
-| `LOST` is entered                           | One warning, with the last voltage, and the answers dropped since the last round with a voltage by reason. |
-| An answer is dropped while `MEASURING`      | A warning for the first one since the state was entered, with its reason, nothing for the next ones.       |
-| An answer is dropped in another state       | Nothing.                                                                                                   |
-| The reports of the ESC do not start at init | Nothing: [esc](esc.md#the-logs) logs why.                                                                  |
+| What                                        | Logged                                                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `MEASURING` is entered                      | One info, with the voltage.                                                                                         |
+| No voltage yet after 50 rounds, 5 s         | One info, once: the ESC does not answer, is it powered? Then the answers dropped since the start by reason.         |
+| `LOST` is entered                           | One warning, with the last voltage, and the answers dropped since the last round with a voltage by reason.          |
+| An answer is dropped while `MEASURING`      | A warning for the first one since the state was entered, with its reason and its output, nothing for the next ones. |
+| An answer is dropped in another state       | Nothing.                                                                                                            |
+| The reports of the ESC do not start at init | Nothing: [esc](esc.md#the-logs) logs why.                                                                           |
 
 ## Debt
 

@@ -2,6 +2,7 @@
 
 #include "diag/services/logger.hpp"
 #include "esc/models/esc_answer_counts.hpp"
+#include "esc/models/esc_commands.hpp"
 #include "power/types/power_event.hpp"
 #include "power/types/power_state.hpp"
 #include "telemetry/services/telemetry_group.hpp"
@@ -13,6 +14,7 @@
 #include <act_foundation/services/abs_manager.hpp>
 #include <act_timer/timer.hpp>
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +23,7 @@
 namespace quadrille::diag
 {
 class DiagManager;
+class LogStream;
 } // namespace quadrille::diag
 
 namespace quadrille::esc
@@ -136,8 +139,16 @@ class PowerManager : public act::foundation::AbsManager,
      */
     void take(const PowerTurnDue &turnDue);
 
-    /** @brief Log the first answer dropped since MEASURING was entered, with its reason */
+    /** @brief Log the first answer dropped since MEASURING was entered, with its reason and its
+     *         output */
     void logFirstDrop();
+
+    /**
+     * @brief Append the answers dropped, by reason, since the last round with a voltage, or since
+     *        the start with none
+     * @param line The line of log they end
+     */
+    void appendDrops(diag::LogStream &line) const;
 
     /** @brief Publish the voltage of the round, if it has one, and follow the state */
     void endRound();
@@ -170,7 +181,9 @@ class PowerManager : public act::foundation::AbsManager,
     std::uint32_t m_silentRounds{0}; ///< The rounds with no voltage in a row
     float m_lastVoltage{0.0F};       ///< The voltage of the last round that had one, in V
     Drops m_drops;                   ///< The answers dropped at the last turn
-    Drops m_dropsAtVoltage;          ///< The answers dropped at the last round with a voltage
+    /** @brief The answers dropped of each output at the last turn, all reasons together */
+    std::array<std::uint32_t, esc::ESC_OUTPUTS> m_droppedOf{};
+    Drops m_dropsAtVoltage; ///< The answers dropped at the last round with a voltage
     /** @brief Whether a dropped answer was logged since MEASURING was entered: the next ones are
      *         not */
     bool m_isDropLogged{false};

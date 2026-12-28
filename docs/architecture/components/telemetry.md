@@ -349,8 +349,8 @@ between two waits for the signal that stops it. The counters are
 
 ### The memory on the board
 
-`flight-controller-board` takes 107 864 bytes of the 128 KB of RAM, 29 464 of
-`.data` and 78 400 of `.bss`, as `arm-none-eabi-size` prints them:
+`flight-controller-board` takes 107 880 bytes of the 128 KB of RAM, 29 464 of
+`.data` and 78 416 of `.bss`, as `arm-none-eabi-size` prints them:
 
 - 53 284 without telemetry, the components that publish to it, `esc` and `motor`
   ([datalink](datalink.md#the-memory));
@@ -360,7 +360,7 @@ between two waits for the signal that stops it. The counters are
   each, 2 208 for their managers and 1 080 for their active objects; what is
   left holds the I2C bus, their backends, the filter of `attitude` and the
   receive ring of `rc`;
-- 4 552 for `power`: 4 096 for its stack, 240 for its manager and 216 for its
+- 4 568 for `power`: 4 096 for its stack, 256 for its manager and 216 for its
   active object;
 - 1 520 for `esc` and `motor`, which publish nothing: 480 for the backend of the
   ESC, its frames included, 512 for the receive ring of its telemetry line, the
