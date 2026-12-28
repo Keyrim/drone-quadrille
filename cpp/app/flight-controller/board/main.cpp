@@ -165,8 +165,8 @@ constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 5U;
 constexpr std::size_t TELEMETRY_STACK_BYTES = 3072;
 
 /** @brief The depth of the stack of the start-up task, in words: 4 KB. It starts datalink,
- *         telemetry, esc, motor, imu, baro, flight, rc, attitude and power: about 1.6 KB used,
- *         measured on the board with all of them but power */
+ *         telemetry, esc, motor, imu, baro, flight, rc, attitude and power. What it leaves free on
+ *         the board is in docs/architecture/components/telemetry.md */
 constexpr std::size_t START_STACK_DEPTH = 1024;
 
 /** @brief The priority of the start-up task: below the object of datalink, which may run its first
