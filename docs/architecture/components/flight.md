@@ -44,8 +44,8 @@ each change of the state of its link.
 
 It takes the frames and the state of the link from `rc`, and reads the last attitude from
 [attitude](attitude.md#the-setpoint-and-the-last-attitude), for its state and its tilt. It
-gives `attitude` a setpoint, and calls `release()` and `cut()` of
-[motor](motor.md#the-motor-cut). These four calls are made from the thread of `rc`: `attitude`
+gives `attitude` a setpoint, and calls `release()`, `cut()` and `isCut()` of
+[motor](motor.md#the-motor-cut). These five calls are made from the thread of `rc`: `attitude`
 and `motor` allow them from any thread, and none waits for the loop of `attitude`.
 
 In a program that flies, nothing else calls `release()`: what `flight` refuses does not turn.
@@ -105,17 +105,19 @@ landed.
 
 ### The cuts
 
-Once armed, three things disarm the drone, and nothing else does:
+Once armed, four things disarm the drone, and nothing else does:
 
-| What                         | Seen                                                                                     |
-| ---------------------------- | ---------------------------------------------------------------------------------------- |
-| The arm switch is off        | At the first frame that says so.                                                         |
-| The radio is not `RECEIVING` | When `rc` tells it, after its [loss timeout](rc.md#the-link-and-its-loss).               |
-| The attitude is not `READY`  | At the next frame. `attitude` stops the motors by itself [before](attitude.md#the-loop). |
+| What                         | Seen                                                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------ |
+| The arm switch is off        | At the first frame that says so.                                                                       |
+| The radio is not `RECEIVING` | When `rc` tells it, after its [loss timeout](rc.md#the-link-and-its-loss).                             |
+| The motors are cut           | At the next frame. Something else cut them, as `motor` does [after a silence](motor.md#the-motor-cut). |
+| The attitude is not `READY`  | At the next frame. `attitude` stops the motors by itself [before](attitude.md#the-loop).               |
 
-The last two are the [motor cut](../../specs/scenarios/failsafe.md#prerequisite-lost) of acro and of
-angle. Neither the tilt nor the throttle cuts: upside down with the throttle at 0 is a normal move of
-acro. In angle, the tilt will ([debt](#debt)).
+The radio and the attitude make the
+[motor cut](../../specs/scenarios/failsafe.md#prerequisite-lost) of acro and of angle. Neither the
+tilt nor the throttle cuts: upside down with the throttle at 0 is a normal move of acro. In angle,
+the tilt will ([debt](#debt)).
 
 `flight` is the one that cuts when the pilot is lost: a setpoint holds in `attitude` until the
 next one, however old it is.
@@ -219,7 +221,7 @@ What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
   TBD; blocked by what sees the drone take off and land.
 - The limits and the curves are constants. TBD: tuned from the ground; blocked by `params`.
 - `flight` in the program of the board, whose motors stay cut until then. TBD; blocked by the
-  first of the [risks](#risks), and by the [debt of motor](motor.md#debt).
+  [debt of motor](motor.md#debt).
 
 ## Rules not followed
 
@@ -227,12 +229,9 @@ None.
 
 ## Risks
 
-- **A silence of the thrusts turns the motors again with no gesture.** When `attitude` gives
-  `motor` nothing for longer than [the hold](esc.md#the-hold) of `esc`, the motors stop. `flight`
-  does not see it: the drone stays armed, and the motors turn again with the next thrusts. It is
-  an exception to the fresh gesture. TBD: whether such a silence is to cut for good; blocked
-  by the owner's choice, before the first arming of the drone
-  ([motor](motor.md#risks)).
+- **While the loop of `attitude` is stuck, the drone stays armed.** `esc` has stopped the motors
+  after [the hold](esc.md#the-hold), but `motor` cuts them only at the next `apply()`: until the
+  loop is back, or the pilot disarms, `flight` sees no cut, and `armed` stays at 1.
 - **A cut, then a release, within one turn of the loop** of `attitude` is not seen: the motors
   do not stop, and the control keeps the integral of the flight before. A turn lasts 1 ms, and
   10 ms while the IMU is silent. A release comes a frame after the cut at least, 7 ms later, so

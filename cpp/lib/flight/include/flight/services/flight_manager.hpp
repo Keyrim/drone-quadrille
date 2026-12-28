@@ -38,8 +38,8 @@ namespace quadrille::flight
  * The drone starts disarmed. It arms at a frame of the radio with the arm switch on that follows,
  * in the same link, a frame with it off, if at that frame the attitude is READY, the throttle under
  * ARMING_THROTTLE_LIMIT and the tilt under ARMING_TILT_LIMIT; otherwise the switch must go off,
- * then on, again. It disarms on three things only: the arm switch off, a radio that is not
- * RECEIVING, an attitude that is not READY.
+ * then on, again. It disarms on four things only: the arm switch off, a radio that is not
+ * RECEIVING, motors cut by something else, an attitude that is not READY.
  *
  * The mode, acro or angle, is that of the mode switch at the frame that arms, and stays until the
  * drone is disarmed, wherever the switch goes.
@@ -47,7 +47,7 @@ namespace quadrille::flight
  * @note The listener of rc. It has no thread, no queue and no timer: everything is done in
  *       onRcData(), in the thread of rc, which is the only one that uses the manager once started.
  *       What it calls there may be called from any thread: setSetpoint() and lastAttitude() of
- *       attitude, cut() and release() of motor. None of them waits for the loop.
+ *       attitude, cut(), release() and isCut() of motor. None of them waits for the loop.
  * @note Under the node `flight` of telemetry, the group `state` (143 Hz), channels `armed` and
  *       `angle` (1 or 0), tells whether the drone is armed, and in which mode, at each frame and at
  *       each change of the state of the link, at its time, once it is taken. From the first frame
