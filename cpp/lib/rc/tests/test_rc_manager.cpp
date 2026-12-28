@@ -159,6 +159,13 @@ namespace
             pump();
         }
 
+        /** @brief The frames to come are of another radio, taken */
+        void changeSource()
+        {
+            m_backend.changeSource();
+            pump();
+        }
+
         /** @brief Let the system clock run, and take what its timers posted */
         void advance(milliseconds duration)
         {
@@ -371,6 +378,84 @@ namespace
         EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
         advance(ONE_MS);
         EXPECT_EQ(m_first.data.back().state, RcState::LOST);
+    }
+
+    TEST_F(RcManagerTest, AChangeOfSourceLosesTheLinkAtOnce)
+    {
+        receiving();
+        const std::size_t told = m_first.data.size();
+
+        changeSource();
+
+        ASSERT_EQ(m_first.data.size(), told + 1);
+        EXPECT_EQ(m_first.data.back().state, RcState::LOST);
+        EXPECT_FALSE(m_first.data.back().commands.has_value());
+        EXPECT_EQ(m_sink.linesWith({"WARN", "lost", "another radio"}), 1U);
+
+        // The timer of the loss is stopped: it is lost once.
+        advance(SILENCE);
+        EXPECT_EQ(m_first.data.size(), told + 1);
+    }
+
+    TEST_F(RcManagerTest, AChangeOfSourceThenAFrameInTheSameTake)
+    {
+        receiving();
+        const std::size_t told = m_first.data.size();
+        const std::size_t takes = m_backend.takes;
+
+        m_backend.changeSource();
+        m_backend.receive(CHANNELS);
+        pump();
+
+        // The arm switch of the new radio is on: the loss comes before the frame that says so.
+        ASSERT_EQ(m_backend.takes, takes + 1);
+        ASSERT_EQ(m_first.data.size(), told + 3);
+        EXPECT_EQ(m_first.data.at(told).state, RcState::LOST);
+        EXPECT_FALSE(m_first.data.at(told).commands.has_value());
+        EXPECT_EQ(m_first.data.at(told + 1).state, RcState::RECEIVING);
+        EXPECT_FALSE(m_first.data.at(told + 1).commands.has_value());
+        EXPECT_EQ(m_first.data.at(told + 2).state, RcState::RECEIVING);
+        EXPECT_TRUE(m_first.data.at(told + 2).commands.value_or(RcCommands{}).armed);
+
+        // The timer runs again from that frame.
+        advance(JUST_BEFORE_LOSS);
+        EXPECT_EQ(m_first.data.back().state, RcState::RECEIVING);
+        advance(ONE_MS);
+        EXPECT_EQ(m_first.data.back().state, RcState::LOST);
+    }
+
+    TEST_F(RcManagerTest, AChangeOfSourceWithNoLinkSaysNothing)
+    {
+        ASSERT_TRUE(m_manager.init());
+        changeSource();
+        EXPECT_TRUE(m_first.data.empty());
+        EXPECT_EQ(m_sink.linesWith({" rc: "}), 0U);
+
+        frame();
+        lost();
+        const std::size_t told = m_first.data.size();
+        const std::size_t lines = m_sink.linesWith({" rc: "});
+
+        changeSource();
+
+        EXPECT_EQ(m_first.data.size(), told);
+        EXPECT_EQ(m_sink.linesWith({" rc: "}), lines);
+    }
+
+    TEST_F(RcManagerTest, ALossCallThatWaitsBehindAChangeOfSourceIsDropped)
+    {
+        receiving();
+        const std::size_t told = m_first.data.size();
+
+        // The timer ends: it posts its call, which takes the change first once it is handled.
+        m_system.advance(LOSS);
+        m_backend.changeSource();
+        pump();
+
+        ASSERT_EQ(m_first.data.size(), told + 1);
+        EXPECT_EQ(m_first.data.back().state, RcState::LOST);
+        EXPECT_EQ(m_sink.linesWith({"lost"}), 1U);
+        EXPECT_EQ(m_sink.linesWith({"lost", "another radio"}), 1U);
     }
 
     TEST_F(RcManagerTest, TheLostLineCountsTheFramesDropped)

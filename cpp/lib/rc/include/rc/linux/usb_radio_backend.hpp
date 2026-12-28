@@ -1,8 +1,9 @@
 #pragma once
 
 #include "diag/services/logger.hpp"
-#include "rc/linux/usb_radio_map.hpp"
+#include "rc/linux/usb_radio_profile.hpp"
 #include "rc/linux/usb_silence_watch.hpp"
+#include "rc/linux/usb_switches.hpp"
 #include "rc/models/rc_backend_counters.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_backend_listener.hpp"
@@ -15,6 +16,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace quadrille::diag
 {
@@ -34,19 +36,25 @@ class AbsUsbRadioPort;
  * the system clock beats instead, so that a radio whose sticks are still is not lost. The timer
  * only tells the listener: the radio is looked for, held and read in take(), in the thread of rc.
  *
+ * It knows several radios, each by its profile, and reads one: the last one plugged in that is
+ * free. While one is held, it looks each RETRY for one plugged in after it, which takes its place.
+ * Each time it takes a radio, it tells the listener that the source of the frames changes, and the
+ * switches that its buttons play are back to their first position: only what is pressed after the
+ * first report of that radio moves them.
+ *
  * No radio, or one that another program holds, is not a failure: no frame is given, and the backend
- * looks for one again each RETRY. A radio held that has reported nothing yet gives no frame either:
- * where its inputs are is not known until one moves. Nor does a radio held that sends nothing any
- * more, as one switched off with its cable plugged in: it stays held, and its frames start again
- * once it sends, as UsbSilenceWatch tells. The backend logs each change once: no radio, a radio
- * taken, found, silent, that sends again, gone.
+ * looks for one again each RETRY. A radio held gives no frame either in two cases, when its profile
+ * says so: it has reported nothing yet, as where its inputs are is not known until one moves; or it
+ * sends nothing any more, as when it is switched off with its cable plugged in. It then stays held,
+ * and its frames start again once it sends, as UsbSilenceWatch tells. The backend logs each change
+ * once: no radio, a radio taken, found, silent, that sends again, gone.
  */
 class UsbRadioBackend final : public AbsRcBackend
 {
   public:
     /** @brief The time between two frames: the one of iBUS */
     static constexpr act::os::Clock::duration BEAT{std::chrono::milliseconds{7}};
-    /** @brief The time between two looks for a radio, while none is held */
+    /** @brief The time between two looks for a radio, or for a newer one while one is held */
     static constexpr act::os::Clock::duration RETRY{std::chrono::seconds{1}};
 
     /**
@@ -56,12 +64,12 @@ class UsbRadioBackend final : public AbsRcBackend
      * @param diag The logs; must outlive the backend
      * @param port Where the radio is looked for; it must outlive the backend, and is used from the
      *        thread of rc only
-     * @param map The input of each channel, copied
+     * @param profiles The radios known; they must outlive the backend
      */
     UsbRadioBackend(time::Clocks clocks,
                     diag::DiagManager &diag,
                     AbsUsbRadioPort &port,
-                    const UsbRadioMap &map = FS_I6S_MAP);
+                    std::span<const UsbRadioProfile> profiles = USB_RADIO_PROFILES);
 
     /**
      * @brief Start the beat; the first one comes after BEAT
@@ -73,8 +81,9 @@ class UsbRadioBackend final : public AbsRcBackend
     [[nodiscard]] StartResult start(AbsRcBackendListener &listener) override;
 
     /**
-     * @brief Look for a radio if none is held and RETRY has passed, then give a frame if one is
-     *        held, has reported something, and still sends
+     * @brief Look for a radio, or for a newer one, if RETRY has passed, then give a frame if one is
+     *        held and its state is true: it has reported something, and still sends, when its
+     *        profile asks for it
      * @note Called in the thread of rc, once start() returned.
      */
     void take() override;
@@ -100,11 +109,19 @@ class UsbRadioBackend final : public AbsRcBackend
         HELD     ///< Held, and read at each beat
     };
 
-    /** @brief Look for a radio, unless RETRY has not passed since the last look */
+    /** @brief Look for a radio, or for a newer one than the one held, unless RETRY has not passed
+     *         since the last look */
     void look();
+
+    /** @brief Look for a radio while none is held, and log what changed */
+    void lookForAny();
+
+    /** @brief A radio was just taken: forget the one before, tell the listener, and log it */
+    void onTaken();
 
     /**
      * @brief Tell whether the radio held still sends, and log when that changes
+     * @note For a radio that sends while it is still only.
      * @return Whether it does
      */
     [[nodiscard]] bool isSending();
@@ -112,7 +129,7 @@ class UsbRadioBackend final : public AbsRcBackend
     act::timer::AbsTimerManager &m_timers; ///< The system clock
     diag::Logger m_logger;
     AbsUsbRadioPort &m_port;
-    UsbRadioMap m_map;
+    std::span<const UsbRadioProfile> m_profiles;
     AbsRcBackendListener *m_listener{nullptr};
 
     // Of the thread of rc.
@@ -120,6 +137,7 @@ class UsbRadioBackend final : public AbsRcBackend
     std::optional<act::os::Clock::time_point> m_lastLook; ///< Empty before the first one
     std::uint32_t m_frames{0};                            ///< The frames given
     UsbSilenceWatch m_silence;                            ///< Of the radio held
+    UsbSwitches m_switches;                               ///< Those that its buttons play
     bool m_wasSending{false};   ///< Whether the radio held sent something at the last beat
     bool m_isSaidSilent{false}; ///< Whether the radio held was logged as silent
 

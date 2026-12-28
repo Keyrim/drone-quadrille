@@ -1,12 +1,13 @@
 // flight-controller, sim variant: the flight software on the laptop, the hardware played by
-// Gazebo, but for the radio of the pilot, plugged into the laptop by USB. Its logs go to its
-// console, and to the backend through the reliable delivery, and so does its telemetry. rc, imu,
-// baro and attitude run in the steps of the simulation: rc reads the radio, imu the simulated IMU
-// and compass, baro the simulated barometer, attitude takes the samples of imu. flight, called by
-// rc, arms the drone and gives the sticks to attitude, which gives four thrusts to motor at each
-// sample. sim publishes the exact state of the drone, which no component reads. With no radio, or
-// one that another program holds, it runs all the same, and no motor turns. It runs until SIGINT or
-// SIGTERM, and ends too when its link with Gazebo ends.
+// Gazebo, but for the radio of the pilot, or a gamepad, plugged into the laptop by USB: the last
+// one plugged in flies. Its logs go to its console, and to the backend through the reliable
+// delivery, and so does its telemetry. rc, imu, baro and attitude run in the steps of the
+// simulation: rc reads the radio, imu the simulated IMU and compass, baro the simulated barometer,
+// attitude takes the samples of imu. flight, called by rc, arms the drone and gives the sticks to
+// attitude, which gives four thrusts to motor at each sample. sim publishes the exact state of the
+// drone, which no component reads. With no radio, or one that another program holds, it runs all
+// the same, and no motor turns. It runs until SIGINT or SIGTERM, and ends too when its link with
+// Gazebo ends.
 //
 // Usage: flight-controller-sim [--filter simple|kalman]
 //   --filter  the filter of attitude that flies, simple when it is not given; the other one is
@@ -38,7 +39,7 @@ namespace
 
 constexpr std::string_view PROGRAM = "flight-controller-sim";
 
-/** @brief The pilot of the radio plugged in by USB, who flies until a signal */
+/** @brief The pilot of the radio, or of the gamepad, plugged in by USB, who flies until a signal */
 class UsbPilot final : public quadrille::AbsSimPilot
 {
   public:

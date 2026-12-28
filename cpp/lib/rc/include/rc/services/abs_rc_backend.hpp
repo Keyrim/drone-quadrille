@@ -34,7 +34,8 @@ class AbsRcBackend
     /**
      * @brief Decodes the bytes received since the last call
      * @note Called in the thread of rc, and only once start() returned OK: onFrame() is called
-     *       for each valid frame, onFrameDropped() for each frame with a wrong checksum.
+     *       for each valid frame, onFrameDropped() for each frame with a wrong checksum,
+     *       onSourceChanged() before the first frame of another radio.
      */
     virtual void take() = 0;
 

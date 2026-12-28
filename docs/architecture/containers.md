@@ -71,8 +71,8 @@ to the backend in the drone data, to be recorded with the flight: the backend
 reads nothing from Gazebo
 ([ADR-0010](../decisions/0010-the-exact-state-through-the-simulated-drone.md)).
 
-The flight controller reads the FPV radio itself, plugged into the laptop: one
-radio flies one drone
+The flight controller reads the FPV radio, or a gamepad, itself, plugged into
+the laptop: one radio flies one drone
 ([ADR-0009](../decisions/0009-the-radio-read-by-the-simulated-drone.md)). A
 simulated drone may be flown by a [file of stick moves](../process/sequences.md)
 instead.
@@ -89,7 +89,7 @@ flowchart LR
     subgraph browser[Browser]
         WP[web page]
     end
-    R([FPV radio]) -->|"sticks [USB joystick]"| FC
+    R([FPV radio or gamepad]) -->|"sticks [USB joystick]"| FC
     FC <-->|"time, sensors, exact state, motor commands [Unix socket]"| GZ([Gazebo])
     BE <-->|"drone data [UDP, localhost]"| FC
     BE <-->|"page, actions [HTTP, WebSocket]"| WP

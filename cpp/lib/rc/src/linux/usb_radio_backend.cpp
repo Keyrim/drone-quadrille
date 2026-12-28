@@ -3,7 +3,7 @@
 #include "diag/services/diag_manager.hpp"
 #include "rc/linux/abs_usb_radio_port.hpp"
 #include "rc/linux/usb_radio_channels.hpp"
-#include "rc/linux/usb_radio_map.hpp"
+#include "rc/linux/usb_radio_profile.hpp"
 #include "rc/linux/usb_radio_state.hpp"
 #include "rc/models/rc_backend_counters.hpp"
 #include "rc/services/abs_rc_backend.hpp"
@@ -13,17 +13,19 @@
 #include <act_os/clock.hpp>
 #include <act_timer/timer.hpp>
 
+#include <span>
+
 namespace quadrille::rc
 {
 
 UsbRadioBackend::UsbRadioBackend(time::Clocks clocks,
                                  diag::DiagManager &diag,
                                  AbsUsbRadioPort &port,
-                                 const UsbRadioMap &map)
+                                 std::span<const UsbRadioProfile> profiles)
     : m_timers(clocks.system),
       m_logger(diag.createLogger("rc")),
       m_port(port),
-      m_map(map)
+      m_profiles(profiles)
 {
 }
 
@@ -39,10 +41,7 @@ AbsRcBackend::StartResult UsbRadioBackend::start(AbsRcBackendListener &listener)
 
 void UsbRadioBackend::take()
 {
-    if (m_radio != Radio::HELD)
-    {
-        look();
-    }
+    look();
     if (m_radio != Radio::HELD)
     {
         return;
@@ -55,12 +54,20 @@ void UsbRadioBackend::take()
         m_logger.warning() << "radio gone";
         return;
     }
+    // Not null: a radio is held.
+    const UsbRadioProfile &profile = *m_port.profile();
     // Asked at each beat, a state read or not: a silence is told by what comes between two beats.
-    const bool isStateTrue = isSending();
+    const bool isStateTrue = !profile.sendsWhileStill || isSending();
     if (result == AbsUsbRadioPort::ReadResult::OK && isStateTrue)
     {
         ++m_frames;
-        m_listener->onFrame(channelsOf(state, m_map));
+        // Before its first report, a button held reads as up: the first state after it is the one
+        // that the presses are told from, so that none is made of a button held all along.
+        if (m_port.hasReported())
+        {
+            m_switches.update(state, profile.map);
+        }
+        m_listener->onFrame(channelsOf(state, profile.map, m_switches.positions()));
     }
     // Else no frame, rather than one that is not true: rc then has no link.
 }
@@ -87,16 +94,24 @@ void UsbRadioBackend::look()
         return;
     }
     m_lastLook = now;
+    if (m_radio != Radio::HELD)
+    {
+        lookForAny();
+    }
+    else if (m_port.openNewer(m_profiles) == AbsUsbRadioPort::OpenResult::OK)
+    {
+        onTaken();
+    }
+    // Else the one held goes on, whatever kept a newer one from being held: nothing changed.
+}
 
+void UsbRadioBackend::lookForAny()
+{
     const Radio before = m_radio;
-    switch (m_port.open(m_map))
+    switch (m_port.open(m_profiles))
     {
         case AbsUsbRadioPort::OpenResult::OK:
-            m_radio = Radio::HELD;
-            m_silence.restart();
-            m_wasSending = false;
-            m_isSaidSilent = false;
-            m_logger.info() << "radio found, move a stick if it stays silent: " << m_port.name();
+            onTaken();
             break;
         case AbsUsbRadioPort::OpenResult::NONE:
             m_radio = Radio::NONE;
@@ -115,6 +130,17 @@ void UsbRadioBackend::look()
             }
             break;
     }
+}
+
+void UsbRadioBackend::onTaken()
+{
+    m_radio = Radio::HELD;
+    m_silence.restart();
+    m_switches.restart();
+    m_wasSending = false;
+    m_isSaidSilent = false;
+    m_listener->onSourceChanged();
+    m_logger.info() << "radio found, move a stick if it stays silent: " << m_port.name();
 }
 
 bool UsbRadioBackend::isSending()

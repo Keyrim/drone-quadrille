@@ -15,6 +15,7 @@ owner's approval.
 - [GPS](#gps)
 - [ESC](#esc)
 - [RC receiver and FPV radio](#rc-receiver-and-fpv-radio)
+- [Gamepad](#gamepad)
 - [Laptop](#laptop)
 - [Wiring](#wiring)
 
@@ -33,6 +34,7 @@ four motors are behind the ESC.
 | ESC                     | T-Motor Velox V45A V2, 4-in-1, BLHeli_32         | No            | One                    |
 | RC receiver             | FlySky FS-A8S                                    | No            | One                    |
 | FPV radio               | FlySky FS-i6S                                    | No            | One                    |
+| Gamepad                 | Microsoft Xbox Series S or X, in simulation only | No            | One                    |
 | Laptop                  | A PC                                             | Yes           | Any                    |
 
 ## Flight controller board
@@ -188,19 +190,18 @@ its [datasheet](https://evelta.com/content/datasheets/450-FS-A8S.pdf).
 
 The radio, over USB, is a standard HID joystick with 6 axes and 10 buttons,
 named `Flysky BG-i6S emulator`. Each axis is declared from 0 to 254, and goes
-from 21 to 232 only: seen on the throttle and on switch A, and close to it at
-the high end of the other sticks. Their low end was not measured, and is taken
-to be 21 too. Measured with `rc-usb-check`
-([tests](../process/tests.md#manual-tests)):
+from 21 to 232 only, or close to it. Measured with `rc-usb-check`
+([tests](../process/tests.md#manual-tests)), on 2026-12-24 and 2026-12-28, each
+end being the farthest value seen:
 
-| Moved         | Input    | Raw values                                  |
-| ------------- | -------- | ------------------------------------------- |
-| Roll stick    | `ABS_X`  | About 127 at rest, more to the right.       |
-| Pitch stick   | `ABS_Y`  | About 127 at rest, more forward.            |
-| Throttle      | `ABS_Z`  | 21 stick down, 232 stick up.                |
-| Yaw stick     | `ABS_RX` | 127 at rest, more to the right.             |
-| Switch A      | `ABS_RY` | 21 off, 232 on; button `0x120` pressed off. |
-| Nothing       | `ABS_RZ` | 21. Channel 6, not moved yet.               |
+| Moved       | Input    | Raw values                                                                |
+| ----------- | -------- | ------------------------------------------------------------------------- |
+| Roll stick  | `ABS_X`  | About 127 at rest, 22 to the left, 232 to the right.                      |
+| Pitch stick | `ABS_Y`  | About 127 at rest, 21 back, 230 forward.                                  |
+| Throttle    | `ABS_Z`  | 21 stick down, 232 stick up.                                              |
+| Yaw stick   | `ABS_RX` | About 127 at rest, 27 to the left, 230 to the right.                      |
+| Switch A    | `ABS_RY` | 21 off, 232 on; button `0x120` pressed off.                               |
+| Switch B    | `ABS_RZ` | 21, 127 in the middle, 232; button `0x122` pressed at 21, `0x121` at 232. |
 
 It makes 10 USB transfers a second, its sticks still or not, 98 to 106 ms apart, so
 its sticks are read no more often. Switched off with its cable plugged in, it makes
@@ -223,6 +224,31 @@ The settings of the radio and of the receiver that `rc` expects:
   FS-i6S, the roll and the yaw, channels 1 and 4, are reversed;
 - the failsafe off on every channel, so that the receiver falls silent when
   the radio is off, which `rc` sees as a loss of the link.
+
+## Gamepad
+
+An Xbox Series gamepad, plugged into the laptop by USB, flies a simulated drone in the place of
+the radio. Linux reads it with its driver `xpad`, and names it
+`Microsoft Xbox Series S|X Controller`, `045e:0b12`. Each stick is declared from -32768 to 32767,
+each trigger from 0 to 1023. What [rc](../architecture/components/rc.md#the-usb-radio) reads of it:
+
+| Moved                    | Input    | Raw values                                             |
+| ------------------------ | -------- | ------------------------------------------------------ |
+| Right stick, to the side | `ABS_RX` | -1701 to 1955 at rest, more to the right.              |
+| Right stick, up and down | `ABS_RY` | -1462 to 1484 at rest, less when it is pushed forward. |
+| Right trigger            | `ABS_RZ` | 0 released, 1023 pressed.                              |
+| Left stick, to the side  | `ABS_X`  | -882 to 645 at rest, more to the right.                |
+| Left stick, up and down  | `ABS_Y`  | -1372 to 1859 at rest. Not read by `rc`.               |
+| LB, on the left          | `BTN_TL` | Button `0x136`, pressed or not.                        |
+| Y                        | `BTN_Y`  | Button `0x134`, pressed or not.                        |
+
+Measured on 2026-12-28 with `rc-usb-check` ([tests](../process/tests.md#manual-tests)): the sticks
+that `rc` reads and the right trigger reach the two ends of their range. A stick let go does not
+come back to the same place each time, nor to 0: the values at rest are the farthest ones seen over
+the test, each stick released several times. Still, the gamepad made 1 USB transfer in 25 s, seen the
+same day, with the count that Linux keeps in the file `urbnum` of the device.
+
+An Xbox 360 gamepad has triggers from 0 to 255: `rc` refuses it.
 
 ## Laptop
 

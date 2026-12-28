@@ -49,7 +49,7 @@ start_program() {
     "$program" </dev/null &
     pid=$!
     echo "fly.sh: Enter puts the drone back, Ctrl-C ends."
-    echo "fly.sh: to arm: move a stick, throttle down, then the arm switch (A) off, then on."
+    echo "fly.sh: to arm: move a stick, throttle down, then switch A off and on; on a gamepad, LB."
 }
 
 check_gazebo() {

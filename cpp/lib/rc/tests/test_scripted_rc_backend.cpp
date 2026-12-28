@@ -121,6 +121,11 @@ namespace
             ADD_FAILURE() << "a script drops no frame";
         }
 
+        void onSourceChanged() override
+        {
+            ADD_FAILURE() << "a script is the only radio";
+        }
+
         std::function<void()> whenTold{[] {}}; ///< Run at each beat
         std::vector<RcChannels> frames;        ///< The frames, in order
     };

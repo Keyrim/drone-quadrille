@@ -34,7 +34,7 @@ block-beta
     space:3 esc space:3
     space:7
     IMU(["IMU, compass"]) BARO(["Barometer"]) GPS(["GPS"]) ESC(["ESC"])
-    space:2 RX(["RC receiver<br/>or FPV radio"])
+    space:2 RX(["RC receiver,<br/>FPV radio<br/>or gamepad"])
 
     BROWSER <--> ui
     recorder -- "recorded flight" --> ui
@@ -73,8 +73,8 @@ carried by `datalink`. On the simulation platform, `sim` takes the place of
 the hardware under `imu`, `baro`, `gps` and `esc`, and passes the exact state
 of the drone to `recorder` through `telemetry`
 ([ADR-0010](../decisions/0010-the-exact-state-through-the-simulated-drone.md));
-`rc` reads the FPV radio itself, plugged into the laptop, in place of the RC
-receiver
+`rc` reads the FPV radio, or a gamepad, itself, plugged into the laptop, in
+place of the RC receiver
 ([ADR-0009](../decisions/0009-the-radio-read-by-the-simulated-drone.md)).
 
 ```mermaid

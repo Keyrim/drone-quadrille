@@ -115,6 +115,10 @@ class RcManager : public act::foundation::AbsManager,
     /** @brief In the thread, from take(): a frame dropped; counted, the first one logged */
     void onFrameDropped() override;
 
+    /** @brief In the thread, from take(): the next frames are of another radio; the link of the one
+     *         before is lost at once, if it was RECEIVING */
+    void onSourceChanged() override;
+
     /**
      * @brief Post an event that must not be lost: a refusal is an assertion, as the capacity holds
      *        every event that can wait
@@ -130,7 +134,7 @@ class RcManager : public act::foundation::AbsManager,
 
     /**
      * @brief Take the frames that came first, then lose the link, unless the timer was started
-     *        again since or the link is not RECEIVING
+     *        again or stopped since, or the link is not RECEIVING
      * @param timeout The call of the timer, with the number of its start
      */
     void take(const RcLossTimeout &timeout);
