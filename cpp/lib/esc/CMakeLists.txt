@@ -7,11 +7,13 @@ add_library(quadrille-esc STATIC
     src/services/dshot_pacer.cpp
     src/services/dshot_request.cpp
     src/services/esc_manager.cpp
+    src/services/esc_report_line.cpp
     src/utilities/dshot_frame.cpp
+    src/utilities/esc_answer_decoder.cpp
 )
 target_include_directories(quadrille-esc PUBLIC include)
 target_link_libraries(quadrille-esc
-    PUBLIC act_os quadrille-diag
+    PUBLIC act_os quadrille-diag quadrille-uart
     PRIVATE quadrille-warnings
 )
 
@@ -36,11 +38,13 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_dshot_frame.cpp
             tests/test_dshot_pacer.cpp
             tests/test_dshot_request.cpp
+            tests/test_esc_answer_decoder.cpp
             tests/test_esc_manager.cpp
+            tests/test_esc_report_line.cpp
             tests/test_motor_sequence.cpp
         LIBS quadrille-esc esc-check quadrille-diag-linux
     )
-    target_include_directories(esc-tests PRIVATE tests ../diag/tests)
+    target_include_directories(esc-tests PRIVATE tests ../diag/tests ../uart/tests)
 endif()
 
 if(QUADRILLE_NODE STREQUAL "stm32f405")
