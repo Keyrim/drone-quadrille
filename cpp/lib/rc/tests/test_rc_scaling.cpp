@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+
 namespace quadrille::rc
 {
 
@@ -75,9 +77,9 @@ TEST(RcScaling, ValuesBeyondTheEndsAreHeld)
 TEST(RcScaling, TheArmThresholdIsStrict)
 {
     RcChannels channels = restingChannels();
-    channels.at(4) = 1500;
+    channels.at(4) = 1750;
     EXPECT_FALSE(scaling::commandsOf(channels).armed);
-    channels.at(4) = 1501;
+    channels.at(4) = 1751;
     EXPECT_TRUE(scaling::commandsOf(channels).armed);
 }
 
@@ -86,12 +88,25 @@ TEST(RcScaling, TheModeThresholdIsStrict)
     RcChannels channels = restingChannels();
     channels.at(5) = 1000;
     EXPECT_FALSE(scaling::commandsOf(channels).angle);
-    channels.at(5) = 1500;
+    channels.at(5) = 1750;
     EXPECT_FALSE(scaling::commandsOf(channels).angle);
-    channels.at(5) = 1501;
+    channels.at(5) = 1751;
     EXPECT_TRUE(scaling::commandsOf(channels).angle);
     channels.at(5) = 2000;
     EXPECT_TRUE(scaling::commandsOf(channels).angle);
+}
+
+TEST(RcScaling, ASwitchInTheMiddleIsNotOn)
+{
+    // A radio does not give its middle at 1500 exactly: the FS-i6S gives 1502 over USB.
+    for (const std::uint16_t middle : {1498, 1500, 1502, 1550})
+    {
+        RcChannels channels = restingChannels();
+        channels.at(4) = middle;
+        channels.at(5) = middle;
+        EXPECT_FALSE(scaling::commandsOf(channels).armed) << middle;
+        EXPECT_FALSE(scaling::commandsOf(channels).angle) << middle;
+    }
 }
 
 TEST(RcScaling, EachSwitchHasItsChannel)

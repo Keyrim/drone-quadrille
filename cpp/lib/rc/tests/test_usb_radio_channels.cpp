@@ -249,6 +249,16 @@ namespace
         EXPECT_GT(commands.yaw, 0.95F);
     }
 
+    TEST(UsbRadioChannels, TheSwitchesOfTheFsI6sInTheMiddleAreNotOn)
+    {
+        // The three positions of switch B, as measured; switch A goes through the middle.
+        EXPECT_FALSE(commandsOfFsI6s({127, 127, 21, 127, 21, 21}).angle);
+        EXPECT_FALSE(commandsOfFsI6s({127, 127, 21, 127, 21, 127}).angle);
+        EXPECT_TRUE(commandsOfFsI6s({127, 127, 21, 127, 21, 232}).angle);
+        EXPECT_FALSE(commandsOfFsI6s({127, 127, 21, 127, 127, 21}).armed);
+        EXPECT_TRUE(commandsOfFsI6s({127, 127, 21, 127, 232, 21}).armed);
+    }
+
     TEST(UsbRadioChannels, TheSticksOfTheFsI6sHaveNoDeadZone)
     {
         // The center of its travel, 21 to 232, is between 126 and 127.

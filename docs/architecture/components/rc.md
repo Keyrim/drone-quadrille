@@ -78,10 +78,15 @@ The commands are made from the channels of a frame by
 - roll, pitch and yaw: (µs − 1500) / 500;
 - throttle: (µs − 1000) / 1000;
 - each held within its range, as a radio may go past its ends;
-- the arm switch armed strictly above 1500 µs: a switch in the center is
+- the arm switch armed strictly above 1750 µs: a switch in the center is
   not armed;
-- the mode switch in angle strictly above 1500 µs, else in acro: an input
+- the mode switch in angle strictly above 1750 µs, else in acro: an input
   that is missing reads 1000 µs, so acro, the mode that needs no attitude.
+
+The two thresholds are halfway between the center and the high end, and not at
+the center: a radio does not give it at 1500 µs exactly. The middle of switch B
+of the FS-i6S reads 1502 µs over USB
+([hardware](../../hardware/hardware.md#rc-receiver-and-fpv-radio)).
 
 No dead band and no expo: they are choices of the flight, not of the
 radio. The sticks of a gamepad, which do not come back to their center, have a
@@ -96,8 +101,8 @@ until `params` exists ([debt](#debt)):
 | `ARM_CHANNEL`                                                      | 5                             | The arm switch, switch A of the radio.                                                   |
 | `MODE_CHANNEL`                                                     | 6                             | The mode switch, switch B of the radio.                                                  |
 | `CHANNEL_MIN_US`, `CHANNEL_CENTER_US`, `CHANNEL_MAX_US`            | 1000, 1500, 2000 µs           | The ends of the sticks of the radio, as set.                                             |
-| `ARM_THRESHOLD_US`                                                 | 1500 µs, armed strictly above | The center: a switch in the center is not armed.                                         |
-| `MODE_THRESHOLD_US`                                                | 1500 µs, angle strictly above | The center: a switch in the center asks for acro.                                        |
+| `ARM_THRESHOLD_US`                                                 | 1750 µs, armed strictly above | Over the center: a switch in the center is not armed.                                    |
+| `MODE_THRESHOLD_US`                                                | 1750 µs, angle strictly above | Over the center: a switch in the center asks for acro.                                   |
 | `LOSS_TIMEOUT`                                                     | 200 ms, on the system clock   | The loss timeout of the [failsafe](../../specs/scenarios/failsafe.md#prerequisite-lost). |
 
 The order of the sticks, their signs and the channels of the switches are
