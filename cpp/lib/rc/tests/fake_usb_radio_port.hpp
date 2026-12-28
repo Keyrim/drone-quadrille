@@ -35,7 +35,7 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         {
             return OpenResult::TAKEN;
         }
-        m_isHeld = true;
+        hold();
         return OpenResult::OK;
     }
 
@@ -52,7 +52,7 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         m_newer.reset();
         plug(newer.state);
         profileIndex = newer.profile;
-        m_isHeld = true;
+        hold();
         return OpenResult::OK;
     }
 
@@ -64,12 +64,30 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         {
             return ReadResult::GONE;
         }
-        if (!m_hasReported && profile()->needsFirstReport)
+        if (profile()->needsFirstReport)
         {
-            return ReadResult::WAITING;
+            m_hasReported = m_isReporting;
+            if (!m_hasReported)
+            {
+                return ReadResult::WAITING;
+            }
+            state = *m_plugged;
+            return ReadResult::OK;
         }
-        state = *m_plugged;
+        // One that is not waited for goes through the worst order, whatever the test: it is read
+        // before its first report, then as that report comes, after the port asked whether there
+        // was one, then once the port knows of it.
+        const bool isReportThere = m_isReporting && m_isRead;
+        state = isReportThere ? *m_plugged : BeforeAnyReport(*m_plugged);
+        m_hasReported = isReportThere && m_isReportRead;
+        m_isReportRead = isReportThere;
+        m_isRead = true;
         return ReadResult::OK;
+    }
+
+    [[nodiscard]] bool hasReported() const override
+    {
+        return m_isHeld && m_hasReported;
     }
 
     [[nodiscard]] const UsbRadioProfile *profile() const override
@@ -87,25 +105,30 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         return m_isHeld ? transferCount : std::nullopt;
     }
 
-    /** @brief Plug a radio in, free, which reports at once, or move the inputs of the one plugged
-     *         in, which reports them */
+    /**
+     * @brief Plug a radio in, free, which reports as soon as it is held, or move the inputs of the
+     *        one plugged in, which reports them
+     * @note One that is not waited for is read twice before hasReported() tells it: first with what
+     *       Linux knows of it before any report, no button down.
+     * @param state Where its inputs are
+     */
     void plug(const UsbRadioState &state)
     {
         m_plugged = state;
         m_isTaken = false;
-        m_hasReported = true;
+        m_isReporting = true;
     }
 
     /**
      * @brief Plug a radio in, free, which reports nothing until plug() moves its inputs
-     * @param state What Linux knows of it meanwhile, which read() gives only when its profile says
-     *        that it may be trusted
+     * @param state Where its inputs are, which Linux does not know: read() gives no button down
+     *        and each axis at 0 meanwhile, or WAITING, as its profile says
      */
     void plugSilent(const UsbRadioState &state = {})
     {
         m_plugged = state;
         m_isTaken = false;
-        m_hasReported = false;
+        m_isReporting = false;
     }
 
     /** @brief Plug a radio in, held by another program */
@@ -148,11 +171,38 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         std::size_t profile{}; ///< The profile that it fits
     };
 
+    /** @brief What Linux knows of a radio before its first report: the ranges of its axes only */
+    static UsbRadioState BeforeAnyReport(const UsbRadioState &inputs)
+    {
+        UsbRadioState state;
+        for (std::size_t code = 0; code < inputs.axes.size(); ++code)
+        {
+            const std::optional<UsbAxis> &axis = inputs.axes.at(code);
+            if (axis.has_value())
+            {
+                state.axes.at(code) = {.value = 0, .min = axis->min, .max = axis->max};
+            }
+        }
+        return state;
+    }
+
+    /** @brief Hold the radio plugged in, of which nothing was read yet */
+    void hold()
+    {
+        m_isHeld = true;
+        m_isRead = false;
+        m_isReportRead = false;
+        m_hasReported = false;
+    }
+
     std::optional<Newer> m_newer;           ///< Empty when none is there, or once it is held
     std::optional<UsbRadioState> m_plugged; ///< The state of the radio; empty when none is there
     bool m_isTaken{false};                  ///< Whether another program holds it
     bool m_isHeld{false};                   ///< Whether open() took it, until it is gone
-    bool m_hasReported{false};              ///< Whether it reported where its inputs are
+    bool m_isReporting{false};              ///< Whether it reports where its inputs are
+    bool m_isRead{false};                   ///< Whether it was read since it is held
+    bool m_isReportRead{false};             ///< Whether the last read gave what it reported
+    bool m_hasReported{false};              ///< What hasReported() gives
 };
 
 } // namespace quadrille::rc

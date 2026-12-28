@@ -6,9 +6,10 @@
 // range, the codes of the buttons pressed, the 14 channels that rc makes of them, in microseconds,
 // and the commands that it makes of the channels. Those of a joystick that rc does not take are
 // made with FS_I6S_MAP. The codes are those of linux/input-event-codes.h. The lines start once the
-// radio has reported something, when what Linux knows of it before may be false. It says when it
-// waits for that, when there is no radio, when another program holds it and when it is gone; it
-// runs until SIGINT or SIGTERM (docs/process/tests.md).
+// radio has reported something, when its profile asks for it; else at once, and a press of a button
+// then counts once it has. It says when it waits for the lines to start, when there is no radio,
+// when another program holds it and when it is gone; it runs until SIGINT or SIGTERM
+// (docs/process/tests.md).
 //
 // Usage: rc-usb-check
 
@@ -165,7 +166,11 @@ class RadioReader
     {
         const quadrille::rc::UsbRadioMap &map =
             m_isRadio ? m_port.profile()->map : quadrille::rc::FS_I6S_MAP;
-        m_switches.update(state, map);
+        // As rc: before that, a button held reads as up, and would make a press.
+        if (m_port.hasReported())
+        {
+            m_switches.update(state, map);
+        }
         if (m_reads % LINE_PERIODS == 0)
         {
             m_console.write(

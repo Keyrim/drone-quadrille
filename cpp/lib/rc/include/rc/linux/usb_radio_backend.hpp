@@ -39,7 +39,8 @@ class AbsUsbRadioPort;
  * It knows several radios, each by its profile, and reads one: the last one plugged in that is
  * free. While one is held, it looks each RETRY for one plugged in after it, which takes its place.
  * Each time it takes a radio, it tells the listener that the source of the frames changes, and the
- * switches that its buttons play are back to their first position.
+ * switches that its buttons play are back to their first position: only what is pressed after the
+ * first report of that radio moves them.
  *
  * No radio, or one that another program holds, is not a failure: no frame is given, and the backend
  * looks for one again each RETRY. A radio held gives no frame either in two cases, when its profile

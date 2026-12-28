@@ -26,7 +26,7 @@ class AbsUsbRadioPort
     /** @brief The outcome of read() */
     enum class ReadResult : std::uint8_t
     {
-        OK,      ///< The state is that of the radio
+        OK,      ///< The state is that of the radio, as far as hasReported() says
         WAITING, ///< The radio has reported nothing yet since it was opened, and its profile says
                  ///< that its state is not known before
         GONE     ///< The radio is gone, and closed; or none is held
@@ -58,6 +58,16 @@ class AbsUsbRadioPort
      * @return OK, or why there is no state
      */
     [[nodiscard]] virtual ReadResult read(UsbRadioState &state) = 0;
+
+    /**
+     * @brief Tell whether the radio held had reported something, since it was opened, when read()
+     *        last asked where its inputs are
+     * @note Before that, a button held reads as up, whatever the profile says: the state that
+     *       follows would make a press of it. A report that comes while read() runs is told at the
+     *       next read().
+     * @return Whether it had; false when none is held
+     */
+    [[nodiscard]] virtual bool hasReported() const = 0;
 
     /**
      * @brief Tell which radio is held

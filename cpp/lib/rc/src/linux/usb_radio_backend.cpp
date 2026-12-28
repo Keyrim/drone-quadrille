@@ -61,7 +61,12 @@ void UsbRadioBackend::take()
     if (result == AbsUsbRadioPort::ReadResult::OK && isStateTrue)
     {
         ++m_frames;
-        m_switches.update(state, profile.map);
+        // Before its first report, a button held reads as up: the first state after it is the one
+        // that the presses are told from, so that none is made of a button held all along.
+        if (m_port.hasReported())
+        {
+            m_switches.update(state, profile.map);
+        }
         m_listener->onFrame(channelsOf(state, profile.map, m_switches.positions()));
     }
     // Else no frame, rather than one that is not true: rc then has no link.

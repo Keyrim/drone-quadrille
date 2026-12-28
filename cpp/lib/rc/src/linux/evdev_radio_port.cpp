@@ -195,7 +195,8 @@ namespace
      * @brief Tell, without waiting, whether a radio has reported something since it was opened
      * @note The kernel answers POLLIN once the events of a whole report are there. Nothing reads
      *       them, then nor later: where the inputs are is asked instead, and the kernel drops the
-     *       oldest events by itself.
+     *       oldest events by itself. To ask which buttons are pressed drops those of the buttons,
+     *       but never the end of the first report: this still answers OK after it.
      * @return OK when it has, WAITING when it has not, GONE when it is gone
      */
     ReadResult firstReport(int device)
@@ -216,7 +217,7 @@ namespace
 
     /**
      * @brief Ask where the inputs of a radio are
-     * @param device The radio, which has reported
+     * @param device The radio
      * @param axes The axes that it has
      * @param state Set only when it is OK
      * @return OK, or GONE
@@ -275,13 +276,21 @@ AbsUsbRadioPort::ReadResult EvdevRadioPort::read(UsbRadioState &state)
     {
         return ReadResult::GONE;
     }
+    ReadResult result = ReadResult::OK;
     // Asked until it has reported, and never again as long as it is held: a radio that is still
-    // reports nothing.
-    const bool isStateTrue = m_radio->hasReported || !m_radio->profile->needsFirstReport;
-    ReadResult result = isStateTrue ? ReadResult::OK : firstReport(m_radio->device);
+    // reports nothing. Asked before the state is: a report that comes between the two is in the
+    // state, and is told at the next read only, so what it changed is never taken for a press.
+    if (!m_radio->hasReported)
+    {
+        result = firstReport(m_radio->device);
+        m_radio->hasReported = result == ReadResult::OK;
+        if (result == ReadResult::WAITING && !m_radio->profile->needsFirstReport)
+        {
+            result = ReadResult::OK;
+        }
+    }
     if (result == ReadResult::OK)
     {
-        m_radio->hasReported = true;
         result = readInputs(m_radio->device, m_radio->axes, state);
     }
     if (result == ReadResult::GONE)
@@ -289,6 +298,11 @@ AbsUsbRadioPort::ReadResult EvdevRadioPort::read(UsbRadioState &state)
         close();
     }
     return result;
+}
+
+bool EvdevRadioPort::hasReported() const
+{
+    return m_radio.has_value() && m_radio->hasReported;
 }
 
 const UsbRadioProfile *EvdevRadioPort::profile() const

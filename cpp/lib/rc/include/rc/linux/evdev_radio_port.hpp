@@ -27,9 +27,10 @@ namespace quadrille::rc
  * Linux keeps where the inputs of a device are from its reports. Before the first one, it gives
  * each axis of a radio just plugged in at 0, or the state it last knew, which may be old: an arm
  * switch that is on would read off, then on, a gesture that the pilot did not make. So read() is
- * WAITING until the radio reports something, when its profile asks for it. Linux tells a report
- * only when it changes that state: a radio whose inputs are all where Linux knew them is silent
- * until one moves.
+ * WAITING until the radio reports something, when its profile asks for it. With another profile, it
+ * gives that state at once, and hasReported() says that a button held may read as up in it. Linux
+ * tells a report only when it changes that state: a radio whose inputs are all where Linux knew
+ * them is silent until one moves.
  *
  * It logs nothing: its caller does, with what open() and read() return.
  *
@@ -65,6 +66,9 @@ class EvdevRadioPort final : public AbsUsbRadioPort
 
     /** @copydoc AbsUsbRadioPort::read */
     [[nodiscard]] ReadResult read(UsbRadioState &state) override;
+
+    /** @copydoc AbsUsbRadioPort::hasReported */
+    [[nodiscard]] bool hasReported() const override;
 
     /** @copydoc AbsUsbRadioPort::profile */
     [[nodiscard]] const UsbRadioProfile *profile() const override;

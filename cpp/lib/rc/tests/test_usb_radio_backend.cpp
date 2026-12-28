@@ -37,6 +37,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -120,6 +121,16 @@ namespace
     UsbRadioState pressed(UsbRadioState state, std::size_t button)
     {
         state.pressed.set(button);
+        return state;
+    }
+
+    /** @brief The same radio, its right stick pushed to the right */
+    UsbRadioState turned(UsbRadioState state)
+    {
+        std::optional<UsbAxis> &stick = state.axes.at(ABS_RX);
+        stick = {.value = XBOX_STICK_TRAVEL.max,
+                 .min = XBOX_STICK_TRAVEL.range.min,
+                 .max = XBOX_STICK_TRAVEL.range.max};
         return state;
     }
 
@@ -260,6 +271,36 @@ namespace
             run(A_WHILE);
             m_port.plug(gamepadState());
             run(A_WHILE);
+        }
+
+        /**
+         * @brief Check that a button held as the gamepad is taken, then released, is not a press,
+         *        and that the next press is one
+         * @param button The button
+         * @param channel The channel of the switch that it plays
+         */
+        void expectHeldIsNoPress(std::size_t button, std::size_t channel)
+        {
+            m_port.profileIndex = XBOX;
+            start();
+            run(A_WHILE);
+            // The first thing that Linux tells of it, the button still down.
+            m_port.plug(pressed(turned(gamepadState()), button));
+            run(A_WHILE);
+            m_port.plug(pressed(gamepadState(), button));
+            run(A_WHILE);
+            m_port.plug(gamepadState());
+            run(A_WHILE);
+
+            // A frame at each beat, and the switch never on.
+            EXPECT_EQ(m_listener.frames.size(), m_listener.told);
+            ASSERT_FALSE(m_listener.frames.empty());
+            EXPECT_TRUE(std::ranges::all_of(m_listener.frames, [channel](const RcChannels &frame) {
+                return frame.at(channel - 1) == CHANNEL_MIN_US;
+            }));
+
+            press(button);
+            EXPECT_EQ(lastWidth(channel), CHANNEL_MAX_US);
         }
 
         /** @return The frames given after a number of them */
@@ -520,11 +561,31 @@ namespace
         EXPECT_EQ(m_sink.linesWith({"radio silent"}), 0U);
     }
 
-    TEST_F(UsbRadioBackendAloneTest, TheFirstPressOfAGamepadCounts)
+    TEST_F(UsbRadioBackendAloneTest, LbHeldAsTheGamepadIsPluggedInIsNotAPress)
+    {
+        m_port.plug(pressed(gamepadState(), BTN_TL));
+        expectHeldIsNoPress(BTN_TL, ARM_CHANNEL);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, YHeldAsTheGamepadIsPluggedInIsNotAPress)
+    {
+        m_port.plug(pressed(gamepadState(), BTN_Y));
+        expectHeldIsNoPress(BTN_Y, MODE_CHANNEL);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, LbHeldAndToldOnlyOnceAStickMovesIsNotAPress)
+    {
+        m_port.plugSilent(pressed(gamepadState(), BTN_TL));
+        expectHeldIsNoPress(BTN_TL, ARM_CHANNEL);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, APressCountsOnceAStickHasMoved)
     {
         m_port.profileIndex = XBOX;
         m_port.plugSilent(gamepadState());
         start();
+        run(A_WHILE);
+        m_port.plug(turned(gamepadState()));
         run(A_WHILE);
         ASSERT_FALSE(m_listener.frames.empty());
         EXPECT_EQ(lastWidth(ARM_CHANNEL), CHANNEL_MIN_US);
@@ -545,7 +606,7 @@ namespace
     TEST_F(UsbRadioBackendAloneTest, AGamepadPluggedInAgainIsDisarmedAndInAcro)
     {
         m_port.profileIndex = XBOX;
-        m_port.plugSilent(gamepadState());
+        m_port.plug(gamepadState());
         start();
         run(A_WHILE);
         press(BTN_TL);
@@ -730,6 +791,20 @@ namespace
         EXPECT_EQ(m_backend.counters().droppedFrames, 0U);
     }
 
+    /** @brief Whether rc says that the arm switch is on */
+    bool isArmed(const RcData &data)
+    {
+        return data.commands.has_value() && data.commands->armed;
+    }
+
+    /** @brief Check that a link was lost, and that nothing is armed from there on */
+    void expectNoneArmedOnceLost(const std::vector<RcData> &data)
+    {
+        const auto lost = std::ranges::find(data, RcState::LOST, &RcData::state);
+        ASSERT_NE(lost, data.end());
+        EXPECT_TRUE(std::none_of(lost, data.end(), isArmed));
+    }
+
     /** @brief The backend under rc: its beat goes through the queue of rc */
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class UsbRadioBackendInRcTest : public UsbRadioBackendTest
@@ -834,15 +909,37 @@ namespace
 
         // Between the last frame with the switch off and the first one with it on, the link was
         // lost.
-        const auto isArmed = [](const RcData &data) {
-            return data.commands.has_value() && data.commands->armed;
-        };
         const auto armed = std::ranges::find_if(m_listener.data, isArmed);
         ASSERT_NE(armed, m_listener.data.end());
         ASSERT_GE(armed - m_listener.data.begin(), 2);
         EXPECT_EQ((armed - 1)->state, RcState::RECEIVING);
         EXPECT_FALSE((armed - 1)->commands.has_value());
         EXPECT_EQ((armed - 2)->state, RcState::LOST);
+    }
+
+    TEST_F(UsbRadioBackendInRcTest, LbHeldAsTheGamepadTakesOverDoesNotArm)
+    {
+        m_port.plug(armedState());
+        ASSERT_TRUE(m_manager.init());
+        m_events.start(m_manager);
+        run(A_WHILE);
+        ASSERT_FALSE(m_listener.data.empty());
+        ASSERT_TRUE(isArmed(m_listener.data.back()));
+
+        m_port.plugNewer(pressed(gamepadState(), BTN_TL), XBOX);
+        run(2 * ONE_SECOND);
+        m_port.plug(gamepadState());
+        run(A_WHILE);
+
+        // The link of the gamepad is there, and no frame of it is armed.
+        expectNoneArmedOnceLost(m_listener.data);
+        EXPECT_EQ(m_listener.data.back().state, RcState::RECEIVING);
+        EXPECT_TRUE(m_listener.data.back().commands.has_value());
+
+        m_port.plug(pressed(gamepadState(), BTN_TL));
+        run(A_WHILE);
+
+        EXPECT_TRUE(isArmed(m_listener.data.back()));
     }
 
     TEST_F(UsbRadioBackendInRcTest, StaysStartingBeforeTheFirstReport)
