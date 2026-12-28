@@ -19,7 +19,7 @@ class AbsEscRequester
      * @details It takes the place of a request that waits. It is lost with its frame, when that one
      *          is cut.
      * @note From any thread, never from an interrupt; never waits.
-     * @param output The output, from 0 to ESC_OUTPUTS - 1
+     * @param output The output, from 0 to ESC_OUTPUTS - 1, checked with an assertion
      */
     virtual void request(std::size_t output) = 0;
 

@@ -66,7 +66,7 @@ class Tim3DshotBackend final : public AbsEscBackend, public AbsEscRequester
     /**
      * @brief Ask an output for its telemetry, in the next frame that leaves, and in that one only
      * @note From any thread, never from an interrupt; never waits.
-     * @param output The output, from 0 to ESC_OUTPUTS - 1
+     * @param output The output, from 0 to ESC_OUTPUTS - 1, checked with an assertion
      */
     void request(std::size_t output) override;
 

@@ -240,6 +240,14 @@ TEST(DshotRequestTest, ARequestDoesNotHoldTheCommand)
     EXPECT_EQ(lines.pacer.silences(), 1U);
 }
 
+// NOLINTBEGIN(readability-function-cognitive-complexity): only from EXPECT_DEATH
+TEST(DshotRequestDeathTest, AnOutputThatIsNotThereStopsTheProgram)
+{
+    DshotRequest request;
+    EXPECT_DEATH(request.ask(ESC_OUTPUTS), "output < ESC_OUTPUTS");
+}
+// NOLINTEND(readability-function-cognitive-complexity)
+
 // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)
 
 } // namespace quadrille::esc

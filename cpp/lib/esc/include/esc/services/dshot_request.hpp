@@ -24,7 +24,8 @@ class DshotRequest
   public:
     /**
      * @brief Ask an output for its telemetry, in the next frame that starts
-     * @param output The output, from 0 to ESC_OUTPUTS - 1; it takes the place of one that waits
+     * @param output The output, from 0 to ESC_OUTPUTS - 1, checked with an assertion; it takes the
+     *        place of one that waits
      */
     void ask(std::size_t output);
 

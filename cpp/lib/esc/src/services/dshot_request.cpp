@@ -1,7 +1,9 @@
 #include "esc/services/dshot_request.hpp"
 
+#include "esc/models/esc_commands.hpp"
 #include "esc/utilities/dshot_frame.hpp"
 
+#include <cassert>
 #include <cstddef>
 
 namespace quadrille::esc
@@ -9,6 +11,7 @@ namespace quadrille::esc
 
 void DshotRequest::ask(std::size_t output)
 {
+    assert(output < ESC_OUTPUTS);
     m_waiting = output;
 }
 
