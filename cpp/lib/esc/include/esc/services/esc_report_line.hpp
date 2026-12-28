@@ -36,8 +36,13 @@ class EscReportLine final : private uart::AbsUartListener
 
     /** @brief The baud rate of the ESC, 8N1; the port is made with it */
     static constexpr std::uint32_t BAUD{115200};
-    /** @brief The size of the receive ring the port is made with: 6 answers */
-    static constexpr std::size_t RECEIVE_RING_SIZE{64};
+    /**
+     * @brief The size of the receive ring the port is made with
+     * @details It is more than what 115200 baud can bring between two turns of 25 ms, 288 bytes, so
+     *          that the size of an answer is never the rest of a lap. A turn later than 44 ms on a
+     *          line that never stops would lap it.
+     */
+    static constexpr std::size_t RECEIVE_RING_SIZE{512};
 
   public:
     /**

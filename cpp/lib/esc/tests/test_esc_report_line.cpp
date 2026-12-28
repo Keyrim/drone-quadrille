@@ -202,8 +202,8 @@ TEST_F(EscReportLineTest, BytesBeforeTheFirstRequestAreThrownAway)
 TEST_F(EscReportLineTest, AnAnswerThatWrapsInTheRing)
 {
     start();
-    turns(40);
-    EXPECT_EQ(valid(), 39U);
+    turns(60); // 600 bytes
+    EXPECT_EQ(valid(), 59U);
     EXPECT_EQ(dropped(), 0U);
 }
 
@@ -236,6 +236,21 @@ TEST_F(EscReportLineTest, AnEscThatSendsByItself)
     EXPECT_EQ(valid(), 0U);
     EXPECT_EQ(dropped(), 8U);
     EXPECT_EQ(withWrongSizes(2, 30), ESC_OUTPUTS);
+    EXPECT_EQ(kept(), 0U);
+}
+
+TEST_F(EscReportLineTest, AnEscThatNeverStops)
+{
+    for (auto &answer : m_esc.answers)
+    {
+        answer.assign(288, 0x55); // all that 115200 baud bring in 25 ms
+    }
+    start();
+    turns(9);
+    EXPECT_EQ(m_esc.requests, (Outputs{0, 1, 2, 3, 0, 1, 2, 3, 0}));
+    EXPECT_EQ(valid(), 0U);
+    EXPECT_EQ(dropped(), 8U); // none of them as NONE: they are all of a wrong size
+    EXPECT_EQ(withWrongSizes(2, 288), ESC_OUTPUTS);
     EXPECT_EQ(kept(), 0U);
 }
 
