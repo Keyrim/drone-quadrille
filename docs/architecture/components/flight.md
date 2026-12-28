@@ -59,9 +59,11 @@ of `rc`.
 None: the same code runs on every node, and is tested on the laptop, over the true `attitude`
 and `motor`. It does not know whether the drone is simulated.
 
-In simulation, the program `flight-controller` runs `flight` in [the steps](sim.md#the-step), as
-the listener of `rc`, which reads the [USB radio](rc.md#the-usb-radio). On the board, it has no
-`flight`, so it never releases the motors ([debt](#debt)).
+The program `flight-controller` runs `flight` as the listener of `rc`, on the board and in
+simulation. On the board, `rc` reads the [receiver](rc.md#variants), and `flight` runs in the
+thread of `rc`, below the control loop. In simulation, `rc` reads the
+[USB radio](rc.md#the-usb-radio) or a [script](rc.md#the-scripted-radio), in
+[the steps](sim.md#the-step).
 
 ## Inside
 
@@ -203,6 +205,12 @@ Why the radio or the IMU is lost is in the logs of [rc](rc.md#the-logs) and of
 
 ## Debt
 
+The real drone is not fit to fly. Its first flight is blocked by the motor cut on a crash and the
+reset of a [stuck processor](esc.md#risks), the disarming by itself, the battery as a condition of
+the arming, `estop`, and, measured or tuned on the real drone, its thrust curve and the lowest
+command of its motors on its battery ([motor](motor.md#debt)) and its gains
+([attitude](attitude.md#debt)).
+
 What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
 
 - The other [modes](../../specs/scenarios/flight.md#modes), their choice, and the
@@ -220,8 +228,6 @@ What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
   with no take-off, 2 s after a [landing](../../specs/scenarios/flight.md#what-ends-the-phase).
   TBD; blocked by what sees the drone take off and land.
 - The limits and the curves are constants. TBD: tuned from the ground; blocked by `params`.
-- `flight` in the program of the board, whose motors stay cut until then. TBD; blocked by the
-  [debt of motor](motor.md#debt).
 
 ## Rules not followed
 

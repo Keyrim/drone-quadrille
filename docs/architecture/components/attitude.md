@@ -103,9 +103,8 @@ the simple one alone.
 
 The program `flight-controller` runs `attitude` over `motor`, on the board and in
 simulation, and gives it a `NullAttitudeListener`: the attitude is published, and no
-component is told of it. In simulation, [flight](flight.md) gives the setpoint, and reads
-the last attitude. On the board, no program runs `flight` yet: the setpoint stays at 0,
-and [nothing releases](motor.md#variants) the motors.
+component is told of it. [flight](flight.md) gives the setpoint, reads the last attitude,
+and [releases](motor.md#variants) the motors when the pilot arms.
 
 The test programs of `attitude` are `attitude-board-check` on the board and
 `attitude-sim-check` in simulation, against the exact attitude, described in
