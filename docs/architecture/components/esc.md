@@ -160,6 +160,10 @@ A failure that repeats is logged when it starts and when it ends, never at each
   exist yet: no watchdog of the chip is started. Until it does, only the ESC can stop
   the motors ([the hold](#the-hold)): how long it takes is a TBD of
   [hardware](../../hardware/hardware.md#esc).
+- **A hold that ends during a `send()`**, between the moment it reads the silences and the
+  moment the backend takes the commands, lets one turn of them pass, 1 ms with the control loop:
+  the next `send()` answers `SILENT`. It needs a `send()` that comes just as `COMMAND_HOLD`
+  ends.
 - **The other streams of the DMA** may delay the write of the four registers,
   which must be done within a bit: the stream works in direct mode, without the
   FIFO. The one that [receives the radio](uart.md#variants) has the same priority,

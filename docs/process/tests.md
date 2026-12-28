@@ -344,34 +344,51 @@ says, and fix the drone only where this test says. The battery is the 4S one, on
 were measured ([hardware](../hardware/hardware.md#esc)).
 
 The program reads no key. To stop the motors, put the arm switch off; if they do not stop, cut
-the power of the ESC. Keep a hand on it.
+the power of the ESC. Keep a hand on it. With the radio off, the arm switch does nothing: cut
+the power of the ESC.
 
-**The ESC not powered.** The drone is still free, and turned by hand.
+**The ESC not powered.** The drone is still free, and turned by hand. Switch B of the radio is
+the [mode switch](../architecture/components/rc.md#the-scaling), acro or angle: `angle` of
+`flight.state` says which one it asks for while the drone is disarmed. Each arming below is a new
+gesture of the arm switch, off then on.
 
-1. With the throttle down and the drone level, arm in acro, disarm, then arm in angle: the log
-   shows `armed in acro`, then `armed in angle`, and `flight.state` says the same.
-2. Disarm, then arm with the throttle up, then with the drone tilted: each is refused, and the
-   log shows `not armed`, with the reason.
-3. Arm, then disarm by the arm switch; arm, then switch the radio off; arm, then unplug the
-   GY-86. Each time the log shows `disarmed`, with the reason. After each, put the radio or the
-   GY-86 back: nothing arms before a new gesture of the arm switch, off then on. Put the arm
-   switch off before the radio is switched on again: the last step of this test looks at it left on.
+1. With the throttle down and the drone level, put switch B on acro, arm, then disarm; put it on
+   angle, then arm: the log shows `armed in acro`, then `armed in angle`, and `flight.state`
+   says the same.
+2. Disarm, then arm with the throttle up, above 5 %, then, the throttle down, with the drone
+   tilted by more than 25 degrees: each is refused, and the log shows `not armed`, with the
+   reason.
+3. The throttle down and the drone level: arm, then disarm by the arm switch; arm, then switch
+   the radio off; arm, then unplug the GY-86. Each time the log shows `disarmed`, with the
+   reason. After each, put the radio or the GY-86 back: nothing arms before a new gesture of the
+   arm switch, off then on. Put the arm switch off before the radio is switched on again.
+4. **The link back.** The radio on, arm, keep the throttle down, and leave the arm switch on.
+   Unplug the RC receiver, plug it back, wait for `rc: receiving again`, and look for `armed` in
+   the log. Then, the arm switch still on, reset the board: end `scripts/logs.sh stm32f405` by
+   Ctrl-C, and run it again. Look for `armed` again. No `armed` comes before a new gesture, and
+   no `not armed` either: it tells a gesture that nobody made too. **If one of them appears, do
+   not power the ESC**: the drone may arm with no gesture, and its motors turn as the link comes
+   back. Stop the test.
 
-**The ESC powered.** Put the arm switch off and the throttle down. Fix the drone, the propellers
-still removed, and do not touch it any more, except to unplug and plug the GY-86. Then power the
-ESC, which beeps as it arms.
+If one point of this first part fails, do not power the ESC.
+
+**The ESC powered.** Put the arm switch off, the throttle down and switch B on acro, the radio
+on: in angle, roll and pitch do nothing until the throttle has passed 10 %. Fix the drone level,
+the propellers still removed, and do not touch it any more. Then power the ESC, which beeps as
+it arms.
 
 The throttle stays **under 10 %**: over it, the control adds up the error of a drone that cannot
-turn. **Small sticks only**: in acro, a full roll takes two motors to more than half of their
-thrust, even with the throttle down.
+turn, until the motors are cut. If it went over, even once, disarm, then arm again. **Small
+sticks only**: in acro, a full roll takes two motors to more than half of their thrust, even with
+the throttle down.
 
-1. Arm: the four motors idle.
+1. Arm: the four motors idle. Note a motor that does not start: the idle command is just above
+   the one at which they start ([motor](../architecture/components/motor.md#debt)).
 2. Roll to the right a little: the two left motors speed up. Pitch forward a little: the two rear
    ones do.
-3. Do the three cuts of the first part again, the radio and the GY-86 put back as it says: each
-   stops the four motors, and none turns again before a new gesture.
-4. **The radio back.** Armed, the throttle down, switch the radio off, then on again with the arm
-   switch left on: note what happens. **The motors may turn** as the radio comes back.
+3. Disarm by the arm switch. Arm again, then switch the radio off. Each stops the four motors.
+   Put the arm switch off **before** the radio is switched on again: with it left on, the motors
+   may turn as the link comes back. None turns before a new gesture.
 
 At the end, put the arm switch off, then **cut the power of the ESC**, before the board is reset
 and before anything else is done with it.
