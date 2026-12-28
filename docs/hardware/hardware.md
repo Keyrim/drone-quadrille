@@ -15,6 +15,7 @@ owner's approval.
 - [GPS](#gps)
 - [ESC](#esc)
 - [RC receiver and FPV radio](#rc-receiver-and-fpv-radio)
+- [Gamepad](#gamepad)
 - [Laptop](#laptop)
 - [Wiring](#wiring)
 
@@ -33,6 +34,7 @@ four motors are behind the ESC.
 | ESC                     | T-Motor Velox V45A V2, 4-in-1, BLHeli_32         | No            | One                    |
 | RC receiver             | FlySky FS-A8S                                    | No            | One                    |
 | FPV radio               | FlySky FS-i6S                                    | No            | One                    |
+| Gamepad                 | Microsoft Xbox Series S or X, in simulation only | No            | One                    |
 | Laptop                  | A PC                                             | Yes           | Any                    |
 
 ## Flight controller board
@@ -217,6 +219,31 @@ The settings of the radio and of the receiver that `rc` expects:
   FS-i6S, the roll and the yaw, channels 1 and 4, are reversed;
 - the failsafe off on every channel, so that the receiver falls silent when
   the radio is off, which `rc` sees as a loss of the link.
+
+## Gamepad
+
+An Xbox Series gamepad, plugged into the laptop by USB, flies a simulated drone in the place of
+the radio. Linux reads it with its driver `xpad`, and names it
+`Microsoft Xbox Series S|X Controller`, `045e:0b12`. Each stick is declared from -32768 to 32767,
+each trigger from 0 to 1023. What [rc](../architecture/components/rc.md#the-usb-radio) reads of it:
+
+| Moved                    | Input    | Raw values                                     |
+| ------------------------ | -------- | ---------------------------------------------- |
+| Right stick, to the side | `ABS_RX` | -1472 at rest, more to the right.              |
+| Right stick, up and down | `ABS_RY` | -591 at rest, less when it is pushed forward.  |
+| Right trigger            | `ABS_RZ` | 0 released, 1023 pressed.                      |
+| Left stick, to the side  | `ABS_X`  | 494 at rest, more to the right.                |
+| Left stick, up and down  | `ABS_Y`  | -973 at rest. Not read by `rc`.                |
+| LB, on the left          | `BTN_TL` | Button `0x136`, pressed or not.                |
+| Y                        | `BTN_Y`  | Button `0x134`, pressed or not.                |
+
+The ranges and the values at rest were read on 2026-12-28. A stick let go does not come back to the
+same place each time, nor to 0. Still, the gamepad made 1 USB transfer in 25 s, seen the same day,
+with the count that Linux keeps in the file `urbnum` of the device. The codes of the buttons and the
+directions of the sticks come from `xpad`, not from a measurement: TBD, blocked by the
+[manual test](../process/tests.md#manual-tests) of the gamepad.
+
+An Xbox 360 gamepad has triggers from 0 to 255: `rc` refuses it.
 
 ## Laptop
 

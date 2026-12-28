@@ -27,7 +27,8 @@ safety features that come with it.
 
 The pilot is the only actor. The pilot needs to:
 
-- fly the drone with an FPV radio, then let it follow a flight plan;
+- fly the drone with an FPV radio, or in simulation with a gamepad too, then
+  let it follow a flight plan;
 - stop the motors at any time;
 - see the state of the drone, its telemetry and its errors live;
 - tune the parameters from the ground;
@@ -98,6 +99,8 @@ flowchart LR
     P([Pilot]) -->|sticks| R[FPV radio]
     P <-->|browser| SYS[system]
     R -->|USB joystick| SYS
+    P -->|sticks, in simulation| J[Gamepad]
+    J -->|USB| SYS
     R -->|RC link| RX[RC receiver]
     RX -->|UART| SYS
     SYS <-->|I2C| S[IMU, compass, barometer]
@@ -111,6 +114,7 @@ flowchart LR
 | Element       | Link                                                   | Contract                                                                                                                                                                                                                                                                                         |
 | ------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | FPV radio     | USB joystick, on the laptop                            | USB HID class                                                                                                                                                                                                                                                                                    |
+| Gamepad       | USB, on the laptop, simulation platform only           | The input events of its driver, `xpad` of Linux                                                                                                                                                                                                                                                  |
 | RC receiver   | UART, iBUS                                             | The decoders of Betaflight, [ibus.c](https://github.com/betaflight/betaflight/blob/master/src/main/rx/ibus.c), and of ArduPilot, [AP_RCProtocol_IBUS.cpp](https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_RCProtocol/AP_RCProtocol_IBUS.cpp): iBUS has no official specification |
 | IMU           | I2C                                                    | Datasheet of the part                                                                                                                                                                                                                                                                            |
 | Compass       | I2C                                                    | Datasheet of the part                                                                                                                                                                                                                                                                            |
@@ -162,11 +166,11 @@ By priority: when two conflict, the higher one wins.
 
 ## Platforms and environments
 
-| Platform    | Where        | What differs from the product                                                                                                                                                                                                                                                                                                                        |
-| ----------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Free flight | On the drone | Nothing: the product.                                                                                                                                                                                                                                                                                                                                |
-| Bench       | On the drone | Propellers removed.                                                                                                                                                                                                                                                                                                                                  |
-| Simulation  | On a PC      | Gazebo replaces the hardware and the physics. The pilot flies a simulated drone with the radio plugged into the laptop; one with no radio stays disarmed. Time can be accelerated or paused. The exact state of the simulated drone, known to Gazebo, is recorded with the flight. The simulated sensors are noisy and biased, as the real ones are. |
+| Platform    | Where        | What differs from the product                                                                                                                                                                                                                                                                                                                                    |
+| ----------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Free flight | On the drone | Nothing: the product.                                                                                                                                                                                                                                                                                                                                            |
+| Bench       | On the drone | Propellers removed.                                                                                                                                                                                                                                                                                                                                              |
+| Simulation  | On a PC      | Gazebo replaces the hardware and the physics. The pilot flies a simulated drone with the radio or a gamepad plugged into the laptop; one with neither stays disarmed. Time can be accelerated or paused. The exact state of the simulated drone, known to Gazebo, is recorded with the flight. The simulated sensors are noisy and biased, as the real ones are. |
 
 One radio flies one drone. On the drone, the radio is the one paired with its
 receiver.

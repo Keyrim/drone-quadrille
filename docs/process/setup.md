@@ -173,9 +173,12 @@ the window:
 - **Read the sticks**: over the bottom of that view, two squares show the sticks of the
   radio: the throttle and the yaw on the left, the pitch and the roll on the right. The
   throttle goes from 0 to 100, the others from -50 to 50. Without sticks, it says why:
-  - `RADIO LOST`: the radio is off, unplugged or silent. The drone has cut its motors;
+  - `RADIO LOST`: the radio is off, unplugged or silent; or the gamepad is unplugged; or a
+    radio was just plugged in, and none of its sticks has moved yet. The drone has cut its
+    motors;
   - `NO RADIO: MOVE A STICK`: none has said anything since the program started. A radio
-    that is on says nothing before something moves;
+    that is on says nothing before something moves. With the gamepad, there is nothing to
+    move: it is not plugged in, or another program holds it;
   - `NO DRONE`: no program flies the drone: start [one](#fly-with-the-radio);
   - `PAUSED`: Gazebo is paused: the arrow at the bottom left starts it.
 - **Push the drone**: in the 3D view, at the bottom right, hold Ctrl and drag it, with the
@@ -234,8 +237,8 @@ second among them, show once the level is changed in
 
 ### Fly with the radio
 
-Switch the [FPV radio](#hardware) on, plug it into the laptop over USB, then run,
-each in a terminal of its own:
+Switch the [FPV radio](#hardware) on and plug it into the laptop over USB, or plug the
+[gamepad](#hardware) in, then run, each in a terminal of its own:
 
 ```sh
 scripts/gazebo.sh --world flight
@@ -245,12 +248,26 @@ scripts/fly.sh
 `scripts/fly.sh` builds `flight-controller-sim`, then runs it. When another program has the
 drone, it says so, and ends. The `backend` is needed only to record the telemetry.
 
-- **Arm**: move a stick, as the radio says nothing until something moves. With the
-  throttle down, put the arm switch, the switch A, off, then on
-  ([the arming](../architecture/components/flight.md#the-arming)).
-- **Fly**: the [sticks](../architecture/components/flight.md#the-sticks) are those of
-  acro: the drone does not level itself. It hovers at about 14 % of the throttle. The
-  switch off cuts the motors.
+With the radio and the gamepad both there, the last one plugged in flies, whatever the other
+one sends. **Plugging one in during a flight makes the drone fall**: the drone takes it for a
+loss of the radio, and asks for a new gesture to arm. Unplugging the one that does not fly
+changes nothing.
+
+| Command     | Radio                             | Gamepad                                                                                     |
+| ----------- | --------------------------------- | ------------------------------------------------------------------------------------------- |
+| Throttle    | Left stick, up and down           | Right trigger: released, it is at 0                                                         |
+| Yaw         | Left stick, to the side           | Left stick, to the side                                                                     |
+| Pitch, roll | Right stick                       | Right stick                                                                                 |
+| Arm switch  | Switch A                          | LB: a press puts it on, the next one off                                                    |
+| Mode switch | Switch B                          | Y: a press puts it on angle, the next one on acro. It is on acro when the gamepad is taken  |
+
+- **Arm**: with the radio, move a stick, as it says nothing until something moves. With the
+  throttle down, put the arm switch off, then on: with the gamepad, which starts with it off,
+  press LB ([the arming](../architecture/components/flight.md#the-arming)). When the drone
+  refuses to arm, the switch is on all the same: press LB twice to try again.
+- **Fly**: the [sticks](../architecture/components/flight.md#the-sticks) are those of the mode
+  in which the drone was armed. In acro, it does not level itself. It hovers at about 14 % of
+  the throttle. The arm switch off cuts the motors.
 - **If nothing moves**: Gazebo may be paused, which its window says, and no log does. A
   program started then logs `attitude: starting`, and no `ready` until Gazebo goes on.
 - **After a crash**: press Enter. The program stops, the drone is put back at its
@@ -311,13 +328,15 @@ udev rules of the host, are in
 | Flight controller board | The J-Link probe, over raw USB.       |
 | Wi-Fi module            | Its USB serial and JTAG, `ttyACM`.    |
 | FPV radio               | Its joystick device, in `/dev/input`. |
+| Gamepad                 | Its joystick device, in `/dev/input`. |
 
 The input devices of the host belong to its `input` group, which the
-container does not have: the FPV radio is opened through the access the
-host gives to the user of its session, uid 1000, as `dev`.
+container does not have: the FPV radio and the gamepad are opened through
+the access the host gives to the user of its session, uid 1000, as `dev`.
+Over Bluetooth, or with its wireless dongle, the gamepad is not supported.
 
-To see what the FPV radio gives over USB, switch it on, plug it into the
-laptop, then run:
+To see what the FPV radio or the gamepad gives over USB, plug it into the
+laptop, the radio switched on, then run:
 
 ```sh
 cpp/build/linux/check/linux/rc-usb-check
@@ -325,10 +344,11 @@ cpp/build/linux/check/linux/rc-usb-check
 
 It writes a line ten times a second: each axis, the buttons pressed, the
 channels and the commands that [rc](../architecture/components/rc.md#the-usb-radio)
-makes of them. The lines start once the radio has reported something: move a
-stick if none comes. With no radio, it says so, and shows another joystick if there
-is one. With none, or while another program holds the radio, it says so and waits.
-Ctrl-C ends it. The [manual test](tests.md#manual-tests) says what to move, and what
+makes of them. Those of the FPV radio start once it has reported something: move a
+stick if none comes. With both plugged in, it shows the last one plugged in, as `rc`
+does. With neither, it says so, and shows another joystick if there is one. With none,
+or while another program holds what is there, it says so and waits. Ctrl-C ends it.
+The [manual test](tests.md#manual-tests) says what to move, and what
 is expected.
 
 ## AI assistants
