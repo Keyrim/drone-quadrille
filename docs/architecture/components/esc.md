@@ -44,10 +44,10 @@ stopped until the first one.
 
 `reports()` gives the last report of each output, `EscReports`
 ([esc_report.hpp](../../../cpp/lib/esc/include/esc/models/esc_report.hpp)). An
-output has no report, and not a report of zeros, until it gave an answer, when
-its last answer was [dropped](#the-reports), and when the reports are not
-started. `answerCounts()` counts, for each output, the requests and how their
-answers were judged.
+output has a report only when the reports are started and its last answer was not
+[dropped](#the-reports). Else it has none, rather than a report of zeros.
+`answerCounts()` counts, for each output, the requests and how their answers were
+judged.
 
 ## Variants
 
@@ -213,8 +213,9 @@ A failure that repeats is logged when it starts and when it ends, never at each
 - **An answer names no output.** The bytes received between two turns are taken
   for the answer of the output asked at the first. One that comes more than a turn
   late goes to the next output: alone, it is kept as the report of that one; with
-  the answer of that one, both are dropped, as their size is wrong. TBD: how long the ESC
-  takes to answer; blocked by a measurement on the bench.
+  the answer of that one, both are dropped, as their size is wrong. An ESC always late by
+  one to two turns shifts every report by one output, with every answer counted valid.
+  TBD: how long the ESC takes to answer; blocked by a measurement on the bench.
 - **A stuck processor** sends no frame. The reset that the
   [failsafe](../../specs/scenarios/failsafe.md#other-triggers) asks for then does not
   exist yet: no watchdog of the chip is started. Until it does, only the ESC can stop

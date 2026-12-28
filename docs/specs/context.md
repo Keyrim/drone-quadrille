@@ -143,7 +143,7 @@ The contract of the ESC is that of these references:
   [esc_sensor.c](https://github.com/betaflight/betaflight/blob/4.3.0/src/main/sensors/esc_sensor.c),
   and of ArduPilot,
   [AP_BLHeli.cpp](https://github.com/ArduPilot/ardupilot/blob/Copter-4.5.7/libraries/AP_BLHeli/AP_BLHeli.cpp):
-  its speed, the bytes of an answer and their checksum.
+  its baud rate, the bytes of an answer and their checksum.
 
 ## Quality goals
 
