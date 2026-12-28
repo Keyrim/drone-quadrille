@@ -8,6 +8,7 @@
 #include "rc/linux/usb_radio_backend.hpp"
 #include "rc/linux/usb_radio_channels.hpp"
 #include "rc/linux/usb_radio_map.hpp"
+#include "rc/linux/usb_radio_profile.hpp"
 #include "rc/linux/usb_radio_state.hpp"
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
@@ -33,6 +34,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <thread>
 #include <vector>
 
@@ -86,6 +88,36 @@ namespace
         return state;
     }
 
+    /** @brief The profile of the gamepad in USB_RADIO_PROFILES */
+    constexpr std::size_t XBOX{1};
+
+    /** @brief The gamepad, its sticks and its triggers released, as read on a true one */
+    UsbRadioState gamepadState()
+    {
+        constexpr std::int32_t LEFT_X{494};
+        constexpr std::int32_t LEFT_Y{-973};
+        constexpr std::int32_t RIGHT_X{-1472};
+        constexpr std::int32_t RIGHT_Y{-591};
+        const auto axis = [](std::int32_t value, const UsbAxisTravel &travel) {
+            return UsbAxis{.value = value, .min = travel.range.min, .max = travel.range.max};
+        };
+        UsbRadioState state;
+        state.axes.at(ABS_X) = axis(LEFT_X, XBOX_STICK_TRAVEL);
+        state.axes.at(ABS_Y) = axis(LEFT_Y, XBOX_STICK_TRAVEL);
+        state.axes.at(ABS_RX) = axis(RIGHT_X, XBOX_STICK_TRAVEL);
+        state.axes.at(ABS_RY) = axis(RIGHT_Y, XBOX_STICK_TRAVEL);
+        state.axes.at(ABS_Z) = axis(0, XBOX_TRIGGER_TRAVEL);
+        state.axes.at(ABS_RZ) = axis(0, XBOX_TRIGGER_TRAVEL);
+        return state;
+    }
+
+    /** @brief The same radio, a button down */
+    UsbRadioState pressed(UsbRadioState state, std::size_t button)
+    {
+        state.pressed.set(button);
+        return state;
+    }
+
     /** @brief A listener that counts what it is told, and keeps each frame */
     class RecordingBackendListener final : public AbsRcBackendListener
     {
@@ -108,12 +140,14 @@ namespace
         void onSourceChanged() override
         {
             ++sources;
+            framesBefore.push_back(frames.size());
         }
 
         std::size_t told{0};            ///< How many times it was told there is something to take
         std::vector<RcChannels> frames; ///< The frames, in order
         std::size_t dropped{0};         ///< The frames dropped
         std::size_t sources{0};         ///< How many times the radio changed
+        std::vector<std::size_t> framesBefore; ///< The frames given before each of these changes
     };
 
     /** @brief A listener that takes its time at each beat, in the thread of real timers */
@@ -212,6 +246,28 @@ namespace
         void start()
         {
             ASSERT_EQ(m_backend.start(m_listener), AbsRcBackend::StartResult::OK);
+        }
+
+        /** @brief Press a button of the gamepad for a while, then release it for a while */
+        void press(std::size_t button)
+        {
+            m_port.plug(pressed(gamepadState(), button));
+            run(A_WHILE);
+            m_port.plug(gamepadState());
+            run(A_WHILE);
+        }
+
+        /** @return The frames given after a number of them */
+        [[nodiscard]] std::vector<RcChannels> framesSince(std::size_t count) const
+        {
+            return {std::next(m_listener.frames.begin(), static_cast<std::ptrdiff_t>(count)),
+                    m_listener.frames.end()};
+        }
+
+        /** @return The width of a channel in the last frame */
+        [[nodiscard]] std::uint16_t lastWidth(std::size_t channel) const
+        {
+            return m_listener.frames.back().at(channel - 1);
         }
 
         RecordingBackendListener m_listener;
@@ -428,17 +484,101 @@ namespace
     {
         UsbRadioMap map{};
         map.at(ROLL_CHANNEL - 1) = {.kind = UsbRadioInput::Kind::AXIS, .code = ABS_RZ};
-        UsbRadioBackend backend{m_clocks, m_diag, m_port, map};
+        const std::array<UsbRadioProfile, 1> profiles{{{.map = map}}};
+        UsbRadioBackend backend{m_clocks, m_diag, m_port, profiles};
         m_port.plug(radioState());
         ASSERT_EQ(backend.start(m_listener), AbsRcBackend::StartResult::OK);
 
         backend.take();
 
         // The port looks for a radio that has the inputs of that map.
-        EXPECT_EQ(channelsOf(radioState(), m_port.lastMap), channelsOf(radioState(), map));
+        EXPECT_EQ(m_port.lastProfiles.data(), profiles.data());
+        EXPECT_EQ(m_port.lastProfiles.size(), profiles.size());
         ASSERT_EQ(m_listener.frames.size(), 1U);
         EXPECT_EQ(m_listener.frames.front(), channelsOf(radioState(), map));
         EXPECT_NE(m_listener.frames.front(), channelsOf(radioState(), FS_I6S_MAP));
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, AGamepadThatIsStillIsNotLost)
+    {
+        m_port.profileIndex = XBOX;
+        m_port.transferCount = 1; // and it never moves
+        m_port.plugSilent(gamepadState());
+        start();
+
+        run(TEN_SECONDS);
+
+        // A frame at each beat, from the first one: nothing is waited for.
+        EXPECT_GT(m_listener.told, 0U);
+        EXPECT_EQ(m_listener.frames.size(), m_listener.told);
+        EXPECT_EQ(m_listener.frames.back(), channelsOf(gamepadState(), XBOX_MAP));
+        EXPECT_EQ(m_sink.linesWith({"radio silent"}), 0U);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, TheFirstPressOfAGamepadCounts)
+    {
+        m_port.profileIndex = XBOX;
+        m_port.plugSilent(gamepadState());
+        start();
+        run(A_WHILE);
+        ASSERT_FALSE(m_listener.frames.empty());
+        EXPECT_EQ(lastWidth(ARM_CHANNEL), CHANNEL_MIN_US);
+
+        for (const std::uint16_t expected : {CHANNEL_MAX_US, CHANNEL_MIN_US})
+        {
+            m_port.plug(pressed(gamepadState(), BTN_TL));
+            run(A_WHILE);
+            EXPECT_EQ(lastWidth(ARM_CHANNEL), expected);
+
+            m_port.plug(gamepadState());
+            run(A_WHILE);
+            EXPECT_EQ(lastWidth(ARM_CHANNEL), expected);
+        }
+        EXPECT_EQ(lastWidth(MODE_CHANNEL), CHANNEL_MIN_US);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, AGamepadPluggedInAgainIsDisarmedAndInAcro)
+    {
+        m_port.profileIndex = XBOX;
+        m_port.plugSilent(gamepadState());
+        start();
+        run(A_WHILE);
+        press(BTN_TL);
+        press(BTN_Y);
+        ASSERT_EQ(lastWidth(ARM_CHANNEL), CHANNEL_MAX_US);
+        ASSERT_EQ(lastWidth(MODE_CHANNEL), CHANNEL_MAX_US);
+
+        m_port.unplug();
+        run(ONE_SECOND);
+        const std::size_t before = m_listener.frames.size();
+        m_port.plugSilent(gamepadState());
+        run(ONE_SECOND);
+
+        ASSERT_GT(m_listener.frames.size(), before);
+        const std::vector<RcChannels> expected(m_listener.frames.size() - before,
+                                               channelsOf(gamepadState(), XBOX_MAP));
+        EXPECT_EQ(framesSince(before), expected);
+    }
+
+    TEST_F(UsbRadioBackendAloneTest, EachRadioTakenIsTold)
+    {
+        m_port.plug(radioState());
+        start();
+        run(A_WHILE);
+        EXPECT_EQ(m_listener.sources, 1U);
+
+        m_port.unplug();
+        run(ONE_SECOND);
+        const std::size_t before = m_listener.frames.size();
+        ASSERT_GT(before, 0U);
+        EXPECT_EQ(m_listener.sources, 1U);
+        m_port.plug(armedState());
+        run(ONE_SECOND);
+
+        EXPECT_GT(m_listener.frames.size(), before);
+        // Each one before any frame of its radio.
+        EXPECT_EQ(m_listener.sources, 2U);
+        EXPECT_EQ(m_listener.framesBefore, (std::vector<std::size_t>{0U, before}));
     }
 
     TEST_F(UsbRadioBackendAloneTest, StopEndsTheBeat)

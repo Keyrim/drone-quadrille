@@ -1,10 +1,11 @@
 #pragma once
 
-#include "rc/linux/usb_radio_map.hpp"
+#include "rc/linux/usb_radio_profile.hpp"
 #include "rc/linux/usb_radio_state.hpp"
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace quadrille::rc
@@ -26,18 +27,20 @@ class AbsUsbRadioPort
     enum class ReadResult : std::uint8_t
     {
         OK,      ///< The state is that of the radio
-        WAITING, ///< The radio has reported nothing yet since it was opened: its state is not known
+        WAITING, ///< The radio has reported nothing yet since it was opened, and its profile says
+                 ///< that its state is not known before
         GONE     ///< The radio is gone, and closed; or none is held
     };
 
     /**
-     * @brief Look for a radio, and hold the first one that is free: no other program can then read
-     *        it, until it is gone or this program ends
+     * @brief Look for a radio, and hold the last one plugged in that is free: no other program can
+     *        then read it, until it is gone or this program ends
      * @note A radio held before is closed first.
-     * @param map The inputs that the radio must have, as isRadio() reads them
+     * @param profiles The radios known: a device is a radio when it has the inputs of the map of
+     *        one, as isRadio() reads them. They must outlive the hold
      * @return OK, or why no radio is held
      */
-    [[nodiscard]] virtual OpenResult open(const UsbRadioMap &map) = 0;
+    [[nodiscard]] virtual OpenResult open(std::span<const UsbRadioProfile> profiles) = 0;
 
     /**
      * @brief Read where the inputs of the radio held are; it never waits for the radio
@@ -45,6 +48,12 @@ class AbsUsbRadioPort
      * @return OK, or why there is no state
      */
     [[nodiscard]] virtual ReadResult read(UsbRadioState &state) = 0;
+
+    /**
+     * @brief Tell which radio is held
+     * @return The first of the profiles given to open() that it fits; null when none is held
+     */
+    [[nodiscard]] virtual const UsbRadioProfile *profile() const = 0;
 
     /**
      * @brief Tell the name of the radio held, as its device gives it

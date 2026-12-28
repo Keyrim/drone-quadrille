@@ -1,11 +1,13 @@
 // rc-usb-check: the radio plugged into the laptop by USB, as the backend of rc reads it, to tell
-// which input each stick and each switch moves. It holds the radio that rc would take, or with none
-// the first joystick that is free, whatever its inputs, and says that it is not the radio. It then
-// writes a line ten times a second: each axis with its code, its value and its range, the codes of
-// the buttons pressed, the 14 channels that FS_I6S_MAP makes of them, in microseconds, and the
-// commands that rc makes of the channels. The codes are those of linux/input-event-codes.h. The
-// lines start once the radio has reported something. It says when it waits for that, when there is
-// no radio, when another program holds it and when it is gone; it runs until SIGINT or SIGTERM
+// which input each stick, each switch and each button moves. It holds the radio that rc would take,
+// one of USB_RADIO_PROFILES, or with none the last joystick plugged in that is free, whatever its
+// inputs, and says that rc does not take it. It then writes a line ten times a second: each axis
+// with its code, its value and its range, the codes of the buttons pressed, the 14 channels that rc
+// makes of them, in microseconds, and the commands that it makes of the channels. Those of a
+// joystick that rc does not take are made with FS_I6S_MAP. The codes are those of
+// linux/input-event-codes.h. The lines start once the radio has reported something, when what Linux
+// knows of it before may be false. It says when it waits for that, when there is no radio, when
+// another program holds it and when it is gone; it runs until SIGINT or SIGTERM
 // (docs/process/tests.md).
 //
 // Usage: rc-usb-check
@@ -16,7 +18,9 @@
 #include "rc/linux/evdev_radio_port.hpp"
 #include "rc/linux/usb_radio_channels.hpp"
 #include "rc/linux/usb_radio_map.hpp"
+#include "rc/linux/usb_radio_profile.hpp"
 #include "rc/linux/usb_radio_state.hpp"
+#include "rc/linux/usb_switches.hpp"
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
 #include "rc/utilities/rc_scaling.hpp"
@@ -27,6 +31,7 @@
 // The POSIX signals, which <csignal> does not declare.
 #include <signal.h> // NOLINT(modernize-deprecated-headers,hicpp-deprecated-headers)
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -43,19 +48,31 @@ namespace
 
 using quadrille::rc::EvdevRadioPort;
 using quadrille::rc::UsbAxis;
-using quadrille::rc::UsbRadioMap;
+using quadrille::rc::UsbRadioProfile;
 using quadrille::rc::UsbRadioState;
 using OpenResult = EvdevRadioPort::OpenResult;
 using ReadResult = EvdevRadioPort::ReadResult;
 
-/** @brief The time between two lines, which is the time a signal is waited for */
-constexpr timespec LINE_PERIOD{.tv_sec = 0, .tv_nsec = 100'000'000};
+/** @brief The time between two reads, which is the time a signal is waited for: a button pressed
+ *         between two lines moves its switch, as with rc, which reads each 7 ms */
+constexpr timespec READ_PERIOD{.tv_sec = 0, .tv_nsec = 10'000'000};
 
-/** @brief The periods of a line between two looks for a radio: a second */
-constexpr unsigned LOOK_PERIODS = 10;
+/** @brief The reads between two lines: a tenth of a second */
+constexpr unsigned LINE_PERIODS = 10;
 
-/** @brief What a radio gives, on one line */
-std::string lineOf(const UsbRadioState &state)
+/** @brief The reads between two looks for a radio: a second */
+constexpr unsigned LOOK_PERIODS = 100;
+
+/** @brief Any joystick: its map is empty, so that one that rc does not take is shown too */
+constexpr std::array<UsbRadioProfile, 1> ANY_JOYSTICK{};
+
+/**
+ * @brief What a radio gives, on one line
+ * @param state Where its inputs are
+ * @param channels The channels made of them
+ * @return The line, with its end
+ */
+std::string lineOf(const UsbRadioState &state, const quadrille::rc::RcChannels &channels)
 {
     std::string line{"axes"};
     const auto out = std::back_inserter(line);
@@ -76,8 +93,6 @@ std::string lineOf(const UsbRadioState &state)
         }
     }
     line += " | channels";
-    const quadrille::rc::RcChannels channels =
-        quadrille::rc::channelsOf(state, quadrille::rc::FS_I6S_MAP);
     for (const std::uint16_t channel : channels)
     {
         std::format_to(out, " {}", channel);
@@ -110,7 +125,8 @@ class RadioReader
     {
     }
 
-    /** @brief Write a line if a radio is held and has reported, or look for one, each second */
+    /** @brief Read the radio if one is held, and write a line once in LINE_PERIODS; else look for
+     *         one, once in LOOK_PERIODS */
     void onPeriod()
     {
         if (m_last != OpenResult::OK)
@@ -125,7 +141,7 @@ class RadioReader
         switch (m_port.read(state))
         {
             case ReadResult::OK:
-                m_console.write(lineOf(state));
+                show(state);
                 break;
             case ReadResult::WAITING:
                 if (!m_isWaitTold)
@@ -143,6 +159,20 @@ class RadioReader
     }
 
   private:
+    /** @brief Move the switches that the buttons play, and write a line, once in LINE_PERIODS */
+    void show(const UsbRadioState &state)
+    {
+        const quadrille::rc::UsbRadioMap &map =
+            m_isRadio ? m_port.profile()->map : quadrille::rc::FS_I6S_MAP;
+        m_switches.update(state, map);
+        if (m_reads % LINE_PERIODS == 0)
+        {
+            m_console.write(
+                lineOf(state, quadrille::rc::channelsOf(state, map, m_switches.positions())));
+        }
+        ++m_reads;
+    }
+
     /** @brief Look for a radio, once in LOOK_PERIODS, and tell what changed since the last look */
     void look()
     {
@@ -152,11 +182,10 @@ class RadioReader
         {
             return;
         }
-        // The radio first, as rc looks for it. With none, an empty map: any joystick is shown, also
-        // one that FS_I6S_MAP refuses.
-        const OpenResult radio = m_port.open(quadrille::rc::FS_I6S_MAP);
+        // The radio first, as rc looks for it.
+        const OpenResult radio = m_port.open(quadrille::rc::USB_RADIO_PROFILES);
         const bool isRadio = radio != OpenResult::NONE;
-        const OpenResult result = isRadio ? radio : m_port.open(UsbRadioMap{});
+        const OpenResult result = isRadio ? radio : m_port.open(ANY_JOYSTICK);
         if (m_last == result && m_isRadio == isRadio)
         {
             return;
@@ -167,6 +196,8 @@ class RadioReader
         {
             case OpenResult::OK:
                 m_isWaitTold = false;
+                m_switches.restart();
+                m_reads = 0;
                 if (isRadio)
                 {
                     m_logger.info() << "radio found: " << m_port.name();
@@ -191,10 +222,12 @@ class RadioReader
     const quadrille::diag::Logger &m_logger;
     quadrille::diag::StdoutLogSink &m_console;
     EvdevRadioPort m_port;
-    std::optional<OpenResult> m_last; ///< What was last told; empty before the first look
-    bool m_isRadio{false};            ///< Whether it was told of the radio, not of a joystick
-    unsigned m_periods{0};            ///< The periods spent with no radio held
-    bool m_isWaitTold{false};         ///< Whether the wait of the radio held was told
+    std::optional<OpenResult> m_last;      ///< What was last told; empty before the first look
+    bool m_isRadio{false};                 ///< Whether it was told of the radio, not of a joystick
+    unsigned m_periods{0};                 ///< The periods spent with no radio held
+    bool m_isWaitTold{false};              ///< Whether the wait of the radio held was told
+    unsigned m_reads{0};                   ///< The states read of the radio held
+    quadrille::rc::UsbSwitches m_switches; ///< Those that the buttons of the radio held play
 };
 
 /**
@@ -248,6 +281,6 @@ int main()
     do
     {
         reader.onPeriod();
-    } while (sigtimedwait(&stopSignals, nullptr, &LINE_PERIOD) < 0);
+    } while (sigtimedwait(&stopSignals, nullptr, &READ_PERIOD) < 0);
     return EXIT_SUCCESS;
 }

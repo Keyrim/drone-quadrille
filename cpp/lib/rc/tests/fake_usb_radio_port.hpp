@@ -1,12 +1,13 @@
 #pragma once
 
 #include "rc/linux/abs_usb_radio_port.hpp"
-#include "rc/linux/usb_radio_map.hpp"
+#include "rc/linux/usb_radio_profile.hpp"
 #include "rc/linux/usb_radio_state.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -21,10 +22,11 @@ namespace quadrille::rc
 class FakeUsbRadioPort final : public AbsUsbRadioPort
 {
   public:
-    [[nodiscard]] OpenResult open(const UsbRadioMap &map) override
+    [[nodiscard]] OpenResult open(std::span<const UsbRadioProfile> profiles) override
     {
         ++opens;
-        lastMap = map;
+        lastProfiles = profiles;
+        m_isHeld = false;
         if (!m_plugged.has_value())
         {
             return OpenResult::NONE;
@@ -45,12 +47,17 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         {
             return ReadResult::GONE;
         }
-        if (!m_hasReported)
+        if (!m_hasReported && profile()->needsFirstReport)
         {
             return ReadResult::WAITING;
         }
         state = *m_plugged;
         return ReadResult::OK;
+    }
+
+    [[nodiscard]] const UsbRadioProfile *profile() const override
+    {
+        return m_isHeld ? &lastProfiles[profileIndex] : nullptr;
     }
 
     [[nodiscard]] std::string_view name() const override
@@ -72,10 +79,14 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         m_hasReported = true;
     }
 
-    /** @brief Plug a radio in, free, which reports nothing until plug() moves its inputs */
-    void plugSilent()
+    /**
+     * @brief Plug a radio in, free, which reports nothing until plug() moves its inputs
+     * @param state What Linux knows of it meanwhile, which read() gives only when its profile says
+     *        that it may be trusted
+     */
+    void plugSilent(const UsbRadioState &state = {})
     {
-        m_plugged.emplace();
+        m_plugged = state;
         m_isTaken = false;
         m_hasReported = false;
     }
@@ -93,9 +104,10 @@ class FakeUsbRadioPort final : public AbsUsbRadioPort
         m_plugged.reset();
     }
 
-    std::string radioName{"Radio of the test"}; ///< The name of the radio
-    std::size_t opens{0};                       ///< How many times open() was called
-    UsbRadioMap lastMap{};                      ///< The map last given to open()
+    std::string radioName{"Radio of the test"};    ///< The name of the radio
+    std::size_t opens{0};                          ///< How many times open() was called
+    std::size_t profileIndex{0};                   ///< The profile that the radio plugged in fits
+    std::span<const UsbRadioProfile> lastProfiles; ///< The profiles last given to open()
     /** @brief The transfers of the radio; none by default, as a radio whose count is not known */
     std::optional<std::uint32_t> transferCount;
 
