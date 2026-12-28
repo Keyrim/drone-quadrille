@@ -222,8 +222,7 @@ namespace
 
         m_backend.silenceCount = 1;
         m_backend.sendResult = AbsEscBackend::SendResult::FAILED;
-        EXPECT_EQ(m_manager.send({NOT_A_NUMBER, 0.0F, 0.0F, 0.0F}),
-                  EscManager::SendResult::SILENT);
+        EXPECT_EQ(m_manager.send({NOT_A_NUMBER, 0.0F, 0.0F, 0.0F}), EscManager::SendResult::SILENT);
 
         // The two others are logged all the same.
         EXPECT_EQ(m_sink.linesWith({" esc: ", "command not finite"}), 1U);
