@@ -36,12 +36,14 @@ inline constexpr std::uint16_t CHANNEL_MAX_US{2000};
 /** @brief The pulse width of a stick at its center: halfway between the ends */
 inline constexpr std::uint16_t CHANNEL_CENTER_US{1500};
 
-/** @brief The arm switch arms strictly above this width: a switch at the center is not armed */
-inline constexpr std::uint16_t ARM_THRESHOLD_US{1500};
+/** @brief The arm switch arms strictly above this width: halfway between the center and the high
+ *         end, as a radio does not give the center of a switch at 1500 exactly, and a switch at the
+ *         center is not armed */
+inline constexpr std::uint16_t ARM_THRESHOLD_US{1750};
 
-/** @brief The mode switch asks for angle strictly above this width: at the center, it asks for
- *         acro */
-inline constexpr std::uint16_t MODE_THRESHOLD_US{1500};
+/** @brief The mode switch asks for angle strictly above this width, chosen as the one above: at the
+ *         center, it asks for acro */
+inline constexpr std::uint16_t MODE_THRESHOLD_US{1750};
 
 /**
  * @brief The time without a valid frame after which the radio is lost: a few frames of the
