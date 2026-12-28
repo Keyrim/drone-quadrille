@@ -169,5 +169,33 @@ namespace
         EXPECT_EQ(m_tried, (std::vector<unsigned>{4, 4}));
     }
 
+    TEST_F(UsbRadioChoiceTest, WhatWasRefusedWithNoneHeldIsNotTriedAgain)
+    {
+        m_attempts = {{SECOND.event, Attempt::OK},
+                      {THIRD.event, Attempt::REFUSED},
+                      {FOURTH.event, Attempt::TAKEN}};
+        ASSERT_EQ(chooseAny({SECOND, THIRD, FOURTH}), OpenResult::OK);
+        ASSERT_EQ(m_tried, (std::vector<unsigned>{5, 4, 9}));
+
+        expectNoneNewer({SECOND, THIRD, FOURTH});
+
+        EXPECT_EQ(m_tried, (std::vector<unsigned>{5, 4, 9}));
+    }
+
+    TEST_F(UsbRadioChoiceTest, WhatWasSetAsideForARadioIsTriedAgainForTheNextOne)
+    {
+        holdTheSecond();
+        m_attempts[THIRD.event] = Attempt::REFUSED;
+        expectNoneNewer({SECOND, THIRD});
+        ASSERT_EQ(m_tried, (std::vector<unsigned>{4}));
+
+        // The second one is freed and held again, while the third one may not be opened.
+        m_attempts[THIRD.event] = Attempt::CLOSED;
+        ASSERT_EQ(chooseAny({SECOND, THIRD}), OpenResult::OK);
+        m_attempts[THIRD.event] = Attempt::OK;
+
+        EXPECT_EQ(chooseNewer({SECOND, THIRD}), OpenResult::OK);
+    }
+
 } // namespace
 } // namespace quadrille::rc

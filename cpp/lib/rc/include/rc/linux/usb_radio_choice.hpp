@@ -24,7 +24,8 @@ struct UsbInputDevice
  * It opens no device: what it is given tries one, and tells what came of it.
  *
  * While a radio is held, a device plugged in after it that is not a radio, or that another program
- * holds, is tried once: to open a joystick stops the caller for 50 ms.
+ * holds, is tried once, by the look that took the radio or by the first one after: to open a
+ * joystick stops the caller for 50 ms.
  *
  * @note Not callable from two threads at once. It allocates: on the laptop only.
  */
@@ -55,9 +56,9 @@ class UsbRadioChoice
 
     /**
      * @brief Choose among the devices plugged in after the radio held; called while one is
-     * @note A device REFUSED or TAKEN is tried no more, until it is plugged in again or
-     *       chooseAny() is called. One that is CLOSED is: Linux gives the access to a device a
-     *       little after the device appears.
+     * @note A device REFUSED or TAKEN, by chooseAny() too, is tried no more, until it is plugged
+     *       in again or chooseAny() is called. One that is CLOSED is: Linux gives the access to a
+     *       device a little after the device appears.
      * @param devices The devices plugged in, in any order
      * @param tryToHold Called for each device to try, from the last one plugged in, until it is OK
      * @return OK when a newer radio is held, TAKEN when one was tried and none is free, else NONE

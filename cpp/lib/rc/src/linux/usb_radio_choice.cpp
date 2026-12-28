@@ -15,10 +15,9 @@ using OpenResult = AbsUsbRadioPort::OpenResult;
 OpenResult UsbRadioChoice::chooseAny(std::vector<UsbInputDevice> devices,
                                      const TryToHold &tryToHold)
 {
-    const OpenResult result = choose(std::move(devices), tryToHold);
-    // All were tried whatever was set aside, and nothing is from now on.
+    // Before the look, not after: what it refuses is set aside for the looks of chooseNewer().
     m_setAside.clear();
-    return result;
+    return choose(std::move(devices), tryToHold);
 }
 
 OpenResult UsbRadioChoice::chooseNewer(std::vector<UsbInputDevice> devices,
