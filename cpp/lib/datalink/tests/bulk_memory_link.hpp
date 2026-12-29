@@ -92,6 +92,12 @@ class BulkMemoryLink final : public AbsBulkLink
         return m_blocksSent;
     }
 
+    /** @brief Get how many acknowledgements this end was given to send, those refused left out */
+    [[nodiscard]] std::size_t acksSent() const
+    {
+        return m_acksSent;
+    }
+
     void setBulkListener(AbsBulkListener *listener) override
     {
         m_listener = listener;
@@ -126,6 +132,7 @@ class BulkMemoryLink final : public AbsBulkLink
         {
             return AbsLink::SendResult::FAILED;
         }
+        ++m_acksSent;
         give(to, ack);
         return AbsLink::SendResult::OK;
     }
@@ -161,6 +168,7 @@ class BulkMemoryLink final : public AbsBulkLink
     std::size_t m_damageEvery{0};
     std::size_t m_sent{0};
     std::size_t m_blocksSent{0};
+    std::size_t m_acksSent{0};
 };
 
 } // namespace quadrille::datalink

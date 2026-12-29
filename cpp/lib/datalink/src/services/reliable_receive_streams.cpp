@@ -3,34 +3,29 @@
 #include "datalink/models/reliable_counters.hpp"
 #include "datalink/models/reliable_receive_state.hpp"
 #include "datalink/models/reliable_record_view.hpp"
+#include "datalink/services/sequence_window.hpp"
 #include "datalink/types/node_id.hpp"
 
 #include <act_os/clock.hpp>
 
 #include <algorithm>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <span>
 
 namespace quadrille::datalink
 {
 
-// A record of the window is a bit of the bitmap of its stream
-static_assert(RELIABLE_WINDOW <= std::numeric_limits<std::uint64_t>::digits,
-              "the bitmap of a stream must cover RELIABLE_WINDOW records");
+// The window of a stream follows the records a sender offers.
+static_assert(RELIABLE_WINDOW == SequenceWindow::SIZE);
 
 namespace
 {
 
-    /** @brief Moves upTo over every record taken right above it */
-    void slide(ReliableReceiveState &state)
+    /** @brief How far a record is from the first one its stream has not taken, upTo + 1 */
+    std::int64_t aheadOf(const ReliableReceiveState &state, std::uint32_t number)
     {
-        while ((state.above & 1U) != 0)
-        {
-            state.above >>= 1U;
-            ++state.upTo;
-        }
+        return std::int64_t{number} - state.upTo - 1;
     }
 
 } // namespace
@@ -65,7 +60,7 @@ ReliableReceiveStreams::Accept ReliableReceiveStreams::accept(NodeId source,
             .senderStart = record.senderStart,
             .messageId = record.messageId,
             .upTo = record.oldestHeld > 0 ? record.oldestHeld - 1 : 0,
-            .above = 0,
+            .window = {},
             .ackDue = false,
             .lastAck = std::nullopt,
         };
@@ -74,23 +69,20 @@ ReliableReceiveStreams::Accept ReliableReceiveStreams::accept(NodeId source,
     {
         // The sender freed every record below oldestHeld: an ack of an older stream covered
         // them, and they never come again. The window moves up to it, never back.
-        const std::uint32_t freed = record.oldestHeld - 1 - state->upTo;
-        state->above = freed >= RELIABLE_WINDOW ? 0 : state->above >> freed;
-        state->upTo = record.oldestHeld - 1;
-        slide(*state);
+        state->upTo += state->window.skip(record.oldestHeld - 1 - state->upTo).moved;
     }
 
-    if (record.number <= state->upTo)
+    switch (state->window.placeOf(aheadOf(*state, record.number)))
     {
-        return Accept::DUPLICATE;
+        case SequenceWindow::Place::NEW:
+            return Accept::DELIVER;
+        case SequenceWindow::Place::DUPLICATE:
+            return Accept::DUPLICATE;
+        case SequenceWindow::Place::TOO_FAR:
+            break;
     }
-    const std::uint64_t ahead = std::uint64_t{record.number} - state->upTo - 1;
-    if (ahead >= RELIABLE_WINDOW)
-    {
-        ++m_counters.droppedTooFar;
-        return Accept::TOO_FAR;
-    }
-    return ((state->above >> ahead) & 1U) != 0 ? Accept::DUPLICATE : Accept::DELIVER;
+    ++m_counters.droppedTooFar;
+    return Accept::TOO_FAR;
 }
 
 void ReliableReceiveStreams::markTaken(NodeId source,
@@ -98,17 +90,18 @@ void ReliableReceiveStreams::markTaken(NodeId source,
                                        act::os::Clock::time_point /*now*/)
 {
     ReliableReceiveState *state = findOfRecord(source, record);
-    if (state == nullptr || record.number <= state->upTo)
+    if (state == nullptr)
     {
         return;
     }
-    const std::uint64_t ahead = std::uint64_t{record.number} - state->upTo - 1;
-    if (ahead >= RELIABLE_WINDOW)
+    // A record taken already, but still above upTo, is acknowledged again; one below, or too far,
+    // does nothing.
+    const std::int64_t ahead = aheadOf(*state, record.number);
+    if (ahead < 0 || state->window.placeOf(ahead) == SequenceWindow::Place::TOO_FAR)
     {
         return;
     }
-    state->above |= std::uint64_t{1} << ahead;
-    slide(*state);
+    state->upTo += state->window.take(ahead);
     state->ackDue = true;
 }
 

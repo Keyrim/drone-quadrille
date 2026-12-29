@@ -606,8 +606,11 @@ stream free.
 The receiver, `ReliableReceiver`, one per message type and node, made by
 `receiveReliable()` with the method of its owner that takes each record:
 
-- It keeps a stream per sender node: the number below which it has taken
-  everything, and a bitmap of the `RELIABLE_WINDOW` records above it. A
+- It keeps a stream per sender node: the number up to which it has taken
+  everything, and which of the `RELIABLE_WINDOW` records that follow it
+  has taken
+  ([sequence_window.hpp](../../../cpp/lib/datalink/include/datalink/services/sequence_window.hpp),
+  which the [bulk lane](#the-bulk-lane) follows its blocks by too). A
   record further ahead, or of a new sender while every stream is taken,
   is dropped and counted, and comes again.
 - It delivers each record when it comes, in any order: the hops do not
@@ -674,11 +677,12 @@ It asks the table of the nodes the neighbour that leads to the `backend`.
 - **Back-pressure.** A sender never has more blocks on their way than the
   places its next hop told. When every place of the origin is taken,
   `open()` gives none, and the owner counts what it drops.
-- **The window.** A block goes only when fewer than `BULK_WINDOW` numbers
-  separate it from the oldest one of its start that may still come: past
-  them, its receiver would take it for one that came already. A block lost
-  several times then holds back those of its start, until it comes or the
-  relay lets go of it.
+- **The window.** A block goes only when fewer than `BULK_WINDOW`
+  numbers separate it from the oldest one of its start that may still
+  come. A block lost several times then holds back those of its start,
+  until it comes or the relay lets go of it. A receiver records no block
+  past the window: it counts it with those it has no place for, and
+  acknowledges it.
 - **Letting go.** The relay with less than a quarter of its places free
   frees the blocks it sent the longest ago, without waiting for their
   acknowledgement: `letGo` of its counters. The acknowledgements of the
@@ -937,7 +941,7 @@ accelerated or paused simulation does not touch them.
 | `LOST_AFTER`                  | Several periods of announcement: one announcement lost does not lose a node.                                                                                  |
 | `RELIABLE_RETRY`              | Longer than a frame lives on every hop: it only covers what a hop dropped.                                                                                    |
 | `RELIABLE_ACK_PERIOD`         | Few acknowledgements, even with many records.                                                                                                                 |
-| `RELIABLE_WINDOW`             | Above what the hops hold in flight, so a record is dropped only past a real loss; within the 64 bits of the bitmap of an acknowledgement.                     |
+| `RELIABLE_WINDOW`             | Above what the hops hold in flight, so a record is dropped only past a real loss; the 64 numbers a `SequenceWindow` follows.                                  |
 | `TICK_PERIOD`                 | A deadline of a layer waits at most one tick, small beside the times of the links.                                                                            |
 | `MAX_IN_FLIGHT_PER_NEIGHBOUR` | The default window of a link. Below the 64 ids a receiver tells apart.                                                                                        |
 | `MAX_WINDOW`                  | The largest window of a link, 63: below the 64 ids a receiver tells apart.                                                                                    |

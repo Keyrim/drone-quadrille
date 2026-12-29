@@ -32,6 +32,11 @@
 
 namespace quadrille::datalink
 {
+
+// Numbers that follow each other, as those of one start in a full lane, are all within its window.
+static_assert(MAX_BULK_SLOTS <= BULK_WINDOW,
+              "a lane full of consecutive blocks of a start must stay in its window");
+
 namespace
 {
     constexpr std::uint32_t SEQUENCE_MASK = (1U << BULK_SEQUENCE_BITS) - 1U;
@@ -442,11 +447,15 @@ void BulkLane::take(const BulkHeader &header, BulkSlot &slot)
     const BulkReceiveStream::TakeResult taken = stream->take(header, m_now);
     const std::uint32_t missing = stream->takeMissing();
     m_counts.missing.fetch_add(missing, std::memory_order_relaxed);
-    if (taken == BulkReceiveStream::TakeResult::DUPLICATE)
+    if (taken != BulkReceiveStream::TakeResult::NEW)
     {
-        // Its acknowledgement was lost: it goes again at once.
+        // Its sender lost an acknowledgement, or goes past the window: it learns at once what
+        // came.
         stream->ackDue = true;
-        m_counts.duplicates.fetch_add(1, std::memory_order_relaxed);
+        std::atomic<std::uint32_t> &dropped = taken == BulkReceiveStream::TakeResult::DUPLICATE
+                                                  ? m_counts.duplicates
+                                                  : m_counts.noPlace;
+        dropped.fetch_add(1, std::memory_order_relaxed);
         slot.state.store(BulkSlotState::FREE, std::memory_order_release);
         return;
     }
@@ -597,7 +606,6 @@ void BulkLane::forward()
         }
         last = slot;
         const auto behind = static_cast<std::uint32_t>(codec::bulkDistance(slot->sequence, oldest));
-        static_assert(MAX_BULK_SLOTS <= BULK_WINDOW, "a full lane stays in its window");
         if (behind >= BULK_WINDOW)
         {
             waiting = slot;

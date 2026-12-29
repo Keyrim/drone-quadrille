@@ -130,11 +130,23 @@ namespace
         /** Send the first block of a node that has no lane here, by an end of a link. */
         static void GiveFirstBlockOfAnotherNode(BulkMemoryLink &link, Neighbour to)
         {
+            GiveBlockOfAnotherNode(link, to, 0, 0);
+        }
+
+        /** Send a block of that node, by its number and how far behind it the oldest still held
+         *  is. */
+        static void GiveBlockOfAnotherNode(BulkMemoryLink &link,
+                                           Neighbour to,
+                                           std::uint32_t sequence,
+                                           std::uint8_t behind)
+        {
             std::array<std::uint8_t, BULK_HEADER_SIZE + 100> block{};
             const std::span<std::uint8_t> payload = std::span{block}.subspan(BULK_HEADER_SIZE);
             codec::encodeBulkHeader({.size = payload.size(),
                                      .origin = OTHER_ID,
                                      .start = 1,
+                                     .sequence = sequence,
+                                     .behind = behind,
                                      .crc = checksum::crc32(payload)},
                                     std::span{block}.first<BULK_HEADER_SIZE>());
             ASSERT_EQ(link.sendBulk(to, block), AbsLink::SendResult::OK);
@@ -451,6 +463,23 @@ namespace
         EXPECT_EQ(m_droneLane->counters().noPlace, 1U);
         EXPECT_EQ(m_droneLane->counters().droppedCrc, 0U);
         EXPECT_EQ(m_droneLane->held(), 0U);
+    }
+
+    TEST_F(BulkLaneTest, AcknowledgesABlockPastItsWindowAndCountsItAsWithNoPlace)
+    {
+        advance(500ms);
+        // No sender that keeps BULK_WINDOW sends it: the oldest it holds is BULK_WINDOW behind.
+        GiveBlockOfAnotherNode(m_droneLink,
+                               GROUND_ADDRESS,
+                               BULK_WINDOW,
+                               static_cast<std::uint8_t>(BULK_WINDOW));
+        advance(TICK_PERIOD);
+
+        EXPECT_EQ(m_gatewayLane->counters().noPlace, 1U);
+        EXPECT_EQ(m_gatewayLane->counters().received, 0U);
+        EXPECT_EQ(m_gatewayLane->counters().duplicates, 0U);
+        EXPECT_EQ(m_gatewayLane->held(), 0U);
+        EXPECT_EQ(m_gatewayDroneSide.acksSent(), 1U);
     }
 
     TEST_F(BulkLaneTest, GivesASlotSealedEmptyBack)

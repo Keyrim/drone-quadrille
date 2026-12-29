@@ -68,6 +68,16 @@ namespace
         EXPECT_EQ(take(2, 1), TakeResult::DUPLICATE);
     }
 
+    TEST_F(BulkReceiveStreamTest, RecordsNoBlockPastItsWindow)
+    {
+        // Its sender still holds 0: the last number followed is 63.
+        EXPECT_EQ(take(63, 63), TakeResult::NEW);
+        EXPECT_EQ(take(64, 64), TakeResult::TOO_FAR);
+
+        EXPECT_EQ(m_stream.ack().next, 0U);
+        EXPECT_EQ(m_stream.ack().above, std::uint64_t{1} << 62U);
+    }
+
     TEST_F(BulkReceiveStreamTest, GivesUpWhatItsSenderNoLongerHolds)
     {
         (void)take(0);

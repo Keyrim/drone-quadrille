@@ -3,6 +3,7 @@
 #include "act_os/clock.hpp"
 #include "datalink/models/bulk_ack.hpp"
 #include "datalink/models/bulk_header.hpp"
+#include "datalink/services/sequence_window.hpp"
 #include "datalink/types/neighbour.hpp"
 
 #include <cstdint>
@@ -21,8 +22,9 @@ class BulkReceiveStream
     /** @brief What a block received is */
     enum class TakeResult : std::uint8_t
     {
-        NEW,      ///< Its number had not come
-        DUPLICATE ///< Its number had come, or was given up
+        NEW,       ///< Its number had not come
+        DUPLICATE, ///< Its number had come, or was given up
+        TOO_FAR    ///< Past the window of the stream: not recorded
     };
 
   public:
@@ -45,7 +47,7 @@ class BulkReceiveStream
      * @brief Record the number of a block received
      * @param header The header of the block, whose `behind` tells the numbers that never come
      * @param now The time on the system clock
-     * @return Whether it is new
+     * @return Whether it is new, and recorded
      */
     TakeResult take(const BulkHeader &header, act::os::Clock::time_point now);
 
@@ -73,15 +75,11 @@ class BulkReceiveStream
     std::uint32_t toldRoom{0};               ///< The room its last acknowledgement told
 
   private:
-    /** @brief Pass the first number not received, and those received after it */
-    void step();
-
-  private:
     NodeId m_origin{};
     std::uint32_t m_start{};
     bool m_isNumbered{false}; ///< A block came: m_next is known
     std::uint32_t m_next{};   ///< The first number not received
-    std::uint64_t m_above{};  ///< Bit i: m_next + 1 + i is received
+    SequenceWindow m_window;  ///< The numbers received, from m_next on
     std::uint32_t m_missing{};
 };
 

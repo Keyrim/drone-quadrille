@@ -4,18 +4,20 @@
 #include "datalink/constants/bulk_constants.hpp"
 #include "datalink/models/bulk_ack.hpp"
 #include "datalink/models/bulk_header.hpp"
+#include "datalink/services/sequence_window.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/utilities/bulk_codec.hpp"
 
-#include <bit>
 #include <cstdint>
 
 namespace quadrille::datalink
 {
+// A sender keeps BULK_WINDOW: its receiver tells as many numbers apart.
+static_assert(BULK_WINDOW == SequenceWindow::SIZE);
+
 namespace
 {
     constexpr std::uint32_t SEQUENCE_MASK = (1U << BULK_SEQUENCE_BITS) - 1U;
-    constexpr std::int32_t ABOVE_BITS = 64;
 } // namespace
 
 void BulkReceiveStream::open(NodeId origin, std::uint32_t start)
@@ -48,37 +50,24 @@ BulkReceiveStream::TakeResult BulkReceiveStream::take(const BulkHeader &header,
     }
     // The sender holds nothing before `oldest`: what did not come is given up.
     const std::int32_t passed = codec::bulkDistance(oldest, m_next);
-    if (passed > ABOVE_BITS)
+    if (passed > 0)
     {
-        m_missing +=
-            static_cast<std::uint32_t>(passed) - static_cast<std::uint32_t>(std::popcount(m_above));
-        m_next = oldest;
-        m_above = 0;
+        const SequenceWindow::Skip skip = m_window.skip(static_cast<std::uint32_t>(passed));
+        m_missing += skip.missing;
+        m_next = (m_next + skip.moved) & SEQUENCE_MASK;
     }
-    while (codec::bulkDistance(oldest, m_next) > 0)
-    {
-        ++m_missing;
-        step();
-    }
-    // `behind` is on 8 bits, but a sender stays in BULK_WINDOW: a number past the bitmap is not one
-    // of a lane.
     const std::int32_t ahead = codec::bulkDistance(header.sequence, m_next);
-    if (ahead < 0 || ahead > ABOVE_BITS)
+    switch (m_window.placeOf(ahead))
     {
-        return TakeResult::DUPLICATE;
+        case SequenceWindow::Place::NEW:
+            m_next = (m_next + m_window.take(ahead)) & SEQUENCE_MASK;
+            return TakeResult::NEW;
+        case SequenceWindow::Place::DUPLICATE:
+            return TakeResult::DUPLICATE;
+        case SequenceWindow::Place::TOO_FAR:
+            break;
     }
-    if (ahead == 0)
-    {
-        step();
-        return TakeResult::NEW;
-    }
-    const std::uint64_t bit = std::uint64_t{1} << static_cast<unsigned>(ahead - 1);
-    if ((m_above & bit) != 0U)
-    {
-        return TakeResult::DUPLICATE;
-    }
-    m_above |= bit;
-    return TakeResult::NEW;
+    return TakeResult::TOO_FAR;
 }
 
 std::uint32_t BulkReceiveStream::takeMissing()
@@ -90,18 +79,11 @@ std::uint32_t BulkReceiveStream::takeMissing()
 
 BulkAck BulkReceiveStream::ack() const
 {
-    return {.origin = m_origin, .start = m_start, .next = m_next, .above = m_above, .room = 0};
-}
-
-void BulkReceiveStream::step()
-{
-    bool isNextReceived = true;
-    while (isNextReceived)
-    {
-        m_next = (m_next + 1U) & SEQUENCE_MASK;
-        isNextReceived = (m_above & 1U) != 0U;
-        m_above >>= 1U;
-    }
+    return {.origin = m_origin,
+            .start = m_start,
+            .next = m_next,
+            .above = m_window.above(),
+            .room = 0};
 }
 
 } // namespace quadrille::datalink
