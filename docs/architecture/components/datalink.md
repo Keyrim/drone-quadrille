@@ -977,7 +977,9 @@ How it checks them is its own, and what it drops it counts:
   can tell it (a FIFO or a ring full, an overrun) and the errors of its line (framing, noise,
   parity); a link that has none counts 0.
 - **Over UDP**: a datagram holds several blocks, checked by the checksum of
-  UDP: no CRC is added.
+  UDP: no CRC is added. The stack that receives a damaged one drops it,
+  uncounted: that of the laptop, and lwIP on the module, by an option of
+  [sdkconfig.defaults](../../../cpp/node/esp32c3/sdkconfig.defaults).
   - A datagram is the format byte `0xB1`, then the blocks, each its length
     on one byte, 1 to `BLOCK_SIZE`, then its bytes. A block stays at most
     `BLOCK_SIZE`, so a message relayed to a UART still fits. Every datagram

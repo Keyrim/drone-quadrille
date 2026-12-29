@@ -24,6 +24,10 @@ CONFIG_FREERTOS_HZ=1000
 # of a neighbour of datalink, 16 frames, with room for the beacons and the frames of the others.
 CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
 
+# The checksum of a UDP datagram received, which lwIP does not check by default: datalink adds no CRC
+# over UDP, so nothing else checks its datagrams, nor the acknowledgements of the bulk blocks.
+CONFIG_LWIP_CHECKSUM_CHECK_UDP=y
+
 # For a megabyte of telemetry a second (docs/architecture/components/datalink.md): the processor of
 # the module spends most of its time waiting for code its 16 KB of cache do not hold.
 # The components of ESP-IDF for speed, not for debugging.
