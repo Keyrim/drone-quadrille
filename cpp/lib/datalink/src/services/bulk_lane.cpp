@@ -433,7 +433,7 @@ void BulkLane::take(const BulkHeader &header, BulkSlot &slot)
     BulkReceiveStream *const stream = streamOf(header);
     if (stream == nullptr)
     {
-        m_counts.droppedCrc.fetch_add(1, std::memory_order_relaxed);
+        m_counts.noPlace.fetch_add(1, std::memory_order_relaxed);
         slot.state.store(BulkSlotState::FREE, std::memory_order_release);
         return;
     }

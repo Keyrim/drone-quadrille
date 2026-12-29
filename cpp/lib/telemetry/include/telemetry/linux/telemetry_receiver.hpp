@@ -87,7 +87,8 @@ class TelemetryReceiver
     [[nodiscard]] std::uint32_t recordsOfClosedStartsDropped() const;
 
     /**
-     * @brief Count the blocks of samples that never came: a node of the path restarted with them
+     * @brief Count the blocks of samples that never came: a node of the path let go of them, or
+     *        restarted with them
      * @return The blocks, from any thread
      */
     [[nodiscard]] std::uint32_t blocksMissing() const;

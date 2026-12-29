@@ -84,7 +84,8 @@ void TelemetryReceiver::onSamples(const datalink::BulkBlock &block)
     {
         m_blocksMissing += block.missing;
         m_logger.warning() << "node " << block.origin << ": " << block.missing
-                           << " blocks of samples never came, a node of the path restarted";
+                           << " blocks of samples never came: a node of the path let go of them, "
+                              "or restarted";
     }
     const SamplesReader reader{block.payload, {}};
     if (!reader.isValid())

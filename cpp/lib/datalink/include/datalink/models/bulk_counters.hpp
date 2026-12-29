@@ -13,7 +13,8 @@ struct BulkCounters
     std::uint32_t received{};   ///< Blocks received whole, for the first time
     std::uint32_t duplicates{}; ///< Blocks received again, dropped
     std::uint32_t droppedCrc{}; ///< Blocks received whose payload was damaged
-    std::uint32_t noPlace{};    ///< Blocks received with no place free: their sender keeps them
+    std::uint32_t noPlace{};    ///< Blocks received with no slot free, no stream, or no owner to
+                                ///< give them to: their sender keeps them
     std::uint32_t letGo{};      ///< Blocks relayed whose place was taken before the acknowledgement
     std::uint32_t missing{};    ///< Blocks that will never come: a node before restarted with them,
                                 ///< or let go of them

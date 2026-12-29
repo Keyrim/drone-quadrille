@@ -442,6 +442,17 @@ namespace
         EXPECT_EQ(m_gatewayLane->held(), 0U);
     }
 
+    TEST_F(BulkLaneTest, CountsABlockWithNoStreamAsWithNoPlace)
+    {
+        // The lane of the drone holds no stream: it only sends.
+        GiveFirstBlockOfAnotherNode(m_gatewayDroneSide, DRONE_ADDRESS);
+        advance(TICK_PERIOD);
+
+        EXPECT_EQ(m_droneLane->counters().noPlace, 1U);
+        EXPECT_EQ(m_droneLane->counters().droppedCrc, 0U);
+        EXPECT_EQ(m_droneLane->held(), 0U);
+    }
+
     TEST_F(BulkLaneTest, GivesASlotSealedEmptyBack)
     {
         advance(500ms);
