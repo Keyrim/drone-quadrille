@@ -562,13 +562,21 @@ second, checks every value, and passes when none is lost nor wrong.
   0.59 ms on average and 0.97 ms at the longest at 891 KB/s, against 0.55 and
   0.96 ms with no telemetry, over 21 s each, and no sample is missed. What
   publishes at the priority of `datalink` does: about 1 % of the cycles of the
-  load start late.
+  load start late. The control is not in these figures, as the loop holds it at
+  its start while the motors are cut: one fed with the same samples and tied to
+  no motor takes 24 us a turn, 2.4 % of the processor, in angle.
 - A large group waits longer for its file: at most about 80 parts of
   descriptions a second go through their 4 slots, which are acknowledged once
   per `RELIABLE_ACK_PERIOD`, 50 ms
   ([datalink](datalink.md#the-reliable-delivery)): one to two seconds for 500
   channels. The samples that come
   meanwhile are held by the ground, up to a limit.
+- A recording may begin with samples of before the `backend`: the board and the
+  `gateway` keep the first blocks that no `backend` took, however old, and give
+  them to the next one. The time of the rows then jumps. And a `backend`
+  started less than `LOST_AFTER`, 1 s, after the end of another one, at 665 KB/s
+  or more, has a gap of 0.6 to 0.9 s in its first second: it ends when the board
+  tells the first one lost.
 - A cut holds what the blocks hold: on the board, 12 blocks, 17 KB, about 2 s
   of the IMU (9 channels at 250 Hz), about 1 s of the whole loop at 250 Hz, and
   17 ms at full rate; `estimateSecondsHeld()` computes it for each

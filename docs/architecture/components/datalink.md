@@ -1141,6 +1141,11 @@ channels at 1000 Hz, 994 KB/s of counts, a KB being 1000 bytes:
 - 0.2 to 0.6 % of the samples lost over 120 s, in three runs, all in 10 to 15
   of the 120 seconds: the first one, and when the Wi-Fi slows down; no wrong
   value. With 4 groups, 567 KB/s, none is lost over 30 s.
+- Recorded by the `backend` in its file, beside the flight loop, from a
+  temporary build of `flight-controller-board` that publishes the state inside
+  the loop too, 97 KB/s of real signals, and groups of the load on top: none
+  lost at 97 KB/s, nor at 665 KB/s after the first second, 0.05 % at 807 KB/s,
+  and 0.1 and 2 % at 949 KB/s in two runs, of 15 to 27 s each.
 - The UART caps it: 10.5 Mbaud is the fastest of USART1, a sixteenth of the
   clock of the processor, and this load takes 98 % of the line. 72 channels
   take all of it, and lose samples without end.
