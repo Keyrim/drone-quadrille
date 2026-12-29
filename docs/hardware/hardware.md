@@ -271,6 +271,10 @@ each connector are in the description of its schematic.
 | Wi-Fi module       | `uart1`, USART1, crossed with `UART_NUM_1` of the module |
 | RC receiver        | `uart4`, UART4, its iBUS output on PA1                   |
 
+TBD: whether the telemetry line of the ESC reaches PA3, the pin 8 of `esc`. On the
+[bench](../process/tests.md#manual-tests), with the cable plugged, PA3 behaves as a pin wired to
+nothing; blocked by a continuity test, from the telemetry output of the ESC to that pin.
+
 The UARTs of the Wi-Fi module and of the board are crossed, the TX of each
 on the RX of the other: PB6 goes to GPIO3, GPIO4 to PB7. The grounds are
 joined.

@@ -736,6 +736,20 @@ processor are of a temporary build that reads them, with the example YAML file a
 | Stacks                                      | Free, at least, of 1024 words: 783 for `imu`, 616 for `attitude`, 713 for `baro`, 458 for `datalink`, 598 for `rc`, with a refusal and an arming of `flight`. The timers: 159 words of 256. `telemetry` and the start-up task: [telemetry](../architecture/components/telemetry.md#the-memory-on-the-board).                        |
 | Not checked                                 | The radio out of range, then back, the arm switch on. The lines of the ESC at the logic analyser.                                                                                                                                                                                                                                   |
 
+What the bench measured of the voltage of the battery, on 2026-12-29, on commit `73ee0de`. The ESC
+never answered, so no voltage was read ([esc](../architecture/components/esc.md#debt)):
+
+| Check                                                   | Measured                                                                                                                                                                                                          |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The frames that ask, the ESC not powered                | Read by the chip on its own pins, by a temporary build, in 12 captures: the telemetry bit is set on the output asked, and on no other. A 0 is high for 1.17 to 1.33 µs, a 1 for 2.50 µs, and a bit lasts 3.33 µs. |
+| `v` and `w`, the ESC not powered                        | Every answer is `none`: 99 asked of each output by `v`, 169 by `w`. No overrun, no line error, no frame lost. The frames take 1.53 % of the processor.                                                            |
+| `v`, the ESC powered                                    | **No answer**: 99 or 100 asked of each output, as many `none`. No overrun, no line error: not one byte came.                                                                                                      |
+| The port of the telemetry                               | It receives: its pin, PA3, pulled low four times by the chip, gives four bytes.                                                                                                                                   |
+| The line of the telemetry, plugged, the ESC not powered | Charged by the chip, then let go, it holds for 100 ms at least, as the pin PA2, wired to nothing. The four lines of the motors fall within 20 ms, but for a few stray readings.                                   |
+| The program of the board, the ESC not powered, 110 s    | `power: no voltage from the ESC yet` once, 10 s after the start. The column of the voltage stays empty, and no sample is lost.                                                                                    |
+| Stacks                                                  | Free, of 1024 words: 677 for `power`, which had no voltage to give. `telemetry` and the start-up task: [telemetry](../architecture/components/telemetry.md#the-memory-on-the-board).                              |
+| Not checked                                             | The voltage against a multimeter, `w` with the ESC powered, and [the battery on the bench](#the-battery-on-the-bench).                                                                                            |
+
 What was measured of `flight-controller-sim`, on 2026-12-22, on commit `fa21ad1`, in
 Gazebo without its window, over a flight of 37 s with the example YAML file:
 
