@@ -514,6 +514,32 @@ namespace
         expectDisarmed("the attitude is starting");
     }
 
+    TEST_F(FlightManagerTest, CutsAfterASilenceOfTheCommands)
+    {
+        armed();
+        m_telemetry.turnOn();
+
+        ++m_backend.silenceCount;
+        EXPECT_EQ(sentNext(), STOPS);
+        frame(ON);
+
+        expectDisarmed("motor is cut by something else");
+        expectPublished(1, 0.0F);
+        expectStaysCut();
+        expectArmsOnAGesture();
+        EXPECT_TRUE(areNear(sentNext(), IDLE));
+    }
+
+    TEST_F(FlightManagerTest, TheSwitchIsToldBeforeTheMotors)
+    {
+        armed();
+
+        m_motor.cut();
+        frame(OFF);
+
+        expectDisarmed("the arm switch is off");
+    }
+
     TEST_F(FlightManagerTest, ArmsWithTheSticksOfThatFrame)
     {
         armed();

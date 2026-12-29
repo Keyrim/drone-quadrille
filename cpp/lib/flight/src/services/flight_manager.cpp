@@ -150,6 +150,11 @@ void FlightManager::fly(const rc::RcCommands &commands)
         disarm("the arm switch", "off");
         return;
     }
+    if (m_motor.isCut())
+    {
+        disarm("motor", "cut by something else");
+        return;
+    }
     const attitude::AttitudeState state = m_attitude.lastAttitude().state;
     if (state != attitude::AttitudeState::READY)
     {

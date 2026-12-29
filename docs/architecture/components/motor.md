@@ -75,11 +75,9 @@ The program `flight-controller` starts `esc`, then `motor`, before `attitude` an
 sensors, on the board and in simulation. [The loop](attitude.md#the-loop) of `attitude` gives
 the thrusts: it calls `apply()` at each of its turns, 1000 times a second.
 
-In simulation, [flight](flight.md) releases the motors, when the pilot
+On the board and in simulation, [flight](flight.md) releases the motors, when the pilot
 [arms](flight.md#the-arming), and [cuts](flight.md#the-cuts) them: with no radio, nothing arms,
-and Gazebo gets stops only. On the board, `flight-controller` runs without `flight`, and never
-calls `release()`: the ESC gets stops only, and no motor turns. TBD: what else cuts them; blocked
-by `estop`.
+and the ESC, or Gazebo, gets stops only. TBD: what else cuts them; blocked by `estop`.
 
 The test programs of `motor` are `motor-board-check` on the board, which turns the
 [motors on the bench](../../process/tests.md#motors-on-the-bench), and `motor-sim-check` in
@@ -155,14 +153,17 @@ guarantees:
 - **The motors are cut from the start.** `init()` cuts them too, whether it succeeds or not:
   a release made before it is dropped.
 - **Only `release()` ends a cut.** Neither a thrust nor time does.
+- **A silence of the thrusts cuts the motors.** With no `apply()` for longer than
+  [the hold](esc.md#the-hold), `esc` stops them, and the next `apply()` cuts them: it sends
+  stops and answers `SILENT`. A `release()` made during the silence is dropped.
 - **Any thread** may call `cut()`, `release()` and `isCut()`, which never wait. Between a
   `cut()` and a `release()`, the last one wins. `apply()` is called from one thread.
 - **A cut acts at the next `apply()`**: `cut()` sends nothing by itself. Each `apply()` that
   starts once `cut()` has returned sends four stops, until a release. One that runs at the
   same time as `cut()` may still send its thrusts.
 - **When `apply()` is not called any more**, a cut sends nothing:
-  [the hold](esc.md#the-hold) of `esc` stops the motors, cut or not. The hold is no cut
-  ([risks](#risks)).
+  [the hold](esc.md#the-hold) of `esc` stops the motors, cut or not. This stop becomes a cut at
+  the next `apply()`.
 
 ### The logs
 
@@ -199,13 +200,7 @@ None.
 - **A cut, then a release, between two calls of `apply()`**, is neither applied nor logged.
   In a program that flies, [flight](flight.md#the-cuts) alone releases, never in the call that
   cut, and from the thread it cuts from. But a release could hide the cut of another thread.
-  TBD: how a cut is never lost; blocked by `estop`, before the first arming of the drone.
-- **A silence of the thrusts does not cut the motors.** With no `apply()` for longer than
-  [the hold](esc.md#the-hold), `esc` stops them; the next `apply()` turns them again, with no
-  `release()`, and answers `OK`: only [a log of `esc`](esc.md#the-logs) tells it.
-  [Failsafe](../../specs/scenarios/failsafe.md#motor-cut) says that after a motor cut, nothing
-  restarts the motors but a new arming. TBD: whether such a silence is to cut for good; blocked
-  by the owner's choice, before the first arming of the drone.
+  TBD: how a cut is never lost; blocked by `estop`, before the first flight of the drone.
 - **Two motors swapped** in the order are not refused
   ([the place of each motor](#the-place-of-each-motor)), and a control that turns the wrong
   motors flips the drone. So the bench is done again when the order or the wires change.

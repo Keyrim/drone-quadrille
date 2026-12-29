@@ -21,6 +21,8 @@ class AbsEscBackend;
 /**
  * @brief The ESC: a backend started, the commands of the four motors limited and given to it, what
  *        fails counted and logged
+ * @note After a silence of the backend, the commands of the next send() are not given: stops are
+ *       sent in their place, once, and SILENT is returned.
  * @note A run of failures, and a run of faulty commands, are each logged when they start and when
  *       they end, with their count, never at each send().
  */
@@ -32,7 +34,10 @@ class EscManager : public act::foundation::AbsManager
     {
         OK,
         NOT_FINITE, ///< A command was a NaN or an infinity: the four motors are stopped
-        FAILED      ///< That of the backend: frames before these commands, or theirs, were lost
+        FAILED,     ///< That of the backend: frames before these commands, or theirs, were lost
+        /** @brief No command came for COMMAND_HOLD before these: the motors were stopped, and stops
+         *         are sent in the place of these commands */
+        SILENT
     };
 
   public:
@@ -62,16 +67,20 @@ class EscManager : public act::foundation::AbsManager
     /**
      * @brief Send the commands of the four motors; never waits
      * @note From one thread, once init() succeeded. A silence of the backend since the last call
-     *       is logged.
+     *       is logged, and these commands are stops.
      * @param commands One command per motor, limited to 0 to 1; if one is not finite, the four
      *        motors are stopped
-     * @return OK, NOT_FINITE, or FAILED; NOT_FINITE when both happen
+     * @return OK, NOT_FINITE, FAILED or SILENT; SILENT comes before the two others, and
+     *         NOT_FINITE before FAILED
      */
     [[nodiscard]] SendResult send(const EscCommands &commands);
 
   private:
-    /** @brief Log a silence of the backend since the last send() */
-    void logSilences();
+    /**
+     * @brief Log a silence of the backend since the last send()
+     * @return true if there was one
+     */
+    [[nodiscard]] bool followSilences();
 
     /**
      * @brief Count the run of faulty commands, and log its start and its end

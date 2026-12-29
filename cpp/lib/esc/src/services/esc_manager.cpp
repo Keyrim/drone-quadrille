@@ -37,15 +37,15 @@ bool EscManager::init()
 
 EscManager::SendResult EscManager::send(const EscCommands &commands)
 {
-    logSilences();
+    const bool wasSilent = followSilences();
 
     const bool isFinite =
         std::ranges::all_of(commands, [](float command) { return std::isfinite(command); });
     followFaults(isFinite);
 
-    // Stops, unless every command is finite.
+    // Stops, unless every command is finite and the commands did not stop.
     EscCommands limited{};
-    if (isFinite)
+    if (isFinite && !wasSilent)
     {
         std::ranges::transform(commands, limited.begin(), [](float command) {
             return std::clamp(command, 0.0F, 1.0F);
@@ -55,6 +55,10 @@ EscManager::SendResult EscManager::send(const EscCommands &commands)
     const bool isSent = m_backend.send(limited) == AbsEscBackend::SendResult::OK;
     followFailures(isSent);
 
+    if (wasSilent)
+    {
+        return SendResult::SILENT;
+    }
     if (!isFinite)
     {
         return SendResult::NOT_FINITE;
@@ -62,15 +66,17 @@ EscManager::SendResult EscManager::send(const EscCommands &commands)
     return isSent ? SendResult::OK : SendResult::FAILED;
 }
 
-void EscManager::logSilences()
+bool EscManager::followSilences()
 {
     const std::uint32_t silences = m_backend.silences();
-    if (m_silences.has_value() && *m_silences != silences)
+    const bool wasSilent = m_silences.has_value() && *m_silences != silences;
+    if (wasSilent)
     {
         const auto hold = std::chrono::duration_cast<std::chrono::milliseconds>(COMMAND_HOLD);
         m_logger.warning() << "no command for " << hold.count() << " ms: the motors were stopped";
     }
     m_silences = silences;
+    return wasSilent;
 }
 
 void EscManager::followFaults(bool isFinite)

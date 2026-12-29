@@ -23,7 +23,7 @@ namespace quadrille::motor
  *        and the motor cut
  *
  * The motors are cut from the start, and only release() ends a cut. While they are cut, each
- * apply() sends four stops.
+ * apply() sends four stops. An apply() that the ESC answers SILENT cuts them.
  */
 class MotorManager : public act::foundation::AbsManager
 {
@@ -57,10 +57,12 @@ class MotorManager : public act::foundation::AbsManager
     /**
      * @brief Send the thrusts wanted of the four motors to the ESC; never waits
      * @note From one thread. Until init() has succeeded, it sends four stops,
-     *       whatever release() said. A change of the cut that it sees is logged.
+     *       whatever release() said. After a silence of the commands, which EscManager::send()
+     *       answers SILENT, the motors are cut, a release() made during the silence included.
+     *       A change of the cut that it sees is logged.
      * @param thrusts The share of the most that each motor gives, limited to 0 to 1; not looked
      *        at while the motors are cut. If one is not finite, the four motors are stopped
-     * @return What EscManager::send() returns: OK, NOT_FINITE or FAILED
+     * @return What EscManager::send() returns: OK, NOT_FINITE, FAILED or SILENT
      */
     [[nodiscard]] esc::EscManager::SendResult apply(const MotorThrusts &thrusts);
 
@@ -80,7 +82,8 @@ class MotorManager : public act::foundation::AbsManager
     void release();
 
     /**
-     * @brief Whether cut() holds, or nothing has released the cut of the start or of init()
+     * @brief Whether a cut holds: that of cut(), of an apply() after a silence, or of the start or
+     *        of init() that nothing has released
      * @note From any thread. Before init() has succeeded, apply() sends stops even when false.
      * @return true while the motors are cut
      */

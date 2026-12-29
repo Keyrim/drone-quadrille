@@ -209,6 +209,15 @@ due of the timer stopped, and returns once its thread ended. Both stop before
 destroyed. A configuration whole taken after the object stopped is refused,
 and never applied.
 
+With no identity, or when `datalink`, the sink of the ground or `telemetry` does
+not start at power-up, the program of the flight controller board starts no
+component (`startProgram()` of
+[main.cpp](../../../cpp/app/flight-controller/board/main.cpp)): not `imu`,
+`baro`, `rc`, `attitude` and `flight`, which take a node of the tree, and not
+`esc` and `motor`, which take none. The ESC gets no frame, and the drone does
+not arm: the fault shows on the ground, with nothing turning. A link lost later
+changes nothing.
+
 ### The thread and its pass
 
 The timer of the passes wakes the thread every `TELEMETRY_PERIOD`, and a
@@ -338,18 +347,21 @@ between two waits for the signal that stops it. The counters are
 
 ### The memory on the board
 
-`flight-controller-board` takes 102 036 bytes of the 128 KB of RAM, 29 400 of
-`.data` and 72 636 of `.bss`, as `arm-none-eabi-size` prints them:
+`flight-controller-board` takes 102 380 bytes of the 128 KB of RAM, 29 440 of
+`.data` and 72 940 of `.bss`, as `arm-none-eabi-size` prints them:
 
 - 53 284 without telemetry, the components that publish to it, `esc` and `motor`
   ([datalink](datalink.md#the-memory));
 - 27 560 for telemetry, of which 14 832 of `.data`, which are in flash too,
   beside about 22 KB of code;
-- 20 604 for `imu`, `baro`, `rc` and `attitude`: 16 384 for their stacks, 4 KB
-  each, 2 040 for their managers and 1 080 for their active objects; what is
-  left holds the I2C bus, their backends and the receive ring of `rc`;
+- 20 812 for `imu`, `baro`, `rc` and `attitude`: 16 384 for their stacks, 4 KB
+  each, 2 208 for their managers and 1 080 for their active objects; what is
+  left holds the I2C bus, their backends, the filter of `attitude` and the
+  receive ring of `rc`;
 - 588 for `esc` and `motor`, which publish nothing: 460 for the backend of the
-  ESC, its frames included, the rest for the two managers mostly.
+  ESC, its frames included, the rest for the two managers mostly;
+- 136 for `flight`, which has no thread: 128 for its manager, the rest for the
+  list of the listeners of `rc`.
 
 The streams of the configuration are as many as the nodes the table of the
 board holds, so that a drone still takes the configuration of a `backend`
@@ -383,7 +395,7 @@ The figures of the board, measured by `telemetry-board-check`, run as
   302 words.
 
 In `flight-controller-board`, with every component started, the thread of
-`telemetry` keeps 339 words of its 768 free, and the start-up task 628 of its
+`telemetry` keeps 347 words of its 768 free, and the start-up task 618 of its
 1 024.
 
 ## The ground
@@ -606,14 +618,6 @@ on the network, started fresh: the verdict checks one start of one drone.
   yet: only the logs and the samples are.
 - The telemetry of the Wi-Fi module is not made.
 - The check programs send no logs to the ground.
-- On the flight controller board, the components that take a node of the tree,
-  `imu`, `baro`, `rc` and `attitude`, are made after `datalink` and
-  `telemetry`: when the identity is not read, or when `datalink`, the sink of
-  the ground or `telemetry` does not start, none of them does
-  (`startProgram()` of
-  [main.cpp](../../../cpp/app/flight-controller/board/main.cpp)). Neither do `esc`
-  and `motor`, which take none: the ESC then gets no frame. It is settled
-  before `flight` drives the motors.
 - The check with the board passes on the first run after a reset of the Wi-Fi
   module, 7 runs of 7, and loses samples in the later ones, 6 runs of 6,
   with or without a wide group. The cause is TBD, blocked by a study of the

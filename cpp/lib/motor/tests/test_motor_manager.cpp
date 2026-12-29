@@ -368,6 +368,91 @@ namespace
         EXPECT_EQ(lines(), 3U);
     }
 
+    TEST_F(MotorManagerTest, ASilenceCutsUntilARelease)
+    {
+        ASSERT_TRUE(m_manager.init());
+        m_manager.release();
+        ASSERT_EQ(sentFor(m_manager, FULL), FULL_COMMANDS);
+
+        ++m_backend.silenceCount;
+        EXPECT_EQ(m_manager.apply(FULL), esc::EscManager::SendResult::SILENT);
+        EXPECT_EQ(m_backend.sent.back(), STOPS);
+        EXPECT_TRUE(m_manager.isCut());
+        EXPECT_EQ(m_sink.linesWith({"INFO", " motor: ", "cut: the motors are stopped"}), 1U);
+        for (int i = 0; i < 10; ++i)
+        {
+            EXPECT_EQ(sentFor(m_manager, FULL), STOPS);
+        }
+        EXPECT_EQ(m_sink.linesWith({"INFO", " motor: ", "cut: the motors are stopped"}), 1U);
+
+        m_manager.release();
+        EXPECT_EQ(sentFor(m_manager, FULL), FULL_COMMANDS);
+    }
+
+    TEST_F(MotorManagerTest, ASilenceWhileCutIsForgotten)
+    {
+        ASSERT_TRUE(m_manager.init());
+        ASSERT_EQ(sentFor(m_manager, FULL), STOPS);
+        ++m_backend.silenceCount;
+        EXPECT_EQ(m_manager.apply(FULL), esc::EscManager::SendResult::SILENT);
+        EXPECT_EQ(lines(), 0U);
+
+        m_manager.release();
+        EXPECT_EQ(sentFor(m_manager, FULL), FULL_COMMANDS);
+    }
+
+    TEST_F(MotorManagerTest, AReleaseInASilenceDoesNotTurn)
+    {
+        ASSERT_TRUE(m_manager.init());
+        ASSERT_EQ(sentFor(m_manager, FULL), STOPS);
+        ++m_backend.silenceCount;
+        m_manager.release();
+
+        EXPECT_EQ(m_manager.apply(FULL), esc::EscManager::SendResult::SILENT);
+        EXPECT_EQ(m_backend.sent.back(), STOPS);
+        EXPECT_TRUE(m_manager.isCut());
+        EXPECT_EQ(sentFor(m_manager, FULL), STOPS);
+        EXPECT_EQ(lines(), 0U); // Cut before, cut after: no change
+    }
+
+    TEST_F(MotorManagerTest, EachSilenceCuts)
+    {
+        ASSERT_TRUE(m_manager.init());
+        m_manager.release();
+        ASSERT_EQ(sentFor(m_manager, FULL), FULL_COMMANDS);
+
+        for (int silence = 0; silence < 2; ++silence)
+        {
+            SCOPED_TRACE(::testing::Message() << "silence " << silence);
+            ++m_backend.silenceCount;
+            EXPECT_EQ(m_manager.apply(FULL), esc::EscManager::SendResult::SILENT);
+            EXPECT_TRUE(m_manager.isCut());
+            EXPECT_EQ(sentFor(m_manager, FULL), STOPS);
+
+            m_manager.release();
+            EXPECT_EQ(sentFor(m_manager, FULL), FULL_COMMANDS);
+        }
+    }
+
+    TEST_F(MotorManagerTest, ASilenceCutsWhateverTheThrusts)
+    {
+        ASSERT_TRUE(m_manager.init());
+        m_manager.release();
+        ASSERT_EQ(sentFor(m_manager, FULL), FULL_COMMANDS);
+
+        ++m_backend.silenceCount;
+        EXPECT_EQ(m_manager.apply({.frontRight = NOT_A_NUMBER}),
+                  esc::EscManager::SendResult::SILENT);
+        EXPECT_TRUE(m_manager.isCut());
+
+        m_manager.release();
+        ASSERT_EQ(sentFor(m_manager, FULL), FULL_COMMANDS);
+        ++m_backend.silenceCount;
+        m_backend.sendResult = esc::AbsEscBackend::SendResult::FAILED;
+        EXPECT_EQ(m_manager.apply(FULL), esc::EscManager::SendResult::SILENT);
+        EXPECT_TRUE(m_manager.isCut());
+    }
+
 } // namespace
 
 // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

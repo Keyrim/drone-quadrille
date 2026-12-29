@@ -44,8 +44,8 @@ each change of the state of its link.
 
 It takes the frames and the state of the link from `rc`, and reads the last attitude from
 [attitude](attitude.md#the-setpoint-and-the-last-attitude), for its state and its tilt. It
-gives `attitude` a setpoint, and calls `release()` and `cut()` of
-[motor](motor.md#the-motor-cut). These four calls are made from the thread of `rc`: `attitude`
+gives `attitude` a setpoint, and calls `release()`, `cut()` and `isCut()` of
+[motor](motor.md#the-motor-cut). These five calls are made from the thread of `rc`: `attitude`
 and `motor` allow them from any thread, and none waits for the loop of `attitude`.
 
 In a program that flies, nothing else calls `release()`: what `flight` refuses does not turn.
@@ -59,9 +59,11 @@ of `rc`.
 None: the same code runs on every node, and is tested on the laptop, over the true `attitude`
 and `motor`. It does not know whether the drone is simulated.
 
-In simulation, the program `flight-controller` runs `flight` in [the steps](sim.md#the-step), as
-the listener of `rc`, which reads the [USB radio](rc.md#the-usb-radio). On the board, it has no
-`flight`, so it never releases the motors ([debt](#debt)).
+The program `flight-controller` runs `flight` as the listener of `rc`, on the board and in
+simulation. On the board, `rc` reads the [receiver](rc.md#variants), and `flight` runs in the
+thread of `rc`, below the control loop. In simulation, `rc` reads the
+[USB radio](rc.md#the-usb-radio) or a [script](rc.md#the-scripted-radio), in
+[the steps](sim.md#the-step).
 
 ## Inside
 
@@ -105,17 +107,19 @@ landed.
 
 ### The cuts
 
-Once armed, three things disarm the drone, and nothing else does:
+Once armed, four things disarm the drone, and nothing else does:
 
-| What                         | Seen                                                                                     |
-| ---------------------------- | ---------------------------------------------------------------------------------------- |
-| The arm switch is off        | At the first frame that says so.                                                         |
-| The radio is not `RECEIVING` | When `rc` tells it, after its [loss timeout](rc.md#the-link-and-its-loss).               |
-| The attitude is not `READY`  | At the next frame. `attitude` stops the motors by itself [before](attitude.md#the-loop). |
+| What                         | Seen                                                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------ |
+| The arm switch is off        | At the first frame that says so.                                                                       |
+| The radio is not `RECEIVING` | When `rc` tells it, after its [loss timeout](rc.md#the-link-and-its-loss).                             |
+| The motors are cut           | At the next frame. Something else cut them, as `motor` does [after a silence](motor.md#the-motor-cut). |
+| The attitude is not `READY`  | At the next frame. `attitude` stops the motors by itself [before](attitude.md#the-loop).               |
 
-The last two are the [motor cut](../../specs/scenarios/failsafe.md#prerequisite-lost) of acro and of
-angle. Neither the tilt nor the throttle cuts: upside down with the throttle at 0 is a normal move of
-acro. In angle, the tilt will ([debt](#debt)).
+The radio and the attitude make the
+[motor cut](../../specs/scenarios/failsafe.md#prerequisite-lost) of acro and of angle. Neither the
+tilt nor the throttle cuts: upside down with the throttle at 0 is a normal move of acro. In angle,
+the tilt will ([debt](#debt)).
 
 `flight` is the one that cuts when the pilot is lost: a setpoint holds in `attitude` until the
 next one, however old it is.
@@ -201,6 +205,12 @@ Why the radio or the IMU is lost is in the logs of [rc](rc.md#the-logs) and of
 
 ## Debt
 
+The real drone is not fit to fly. Its first flight is blocked by the motor cut on a crash and the
+reset of a [stuck processor](esc.md#risks), the disarming by itself, the battery as a condition of
+the arming, `estop`, a try of the radio that comes back in range ([risks](#risks)), and, measured
+or tuned on the real drone, its thrust curve and the lowest command of its motors on its battery
+([motor](motor.md#debt)) and its gains ([attitude](attitude.md#debt)).
+
 What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
 
 - The other [modes](../../specs/scenarios/flight.md#modes), their choice, and the
@@ -218,8 +228,6 @@ What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
   with no take-off, 2 s after a [landing](../../specs/scenarios/flight.md#what-ends-the-phase).
   TBD; blocked by what sees the drone take off and land.
 - The limits and the curves are constants. TBD: tuned from the ground; blocked by `params`.
-- `flight` in the program of the board, whose motors stay cut until then. TBD; blocked by the
-  first of the [risks](#risks), and by the [debt of motor](motor.md#debt).
 
 ## Rules not followed
 
@@ -227,17 +235,23 @@ None.
 
 ## Risks
 
-- **A silence of the thrusts turns the motors again with no gesture.** When `attitude` gives
-  `motor` nothing for longer than [the hold](esc.md#the-hold) of `esc`, the motors stop. `flight`
-  does not see it: the drone stays armed, and the motors turn again with the next thrusts. It is
-  an exception to the fresh gesture. TBD: whether such a silence is to cut for good; blocked
-  by the owner's choice, before the first arming of the drone
-  ([motor](motor.md#risks)).
+- **While the loop of `attitude` is stuck, the drone stays armed.** `esc` has stopped the motors
+  after [the hold](esc.md#the-hold), but `motor` cuts them only at the next `apply()`: until the
+  loop is back, or the pilot disarms, `flight` sees no cut, and `armed` stays at 1.
 - **A cut, then a release, within one turn of the loop** of `attitude` is not seen: the motors
   do not stop, and the control keeps the integral of the flight before. A turn lasts 1 ms, and
   10 ms while the IMU is silent. A release comes a frame after the cut at least, 7 ms later, so
   the case needs a silent IMU, or two frames taken at once after a thread was late. A
   [paused](sim.md#the-step) Gazebo makes it too: the frames go on, and the loop makes no turn.
+- **A radio that comes back in range may arm with no gesture.** As a radio starts, the receiver
+  first gives frames of its own, the sticks at the center, the throttle at 0.5 and the two
+  switches off, before the true ones. The radio used asks for its arm switch off as it starts, so
+  these frames arm nothing. The receiver unplugged, then plugged back, gives none: its first
+  frame is a true one, and nothing arms, the arm switch on
+  ([bench](../../process/tests.md#manual-tests)). Out of range, then back, was not tried: with
+  such frames, `flight` would read off, then on, and arm with nobody moving the switch, against
+  the [arming](../../specs/scenarios/arming.md#what-the-pilot-does). TBD: what the receiver gives
+  then; blocked by a try, before the first flight.
 - **One frame is enough**, to arm as to cut. A wrong frame that passes the
   [checksum](rc.md#risks) may flip the switch once: in flight, it cuts, and the drone falls; on
   the ground with the switch off, it arms until the next frame.

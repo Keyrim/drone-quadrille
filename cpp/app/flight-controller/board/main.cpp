@@ -2,8 +2,9 @@
 // go to RTT, and to the backend through the Wi-Fi module, by the reliable delivery, and so does its
 // telemetry. imu reads the GY-86 and baro the BMP581 on the I2C1 bus they share, rc listens to the
 // iBUS receiver on UART4, attitude takes the samples of imu; each publishes to telemetry. At each
-// sample, attitude gives four thrusts to motor, which keeps the motors cut, as nothing releases
-// them: esc sends only stops by DShot, and no motor turns.
+// sample, attitude gives four thrusts to motor, which esc sends by DShot. flight takes the commands
+// of rc: THE ARM SWITCH OF THE RADIO TURNS THE MOTORS, as it arms the drone. Disarmed, motor keeps
+// them cut, and esc sends only stops.
 
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/services/complementary_filter.hpp"
@@ -32,6 +33,7 @@
 #include "diag/stm32f405/rtt_log_sink.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "esc/stm32f405/tim3_dshot_backend.hpp"
+#include "flight/services/flight_manager.hpp"
 #include "i2c/services/i2c_bus_port.hpp"
 #include "i2c/services/shared_i2c_bus.hpp"
 #include "i2c/stm32f405/i2c1_bus.hpp"
@@ -42,6 +44,7 @@
 #include "imu/types/imu_event.hpp"
 #include "motor/services/motor_manager.hpp"
 #include "motor/stm32f405/drone_motor_config.hpp"
+#include "rc/services/abs_rc_listener.hpp"
 #include "rc/services/ibus_backend.hpp"
 #include "rc/services/rc_manager.hpp"
 #include "rc/types/rc_event.hpp"
@@ -151,8 +154,8 @@ constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 5U;
 constexpr std::size_t TELEMETRY_STACK_BYTES = 3072;
 
 /** @brief The depth of the stack of the start-up task, in words: 4 KB. It starts datalink,
- *         telemetry, esc, motor, imu, baro, rc and attitude: about 1.4 KB used, measured on the
- *         board with all of them but esc and motor */
+ *         telemetry, esc, motor, imu, baro, flight, rc and attitude: about 1.6 KB used, measured on
+ *         the board with all of them */
 constexpr std::size_t START_STACK_DEPTH = 1024;
 
 /** @brief The priority of the start-up task: below the object of datalink, which may run its first
@@ -222,7 +225,7 @@ act::ao::ActiveObject<quadrille::attitude::AttitudeEvent,
                       quadrille::attitude::AttitudeManager::QUEUE_CAPACITY>
     attitudeThread;
 act::os::ThreadStack<ATTITUDE_STACK_BYTES> attitudeStack;
-/** @brief Made by the start-up task, once the bus is set up, as the three managers below */
+/** @brief Made by the start-up task, once the bus is set up, as the managers below */
 std::optional<quadrille::attitude::AttitudeManager> attitudeManager;
 quadrille::imu::Pa15DataReady imuDataReady;
 quadrille::imu::Gy86Backend imuBackend{imuPort, imuDataReady};
@@ -236,6 +239,9 @@ act::ao::ActiveObject<quadrille::baro::BaroEvent, quadrille::baro::BaroManager::
     baroThread;
 act::os::ThreadStack<BARO_STACK_BYTES> baroStack;
 std::optional<quadrille::baro::BaroManager> baroManager;
+std::optional<quadrille::flight::FlightManager> flightManager;
+/** @brief The listeners of rc, flight alone, set once it is started */
+std::array<quadrille::rc::AbsRcListener *, 1> rcListeners{};
 static_assert(0 < quadrille::rc::IbusBackend::RECEIVE_RING_SIZE &&
                   quadrille::rc::IbusBackend::RECEIVE_RING_SIZE <=
                       quadrille::uart::UsartPort::MAX_RING_SIZE,
@@ -261,24 +267,25 @@ const std::array<quadrille::datalink::LinkConfig, 1> links{
 /** @brief What startComponents() answers */
 enum class StartComponentsResult : std::uint8_t
 {
-    OK,          ///< The bus is set up, and the six managers and the four objects are started
-    NO_ESC,      ///< esc did not start: neither did motor, attitude, imu, baro and rc
-    NO_MOTOR,    ///< motor did not start: neither did attitude, imu, baro and rc
-    NO_I2C_BUS,  ///< The I2C1 bus is not set up: attitude, imu, baro and rc did not start
-    NO_ATTITUDE, ///< attitude did not start: neither did imu, baro and rc
-    NO_IMU,      ///< imu did not start: neither did baro and rc
-    NO_BARO,     ///< baro did not start: neither did rc
+    OK,          ///< The bus is set up, and the seven managers and the four objects are started
+    NO_ESC,      ///< esc did not start: neither did motor, attitude, imu, baro, flight and rc
+    NO_MOTOR,    ///< motor did not start: neither did attitude, imu, baro, flight and rc
+    NO_I2C_BUS,  ///< The I2C1 bus is not set up: attitude, imu, baro, flight and rc did not start
+    NO_ATTITUDE, ///< attitude did not start: neither did imu, baro, flight and rc
+    NO_IMU,      ///< imu did not start: neither did baro, flight and rc
+    NO_BARO,     ///< baro did not start: neither did flight and rc
+    NO_FLIGHT,   ///< flight did not start: neither did rc
     NO_RC,       ///< rc did not start
 };
 
 /**
  * @brief Start esc, then motor, which have no object, set the I2C1 bus up, then start attitude,
- *        then its object, then imu, baro and rc the same way, each once the one before succeeded
- *        (CPP-21)
+ *        then its object, then imu and baro the same way, then flight, which has no object, then
+ *        rc and its object, each once the one before succeeded (CPP-21)
  * @note A sensor or a radio that does not answer is no failure: its component watches it from its
  *       thread.
- * @param parent The node of telemetry that attitude, imu, baro and rc make their nodes under,
- *        before the first configuration of telemetry is applied
+ * @param parent The node of telemetry that attitude, imu, baro, flight and rc make their nodes
+ *        under, before the first configuration of telemetry is applied
  * @return OK, or the first step that failed, its reason logged; what started before runs on
  */
 [[nodiscard]] StartComponentsResult startComponents(quadrille::telemetry::TelemetryNode &parent)
@@ -289,7 +296,8 @@ enum class StartComponentsResult : std::uint8_t
     quadrille::esc::EscManager &esc = escManager.emplace(diagManager, escBackend);
     if (!esc.init())
     {
-        logger.error() << "esc did not start: no esc, no motor, no attitude, no sensor, no rc";
+        logger.error() << "esc did not start: no esc, no motor, no attitude, no sensor, "
+                          "no flight, no rc";
         return StartComponentsResult::NO_ESC;
     }
     isEscStarted = true;
@@ -297,14 +305,15 @@ enum class StartComponentsResult : std::uint8_t
         motorManager.emplace(diagManager, esc, quadrille::motor::DRONE_MOTOR_CONFIG);
     if (!motor.init())
     {
-        logger.error() << "motor did not start: no motor, no attitude, no sensor, no rc";
+        logger.error() << "motor did not start: no motor, no attitude, no sensor, no flight, "
+                          "no rc";
         return StartComponentsResult::NO_MOTOR;
     }
 
     if (i2cBus.init() != quadrille::i2c::I2c1Bus::InitResult::OK)
     {
         logger.error() << "the clock of APB1 does not allow the I2C fast mode: no attitude, no "
-                          "sensor, no rc";
+                          "sensor, no flight, no rc";
         return StartComponentsResult::NO_I2C_BUS;
     }
 
@@ -318,7 +327,7 @@ enum class StartComponentsResult : std::uint8_t
                                                                              attitudeListener);
     if (!attitude.init())
     {
-        logger.error() << "attitude did not start: no attitude, no sensor, no rc";
+        logger.error() << "attitude did not start: no attitude, no sensor, no flight, no rc";
         return StartComponentsResult::NO_ATTITUDE;
     }
     attitudeThread.start(
@@ -334,7 +343,7 @@ enum class StartComponentsResult : std::uint8_t
                                                          quadrille::imu::DRONE_IMU_CONFIG);
     if (!imu.init())
     {
-        logger.error() << "imu did not start: no imu, no baro, no rc";
+        logger.error() << "imu did not start: no imu, no baro, no flight, no rc";
         return StartComponentsResult::NO_IMU;
     }
     imuThread.start(imu, {.name = "imu", .priority = IMU_PRIORITY, .stack = imuStack});
@@ -343,19 +352,23 @@ enum class StartComponentsResult : std::uint8_t
         baroManager.emplace(clocks, diagManager, parent, baroThread, baroBackend, baroListener);
     if (!baro.init())
     {
-        logger.error() << "baro did not start: no baro, no rc";
+        logger.error() << "baro did not start: no baro, no flight, no rc";
         return StartComponentsResult::NO_BARO;
     }
     baroThread.start(baro, {.name = "baro", .priority = BARO_PRIORITY, .stack = baroStack});
 
-    // Nothing takes the commands of the pilot yet: rc publishes them only.
+    // flight before rc, whose listener it is.
+    quadrille::flight::FlightManager &flight =
+        flightManager.emplace(diagManager, parent, attitude, motor);
+    if (!flight.init())
+    {
+        logger.error() << "flight did not start: no flight, no rc";
+        return StartComponentsResult::NO_FLIGHT;
+    }
+
+    rcListeners = {&flight};
     quadrille::rc::RcManager &rc =
-        rcManager.emplace(clocks,
-                          diagManager,
-                          parent,
-                          rcThread,
-                          rcBackend,
-                          std::span<quadrille::rc::AbsRcListener *const>{});
+        rcManager.emplace(clocks, diagManager, parent, rcThread, rcBackend, rcListeners);
     if (!rc.init())
     {
         logger.error() << "rc did not start: no rc";

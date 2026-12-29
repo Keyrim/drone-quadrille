@@ -148,9 +148,8 @@ In simulation, `flight-controller` makes a `UsbRadioBackend` over an `EvdevRadio
 manager an object that [the steps](sim.md#the-step) run. It makes the backend before the manager,
 and calls its `stop()` before it destroys the manager.
 
-[flight](flight.md) is the listener that takes the commands, in simulation. On the board,
-`flight-controller` runs without it, and gives `rc` no listener: the commands are only
-published.
+[flight](flight.md) is the listener that takes the commands: `flight-controller` gives it to
+`rc`, on the board and in simulation.
 
 The test programs of `rc` are `rc-board-check`, on the board, and
 `rc-usb-check`, on the laptop with the USB radio. Both are described in
