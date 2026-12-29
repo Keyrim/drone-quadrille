@@ -1,7 +1,7 @@
 // esc-board-check: the four outputs of the ESC, turned by the keys sent through the probe, and
-// watched on RTT. PROPELLERS REMOVED. `scripts/logs.sh stm32f405` shows the logs, and sends the
-// keys. It sends stops from its start: nothing turns before a key. It grades nothing: the person at
-// the bench looks at the lines, or at the motors.
+// its telemetry, read on USART2, watched on RTT. PROPELLERS REMOVED. `scripts/logs.sh stm32f405`
+// shows the logs, and sends the keys. It sends stops from its start: nothing turns before a key. It
+// grades nothing: the person at the bench looks at the lines, or at the motors.
 //
 //   s  the sequence: stopped 3 s, each output alone 2 s, then stopped 1 s, the four 2 s
 //   r  the output 1 with a new command at 1 kHz for 10 s, at 100 Hz for 10 s, then none
@@ -10,6 +10,16 @@
 //   k  the output 1 for 2 s, then every interrupt masked, for good, as a processor that
 //      is stuck: no frame leaves any more
 //   c  each output in its turn, from 0 to 0.15 at 0.01 a second, the command logged each 0.01
+//   v  stops, and the telemetry of the ESC asked, one output each 25 ms, for 10 s
+//   w  the sequence of `s`, the telemetry asked as in `v`
+//
+// At the end of each second of `v` and of `w`, the check logs a table: for each output its report,
+// then its requests and how their answers were judged, counted since the key, and after the
+// fourth, what the port of the telemetry counted since the key. The outputs are logged one by one,
+// in the last 100 ms of the second, so that a table of `w` is that of the phase that ends. The end
+// of a test logs no table: the last one is that of its last whole second, or of the outputs already
+// logged, when a key stops it in the last 100 ms of a second. A telemetry line that does not start
+// is logged by `esc` at the start: the other keys work.
 //
 // A motor turns at a command of 0.08 but in `c`. A test starts only by its key, from its start:
 // alone in its millisecond, ends of line apart, and after one second at rest with no key at all.
@@ -37,13 +47,20 @@
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
+#include "esc/models/esc_answer_counts.hpp"
 #include "esc/models/esc_commands.hpp"
+#include "esc/models/esc_report.hpp"
 #include "esc/services/esc_manager.hpp"
+#include "esc/services/esc_report_line.hpp"
 #include "esc/stm32f405/tim3_dshot_backend.hpp"
 #include "motor_sequence.hpp"
 #include "time/stm32f405/tim5_counter.hpp"
 #include "time/stm32f405/tim5_timer_manager.hpp"
 #include "time/types/clocks.hpp"
+#include "uart/models/uart_counters.hpp"
+#include "uart/services/abs_uart_port.hpp"
+#include "uart/stm32f405/usart_id.hpp"
+#include "uart/stm32f405/usart_port.hpp"
 
 #include <FreeRTOS.h> // IWYU pragma: keep, task.h needs it first
 #include <FreeRTOSConfig.h>
@@ -58,9 +75,11 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace
@@ -68,7 +87,10 @@ namespace
 
 using quadrille::esc::BenchKeys;
 using quadrille::esc::ESC_OUTPUTS;
+using quadrille::esc::EscAnswerCounts;
 using quadrille::esc::EscCommands;
+using quadrille::esc::EscCounts;
+using quadrille::esc::EscReport;
 
 /** @brief The priority of the task: that of attitude, whose loop sends the commands in flight */
 constexpr UBaseType_t CHECK_PRIORITY = configMAX_PRIORITIES - 3U;
@@ -108,6 +130,20 @@ constexpr float CLIMB_STEP = 0.01F;
 /** @brief The turns from 0 to the last command of the climb, 0.15 */
 constexpr std::uint32_t CLIMB_TURNS = 15 * TURNS_PER_SECOND;
 
+/** @brief The turns between two turns of the reports: 25 ms */
+constexpr std::uint32_t REPORT_EVERY = 25;
+
+/** @brief The turns of the reports alone */
+constexpr std::uint32_t REPORTS_END = 10 * TURNS_PER_SECOND;
+
+/** @brief The turn of each second that logs the output 1; each next turn of the reports logs the
+ *         next output */
+constexpr std::uint32_t FIRST_LOG_TURN = 900;
+
+// The four outputs are logged on turns of the reports, the last one on that which ends the second.
+static_assert(TURNS_PER_SECOND % REPORT_EVERY == 0);
+static_assert(FIRST_LOG_TURN + (ESC_OUTPUTS * REPORT_EVERY) == TURNS_PER_SECOND);
+
 /** @brief The time the loop that measures the share of the processor runs */
 constexpr act::os::Clock::duration LOAD_WINDOW = std::chrono::milliseconds{20};
 
@@ -118,15 +154,17 @@ constexpr int LOAD_WINDOWS = 5;
 /** @brief What the task sends, picked by a key */
 enum class Mode : std::uint8_t
 {
-    STOPPED,  ///< Stops, until a key
-    SEQUENCE, ///< Each output in its turn, then the four
-    RATES,    ///< The output 1, with less and less commands
-    STUCK,    ///< The output 1, then a processor that is stuck
-    CLIMB     ///< Each output in its turn, its command climbing from 0
+    STOPPED,         ///< Stops, until a key
+    SEQUENCE,        ///< Each output in its turn, then the four
+    RATES,           ///< The output 1, with less and less commands
+    STUCK,           ///< The output 1, then a processor that is stuck
+    CLIMB,           ///< Each output in its turn, its command climbing from 0
+    REPORTS,         ///< Stops, with the reports read
+    SEQUENCE_REPORTS ///< The sequence, with the reports read
 };
 
 /** @brief The keys that start a test, those that Bench::ModeOf() knows */
-constexpr std::string_view TEST_KEYS = "srkc";
+constexpr std::string_view TEST_KEYS = "srkcvw";
 
 /** @brief The bench: a turn each millisecond, which reads the keys, then sends the commands of the
  *         mode they picked */
@@ -136,15 +174,18 @@ class Bench
     /**
      * @brief Constructor
      * @param diag The logs; must outlive the bench
-     * @param esc Where the commands go; must outlive the bench
+     * @param esc Where the commands go, and what reads the reports; must outlive the bench
      * @param backend What counts the frames lost, the backend of esc; must outlive the bench
+     * @param reportPort The port of the telemetry line, for its counts; must outlive the bench
      */
     Bench(quadrille::diag::DiagManager &diag,
           quadrille::esc::EscManager &esc,
-          const quadrille::esc::Tim3DshotBackend &backend)
+          const quadrille::esc::Tim3DshotBackend &backend,
+          const quadrille::uart::AbsUartPort &reportPort)
         : m_logger(diag.rootLogger().createSubLogger("esc-check")),
           m_esc(esc),
-          m_backend(backend)
+          m_backend(backend),
+          m_reportPort(reportPort)
     {
     }
 
@@ -206,6 +247,10 @@ class Bench
                 return Mode::STUCK;
             case 'c':
                 return Mode::CLIMB;
+            case 'v':
+                return Mode::REPORTS;
+            case 'w':
+                return Mode::SEQUENCE_REPORTS;
             default:
                 return Mode::STOPPED;
         }
@@ -246,6 +291,79 @@ class Bench
         }
     }
 
+    /** @brief One turn in REPORT_EVERY, make a turn of the reports; on the last ones of each
+     *         second, log an output, its counts being the requests made before this turn, and
+     *         their answers, the last one judged by it. The first turn of a test gives where
+     *         they start */
+    void readReports()
+    {
+        if (m_turn % REPORT_EVERY != 0)
+        {
+            return;
+        }
+        const EscCounts before = m_esc.answerCounts();
+        m_esc.turnReports();
+        EscCounts counts = m_esc.answerCounts();
+        for (std::size_t output = 0; output < ESC_OUTPUTS; ++output)
+        {
+            counts.at(output).requests = before.at(output).requests;
+        }
+        if (m_turn == 0)
+        {
+            m_countsAtKey = counts;
+            m_portCountsAtKey = m_reportPort.counters();
+        }
+        const std::uint32_t turnOfSecond = m_turn % TURNS_PER_SECOND;
+        if (turnOfSecond >= FIRST_LOG_TURN)
+        {
+            const std::size_t output = (turnOfSecond - FIRST_LOG_TURN) / REPORT_EVERY;
+            logReport(OUTPUT_NAMES.at(output), m_esc.reports().at(output));
+            logCounts(OUTPUT_NAMES.at(output), counts.at(output), m_countsAtKey.at(output));
+            if (output == ESC_OUTPUTS - 1)
+            {
+                logPortCounts();
+            }
+        }
+    }
+
+    /** @brief Log the report of an output, its whole values without decimals; its counts make a
+     *         second line, as both are longer than a line of log */
+    void logReport(std::string_view name, const std::optional<EscReport> &report)
+    {
+        if (!report.has_value())
+        {
+            m_logger.info() << name << ": no report";
+            return;
+        }
+        m_logger.info() << name << ": " << report->voltage << " V, "
+                        << std::lround(report->temperature) << " degC, " << report->current
+                        << " A, " << std::lround(report->consumption) << " mAh, "
+                        << std::lround(report->electricalSpeed) << " erpm";
+    }
+
+    /** @brief Log the counts of an output since the key, and the size of its last answer of a
+     *         wrong size, 0 with none since the key */
+    void logCounts(std::string_view name, const EscAnswerCounts &now, const EscAnswerCounts &atKey)
+    {
+        const std::uint32_t wrongSize = now.wrongSize - atKey.wrongSize;
+        m_logger.info() << name << ": " << now.requests - atKey.requests << " asked, "
+                        << now.valid - atKey.valid << " valid, " << now.none - atKey.none
+                        << " none, " << wrongSize << " wrong size (last "
+                        << (wrongSize != 0 ? now.lastWrongSize : 0U) << "), "
+                        << now.wrongChecksum - atKey.wrongChecksum << " wrong checksum, "
+                        << now.allZero - atKey.allZero << " all zero";
+    }
+
+    /** @brief Log what the port of the telemetry counted since the key: a wrong baud rate or noise
+     *         show there */
+    void logPortCounts()
+    {
+        const quadrille::uart::UartCounters now = m_reportPort.counters();
+        m_logger.info() << "telemetry port: " << now.overruns - m_portCountsAtKey.overruns
+                        << " overruns, " << now.lineErrors - m_portCountsAtKey.lineErrors
+                        << " line errors, " << now.laps - m_portCountsAtKey.laps << " laps";
+    }
+
     /** @return The commands to send in this turn, if any */
     std::optional<EscCommands> commandsOfTurn()
     {
@@ -259,6 +377,10 @@ class Bench
                 return stuck();
             case Mode::CLIMB:
                 return climb();
+            case Mode::REPORTS:
+                return reportsAlone();
+            case Mode::SEQUENCE_REPORTS:
+                return sequenceWithReports();
             case Mode::STOPPED:
                 followLostFrames();
                 break;
@@ -281,6 +403,28 @@ class Bench
             m_logger.info() << "sequence: " << m_sequence.at(phase).name;
         }
         return m_sequence.at(phase).levels;
+    }
+
+    /** @return Stops, the reports read until REPORTS_END */
+    EscCommands reportsAlone()
+    {
+        if (m_turn == 0)
+        {
+            m_logger.info() << "reports, the motors stopped";
+        }
+        readReports();
+        if (m_turn == REPORTS_END)
+        {
+            stop();
+        }
+        return STOPS;
+    }
+
+    /** @return The commands of the sequence, the reports read as it runs */
+    EscCommands sequenceWithReports()
+    {
+        readReports();
+        return sequence();
     }
 
     /** @return The output 1, at each turn, then one turn in SLOW_EVERY, then nothing */
@@ -360,6 +504,7 @@ class Bench
     quadrille::diag::Logger m_logger;
     quadrille::esc::EscManager &m_esc;
     const quadrille::esc::Tim3DshotBackend &m_backend;
+    const quadrille::uart::AbsUartPort &m_reportPort;
     const quadrille::esc::MotorSequence m_sequence =
         quadrille::esc::sequenceOf(OUTPUT_NAMES, LEVEL, 0.0F);
     BenchKeys m_keys{TEST_KEYS};
@@ -368,6 +513,8 @@ class Bench
     std::size_t m_phase{0};        ///< The phase of the sequence logged last
     std::uint32_t m_lateFrames{0}; ///< The late frames logged last
     std::uint32_t m_dmaErrors{0};  ///< The errors of the DMA logged last
+    EscCounts m_countsAtKey{};     ///< The counts at the start of the test that reads the reports
+    quadrille::uart::UartCounters m_portCountsAtKey{}; ///< Those of the port, at the same turn
 };
 
 // The program lives as long as the board runs: its objects are static, made before the scheduler
@@ -381,8 +528,19 @@ const quadrille::time::Clocks clocks{.system = timers, .logical = timers};
 quadrille::diag::RttLogSink logSink;
 quadrille::diag::DiagManager diagManager{clocks, logSink};
 quadrille::esc::Tim3DshotBackend backend;
-quadrille::esc::EscManager escManager{diagManager, backend};
-Bench bench{diagManager, escManager, backend};
+static_assert(0 < quadrille::esc::EscReportLine::RECEIVE_RING_SIZE &&
+                  quadrille::esc::EscReportLine::RECEIVE_RING_SIZE <=
+                      quadrille::uart::UsartPort::MAX_RING_SIZE,
+              "the receive ring of a port is not empty, and moved by one transfer of the DMA");
+std::array<std::uint8_t, quadrille::esc::EscReportLine::RECEIVE_RING_SIZE> reportReceiveRing{};
+// An empty send ring: the telemetry line is only listened to.
+quadrille::uart::UsartPort reportPort{quadrille::uart::UsartId::USART_2,
+                                      quadrille::esc::EscReportLine::BAUD,
+                                      reportReceiveRing,
+                                      std::span<std::uint8_t>{}};
+quadrille::esc::EscReportLine reportLine{reportPort, backend};
+quadrille::esc::EscManager escManager{diagManager, backend, reportLine};
+Bench bench{diagManager, escManager, backend, reportPort};
 std::array<StackType_t, CHECK_STACK_DEPTH> checkStack{};
 StaticTask_t checkTaskBuffer{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -419,13 +577,14 @@ std::uint32_t mostLoopsInWindow()
     return most;
 }
 
-/** @brief The task: starts the ESC, whose share of the processor it logs, then runs the bench;
- *         never returns */
+/** @brief The task: starts the ESC, whose share of the processor it logs, then its telemetry
+ *         line, then runs the bench; never returns */
 [[noreturn]] void checkTask(void * /*unused*/)
 {
     const quadrille::diag::Logger &logger = diagManager.rootLogger();
-    logger.warning() << "REMOVE THE PROPELLERS. Keys, after 1 s with none: s sequence, r rates, "
-                        "k stuck processor, c climb. Any key stops";
+    logger.warning() << "REMOVE THE PROPELLERS. Any key stops a test";
+    logger.warning() << "Keys, after 1 s with none: s sequence, r rates, k stuck processor, "
+                        "c climb, v reports, w sequence and reports";
     logger.warning() << "After k, the processor is stuck, no key works: cut the power of the ESC. "
                         "Only if it cannot be cut, end logs.sh, then run it again";
     logger.warning() << "With the connection lost, no key works: cut the power of the ESC first. "
@@ -443,6 +602,8 @@ std::uint32_t mostLoopsInWindow()
                   << PERCENT *
                          (1.0F - (static_cast<float>(loopsAfter) / static_cast<float>(loopsBefore)))
                   << " % of the processor";
+    // Its failure is logged by esc: the keys that turn the motors work without it.
+    static_cast<void>(escManager.startReports());
 
     TickType_t lastTurn = xTaskGetTickCount();
     for (;;)

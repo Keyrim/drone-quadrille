@@ -72,8 +72,7 @@ follows the sequences of the reference manual of the chip.
 
 - A read of 3 bytes or more goes through DMA 1, stream 0, channel 1: the DMA
   moves the bytes, and the end of its transfer asks the STOP. Not the
-  stream 5: it is the only one of USART2_RX, kept for the telemetry of the
-  ESCs.
+  stream 5: it is the one USART2 receives on ([uart](uart.md#variants)).
 - A read of 1 or 2 bytes follows the sequences of the reference manual for
   them, by interrupts: the DMA does not end them.
 - A write goes byte by byte in the interrupt, without DMA.

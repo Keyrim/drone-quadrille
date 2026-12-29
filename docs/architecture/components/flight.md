@@ -220,8 +220,9 @@ What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
   in angle, a drone that fell on its side pushes to level itself until the pilot cuts. TBD: before
   the first flight of a real drone; blocked by what sees a crash.
 - Two conditions of the [arming](../../specs/scenarios/arming.md#what-the-drone-does). TBD: the
-  battery above its warning threshold; blocked by `power`. No error that forbids flight; blocked
-  by the system errors of [diag](diag.md).
+  battery above its warning threshold; blocked by that threshold, a
+  [debt of power](power.md#debt). No error that forbids flight; blocked by the system errors of
+  [diag](diag.md).
 - The emergency stop. The arm switch cuts in the same code that arms: a failure of one is a
   failure of the other. TBD: a cut whatever `flight` does; blocked by `estop`.
 - Disarming by itself: 10 s after an [arming](../../specs/scenarios/arming.md#what-ends-the-phase)

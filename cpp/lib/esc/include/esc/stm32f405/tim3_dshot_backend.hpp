@@ -2,9 +2,12 @@
 
 #include "esc/models/esc_commands.hpp"
 #include "esc/services/abs_esc_backend.hpp"
+#include "esc/services/abs_esc_requester.hpp"
 #include "esc/services/dshot_pacer.hpp"
+#include "esc/services/dshot_request.hpp"
 #include "esc/utilities/dshot_frame.hpp"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace quadrille::esc
@@ -23,7 +26,7 @@ namespace quadrille::esc
  *       the other, and a critical section holds them both.
  * @note Made at start-up, never destroyed, in the main memory: DMA 1 does not reach the CCM.
  */
-class Tim3DshotBackend final : public AbsEscBackend
+class Tim3DshotBackend final : public AbsEscBackend, public AbsEscRequester
 {
   public:
     /** @brief Constructor; nothing is touched */
@@ -61,6 +64,13 @@ class Tim3DshotBackend final : public AbsEscBackend
     [[nodiscard]] std::uint32_t silences() const override;
 
     /**
+     * @brief Ask an output for its telemetry, in the next frame that leaves, and in that one only
+     * @note From any thread, never from an interrupt; never waits.
+     * @param output The output, from 0 to ESC_OUTPUTS - 1, checked with an assertion
+     */
+    void request(std::size_t output) override;
+
+    /**
      * @brief Tells how many frames were cut because they still ran at the next beat
      * @note From a thread, never from an interrupt.
      * @return The count since start()
@@ -92,12 +102,15 @@ class Tim3DshotBackend final : public AbsEscBackend
     void startFrame(DshotPacer::Frame frame);
 
   private:
+    // The three bursts of the frames. Besides the writer of each, m_request changes two slots of
+    // any of them: when its frame starts, and back once that frame is over.
     DshotBurst m_stops{};  ///< Written by start()
     DshotBurst m_first{};  ///< Written by send(), when m_pacer gives it
     DshotBurst m_second{}; ///< Written by send(), when m_pacer gives it
 
-    DshotPacer m_pacer;            ///< Guarded by a critical section, as the one below
-    std::uint32_t m_dmaErrors{0};  ///< The frames cut by an error of the DMA
+    DshotPacer m_pacer;           ///< Guarded by a critical section, as the two below
+    DshotRequest m_request;       ///< The telemetry request: set as a frame leaves, then taken back
+    std::uint32_t m_dmaErrors{0}; ///< The frames cut by an error of the DMA
     std::uint32_t m_lostFrames{0}; ///< The late frames and the errors, at the last send()
 };
 

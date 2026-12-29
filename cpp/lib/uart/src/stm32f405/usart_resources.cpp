@@ -37,6 +37,24 @@ namespace
          .usartInterrupt = USART1_IRQn,
          .receiveInterrupt = DMA2_Stream2_IRQn,
          .sendInterrupt = DMA2_Stream7_IRQn},
+        // USART2. Its requests on DMA 1 (RM0090, 10.3.3): USART2_RX on stream 5, USART2_TX on
+        // stream 6, both on channel 4.
+        {.usart = USART2_BASE,
+         .bus = chip::ApbBus::APB1,
+         .usartClock = LL_APB1_GRP1_PERIPH_USART2,
+         .gpio = GPIOA_BASE,
+         .gpioClock = LL_AHB1_GRP1_PERIPH_GPIOA,
+         .txPin = LL_GPIO_PIN_2,
+         .rxPin = LL_GPIO_PIN_3,
+         .alternate = LL_GPIO_AF_7,
+         .dma = DMA1_BASE,
+         .dmaClock = LL_AHB1_GRP1_PERIPH_DMA1,
+         .receiveStream = LL_DMA_STREAM_5,
+         .sendStream = LL_DMA_STREAM_6,
+         .channel = LL_DMA_CHANNEL_4,
+         .usartInterrupt = USART2_IRQn,
+         .receiveInterrupt = DMA1_Stream5_IRQn,
+         .sendInterrupt = DMA1_Stream6_IRQn},
         // UART4. Its requests on DMA 1 (RM0090, 10.3.3): UART4_RX on stream 2, UART4_TX on
         // stream 4, both on channel 4.
         {.usart = UART4_BASE,

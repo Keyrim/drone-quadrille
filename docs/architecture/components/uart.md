@@ -103,18 +103,21 @@ is given what differs between two USARTs by a table of constants, one entry
 per `UsartId`, in
 [usart_resources.cpp](../../../cpp/lib/uart/src/stm32f405/usart_resources.cpp):
 the registers, the bus of its clock, the pins and their alternate function,
-the DMA, its two streams and their channel, the three interrupts. Two
+the DMA, its two streams and their channel, the three interrupts. Three
 USARTs are described:
 
 | USART  | Connector | Pins                | Clock | Streams                                             |
 | ------ | --------- | ------------------- | ----- | --------------------------------------------------- |
 | USART1 | `uart1`   | PB6 TX, PB7 RX, AF7 | APB2  | DMA 2: stream 2 receives, stream 7 sends, channel 4 |
+| USART2 | `esc`     | PA2 TX, PA3 RX, AF7 | APB1  | DMA 1: stream 5 receives, stream 6 sends, channel 4 |
 | UART4  | `uart4`   | PA0 TX, PA1 RX, AF8 | APB1  | DMA 1: stream 2 receives, stream 4 sends, channel 4 |
 
 The connectors are in [hardware](../../hardware/hardware.md#wiring), and
 the frequency of each bus too. None of these streams is the one of
-[i2c](i2c.md#a-transfer), DMA 1 stream 0. PA0 and PA1 are also channels of
-TIM5, whose compare channels [time](time.md#inside) uses without a pin.
+[i2c](i2c.md#a-transfer), DMA 1 stream 0. Of the two pins of USART2, the connector
+`esc` has PA3 only: PA2 is not connected, so a port of USART2 only receives. PA0
+to PA3 are also channels of TIM5, whose compare channels
+[time](time.md#inside) uses without a pin.
 Another USART is one more entry of the table, and its handlers
 ([The interrupts](#the-interrupts)).
 
@@ -153,11 +156,11 @@ them.
 ### The interrupts
 
 `quadrille-uart-stm32f405` defines the handlers of the interrupts of
-USART1, UART4, and their streams: DMA 2 streams 2 and 7, DMA 1 streams 2
-and 4. Each goes to the port started on its USART, if any, through a table
-indexed by `UsartId`: one port of a USART at once. Their priority is that
-of the most urgent interrupt that may call FreeRTOS, so that the listener
-may post to an active object.
+USART1, USART2, UART4, and their streams: DMA 2 streams 2 and 7, DMA 1
+streams 2, 4, 5 and 6. Each goes to the port started on its USART, if any,
+through a table indexed by `UsartId`: one port of a USART at once. Their
+priority is that of the most urgent interrupt that may call FreeRTOS, so that
+the listener may post to an active object.
 
 The interrupt of the USART counts the overruns and the bytes received with
 a framing or a noise error, and tells the listener when the line goes idle.
@@ -195,9 +198,9 @@ None.
 
 ## Risks
 
-- `quadrille-uart-stm32f405` defines the handlers of USART1, UART4, DMA 1
-  streams 2 and 4, and DMA 2 streams 2 and 7 in every program that makes a
-  `UsartPort`, whichever USART it drives. A later user of one of those
+- `quadrille-uart-stm32f405` defines the handlers of USART1, USART2, UART4,
+  DMA 1 streams 2, 4, 5 and 6, and DMA 2 streams 2 and 7 in every program that
+  makes a `UsartPort`, whichever USART it drives. A later user of one of those
   streams, or of those interrupts, in such a program gets a link error.
 - `UsartPort` uses at most the first `MAX_RING_SIZE` bytes of a ring,
   0xFFFF: a ring is moved by one transfer of the DMA, and NDTR, which counts
