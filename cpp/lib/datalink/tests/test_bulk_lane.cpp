@@ -482,6 +482,29 @@ namespace
         EXPECT_EQ(m_gatewayDroneSide.acksSent(), 1U);
     }
 
+    TEST_F(BulkLaneTest, TellsTheOwnerWhatABlockThatIsNotNewGivesUp)
+    {
+        advance(500ms);
+        // 3 and 4 are missing, and 5 came.
+        GiveBlockOfAnotherNode(m_gatewayGroundSide, GROUND_ADDRESS, 2, 0);
+        GiveBlockOfAnotherNode(m_gatewayGroundSide, GROUND_ADDRESS, 5, 2);
+        advance(TICK_PERIOD);
+
+        // 5 comes again, its acknowledgement lost, from a relay that let go of 3 and 4.
+        GiveBlockOfAnotherNode(m_gatewayGroundSide, GROUND_ADDRESS, 5, 0);
+        advance(TICK_PERIOD);
+        EXPECT_EQ(m_groundLane->counters().duplicates, 1U);
+        EXPECT_EQ(m_groundLane->counters().missing, 2U);
+
+        GiveBlockOfAnotherNode(m_gatewayGroundSide, GROUND_ADDRESS, 6, 0);
+        GiveBlockOfAnotherNode(m_gatewayGroundSide, GROUND_ADDRESS, 7, 0);
+        advance(TICK_PERIOD);
+
+        EXPECT_EQ(m_received.numbers.size(), 4U);
+        EXPECT_EQ(m_received.missing, 2U);
+        EXPECT_EQ(m_groundLane->counters().missing, 2U);
+    }
+
     TEST_F(BulkLaneTest, GivesASlotSealedEmptyBack)
     {
         advance(500ms);

@@ -73,6 +73,7 @@ class BulkReceiveStream
     std::uint32_t unacked{0};                ///< The blocks come since the last acknowledgement
     act::os::Clock::time_point firstUnacked; ///< When the first of them came
     std::uint32_t toldRoom{0};               ///< The room its last acknowledgement told
+    std::uint32_t untoldMissing{0};          ///< The blocks given up, not told to the owner yet
 
   private:
     NodeId m_origin{};

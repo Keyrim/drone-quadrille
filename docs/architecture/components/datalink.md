@@ -692,7 +692,8 @@ It asks the table of the nodes the neighbour that leads to the `backend`.
   relay lets go of nothing, and its blocks go again when the link is back.
 - **What never comes.** Each block tells how far behind it the oldest block
   still held is. The `backend` counts as `missing` those below it that did
-  not come: let go of and lost, or lost with a relay that restarted.
+  not come: let go of and lost, or lost with a relay that restarted. The
+  owner of the data is told them with the next block it is given.
 - Each block is checked at every hop: its payload by a CRC-32, its header by
   its [transport](#the-blocks-of-the-bulk-lane).
 

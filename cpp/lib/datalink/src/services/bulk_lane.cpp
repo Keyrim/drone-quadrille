@@ -29,6 +29,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <utility>
 
 namespace quadrille::datalink
 {
@@ -447,6 +448,7 @@ void BulkLane::take(const BulkHeader &header, BulkSlot &slot)
     const BulkReceiveStream::TakeResult taken = stream->take(header, m_now);
     const std::uint32_t missing = stream->takeMissing();
     m_counts.missing.fetch_add(missing, std::memory_order_relaxed);
+    stream->untoldMissing += missing;
     if (taken != BulkReceiveStream::TakeResult::NEW)
     {
         // Its sender lost an acknowledgement, or goes past the window: it learns at once what
@@ -463,7 +465,7 @@ void BulkLane::take(const BulkHeader &header, BulkSlot &slot)
     m_counts.received.fetch_add(1, std::memory_order_relaxed);
     if (m_self.type == NodeType::BACKEND)
     {
-        deliver(header, missing, slot);
+        deliver(header, std::exchange(stream->untoldMissing, 0), slot);
         slot.state.store(BulkSlotState::FREE, std::memory_order_release);
         return;
     }
