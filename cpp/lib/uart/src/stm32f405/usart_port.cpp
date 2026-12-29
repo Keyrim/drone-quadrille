@@ -173,7 +173,8 @@ namespace
     }
 
     /**
-     * @brief Set the USART up, left disabled: 8N1, no flow control, oversampling by 16
+     * @brief Set the USART up, left disabled: 8N1, no flow control, oversampling by 16, or by 8 for
+     *        a baud rate above a sixteenth of its clock
      * @param resources The USART
      * @param baud The baud rate of the line
      * @param sends Whether it sends too, or only receives
@@ -187,10 +188,13 @@ namespace
                                  LL_USART_STOPBITS_1);
         LL_USART_ConfigAsyncMode(usartOf(resources));
         LL_USART_SetHWFlowCtrl(usartOf(resources), LL_USART_HWCONTROL_NONE);
-        LL_USART_SetOverSampling(usartOf(resources), LL_USART_OVERSAMPLING_16);
+        const usart::LineRate rate = usart::lineRate(chip::apbClockHz(resources.bus), baud);
+        LL_USART_SetOverSampling(usartOf(resources),
+                                 rate.oversamplesBy8 ? LL_USART_OVERSAMPLING_8
+                                                     : LL_USART_OVERSAMPLING_16);
         LL_USART_SetTransferDirection(usartOf(resources),
                                       sends ? LL_USART_DIRECTION_TX_RX : LL_USART_DIRECTION_RX);
-        usartOf(resources)->BRR = usart::divider(chip::apbClockHz(resources.bus), baud);
+        usartOf(resources)->BRR = rate.brr;
         // The flags left by a run before: a read of SR then of DR clears them all (RM0090, 30.6.1).
         LL_USART_ClearFlag_ORE(usartOf(resources));
     }
@@ -290,7 +294,7 @@ UsartPort::UsartPort(UsartId id,
       m_baud(baud),
       m_receiveRing(receiveRing.first(std::min(receiveRing.size(), MAX_RING_SIZE))),
       m_sends(!sendRing.empty()),
-      m_sendRing(sendRing.first(std::min(sendRing.size(), MAX_RING_SIZE)))
+      m_sendQueue(sendRing.first(std::min(sendRing.size(), MAX_RING_SIZE)))
 {
 }
 
@@ -388,7 +392,7 @@ void UsartPort::stop()
     taskENTER_CRITICAL();
     if (m_sends)
     {
-        m_sendRing.consume(m_sendRing.size());
+        m_sendQueue.clear();
     }
     m_sendRunSize = 0;
     interruptTargets[indexOf(m_id)] = nullptr;
@@ -426,7 +430,28 @@ UsartPort::SendResult UsartPort::send(std::span<const std::uint8_t> bytes)
     taskENTER_CRITICAL();
     if (m_started)
     {
-        pushed = m_sendRing.push(bytes);
+        pushed = m_sendQueue.push(bytes);
+        if (pushed && m_sendRunSize == 0)
+        {
+            startSendRun();
+        }
+    }
+    taskEXIT_CRITICAL();
+    return pushed ? SendResult::OK : SendResult::FAILED;
+}
+
+UsartPort::SendResult UsartPort::sendInPlace(std::span<const std::uint8_t> head,
+                                             std::span<const std::uint8_t> run)
+{
+    if (!m_sends || run.size() > MAX_RING_SIZE)
+    {
+        return SendResult::FAILED;
+    }
+    bool pushed = false;
+    taskENTER_CRITICAL();
+    if (m_started)
+    {
+        pushed = m_sendQueue.pushInPlace(head, run);
         if (pushed && m_sendRunSize == 0)
         {
             startSendRun();
@@ -493,14 +518,14 @@ void UsartPort::onSendDmaInterrupt()
     clearFlags(dma, m_resources.sendStream, TRANSFER_COMPLETE | TRANSFER_ERROR);
     // A run that failed on the bus is dropped as a run sent: the port does not send it again.
     const UBaseType_t interruptMask = taskENTER_CRITICAL_FROM_ISR();
-    m_sendRing.consume(m_sendRunSize);
+    m_sendQueue.runSent(m_sendRunSize);
     startSendRun();
     taskEXIT_CRITICAL_FROM_ISR(interruptMask);
 }
 
 void UsartPort::startSendRun()
 {
-    const std::span<const std::uint8_t> run = m_sendRing.oldest();
+    const std::span<const std::uint8_t> run = m_sendQueue.run();
     m_sendRunSize = run.size();
     if (run.empty())
     {

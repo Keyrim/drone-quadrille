@@ -2,7 +2,7 @@
 
 #include "uart/models/uart_counters.hpp"
 #include "uart/services/abs_uart_port.hpp"
-#include "uart/services/byte_ring.hpp"
+#include "uart/services/send_queue.hpp"
 #include "uart/stm32f405/usart_id.hpp"
 #include "uart/utilities/ring_read.hpp"
 
@@ -22,7 +22,8 @@ struct UsartResources;
  *
  * A stream of the DMA receives into the receive ring, in circular mode; its half and its complete
  * transfer, and the idle line of the USART, tell the listener. send() puts the bytes into the send
- * ring, which another stream empties, one run of bytes after the other.
+ * ring, which another stream empties, one run of bytes after the other; sendInPlace() has it read a
+ * long run where it is.
  * @note A USART, its pins, its two streams and their interrupts belong to the port started on it:
  *       one at once. Its interrupts have the priority of the most urgent that may call FreeRTOS.
  *       Made at start-up, never destroyed.
@@ -40,7 +41,8 @@ class UsartPort final : public AbsUartPort
     /**
      * @brief Constructor; nothing is touched
      * @param id The USART
-     * @param baud The baud rate of the line, not 0; set as near as the clock of the USART allows
+     * @param baud The baud rate of the line, not 0; set as near as the clock of the USART allows,
+     *        an eighth of it at the most (usart::lineRate())
      * @param receiveRing The bytes the DMA writes, not empty; its first MAX_RING_SIZE at most are
      *        used; must outlive the port
      * @param sendRing The bytes queued to send; its first MAX_RING_SIZE at most are used; must
@@ -92,6 +94,16 @@ class UsartPort final : public AbsUartPort
      *         ring, or the ring has no room for them all, and none is put
      */
     [[nodiscard]] SendResult send(std::span<const std::uint8_t> bytes) override;
+    /**
+     * @brief Put a head into the send ring, then have the DMA read a run where it is
+     * @param head The bytes that go first, copied into the ring; may be empty
+     * @param run The bytes that follow, 1 to MAX_RING_SIZE, in a memory the DMA reads: not in the
+     *            CCM. They must stay where they are until they are sent.
+     * @return OK when both are queued; FAILED as send() does, or when SendQueue::MAX_IN_PLACE runs
+     *         wait already, and nothing is queued
+     */
+    [[nodiscard]] SendResult sendInPlace(std::span<const std::uint8_t> head,
+                                         std::span<const std::uint8_t> run) override;
 
     /**
      * @brief Get what the USART counted of its line
@@ -109,11 +121,11 @@ class UsartPort final : public AbsUartPort
     /** @brief Handle the interrupt of the receive stream: a half of the receive ring is written */
     void onReceiveDmaInterrupt();
 
-    /** @brief Handle the interrupt of the send stream: a run of the send ring is sent */
+    /** @brief Handle the interrupt of the send stream: a run is sent */
     void onSendDmaInterrupt();
 
   private:
-    /** @brief Start the DMA on the oldest run of the send ring, if any; the DMA is idle
+    /** @brief Start the DMA on the next run to send, if any; the DMA is idle
      * @note In a critical section. */
     void startSendRun();
 
@@ -129,7 +141,7 @@ class UsartPort final : public AbsUartPort
     /** @brief The marks of the receive ring since the last read: from its interrupt */
     ring::LapWatch m_lapWatch;
 
-    ByteRing m_sendRing;          ///< Guarded by a critical section, as the three below
+    SendQueue m_sendQueue;        ///< Guarded by a critical section, as the three below
     std::size_t m_sendRunSize{0}; ///< The bytes the DMA sends; 0 when it is idle
     bool m_started{false};        ///< send() takes bytes
 

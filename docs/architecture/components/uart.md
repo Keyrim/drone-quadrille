@@ -44,6 +44,8 @@ is that interface:
   ([ring_read.hpp](../../../cpp/lib/uart/include/uart/utilities/ring_read.hpp)).
 - `send()` queues bytes in the send ring, all or none, and the DMA sends
   them.
+- `sendInPlace()` queues a few bytes in the send ring, then a run the DMA
+  sends from the memory of its owner, who leaves it there until it is sent.
 - `counters()` gives what the line counted, `UartCounters`
   ([uart_counters.hpp](../../../cpp/lib/uart/include/uart/models/uart_counters.hpp)):
   the overruns, the bytes received with a framing or a noise error, and the
@@ -72,6 +74,10 @@ The portable pieces, unit tested on the laptop:
   ([byte_ring.hpp](../../../cpp/lib/uart/include/uart/services/byte_ring.hpp)):
   the send ring, whole runs of bytes pushed at its tail and read from its
   head in runs, with no lock: its owner guards it;
+- `SendQueue`
+  ([send_queue.hpp](../../../cpp/lib/uart/include/uart/services/send_queue.hpp)):
+  what is to send, in order: the bytes of the send ring, and the runs left in
+  place between them;
 - `ring::received()`
   ([ring_read.hpp](../../../cpp/lib/uart/include/uart/utilities/ring_read.hpp)):
   the bytes a DMA wrote into a circular buffer between two positions;
@@ -137,9 +143,10 @@ waits.
 
 ### Sending
 
-`send()` puts the bytes into the send ring, a `ByteRing`, all or none, in a
-critical section, and starts the send stream on the oldest run of the ring
-if the stream is idle. At the end of each run, the interrupt of the send
+`send()` and `sendInPlace()` queue in a `SendQueue`, all or none, in a
+critical section, and start the send stream on its oldest run if the stream
+is idle. The port does not tell when a run left in place is sent: its owner
+knows it by the answer of the other end. At the end of each run, the interrupt of the send
 stream drops the run sent and starts the next. A run that fails on the bus
 is dropped as if sent: the port does not send it again.
 

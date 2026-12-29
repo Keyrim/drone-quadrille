@@ -7,6 +7,7 @@
 
 add_library(quadrille-uart STATIC
     src/services/byte_ring.cpp
+    src/services/send_queue.cpp
     src/utilities/ring_read.cpp
     src/utilities/usart_divider.cpp
 )
@@ -19,6 +20,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_byte_ring.cpp
             tests/test_fake_uart_port.cpp
             tests/test_ring_read.cpp
+            tests/test_send_queue.cpp
             tests/test_usart_divider.cpp
         LIBS quadrille-uart
     )
