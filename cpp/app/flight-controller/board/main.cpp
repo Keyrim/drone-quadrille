@@ -14,7 +14,6 @@
 #include "baro/services/bmp581_backend.hpp"
 #include "baro/services/null_baro_listener.hpp"
 #include "baro/types/baro_event.hpp"
-#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/models/bulk_buffers.hpp"
@@ -23,7 +22,6 @@
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
-#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/stm32f405/hardware_identity.hpp"
@@ -273,9 +271,7 @@ StaticTask_t startTaskBuffer{};
 
 /** @brief The one link of the board: the UART towards the gateway of the Wi-Fi module */
 const std::array<quadrille::datalink::LinkConfig, 1> links{
-    {{.link = &uartLink, .timing = quadrille::datalink::UART_TIMING}}};
-/** @brief The links of the bulk lane, in the order of `links` */
-const std::array<quadrille::datalink::AbsBulkLink *, 1> bulkLinks{&uartLink};
+    {{.link = &uartLink, .bulk = &uartLink, .timing = quadrille::datalink::UART_TIMING}}};
 
 /** @brief What startComponents() answers */
 enum class StartComponentsResult : std::uint8_t
@@ -442,10 +438,7 @@ void startProgram()
     // sender, and its configuration comes back through a receiver.
     quadrille::telemetry::DatalinkTelemetryUplink &telemetryUplink =
         uplink.emplace(datalink,
-                       samples.emplace(datalink,
-                                       bulkLinks,
-                                       sampleBlocks.storage(),
-                                       quadrille::datalink::BULK_UART_RETRY),
+                       samples.emplace(datalink, sampleBlocks.storage()),
                        descriptionSlots.storage());
     quadrille::telemetry::TelemetryManager &telemetry = telemetryManager.emplace(clocks,
                                                                                  diagManager,

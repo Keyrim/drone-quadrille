@@ -5,11 +5,12 @@
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/bulk_block.hpp"
 #include "datalink/models/bulk_buffers.hpp"
-#include "datalink/services/abs_bulk_link.hpp"
+#include "datalink/models/node_identity.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/bulk_lane.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
+#include "datalink/types/node_type.hpp"
 #include "datalink/utilities/bulk_codec.hpp"
 #include "datalink/utilities/crc32.hpp"
 
@@ -34,8 +35,10 @@ namespace
     constexpr std::size_t DRONE_SLOTS = 8;
     constexpr std::size_t GATEWAY_SLOTS = 40;
     constexpr std::size_t GROUND_SLOTS = 64;
-    constexpr auto RETRY = 30ms;
     constexpr NodeId OTHER_ID = 0xD2;
+    constexpr NodeId TWO_LINKS_ID = 0xD3;
+    constexpr Neighbour SPARE_ADDRESS = 4;
+    constexpr Neighbour TWO_LINKS_ADDRESS = 5;
 
     // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the blocks
     // sent and lost, and the times, are the data of the tests
@@ -74,10 +77,7 @@ namespace
             connectThroughGateway();
             BulkMemoryLink::Connect(m_droneLink, m_gatewayDroneSide);
             BulkMemoryLink::Connect(m_gatewayGroundSide, m_groundLink);
-            m_droneLane = std::make_unique<BulkLane>(m_drone.manager,
-                                                     m_droneLinks,
-                                                     m_droneBuffers.storage(),
-                                                     RETRY);
+            m_droneLane = std::make_unique<BulkLane>(m_drone.manager, m_droneBuffers.storage());
             makeGateway();
             makeGround();
             m_groundLane->deliverTo<&Ground::take>(m_received);
@@ -95,10 +95,8 @@ namespace
         {
             m_gatewayLane.reset();
             m_gatewayBuffers = std::make_unique<BulkBuffers<GATEWAY_SLOTS, 2>>();
-            m_gatewayLane = std::make_unique<BulkLane>(m_gateway.manager,
-                                                       m_gatewayLinks,
-                                                       m_gatewayBuffers->storage(),
-                                                       RETRY);
+            m_gatewayLane =
+                std::make_unique<BulkLane>(m_gateway.manager, m_gatewayBuffers->storage());
         }
 
         /** A ground that starts: its lane listens, and gives its blocks to nobody yet. */
@@ -106,10 +104,7 @@ namespace
         {
             m_groundLane.reset();
             m_groundBuffers = std::make_unique<BulkBuffers<GROUND_SLOTS, 2>>();
-            m_groundLane = std::make_unique<BulkLane>(m_ground.manager,
-                                                      m_groundLinks,
-                                                      m_groundBuffers->storage(),
-                                                      RETRY);
+            m_groundLane = std::make_unique<BulkLane>(m_ground.manager, m_groundBuffers->storage());
         }
 
         /** Fill the next block, of a size, and send it; false when no slot is free. */
@@ -198,13 +193,10 @@ namespace
 
         std::uint32_t m_filled{0};
         Ground m_received;
-        BulkMemoryLink m_droneLink{DRONE_ADDRESS};
-        BulkMemoryLink m_gatewayDroneSide{GROUND_ADDRESS};
-        BulkMemoryLink m_gatewayGroundSide{GATEWAY_GROUND_SIDE};
-        BulkMemoryLink m_groundLink{GROUND_ADDRESS};
-        std::array<AbsBulkLink *, 1> m_droneLinks{&m_droneLink};
-        std::array<AbsBulkLink *, 2> m_gatewayLinks{&m_gatewayDroneSide, &m_gatewayGroundSide};
-        std::array<AbsBulkLink *, 1> m_groundLinks{&m_groundLink};
+        BulkMemoryLink &m_droneLink{m_drone.bulkLink()};
+        BulkMemoryLink &m_gatewayDroneSide{m_gateway.bulkLink(0)};
+        BulkMemoryLink &m_gatewayGroundSide{m_gateway.bulkLink(1)};
+        BulkMemoryLink &m_groundLink{m_ground.bulkLink()};
         BulkBuffers<DRONE_SLOTS, 0> m_droneBuffers;
         std::unique_ptr<BulkBuffers<GATEWAY_SLOTS, 2>> m_gatewayBuffers;
         std::unique_ptr<BulkBuffers<GROUND_SLOTS, 2>> m_groundBuffers;
@@ -520,6 +512,107 @@ namespace
 
         EXPECT_EQ(m_droneLane->held(), 0U);
         EXPECT_TRUE(m_received.numbers.empty());
+    }
+
+    /**
+     * A node with two links that sends blocks, its route to the ground over the second one: the
+     * first leads nowhere.
+     */
+    class TwoLinksTest : public BulkLaneTest
+    {
+      protected:
+        /** Join the second link of the node to the ground, start it, and let them meet. */
+        void join(TestNode<2> &node)
+        {
+            MemoryLink::Connect(node.link(1), m_ground.link());
+            BulkMemoryLink::Connect(node.bulkLink(1), m_groundLink);
+            ASSERT_TRUE(node.start());
+            settleAlso(node.thread);
+            advance(500ms);
+        }
+
+        static void SendOneBlock(BulkLane &lane)
+        {
+            const std::span<std::uint8_t> place = lane.open();
+            ASSERT_FALSE(place.empty());
+            std::ranges::fill(place.first(sizeof(std::uint32_t)), std::uint8_t{0});
+            lane.seal(sizeof(std::uint32_t));
+        }
+
+        static constexpr NodeIdentity SELF{
+            .id = TWO_LINKS_ID, .type = NodeType::FLIGHT_CONTROLLER, .start = EXTRA_START};
+    };
+
+    TEST_F(TwoLinksTest, SendsABlockAgainAfterTheRetryTimeOfTheLinkOfItsRoute)
+    {
+        TestNode<2> node{m_clocks,
+                         m_time,
+                         SELF,
+                         {{{.address = SPARE_ADDRESS, .bulkRetry = 30ms},
+                           {.address = TWO_LINKS_ADDRESS, .bulkRetry = 200ms}}}};
+        BulkBuffers<DRONE_SLOTS, 0> buffers;
+        BulkLane lane{node.manager, buffers.storage()};
+        join(node);
+        node.bulkLink(1).setDown(true);
+
+        SendOneBlock(lane);
+        advance(150ms);
+        EXPECT_EQ(node.bulkLink(1).blocksSent(), 1U);
+        advance(100ms);
+        EXPECT_EQ(node.bulkLink(1).blocksSent(), 2U);
+    }
+
+    TEST_F(TwoLinksTest, PassesByALinkWithNoBulkSide)
+    {
+        TestNode<2> node{
+            m_clocks,
+            m_time,
+            SELF,
+            {{{.address = SPARE_ADDRESS, .hasBulk = false}, {.address = TWO_LINKS_ADDRESS}}}};
+        BulkBuffers<DRONE_SLOTS, 0> buffers;
+        BulkLane lane{node.manager, buffers.storage()};
+        join(node);
+
+        SendOneBlock(lane);
+        advance(20ms);
+
+        EXPECT_EQ(m_received.numbers.size(), 1U);
+        EXPECT_EQ(lane.held(), 0U);
+    }
+
+    TEST_F(TwoLinksTest, KeepsItsBlocksWhenTheLinkOfItsRouteHasNoBulkSide)
+    {
+        TestNode<2> node{
+            m_clocks,
+            m_time,
+            SELF,
+            {{{.address = SPARE_ADDRESS}, {.address = TWO_LINKS_ADDRESS, .hasBulk = false}}}};
+        BulkBuffers<DRONE_SLOTS, 0> buffers;
+        BulkLane lane{node.manager, buffers.storage()};
+        join(node);
+
+        SendOneBlock(lane);
+        advance(500ms);
+
+        EXPECT_EQ(node.bulkLink(0).blocksSent(), 0U);
+        EXPECT_EQ(node.bulkLink(1).blocksSent(), 0U);
+        EXPECT_EQ(lane.held(), 1U);
+    }
+
+    TEST_F(BulkLaneTest, KeepsTheLinksOfTheFirstLaneWhenASecondOneGoes)
+    {
+        advance(500ms);
+        {
+            BulkBuffers<DRONE_SLOTS, 0> buffers;
+            const BulkLane refused{m_drone.manager, buffers.storage()};
+        }
+
+        // The acknowledgement comes to the drone by the listener of its first lane.
+        ASSERT_TRUE(fill());
+        advance(20ms);
+
+        EXPECT_EQ(m_received.numbers.size(), 1U);
+        EXPECT_EQ(m_droneLane->held(), 0U);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

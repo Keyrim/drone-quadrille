@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bulk_memory_link.hpp"
 #include "capture_log_sink.hpp"
 #include "memory_link.hpp"
 
@@ -39,7 +40,8 @@ namespace quadrille::datalink
  *        gateway, on clocks that move only when the test says
  *
  * The drone and the ground are joined by a link; the gateway has a link towards each, joined by
- * connectThroughGateway() in place of the link between them. The managers are started by SetUp(),
+ * connectThroughGateway() in place of the link between them. Each link has a side for the bulk
+ * blocks, which a test joins itself. The managers are started by SetUp(),
  * and nothing runs until the test settles them or moves the time: a test makes its watches
  * first, then lets the nodes greet and announce each other.
  *
@@ -81,6 +83,9 @@ class DatalinkFixture : public ::testing::Test
     struct LinkEnd
     {
         Neighbour address{}; ///< Its address
+        /** @brief The retry time of its bulk blocks */
+        act::os::Clock::duration bulkRetry{TIMING.bulkRetry};
+        bool hasBulk{true}; ///< Whether the manager is given its bulk side
     };
 
     /**
@@ -110,7 +115,8 @@ class DatalinkFixture : public ::testing::Test
             : diag(clocks, sink),
               thread(capacity),
               links(MakeLinks(ends)),
-              configs(MakeConfigs(links)),
+              bulkLinks(MakeBulkLinks(ends)),
+              configs(MakeConfigs(ends, links, bulkLinks)),
               manager(clocks, time, diag, thread, configs, self, buffers.storage())
         {
         }
@@ -139,12 +145,23 @@ class DatalinkFixture : public ::testing::Test
             return *links.at(index);
         }
 
+        /**
+         * @brief Get the bulk side of a link
+         * @param index The index of the link
+         * @return Its bulk side, whether the manager has it or not
+         */
+        BulkMemoryLink &bulkLink(std::size_t index = 0)
+        {
+            return *bulkLinks.at(index);
+        }
+
         diag::CaptureLogSink sink; ///< The logs of the node
         diag::DiagManager diag;    ///< The diag of the node
         /** @brief The thread, run by the test; before the manager, which posts to it */
         act::ao::ManualActiveObject<DatalinkWakeUp> thread;
-        std::array<std::unique_ptr<MemoryLink>, LINKS> links; ///< Its links
-        std::array<LinkConfig, LINKS> configs;                ///< Its links, for the manager
+        std::array<std::unique_ptr<MemoryLink>, LINKS> links;         ///< Its links
+        std::array<std::unique_ptr<BulkMemoryLink>, LINKS> bulkLinks; ///< Their bulk sides
+        std::array<LinkConfig, LINKS> configs; ///< Its links, for the manager
         /** @brief The memory of datalink */
         DatalinkBuffers<LINKS, NODE_PLACES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
         DatalinkManager manager; ///< The datalink of the node
@@ -162,14 +179,33 @@ class DatalinkFixture : public ::testing::Test
             return made;
         }
 
-        /** @brief Gives each link to the manager, with TIMING */
+        /** @brief Makes a bulk side per end, of the same address */
+        static std::array<std::unique_ptr<BulkMemoryLink>, LINKS> MakeBulkLinks(
+            const std::array<LinkEnd, LINKS> &ends)
+        {
+            std::array<std::unique_ptr<BulkMemoryLink>, LINKS> made;
+            for (std::size_t i = 0; i < LINKS; ++i)
+            {
+                made.at(i) = std::make_unique<BulkMemoryLink>(ends.at(i).address);
+            }
+            return made;
+        }
+
+        /** @brief Gives each link to the manager, with TIMING and the retry time of its end */
         static std::array<LinkConfig, LINKS> MakeConfigs(
-            const std::array<std::unique_ptr<MemoryLink>, LINKS> &links)
+            const std::array<LinkEnd, LINKS> &ends,
+            const std::array<std::unique_ptr<MemoryLink>, LINKS> &links,
+            const std::array<std::unique_ptr<BulkMemoryLink>, LINKS> &bulkLinks)
         {
             std::array<LinkConfig, LINKS> made{};
             for (std::size_t i = 0; i < LINKS; ++i)
             {
-                made.at(i) = LinkConfig{.link = links.at(i).get(), .timing = TIMING};
+                LinkTiming timing = TIMING;
+                timing.bulkRetry = ends.at(i).bulkRetry;
+                made.at(i) =
+                    LinkConfig{.link = links.at(i).get(),
+                               .bulk = ends.at(i).hasBulk ? bulkLinks.at(i).get() : nullptr,
+                               .timing = timing};
             }
             return made;
         }

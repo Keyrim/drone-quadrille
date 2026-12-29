@@ -148,8 +148,8 @@ extern "C" void app_main()
         datalinkThread;
     static quadrille::datalink::DatalinkBuffers<2, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     const std::array<quadrille::datalink::LinkConfig, 2> links{{
-        {.link = &uartLink, .timing = quadrille::datalink::UART_TIMING},
-        {.link = &udpLink, .timing = quadrille::datalink::UDP_TIMING},
+        {.link = &uartLink, .bulk = &uartLink, .timing = quadrille::datalink::UART_TIMING},
+        {.link = &udpLink, .bulk = &udpLink, .timing = quadrille::datalink::UDP_TIMING},
     }};
     static quadrille::datalink::DatalinkManager
         datalink{clocks, timeManager, diagManager, datalinkThread, links, self, buffers.storage()};
@@ -162,13 +162,9 @@ extern "C" void app_main()
         datalink,
         {.name = "datalink", .priority = DATALINK_PRIORITY, .stack = datalinkStack});
 
-    // The bulk lane, which relays the samples of telemetry, over the same links in the same order.
-    static const std::array<quadrille::datalink::AbsBulkLink *, 2> bulkLinks{&uartLink, &udpLink};
+    // The bulk lane, which relays the samples of telemetry, over the same links.
     static quadrille::datalink::BulkBuffers<RELAYED_BLOCKS, RELAYED_ORIGINS> relayedBlocks;
-    static const quadrille::datalink::BulkLane bulkLane{datalink,
-                                                        bulkLinks,
-                                                        relayedBlocks.storage(),
-                                                        quadrille::datalink::BULK_UDP_RETRY};
+    static const quadrille::datalink::BulkLane bulkLane{datalink, relayedBlocks.storage()};
 
     // The lines go to the backend too, kept until it acknowledges them. Without the sink,
     // datalink runs on: it relays the drone data.

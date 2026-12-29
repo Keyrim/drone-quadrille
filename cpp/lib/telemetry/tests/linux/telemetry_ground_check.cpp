@@ -19,7 +19,6 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
-#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
@@ -270,7 +269,7 @@ bool runTelemetryGroundCheck(std::uint16_t discoveryPort)
     datalink::UdpLink udp{diag, discoveryPort};
     CutLink link{udp, udp};
     const std::array<datalink::LinkConfig, 1> links{
-        {{.link = &link, .timing = datalink::UDP_TIMING}}};
+        {{.link = &link, .bulk = &link, .timing = datalink::UDP_TIMING}}};
     datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     datalink::DatalinkManager datalink{
         clocks,
@@ -302,12 +301,8 @@ bool runTelemetryGroundCheck(std::uint16_t discoveryPort)
     // thread are stopped before any of them goes, and the store and its thread first, since it
     // sends. The thread of the store is made before it, which posts to it.
     datalink::ReliableReceiverBuffers<NODES> descriptionStreams;
-    const std::array<datalink::AbsBulkLink *, 1> bulkLinks{&link};
     datalink::BulkBuffers<datalink::MAX_BULK_SLOTS, NODES> sampleBlocks;
-    datalink::BulkLane samples{datalink,
-                               bulkLinks,
-                               sampleBlocks.storage(),
-                               datalink::BULK_UDP_RETRY};
+    datalink::BulkLane samples{datalink, sampleBlocks.storage()};
     datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> configSlots;
     act::ao::ActiveObject<ConfigStoreEvent, TelemetryConfigStore::QUEUE_CAPACITY> storeThread;
     TelemetryConfigStore store{clocks, datalink, diag, storeThread, configSlots.storage()};

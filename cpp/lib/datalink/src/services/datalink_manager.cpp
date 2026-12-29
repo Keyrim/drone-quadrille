@@ -195,6 +195,7 @@ DatalinkManager::DatalinkManager(time::Clocks clocks,
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         const auto index = static_cast<std::uint8_t>(i);
+        m_configs.at(i) = links[i];
         m_ports.at(i).bind(*this, *links[i].link, index);
         m_layerPointers.at(i) = &m_linkLayers.at(i).emplace(index,
                                                             m_ports.at(i),
@@ -657,6 +658,11 @@ void DatalinkManager::runLocked(void *context, CallOut call)
         call(context);
     }
     wakeUp();
+}
+
+std::span<const LinkConfig> DatalinkManager::links() const
+{
+    return std::span{m_configs}.first(m_linkCount);
 }
 
 void DatalinkManager::wake()

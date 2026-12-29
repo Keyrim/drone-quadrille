@@ -130,8 +130,8 @@ class DatalinkManager : public act::foundation::AbsManager,
      * @param diag The logs, which gives the logger `datalink`; must outlive the manager
      * @param thread The active object whose handler is the manager, of QUEUE_CAPACITY at least,
      *               started by the program once init() succeeded; must outlive the manager
-     * @param links The links of the node, 1 to MAX_LINKS, in the order of storage.links; read
-     *              here only. A link must outlive the manager; its timing is consistent.
+     * @param links The links of the node, 1 to MAX_LINKS, in the order of storage.links; copied.
+     *              Each side of a transport must outlive the manager; its timing is consistent.
      * @param self What this node is to the others
      * @param storage The memory of the manager, with the places of each link layer of links;
      *                must outlive it
@@ -513,6 +513,7 @@ class DatalinkManager : public act::foundation::AbsManager,
     [[nodiscard]] bool isKnown(NodeId node) const override;
     void forEachNodeOf(NodeType type, void *context, NodeVisitor visit) const override;
     void runLocked(void *context, CallOut call) override;
+    [[nodiscard]] std::span<const LinkConfig> links() const override;
     void wake() override;
 
     // AbsNodeLayerListener: called by the node layer, in the thread, the lock held.
@@ -546,6 +547,8 @@ class DatalinkManager : public act::foundation::AbsManager,
     diag::Logger m_logger;
     /** @brief The links used: those given, or none when they are not valid */
     std::size_t m_linkCount;
+    /** @brief The first m_linkCount as given, written by the constructor only */
+    std::array<LinkConfig, MAX_LINKS> m_configs{};
     /** @brief One per link, bound by the constructor */
     std::array<LinkPort, MAX_LINKS> m_ports;
     /** @brief One per link: under the lock, run by the thread only */

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datalink/models/destination.hpp"
+#include "datalink/models/link_config.hpp"
 #include "datalink/models/route.hpp"
 #include "datalink/services/node_layer.hpp"
 #include "datalink/types/delivery.hpp"
@@ -27,7 +28,7 @@ namespace quadrille::datalink
  *   countMalformed().
  * - The lock held by the caller, in the thread of datalink from a method of AbsDatalinkService, or
  *   in any thread in the call of runLocked(): isKnownLockHeld(), forEachNodeOfLockHeld().
- * - Anywhere, an interrupt included: wake().
+ * - Anywhere, an interrupt included: links(), wake().
  * - In any thread but an interrupt, the lock not held by the caller: isKnown(), forEachNodeOf(),
  *   runLocked(). They take the lock themselves. In the thread of datalink, this is only in the
  *   call of callUnlocked().
@@ -170,6 +171,14 @@ class AbsDatalinkServicePort
      * @param call The call
      */
     virtual void runLocked(void *context, CallOut call) = 0;
+
+    /**
+     * @brief Get the links of the node
+     * @note Anywhere, an interrupt included: they never change. Takes no lock.
+     * @return The links, in the order of their index in a Route; empty when those given to the
+     *         manager were not valid
+     */
+    [[nodiscard]] virtual std::span<const LinkConfig> links() const = 0;
 
     /**
      * @brief Wake the thread of datalink, for one more turn

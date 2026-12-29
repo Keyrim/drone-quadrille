@@ -35,11 +35,6 @@ constexpr std::uint32_t BULK_REORDER = 3;
 /** @brief The longest a block received waits for its acknowledgement when its sender does not ask
  *         for one, on the system clock */
 constexpr act::os::Clock::duration BULK_ACK_DELAY = std::chrono::milliseconds(15);
-/** @brief The wait before a block with no acknowledgement goes again over the UART, on the system
- *         clock: above the time a full lane of the board takes on the line, 12 ms at 10.5 Mbaud */
-constexpr act::os::Clock::duration BULK_UART_RETRY = std::chrono::milliseconds(30);
-/** @brief The same over UDP: above the round trips a busy Wi-Fi network gives */
-constexpr act::os::Clock::duration BULK_UDP_RETRY = std::chrono::milliseconds(100);
 /** @brief The longest the next hop goes without an acknowledgement before a relay takes its link
  * for cut, on the system clock: above the pauses of a busy Wi-Fi network, and below the time a
  *         light load takes to fill the relay */

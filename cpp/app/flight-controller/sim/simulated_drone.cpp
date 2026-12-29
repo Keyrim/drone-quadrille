@@ -14,7 +14,6 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
-#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
@@ -171,7 +170,7 @@ RunResult runSimulatedDrone(std::string_view program,
         thread;
     quadrille::datalink::UdpLink link{diag, QUADRILLE_DATALINK_PORT};
     const std::array<quadrille::datalink::LinkConfig, 1> links{
-        {{.link = &link, .timing = quadrille::datalink::UDP_TIMING}}};
+        {{.link = &link, .bulk = &link, .timing = quadrille::datalink::UDP_TIMING}}};
     quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     const std::uint64_t id = quadrille::datalink::drawRandomNumber();
     const auto start = static_cast<std::uint32_t>(quadrille::datalink::drawRandomNumber());
@@ -217,12 +216,8 @@ RunResult runSimulatedDrone(std::string_view program,
     // sender, and its configuration comes back through a receiver. Each is started once
     // the one before it succeeded (CPP-21); datalink and its thread are stopped on a failure. Its
     // thread is made before it, which posts to it.
-    const std::array<quadrille::datalink::AbsBulkLink *, 1> bulkLinks{&link};
     quadrille::datalink::BulkBuffers<TELEMETRY_BLOCKS, 0> sampleBlocks;
-    quadrille::datalink::BulkLane samples{datalink,
-                                          bulkLinks,
-                                          sampleBlocks.storage(),
-                                          quadrille::datalink::BULK_UDP_RETRY};
+    quadrille::datalink::BulkLane samples{datalink, sampleBlocks.storage()};
     quadrille::datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
     quadrille::telemetry::DatalinkTelemetryUplink uplink{datalink,
                                                          samples,

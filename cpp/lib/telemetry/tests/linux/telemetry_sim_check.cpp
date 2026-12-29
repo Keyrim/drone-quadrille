@@ -6,7 +6,6 @@
 #include "check_groups.hpp"
 #include "load_groups.hpp"
 
-#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
 #include "datalink/linux/udp_link.hpp"
@@ -15,7 +14,6 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
-#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
@@ -155,7 +153,7 @@ SimCheckResult runTelemetrySimCheck(std::uint16_t discoveryPort)
         thread;
     datalink::UdpLink link{diag, discoveryPort};
     const std::array<datalink::LinkConfig, 1> links{
-        {{.link = &link, .timing = datalink::UDP_TIMING}}};
+        {{.link = &link, .bulk = &link, .timing = datalink::UDP_TIMING}}};
     datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     const datalink::NodeId id = datalink::drawRandomNumber();
     const auto start = static_cast<std::uint32_t>(datalink::drawRandomNumber());
@@ -185,12 +183,8 @@ SimCheckResult runTelemetrySimCheck(std::uint16_t discoveryPort)
 
     // The telemetry, as the flight controller, its groups those of the check. Its thread is made
     // before it, which posts to it. datalink, then its thread, are stopped on a failure.
-    const std::array<datalink::AbsBulkLink *, 1> bulkLinks{&link};
     datalink::BulkBuffers<TELEMETRY_BLOCKS, 0> sampleBlocks;
-    datalink::BulkLane samples{datalink,
-                               bulkLinks,
-                               sampleBlocks.storage(),
-                               datalink::BULK_UDP_RETRY};
+    datalink::BulkLane samples{datalink, sampleBlocks.storage()};
     datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
     DatalinkTelemetryUplink uplink{datalink, samples, descriptionSlots.storage()};
     act::ao::ActiveObject<TelemetryEvent, TelemetryManager::QUEUE_CAPACITY> telemetryThread;

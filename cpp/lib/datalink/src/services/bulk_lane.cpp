@@ -8,6 +8,7 @@
 #include "datalink/models/bulk_counters.hpp"
 #include "datalink/models/bulk_header.hpp"
 #include "datalink/models/bulk_slot.hpp"
+#include "datalink/models/link_config.hpp"
 #include "datalink/models/service_claim.hpp"
 #include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/abs_datalink_service_port.hpp"
@@ -69,14 +70,10 @@ namespace
     constexpr std::size_t START_KEY_SIZE = 12;
 } // namespace
 
-BulkLane::BulkLane(DatalinkManager &manager,
-                   std::span<AbsBulkLink *const> links,
-                   BulkStorage storage,
-                   act::os::Clock::duration retry)
+BulkLane::BulkLane(DatalinkManager &manager, BulkStorage storage)
     : m_manager(manager),
       m_port(manager),
       m_self(manager.self()),
-      m_retry(retry),
       m_slots(storage.slots.first(std::min(storage.slots.size(), MAX_BULK_SLOTS))),
       m_receives(storage.receives),
       m_serviceLink{.service = this,
@@ -89,22 +86,22 @@ BulkLane::BulkLane(DatalinkManager &manager,
     {
         return;
     }
-    std::ranges::copy(links.first(std::min(links.size(), m_links.size())), m_links.begin());
-    for (std::size_t i = 0; i < m_links.size(); ++i)
+    m_isLinked = true;
+    for (std::size_t i = 0; i < m_ears.size(); ++i)
     {
         m_ears.at(i).bind(*this, static_cast<std::uint8_t>(i));
-        if (m_links.at(i) != nullptr)
+        if (AbsBulkLink *const link = bulkOf(i))
         {
-            m_links.at(i)->setBulkListener(&m_ears.at(i));
+            link->setBulkListener(&m_ears.at(i));
         }
     }
 }
 
 BulkLane::~BulkLane()
 {
-    for (AbsBulkLink *link : m_links)
+    for (std::size_t i = 0; m_isLinked && i < m_ears.size(); ++i)
     {
-        if (link != nullptr)
+        if (AbsBulkLink *const link = bulkOf(i))
         {
             link->setBulkListener(nullptr);
         }
@@ -265,6 +262,12 @@ void BulkLane::Ear::onBulkAck(Neighbour /*from*/, std::span<const std::uint8_t> 
 bool BulkLane::isTaking() const
 {
     return m_self.type != NodeType::BACKEND || m_deliver.load(std::memory_order_acquire) != nullptr;
+}
+
+AbsBulkLink *BulkLane::bulkOf(std::size_t link) const
+{
+    const std::span<const LinkConfig> links = m_port.links();
+    return link < links.size() ? links[link].bulk : nullptr;
 }
 
 BulkSlot *BulkLane::takeFreeSlot()
@@ -552,7 +555,7 @@ void BulkLane::sendAcks()
         }
         const bool isLate = stream.unacked != 0 && m_now - stream.firstUnacked >= BULK_ACK_DELAY;
         const bool hasRoomAgain = stream.toldRoom <= lowRoom && room > 2 * lowRoom;
-        AbsBulkLink *const link = m_links.at(stream.link);
+        AbsBulkLink *const link = bulkOf(stream.link);
         if (link == nullptr ||
             (!stream.ackDue && !isLate && !hasRoomAgain && !refused.at(stream.link)))
         {
@@ -574,12 +577,13 @@ void BulkLane::sendAcks()
 
 void BulkLane::forward()
 {
-    if (!m_route.has_value() || m_links.at(m_route->link) == nullptr)
+    if (!m_route.has_value() || bulkOf(m_route->link) == nullptr)
     {
         // The blocks sent may never have come: they go again, to the next backend heard.
         sendAllAgain();
         return;
     }
+    const act::os::Clock::duration retry = m_port.links()[m_route->link].timing.bulkRetry;
     if (m_sentBy != m_route)
     {
         sendAllAgain();
@@ -589,7 +593,7 @@ void BulkLane::forward()
     for (BulkSlot &slot : m_slots)
     {
         if (slot.state.load(std::memory_order_acquire) == BulkSlotState::SENT &&
-            m_now - slot.sentAt >= m_retry)
+            m_now - slot.sentAt >= retry)
         {
             slot.state.store(BulkSlotState::PENDING, std::memory_order_release);
             m_counts.resent.fetch_add(1, std::memory_order_relaxed);
@@ -616,7 +620,7 @@ void BulkLane::forward()
         }
         // No room left in the next hop: one block alone goes now and then, in case the
         // acknowledgement that told of room was lost.
-        const bool isProbe = inFlight == 0 && m_now - m_lastSend >= m_retry;
+        const bool isProbe = inFlight == 0 && m_now - m_lastSend >= retry;
         if (inFlight >= m_room && !isProbe)
         {
             return;
@@ -679,6 +683,11 @@ bool BulkLane::send(BulkSlot &slot, std::uint32_t behind, bool ackWanted)
         return false;
     }
     const Route route = *m_route;
+    AbsBulkLink *const link = bulkOf(route.link);
+    if (link == nullptr)
+    {
+        return false;
+    }
     std::optional<BulkHeader> header = codec::decodeBulkHeader(headerOf(slot));
     if (!header.has_value())
     {
@@ -690,7 +699,7 @@ bool BulkLane::send(BulkSlot &slot, std::uint32_t behind, bool ackWanted)
     header->ackWanted = ackWanted;
     header->behind = static_cast<std::uint8_t>(behind);
     codec::encodeBulkHeader(*header, headerOf(slot));
-    if (m_links.at(route.link)->sendBulk(route.neighbour, std::span{slot.block}.first(slot.size)) !=
+    if (link->sendBulk(route.neighbour, std::span{slot.block}.first(slot.size)) !=
         AbsLink::SendResult::OK)
     {
         return false;

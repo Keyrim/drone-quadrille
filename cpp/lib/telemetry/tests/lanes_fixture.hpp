@@ -5,7 +5,6 @@
 
 #include "datalink/constants/bulk_constants.hpp"
 #include "datalink/models/bulk_buffers.hpp"
-#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/bulk_lane.hpp"
 
 #include <array>
@@ -35,16 +34,12 @@ class LanesFixture : public datalink::DatalinkFixture
         m_groundBulkLink.setDown(down);
     }
 
-    datalink::BulkMemoryLink m_droneBulkLink{DRONE_ADDRESS};
-    datalink::BulkMemoryLink m_groundBulkLink{GROUND_ADDRESS};
+    datalink::BulkMemoryLink &m_droneBulkLink{m_drone.bulkLink()};
+    datalink::BulkMemoryLink &m_groundBulkLink{m_ground.bulkLink()};
     datalink::BulkBuffers<BLOCKS, 0> m_droneBlocks;
     datalink::BulkBuffers<datalink::MAX_BULK_SLOTS, 2> m_groundBlocks;
-    std::array<datalink::AbsBulkLink *, 1> m_droneBulkLinks{&m_droneBulkLink};
-    std::array<datalink::AbsBulkLink *, 1> m_groundBulkLinks{&m_groundBulkLink};
-    datalink::BulkLane m_droneLane{
-        m_drone.manager, m_droneBulkLinks, m_droneBlocks.storage(), datalink::BULK_UART_RETRY};
-    datalink::BulkLane m_groundLane{
-        m_ground.manager, m_groundBulkLinks, m_groundBlocks.storage(), datalink::BULK_UART_RETRY};
+    datalink::BulkLane m_droneLane{m_drone.manager, m_droneBlocks.storage()};
+    datalink::BulkLane m_groundLane{m_ground.manager, m_groundBlocks.storage()};
 };
 
 } // namespace quadrille::telemetry

@@ -502,8 +502,8 @@ helper is added, and holds no code of the helpers it runs:
 - It tells them of each node that appears, is lost or is forgotten,
   after the node watches, and gives each a turn of its thread.
 - Through the port, a service sends to the node layer, asks the room of
-  the window of the first hop towards a node, and the nodes heard, and
-  calls out of `datalink` ([The thread and the lock](#the-thread-and-the-lock)).
+  the window of the first hop towards a node, the nodes heard and the
+  links of the node, and calls out of `datalink` ([The thread and the lock](#the-thread-and-the-lock)).
 
 A service claims a kind and the id of the message type it serves. A
 second service of the same claim, a second sender of a type for
@@ -657,6 +657,9 @@ The lane is a [service](#the-services) of its manager, whose thread does its
 work, but it speaks to the links itself, by the second interface each has,
 `AbsBulkLink`
 ([abs_bulk_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_bulk_link.hpp)).
+A program declares each link once: its `LinkConfig` gives both sides of the
+transport and its times, and the lane reads them from the manager. A link
+with no side for the blocks carries none.
 It asks the table of the nodes the neighbour that leads to the `backend`,
 and follows which blocks came of each start of a node with a window of
 numbers
@@ -925,8 +928,8 @@ itself, the sends of `datalink`, and the encoding of the record.
 
 The periods, the sizes and the ids reserved to `datalink` are in
 [datalink_constants.hpp](../../../cpp/lib/datalink/include/datalink/constants/datalink_constants.hpp),
-and the times of the link layer of each transport, which its program
-gives to each link, in
+and the times of the links of each transport, which its program gives
+with each link, in
 [link_timings.hpp](../../../cpp/lib/datalink/include/datalink/constants/link_timings.hpp).
 Every time is on the system clock ([concepts](../concepts.md#time)): an
 accelerated or paused simulation does not touch them.
@@ -938,6 +941,7 @@ accelerated or paused simulation does not touch them.
 | `keepaliveAfter`              | Several heartbeats before `neighbourLostAfter`.                                                                                                               |
 | `neighbourLostAfter`          | Longer than the life of a frame, so its duplicates are forgotten only once it cannot come again.                                                              |
 | `beaconPeriod`                | A node that appears or restarts is found within one period; the beacons of a link up cost little: 0.2 % of a UART at 921600 baud.                             |
+| `bulkRetry`                   | The wait before a bulk block with no acknowledgement goes again: above the time a full lane takes on a UART, and above the round trips of a busy Wi-Fi.       |
 | `ANNOUNCE_PERIOD`             | A drone seen on the ground less than 2 s after its power-up ([QG-3](../../specs/context.md#quality-goals)), with room for the Wi-Fi to join.                  |
 | `LOST_AFTER`                  | Several periods of announcement: one announcement lost does not lose a node.                                                                                  |
 | `RELIABLE_RETRY`              | Longer than a frame lives on every hop: it only covers what a hop dropped.                                                                                    |

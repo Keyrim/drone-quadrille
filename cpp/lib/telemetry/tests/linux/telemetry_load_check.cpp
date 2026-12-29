@@ -18,7 +18,6 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
-#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
@@ -182,7 +181,7 @@ bool runTelemetryLoadCheck(std::uint16_t discoveryPort, const LoadCheckOptions &
         thread;
     datalink::UdpLink link{diag, discoveryPort};
     const std::array<datalink::LinkConfig, 1> links{
-        {{.link = &link, .timing = datalink::UDP_TIMING}}};
+        {{.link = &link, .bulk = &link, .timing = datalink::UDP_TIMING}}};
     datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     datalink::DatalinkManager datalink{
         clocks,
@@ -217,12 +216,8 @@ bool runTelemetryLoadCheck(std::uint16_t discoveryPort, const LoadCheckOptions &
         return false;
     }
     datalink::ReliableReceiverBuffers<NODES> descriptionStreams;
-    const std::array<datalink::AbsBulkLink *, 1> bulkLinks{&link};
     datalink::BulkBuffers<datalink::MAX_BULK_SLOTS, NODES> sampleBlocks;
-    datalink::BulkLane samples{datalink,
-                               bulkLinks,
-                               sampleBlocks.storage(),
-                               datalink::BULK_UDP_RETRY};
+    datalink::BulkLane samples{datalink, sampleBlocks.storage()};
     LoadTally tally;
     TelemetryReceiver receiver{datalink, samples, diag, tally, descriptionStreams.streams()};
     const DroneWatch drones{datalink};

@@ -52,8 +52,8 @@ class DatalinkManager;
  * and it keeps its blocks for its return.
  *
  * It is a service of its manager, whose thread does all the work, and it speaks to the links
- * itself: the blocks go beside those of the link layer, to the neighbour the table of the nodes
- * gives for the backend.
+ * itself, by the bulk side each LinkConfig gives: the blocks go beside those of the link layer, to
+ * the neighbour the table of the nodes gives for the backend.
  *
  * @note open() and seal() take no lock and never wait: a slot goes from a thread to another by its
  *       state, an atomic.
@@ -69,19 +69,12 @@ class BulkLane final : public AbsDatalinkService
 
   public:
     /**
-     * @brief Constructor: links the lane in its manager, and listens to the links
+     * @brief Constructor: links the lane in its manager, and listens to the links that have a bulk
+     *        side
      * @param manager The manager; must outlive the lane
-     * @param links The bulk side of each link of the manager, in the order of its links, at most
-     *              MAX_LINKS; nullptr for one that has none. Read here only; a link must outlive
-     *              the lane.
      * @param storage The slots and the streams received, of a BulkBuffers; must outlive the lane
-     * @param retry The wait before a block with no acknowledgement goes again: that of the link
-     *              towards the backend
      */
-    BulkLane(DatalinkManager &manager,
-             std::span<AbsBulkLink *const> links,
-             BulkStorage storage,
-             act::os::Clock::duration retry);
+    BulkLane(DatalinkManager &manager, BulkStorage storage);
     /** @brief Leave the links and the manager */
     ~BulkLane();
 
@@ -192,6 +185,8 @@ class BulkLane final : public AbsDatalinkService
     /** @brief Tell whether a block received has somewhere to go: the next hop or, on the backend,
      *         the owner of deliverTo(); from any thread */
     [[nodiscard]] bool isTaking() const;
+    /** @brief Get the bulk side of a link; nullptr when it has none; from any thread */
+    [[nodiscard]] AbsBulkLink *bulkOf(std::size_t link) const;
     /** @brief Take a free slot, to fill it; nullptr when there is none; from any thread */
     [[nodiscard]] BulkSlot *takeFreeSlot();
     /** @brief Give a slot filled to the thread, and wake it; from any thread */
@@ -249,12 +244,11 @@ class BulkLane final : public AbsDatalinkService
     DatalinkManager &m_manager;
     AbsDatalinkServicePort &m_port;
     const NodeIdentity m_self;
-    const act::os::Clock::duration m_retry;
-    std::array<AbsBulkLink *, MAX_LINKS> m_links{};
     std::array<Ear, MAX_LINKS> m_ears{};
     const std::span<BulkSlot> m_slots;
     const std::span<BulkReceiveStream> m_receives; ///< Of the thread
     ServiceLink m_serviceLink;
+    bool m_isLinked{false}; ///< The manager took the lane: it alone listens to the links
 
     // Of any thread
     std::atomic<bool> m_touched{false};         ///< Something came since the last turn that works

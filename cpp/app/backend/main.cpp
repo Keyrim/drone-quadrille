@@ -13,7 +13,6 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
-#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
@@ -152,7 +151,7 @@ int main(int argc, char **argv)
         thread;
     quadrille::datalink::UdpLink link{diag, QUADRILLE_DATALINK_PORT};
     const std::array<quadrille::datalink::LinkConfig, 1> links{
-        {{.link = &link, .timing = quadrille::datalink::UDP_TIMING}}};
+        {{.link = &link, .bulk = &link, .timing = quadrille::datalink::UDP_TIMING}}};
     quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     quadrille::datalink::DatalinkManager datalink{
         clocks,
@@ -190,12 +189,8 @@ int main(int argc, char **argv)
     // and the store first, each with its thread, since they send. Each thread is made before its
     // handler, which posts to it.
     quadrille::datalink::ReliableReceiverBuffers<NODES> descriptionStreams;
-    const std::array<quadrille::datalink::AbsBulkLink *, 1> bulkLinks{&link};
     quadrille::datalink::BulkBuffers<quadrille::datalink::MAX_BULK_SLOTS, NODES> sampleBlocks;
-    quadrille::datalink::BulkLane samples{datalink,
-                                          bulkLinks,
-                                          sampleBlocks.storage(),
-                                          quadrille::datalink::BULK_UDP_RETRY};
+    quadrille::datalink::BulkLane samples{datalink, sampleBlocks.storage()};
     quadrille::datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> configSlots;
     act::ao::ActiveObject<quadrille::telemetry::ConfigStoreEvent,
                           quadrille::telemetry::TelemetryConfigStore::QUEUE_CAPACITY>
