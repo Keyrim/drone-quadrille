@@ -498,8 +498,10 @@ bool EspUdpLink::sendFrame(std::span<const std::uint8_t> block)
 {
     const std::span<std::uint8_t> frame =
         std::span{m_frame}.subspan(FRAME_AT, udpframe::HEADER_SIZE + block.size());
-    udpframe::encodeHeader(m_route, block.size(), frame.first<udpframe::HEADER_SIZE>());
-    std::memcpy(frame.subspan(udpframe::HEADER_SIZE).data(), block.data(), block.size());
+    const std::span<std::uint8_t> payload = frame.subspan(udpframe::HEADER_SIZE);
+    std::memcpy(payload.data(), block.data(), block.size());
+    // Its checksum is that of the copy, which is on a word: read four bytes at a time.
+    udpframe::encodeHeader(m_route, payload, frame.first<udpframe::HEADER_SIZE>());
     // The driver copies the frame before it returns.
     return esp_wifi_internal_tx(WIFI_IF_STA,
                                 frame.data(),

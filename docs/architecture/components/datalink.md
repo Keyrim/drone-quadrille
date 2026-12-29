@@ -689,7 +689,8 @@ It asks the table of the nodes the neighbour that leads to the `backend`.
 - **What never comes.** Each block tells how far behind it the oldest block
   still held is. The `backend` counts as `missing` those below it that did
   not come: let go of and lost, or lost with a relay that restarted.
-- Each block is checked at every hop by a CRC-32 of its payload.
+- Each block is checked at every hop: its payload by a CRC-32, its header by
+  its [transport](#the-blocks-of-the-bulk-lane).
 
 The `backend` gives each block once to the owner of the data, as it comes:
 a block sent again comes after those that followed it.
@@ -1064,7 +1065,8 @@ them to the lane. Their headers, all numbers little-endian, are in
   A payload cut or damaged costs the frames up to the next delimiter that
   passes its CRC.
 - Over UDP, a block is alone in its datagram, the header then the payload,
-  with no format byte: its kind tells it apart.
+  with no format byte: its kind tells it apart. The checksum of UDP covers
+  both; `EspUdpLink`, which makes the frame of a block itself, writes it too.
 
 ### The envelope and the ids
 

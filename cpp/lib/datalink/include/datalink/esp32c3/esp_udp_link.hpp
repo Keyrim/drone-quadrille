@@ -136,8 +136,9 @@ class EspUdpLink final : public AbsLink, public AbsBulkLink
      * @brief Send a bulk block, alone in its datagram, at once
      * @param to The neighbour, as onBulkHeader() or a route gives it
      * @param block The header, then the payload, at most BULK_BLOCK_SIZE bytes
-     * @return OK when lwIP took it; FAILED when it refused it, its buffers full for instance, or
-     *         when the link is not started: not logged, the lane sends it again
+     * @return OK when the Wi-Fi driver took it, or lwIP while the route is not known; FAILED when
+     *         it was refused, the buffers full for instance, or when the link is not started: not
+     *         logged, the lane sends it again
      */
     [[nodiscard]] SendResult sendBulk(Neighbour to, std::span<const std::uint8_t> block) override;
 

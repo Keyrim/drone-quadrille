@@ -31,13 +31,15 @@ struct Route
 
 /**
  * @brief Writes the headers of an Ethernet frame that carries one UDP datagram, never cut
- * @note The datagram has no UDP checksum, which IPv4 allows (RFC 768): what it carries has its own.
+ * @note With the checksum of UDP (RFC 768), which covers the payload too: the stack that receives a
+ *       datagram damaged drops it.
+ * @note Reads the payload four bytes at a time when it is on a word, two at a time otherwise.
  * @param route Where it goes
- * @param payloadSize The size of the payload, which the caller puts behind the headers, in bytes
+ * @param payload The payload, which the caller puts behind the headers
  * @param out The headers
  */
 void encodeHeader(const Route &route,
-                  std::size_t payloadSize,
+                  std::span<const std::uint8_t> payload,
                   std::span<std::uint8_t, HEADER_SIZE> out);
 
 } // namespace quadrille::datalink::udpframe
