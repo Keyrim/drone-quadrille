@@ -875,7 +875,7 @@ whatever `SPEED_TEST_UDP_WINDOW`, and pays nothing for it. These figures
 are estimated from the sizes of the storage, not measured on a board.
 
 On the flight controller board, a record held takes 216 bytes. Of the RAM
-of its program, `flight-controller-board`, about 54 600 bytes are for what
+of its program, `flight-controller-board`, about 54 900 bytes are for what
 is not telemetry, the components that publish to it, `esc` and `motor`;
 [telemetry](telemetry.md#the-memory-on-the-board) says what they add and the
 total. In those, from the sizes of its symbols in the ELF:
@@ -885,18 +885,18 @@ total. In those, from the sizes of its symbols in the ELF:
 | `DatalinkBuffers<1, 16, 1, 16, 32>`: 16 nodes, 32 frames received, 16 outgoing, 16 in flight, 1 neighbour | 19 400 B     |
 | The 64 slots of the lines of its `GroundLogSink`, and its stream                                          | 13 896 B     |
 | `Usart1Link` and its port: the rings, the decoder                                                         | 7 680 B      |
-| The active object of `datalink`, with its 4 KB stack                                                      | 4 284 B      |
-| `DatalinkManager`                                                                                         | 1 344 B      |
+| The active object of `datalink`, with its 4 KB stack                                                      | 4 288 B      |
+| `DatalinkManager`                                                                                         | 1 488 B      |
 
 So the node of one link, its buffers, link, object and manager, takes
-about 32.7 KB. The [bulk lane](#the-bulk-lane) comes on top, 1 512 bytes a
+about 32.9 KB. The [bulk lane](#the-bulk-lane) comes on top, 1 512 bytes a
 place and 536 for the lane: telemetry counts it.
 
 The program of the Wi-Fi module, `gateway`, runs the buffers of two
 links, 16 nodes, 4 neighbours each, a window of 16 on both links, 64
 slots for its lines, and 40 places for the bulk blocks it relays, 61 KB.
-Its image holds 198 284 bytes of static DRAM (31 268 of data, 167 016 of
-`.bss`) and 73 216 bytes of IRAM; the image is 941 680 bytes, 10 % of its
+Its image holds 198 412 bytes of static DRAM (31 268 of data, 167 144 of
+`.bss`) and 73 216 bytes of IRAM; the image is 943 248 bytes, 10 % of its
 1 MB application partition free. These come from
 `riscv32-esp-elf-size -A gateway.elf` in `cpp/build/esp32c3` (the build
 writes no map file for `esp_idf_size`): `.dram0.data` and `.dram0.bss`, the
@@ -1176,24 +1176,24 @@ The [bulk lane](#the-bulk-lane), from the board to the ground through the
 ([tests](../../process/tests.md#manual-tests)) on 2026-12-29, 7 groups of 71
 channels at 1000 Hz, 994 KB/s of counts, a KB being 1000 bytes:
 
-- 0.2 to 0.6 % of the samples lost over 120 s, in three runs, all in 10 to 15
-  of the 120 seconds: the first one, and when the Wi-Fi slows down; no wrong
-  value. With 4 groups, 567 KB/s, none is lost over 30 s.
-- Recorded by the `backend` in its file, beside the flight loop, from a
-  temporary build of `flight-controller-board` that publishes the state inside
-  the loop too, 97 KB/s of real signals, and groups of the load on top: none
-  lost at 97 KB/s, nor at 665 KB/s after the first second, 0.05 % at 807 KB/s,
-  and 0.1 and 2 % at 949 KB/s in two runs, of 15 to 27 s each.
+- On a laptop that does nothing else, 15 samples of 442 952 lost over 60 s, and
+  18 to 32 in four runs of 20 to 25 s; no block missing. With 4 groups,
+  568 KB/s, none is lost over 30 s, the laptop busy or not.
+- The recording at 994 KB/s wants a quiet laptop: 327 blocks of 15 738 were
+  missing in one run of two with all its cores busy, 167 and 12 in two runs
+  while it compiled. Three runs of 120 s before the last changes of the lane,
+  the load of the laptop not known, lost 0.2 to 0.6 % of the samples.
+- Recorded by the `backend` in its file, `flight-controller-board` with every
+  group at 1000 Hz: no sample missing over 27 s.
 - The UART caps it: 10.5 Mbaud is the fastest of USART1, a sixteenth of the
   clock of the processor, and this load takes 98 % of the line. 72 channels
   take all of it, and lose samples without end.
-- The processor of the module comes next, 15 to 30 % free at this load. Most
-  of its time goes to the code its 16 KB of cache do not hold, not to a
-  computation. So the whole of datalink is optimised on it, a block goes to
-  the Wi-Fi driver in a Wi-Fi frame made by `EspUdpLink`, past lwIP, the UART is
-  read once for several blocks while it is busy, and
-  [sdkconfig.defaults](../../../cpp/node/esp32c3/sdkconfig.defaults) says the
-  rest.
+- The processor of the module comes next, 23 to 24 % free, the checksum of UDP
+  taking 1 to 2 %. Most of its time goes to the code its 16 KB of cache do not
+  hold, not to a computation. So the whole of datalink is optimised on it, a
+  block goes to the Wi-Fi driver in a Wi-Fi frame made by `EspUdpLink`, past
+  lwIP, the UART is read once for several blocks while it is busy, and
+  [sdkconfig.defaults](../../../cpp/node/esp32c3/sdkconfig.defaults) says the rest.
 
 ## Rules not followed
 

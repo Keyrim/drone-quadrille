@@ -348,10 +348,10 @@ other: a switch in between moves a few microseconds from a task to another.
 
 ### The memory on the board
 
-`flight-controller-board` takes 106 600 bytes of the 128 KB of RAM, 15 544 of
-`.data` and 91 056 of `.bss`, as `arm-none-eabi-size` prints them:
+`flight-controller-board` takes 106 728 bytes of the 128 KB of RAM, 15 544 of
+`.data` and 91 184 of `.bss`, as `arm-none-eabi-size` prints them:
 
-- about 54 600 without telemetry, the components that publish to it, `esc` and `motor`
+- about 54 900 without telemetry, the components that publish to it, `esc` and `motor`
   ([datalink](datalink.md#the-memory));
 - about 30 000 for telemetry, beside its code;
 - 21 124 for `imu`, `baro`, `rc` and `attitude`: 16 384 for their stacks, 4 KB
