@@ -234,6 +234,9 @@ void LinkLayer::onBlock(Neighbour from, std::span<const std::uint8_t> block, Sys
         case LinkKind::KEEPALIVE:
             onFrame(from, kind, block, now);
             return;
+        case LinkKind::BULK:
+        case LinkKind::BULK_ACK:
+            break; // a link gives them to the bulk lane, never here
     }
     ++m_counters.malformed; // a kind this version does not know
 }

@@ -49,4 +49,9 @@ std::optional<Frame> FrameQueue::pop()
     return frame;
 }
 
+bool FrameQueue::isEmpty() const
+{
+    return m_count == 0;
+}
+
 } // namespace quadrille::datalink

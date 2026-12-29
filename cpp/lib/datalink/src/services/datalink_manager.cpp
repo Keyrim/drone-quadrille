@@ -9,6 +9,7 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_entry.hpp"
 #include "datalink/models/node_identity.hpp"
+#include "datalink/models/route.hpp"
 #include "datalink/models/service_link.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
@@ -311,15 +312,21 @@ void DatalinkManager::handle(const DatalinkWakeUp & /*wakeUp*/)
     {
         startLayers(now);
     }
+    const bool hasFrames = !m_received.isEmpty() || !m_outgoing.isEmpty();
     const bool blocksLeft = receiveBlocks(now);
     const bool messagesLeft = sendMessages(now);
     m_services.process(now);
     // After the blocks and the messages of the turn: they may bring a deadline earlier. The
-    // times returned are not used: the tick wakes the thread at least every TICK_PERIOD.
-    static_cast<void>(m_nodeLayer.process(now, m_time.displayOffset()));
-    for (std::size_t i = 0; i < m_linkCount; ++i)
+    // times returned are not used: the tick wakes the thread at least every TICK_PERIOD. A turn
+    // for a service alone leaves them to the tick: the bulk lane makes hundreds a second.
+    if (hasFrames || now - m_layersProcessedAt >= TICK_PERIOD / 2)
     {
-        static_cast<void>(m_layerPointers.at(i)->process(now));
+        m_layersProcessedAt = now;
+        static_cast<void>(m_nodeLayer.process(now, m_time.displayOffset()));
+        for (std::size_t i = 0; i < m_linkCount; ++i)
+        {
+            static_cast<void>(m_layerPointers.at(i)->process(now));
+        }
     }
     // After every send of the turn: a link that holds blocks sends them now.
     for (std::size_t i = 0; i < m_linkCount; ++i)
@@ -596,6 +603,18 @@ bool DatalinkManager::isHeard(NodeId node) const
     return entry != nullptr && !entry->lost;
 }
 
+std::optional<Route> DatalinkManager::routeTowards(NodeType type) const
+{
+    std::optional<Route> route;
+    m_nodeLayer.nodes().forEachHeard(type, [&route](const NodeEntry &entry) {
+        if (!route.has_value())
+        {
+            route = entry.route;
+        }
+    });
+    return route;
+}
+
 void DatalinkManager::callUnlocked(void *context, CallOut call)
 {
     const Release released{m_mutex};
@@ -637,6 +656,11 @@ void DatalinkManager::runLocked(void *context, CallOut call)
         const std::lock_guard lock{m_mutex};
         call(context);
     }
+    wakeUp();
+}
+
+void DatalinkManager::wake()
+{
     wakeUp();
 }
 

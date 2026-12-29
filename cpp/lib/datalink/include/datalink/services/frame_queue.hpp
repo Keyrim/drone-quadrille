@@ -50,6 +50,9 @@ class FrameQueue
      */
     [[nodiscard]] std::optional<Frame> pop();
 
+    /** @brief Tell whether no frame waits @return true when pop() would take none */
+    [[nodiscard]] bool isEmpty() const;
+
   private:
     std::span<Frame> m_frames;
     std::size_t m_head{0};

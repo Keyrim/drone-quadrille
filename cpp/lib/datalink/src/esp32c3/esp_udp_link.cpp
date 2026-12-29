@@ -1,16 +1,27 @@
 #include "datalink/esp32c3/esp_udp_link.hpp"
 
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/transport_counters.hpp"
+#include "datalink/services/abs_bulk_listener.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/types/neighbour.hpp"
+#include "datalink/utilities/bulk_codec.hpp"
+#include "datalink/utilities/bulk_datagram.hpp"
 #include "datalink/utilities/datagram_frame.hpp"
+#include "datalink/utilities/udp_frame.hpp"
 #include "diag/services/diag_manager.hpp"
 
+#include <esp_err.h>
+#include <esp_netif.h>
+#include <esp_private/wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <lwip/etharp.h>
+#include <lwip/ip4.h>
+#include <lwip/netif.h>
 #include <lwip/sockets.h>
 
 #include <algorithm>
@@ -48,6 +59,9 @@ namespace
 
     /** @brief The address a broadcast goes to: the one interface of the module */
     constexpr std::uint32_t BROADCAST_ADDRESS = 0xFFFFFFFF;
+
+    /** @brief How long the route of the bulk blocks is kept before it is read again */
+    constexpr TickType_t ROUTE_PERIOD = pdMS_TO_TICKS(1000);
 
     constexpr unsigned PORT_BITS = 16;
     constexpr std::uint64_t PORT_MASK = 0xFFFF;
@@ -167,6 +181,36 @@ namespace
         return sock;
     }
 
+    /**
+     * @brief Complete a route from the tables of lwIP, in its task
+     * @param context The udpframe::Route: its toIpv4 is given
+     * @return ESP_OK if the MAC address of the next hop is known
+     */
+    esp_err_t completeRoute(void *context)
+    {
+        udpframe::Route &route = *static_cast<udpframe::Route *>(context);
+        const ip4_addr_t to{.addr = networkAddress(route.toIpv4)};
+        netif *const interface = ip4_route(&to);
+        if (interface == nullptr)
+        {
+            return ESP_ERR_NOT_FOUND;
+        }
+        const ip4_addr_t own = *netif_ip4_addr(interface);
+        const std::uint32_t mask = netif_ip4_netmask(interface)->addr;
+        const bool isNear = (to.addr & mask) == (own.addr & mask);
+        const ip4_addr_t *const next = isNear ? &to : netif_ip4_gw(interface);
+        eth_addr *mac = nullptr;
+        const ip4_addr_t *found = nullptr;
+        if (etharp_find_addr(interface, next, &mac, &found) < 0)
+        {
+            return ESP_ERR_NOT_FOUND;
+        }
+        std::ranges::copy(mac->addr, route.toMac.begin());
+        std::ranges::copy(std::span{interface->hwaddr}.first<ETH_HWADDR_LEN>(),
+                          route.fromMac.begin());
+        route.fromIpv4 = hostAddress(own.addr);
+        return ESP_OK;
+    }
 } // namespace
 
 EspUdpLink::EspUdpLink(diag::DiagManager &diag,
@@ -381,6 +425,27 @@ AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> block)
     return SendResult::FAILED;
 }
 
+void EspUdpLink::setBulkListener(AbsBulkListener *listener)
+{
+    m_bulkListener.store(listener, std::memory_order_release);
+}
+
+AbsLink::SendResult EspUdpLink::sendBulk(Neighbour to, std::span<const std::uint8_t> block)
+{
+    xSemaphoreTake(m_socketsMutex, portMAX_DELAY);
+    const auto ipv4 = static_cast<std::uint32_t>(to >> PORT_BITS);
+    const auto port = static_cast<std::uint16_t>(to & PORT_MASK);
+    const bool isSent =
+        m_started && (findRoute(ipv4, port) ? sendFrame(block) : sendTo(ipv4, port, block) == 0);
+    xSemaphoreGive(m_socketsMutex);
+    return isSent ? SendResult::OK : SendResult::FAILED;
+}
+
+AbsLink::SendResult EspUdpLink::sendBulkAck(Neighbour to, std::span<const std::uint8_t> ack)
+{
+    return sendBulk(to, ack);
+}
+
 std::size_t EspUdpLink::flush()
 {
     Sent held;
@@ -412,6 +477,33 @@ int EspUdpLink::sendTo(std::uint32_t ipv4,
         return errno;
     }
     return 0;
+}
+
+bool EspUdpLink::findRoute(std::uint32_t ipv4, std::uint16_t port)
+{
+    const TickType_t now = xTaskGetTickCount();
+    if (m_hasRoute && m_route.toIpv4 == ipv4 && m_route.toPort == port &&
+        now - m_routeReadAt < ROUTE_PERIOD)
+    {
+        return true;
+    }
+    m_route = {.toIpv4 = ipv4, .toPort = port, .fromPort = m_dataPort};
+    // The tables are read in the task of lwIP, which writes them.
+    m_hasRoute = esp_netif_tcpip_exec(&completeRoute, &m_route) == ESP_OK;
+    m_routeReadAt = now;
+    return m_hasRoute;
+}
+
+bool EspUdpLink::sendFrame(std::span<const std::uint8_t> block)
+{
+    const std::span<std::uint8_t> frame =
+        std::span{m_frame}.subspan(FRAME_AT, udpframe::HEADER_SIZE + block.size());
+    udpframe::encodeHeader(m_route, block.size(), frame.first<udpframe::HEADER_SIZE>());
+    std::memcpy(frame.subspan(udpframe::HEADER_SIZE).data(), block.data(), block.size());
+    // The driver copies the frame before it returns.
+    return esp_wifi_internal_tx(WIFI_IF_STA,
+                                frame.data(),
+                                static_cast<std::uint16_t>(frame.size())) == ESP_OK;
 }
 
 EspUdpLink::Sent EspUdpLink::sendHeld()
@@ -558,15 +650,21 @@ void EspUdpLink::receive(int socket)
     }
     const Neighbour sender =
         NeighbourOf(hostAddress(from.sin_addr.s_addr), hostPort(from.sin_port));
+    const std::span<const std::uint8_t> datagram =
+        std::span<const std::uint8_t>(m_receiveBuffer).first(size);
+    if (codec::isOfBulkLane(datagram))
+    {
+        framing::giveBulkDatagram(m_bulkListener.load(std::memory_order_acquire), sender, datagram);
+        return;
+    }
     // The whole datagram is checked before its first block is given: a damaged one gives none.
     const framing::CutResult cut =
-        framing::cutDatagram(std::span<const std::uint8_t>(m_receiveBuffer).first(size),
-                             [this, sender](std::span<const std::uint8_t> block) {
-                                 if (m_listener != nullptr)
-                                 {
-                                     m_listener->onFrame(sender, block);
-                                 }
-                             });
+        framing::cutDatagram(datagram, [this, sender](std::span<const std::uint8_t> block) {
+            if (m_listener != nullptr)
+            {
+                m_listener->onFrame(sender, block);
+            }
+        });
     if (cut != framing::CutResult::OK)
     {
         m_droppedMalformed.fetch_add(1);

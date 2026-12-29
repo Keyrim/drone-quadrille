@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -132,6 +133,27 @@ namespace
             decoder.feed(bytes, [this](std::span<const std::uint8_t> block) {
                 blocks.emplace_back(block.begin(), block.end());
             });
+        }
+
+        /** Feeds a stream in chunks, raw bytes for `place` coming after its first frame; how many
+         *  times they were told whole. */
+        int feedWithRaw(std::span<const std::uint8_t> stream, std::size_t chunk, Bytes &place)
+        {
+            int rawEnds = 0;
+            const auto onBlock = [this, &place](std::span<const std::uint8_t> block) {
+                blocks.emplace_back(block.begin(), block.end());
+                if (blocks.size() == 1)
+                {
+                    decoder.takeRaw(place.size(), place);
+                }
+            };
+            for (; !stream.empty(); stream = stream.subspan(std::min(chunk, stream.size())))
+            {
+                decoder.feed(stream.first(std::min(chunk, stream.size())), onBlock, [&rawEnds] {
+                    ++rawEnds;
+                });
+            }
+            return rawEnds;
         }
 
         [[nodiscard]] std::uint32_t dropped() const
@@ -518,6 +540,62 @@ namespace
         EXPECT_GT(size, 0U);
         EXPECT_LE(size, framing::STREAM_FRAME_SIZE);
         EXPECT_EQ(out[size - 1], 0x00);
+    }
+
+    TEST(Framing, CopiesTheRawBytesAfterAFrameWhateverTheChunks)
+    {
+        // The raw bytes have zeros, which would cut frames.
+        const Bytes header{1, 2, 3};
+        const Bytes raw{0, 9, 0, 0, 8, 7};
+        const Bytes after{4, 5};
+        Bytes stream = frameOf(header);
+        stream.insert(stream.end(), raw.begin(), raw.end());
+        const Bytes last = frameOf(after);
+        stream.insert(stream.end(), last.begin(), last.end());
+
+        for (std::size_t chunk = 1; chunk <= stream.size(); ++chunk)
+        {
+            Fixture f;
+            Bytes place(raw.size());
+            const int rawEnds = f.feedWithRaw(stream, chunk, place);
+
+            EXPECT_EQ(f.blocks, (std::vector<Bytes>{header, after})) << chunk;
+            EXPECT_EQ(place, raw) << chunk;
+            EXPECT_EQ(rawEnds, 1) << chunk;
+            EXPECT_EQ(f.dropped(), 0U) << chunk;
+        }
+    }
+
+    TEST(Framing, SkipsTheRawBytesWithNoPlace)
+    {
+        const Bytes next{6};
+        Fixture f;
+        f.decoder.takeRaw(3, {});
+        f.feed(Bytes{0, 1, 0});
+        EXPECT_FALSE(f.decoder.isTakingRaw());
+
+        f.feed(frameOf(next));
+
+        ASSERT_EQ(f.blocks.size(), 1U);
+        EXPECT_EQ(f.blocks[0], next);
+    }
+
+    TEST(Framing, ReadsFramesAgainOnceTheRawBytesAreAbandoned)
+    {
+        // The sender restarted in the middle of a run: what comes is frames again.
+        constexpr std::size_t RUN = 100;
+        const Bytes next{6};
+        Fixture f;
+        Bytes place(RUN);
+        f.decoder.takeRaw(place.size(), place);
+        f.feed(Bytes{1, 2, 3});
+        ASSERT_TRUE(f.decoder.isTakingRaw());
+
+        f.decoder.abandonRaw();
+        f.feed(frameOf(next));
+
+        ASSERT_EQ(f.blocks.size(), 1U);
+        EXPECT_EQ(f.blocks[0], next);
     }
 
 } // namespace

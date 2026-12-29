@@ -11,9 +11,9 @@ set(QUADRILLE_LOG_MIN_LEVEL DEBUG)
 set(QUADRILLE_DATALINK_PORT 14700)
 
 # The baud rate of the UART of datalink between the flight controller board and the Wi-Fi module,
-# the same at both ends; 2 Mbaud loses bytes on loose wires
+# the same at both ends: the fastest of USART1, twice what the datasheet of the module gives
 # (docs/architecture/components/datalink.md).
-set(QUADRILLE_DATALINK_UART_BAUD 921600)
+set(QUADRILLE_DATALINK_UART_BAUD 10500000)
 
 # The Wi-Fi network the Wi-Fi module joins; empty leaves its Wi-Fi off.
 set(QUADRILLE_WIFI_SSID "")

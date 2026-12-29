@@ -10,7 +10,7 @@ namespace quadrille::datalink
 /**
  * @brief The times of a link layer over a UART, where to start from
  *
- * `ackTimeout` covers a round trip with a full window queued on each way at
+ * `ackTimeout` covers a round trip with a full window queued on each way even at
  * 921600 baud; `neighbourLostAfter` stays longer than the life of a frame,
  * `ackTimeout` x (`retries` + 1).
  */

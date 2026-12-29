@@ -9,6 +9,7 @@
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/reliable_receive_state.hpp"
 #include "datalink/models/reliable_record_view.hpp"
+#include "datalink/models/route.hpp"
 #include "datalink/models/service_link.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_datalink_service_port.hpp"
@@ -504,6 +505,7 @@ class DatalinkManager : public act::foundation::AbsManager,
                                                         act::os::Clock::time_point now) override;
     [[nodiscard]] bool hasRoomTowards(NodeId node) const override;
     [[nodiscard]] bool isHeard(NodeId node) const override;
+    [[nodiscard]] std::optional<Route> routeTowards(NodeType type) const override;
     void callUnlocked(void *context, CallOut call) override;
     void countMalformed() override;
     [[nodiscard]] bool isKnownLockHeld(NodeId node) const override;
@@ -511,6 +513,7 @@ class DatalinkManager : public act::foundation::AbsManager,
     [[nodiscard]] bool isKnown(NodeId node) const override;
     void forEachNodeOf(NodeType type, void *context, NodeVisitor visit) const override;
     void runLocked(void *context, CallOut call) override;
+    void wake() override;
 
     // AbsNodeLayerListener: called by the node layer, in the thread, the lock held.
     void onMessage(NodeId source,
@@ -572,6 +575,8 @@ class DatalinkManager : public act::foundation::AbsManager,
     ServiceList m_services;
     /** @brief Used by the thread only: the layers are started */
     bool m_layersStarted{false};
+    /** @brief Used by the thread only: when the layers last looked at their deadlines */
+    act::os::Clock::time_point m_layersProcessedAt;
     /** @brief Used by the thread only: the table full was logged since a place was last freed */
     bool m_tableFullLogged{false};
     /** @brief Used by the thread only: a node told lost as it restarted, logged when it appears */

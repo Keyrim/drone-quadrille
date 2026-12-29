@@ -1,10 +1,13 @@
 #pragma once
 
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/transport_counters.hpp"
+#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/datagram_packer.hpp"
 #include "datalink/types/neighbour.hpp"
+#include "datalink/utilities/udp_frame.hpp"
 #include "diag/services/logger.hpp"
 
 #include <freertos/FreeRTOS.h>
@@ -25,6 +28,7 @@ class DiagManager;
 namespace quadrille::datalink
 {
 
+class AbsBulkListener;
 class AbsLinkListener;
 
 /**
@@ -57,7 +61,7 @@ class AbsLinkListener;
  * @note A send hands the datagram to the task of lwIP, and waits for it to take it, not for the
  *       network.
  */
-class EspUdpLink final : public AbsLink
+class EspUdpLink final : public AbsLink, public AbsBulkLink
 {
   public:
     /** @brief The depth of the stack of the receive task, in bytes, as ESP-IDF counts it:
@@ -124,6 +128,22 @@ class EspUdpLink final : public AbsLink
     /** @brief Does nothing: the link gives its blocks from its own receive task */
     void receivePending() override;
 
+    /** @brief Give the bulk blocks and their acknowledgements to a listener, in the receive task of
+     * the link; each is alone in its datagram, whose first byte is its kind */
+    void setBulkListener(AbsBulkListener *listener) override;
+
+    /**
+     * @brief Send a bulk block, alone in its datagram, at once
+     * @param to The neighbour, as onBulkHeader() or a route gives it
+     * @param block The header, then the payload, at most BULK_BLOCK_SIZE bytes
+     * @return OK when lwIP took it; FAILED when it refused it, its buffers full for instance, or
+     *         when the link is not started: not logged, the lane sends it again
+     */
+    [[nodiscard]] SendResult sendBulk(Neighbour to, std::span<const std::uint8_t> block) override;
+
+    /** @brief Send an acknowledgement of bulk blocks, as sendBulk() does */
+    [[nodiscard]] SendResult sendBulkAck(Neighbour to, std::span<const std::uint8_t> ack) override;
+
     /**
      * @brief Hold a block in the datagram of its neighbour, which flush() sends
      * @note Called by the task of datalink only, never from an interrupt.
@@ -176,6 +196,9 @@ class EspUdpLink final : public AbsLink
     [[nodiscard]] std::uint32_t minimumFreeStackBytes() const;
 
   private:
+    /** @brief Where the frame starts in m_frame */
+    static constexpr std::size_t FRAME_AT = 2;
+
     /** @brief A datagram handed to lwIP, or refused by it */
     struct Sent
     {
@@ -215,6 +238,26 @@ class EspUdpLink final : public AbsLink
                              std::span<const std::uint8_t> datagram) const;
 
     /**
+     * @brief Send a bulk block to m_route, straight to the Wi-Fi driver in a frame made here: lwIP
+     *        takes several times as long
+     * @note With m_socketsMutex held, the link started, m_route known.
+     * @param block The block
+     * @return true if the driver took it, false when it has no room
+     */
+    [[nodiscard]] bool sendFrame(std::span<const std::uint8_t> block);
+
+    /**
+     * @brief Make m_route the route to a neighbour, from the tables of lwIP: read again now and
+     *        then, as an address changes hands
+     * @note With m_socketsMutex held, the link started.
+     * @param ipv4 The address of the neighbour, in host order
+     * @param port Its port, in host order
+     * @return true if it is known; false when lwIP does not know the MAC address of the next hop,
+     *         which a datagram sent by lwIP makes it ask for
+     */
+    [[nodiscard]] bool findRoute(std::uint32_t ipv4, std::uint16_t port);
+
+    /**
      * @brief Send the datagram held to its neighbour, then hold none; its blocks are counted as
      *        refused when lwIP refuses it
      * @note With m_socketsMutex held, the link started, a datagram held.
@@ -234,7 +277,7 @@ class EspUdpLink final : public AbsLink
     const std::uint16_t m_discoveryPort; ///< The port the socket of the discovery binds
 
     StaticSemaphore_t m_socketsMutexBuffer{};
-    SemaphoreHandle_t m_socketsMutex{nullptr}; ///< Guards the seven values below; never logs
+    SemaphoreHandle_t m_socketsMutex{nullptr}; ///< Guards the values down to m_frame; never logs
     bool m_started{false};                     ///< Set by start(), cleared by stop()
     int m_discoverySocket{-1};                 ///< The socket of the discovery, or -1
     int m_dataSocket{-1};                      ///< The socket of the data, or -1
@@ -244,11 +287,18 @@ class EspUdpLink final : public AbsLink
     /// The blocks send() answered OK since the last flush() that lwIP refused, or that stop()
     /// dropped; kept across a start again
     std::size_t m_refused{0};
+    udpframe::Route m_route;     ///< Where the last bulk block went, when m_hasRoute
+    bool m_hasRoute{false};      ///< m_route is read, at m_routeReadAt
+    TickType_t m_routeReadAt{0}; ///< When m_route was read
+    /// The frame of a bulk block, behind two bytes that put the block on a word
+    alignas(std::uint32_t)
+        std::array<std::uint8_t, FRAME_AT + udpframe::HEADER_SIZE + BULK_BLOCK_SIZE> m_frame{};
     /// A broadcast, alone in its datagram
     std::array<std::uint8_t, ONE_BLOCK_DATAGRAM_SIZE> m_alone{};
 
     /// Given each block; written by start() and stop() while the task is parked
     AbsLinkListener *m_listener{nullptr};
+    std::atomic<AbsBulkListener *> m_bulkListener{nullptr}; ///< nullptr: they are dropped
     std::array<StackType_t, STACK_DEPTH> m_stack{};
     StaticTask_t m_taskBuffer{};
     std::atomic<TaskHandle_t> m_task{nullptr}; ///< Written once by start(), read by any task

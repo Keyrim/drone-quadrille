@@ -1,10 +1,14 @@
 #include "datalink/linux/udp_link.hpp"
 
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/transport_counters.hpp"
+#include "datalink/services/abs_bulk_listener.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/types/neighbour.hpp"
+#include "datalink/utilities/bulk_codec.hpp"
+#include "datalink/utilities/bulk_datagram.hpp"
 #include "datalink/utilities/datagram_frame.hpp"
 #include "diag/services/diag_manager.hpp"
 
@@ -18,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
@@ -413,6 +418,28 @@ std::vector<UdpLink::BroadcastFailure> UdpLink::newBroadcastFailures(
     return newFailures;
 }
 
+void UdpLink::setBulkListener(AbsBulkListener *listener)
+{
+    m_bulkListener.store(listener, std::memory_order_release);
+}
+
+AbsLink::SendResult UdpLink::sendBulk(Neighbour to, std::span<const std::uint8_t> block)
+{
+    const std::scoped_lock guard{m_mutex};
+    if (m_dataSocket < 0 || sendTo(static_cast<std::uint32_t>(to >> PORT_BITS),
+                                   static_cast<std::uint16_t>(to & PORT_MASK),
+                                   block) != 0)
+    {
+        return SendResult::FAILED;
+    }
+    return SendResult::OK;
+}
+
+AbsLink::SendResult UdpLink::sendBulkAck(Neighbour to, std::span<const std::uint8_t> ack)
+{
+    return sendBulk(to, ack);
+}
+
 std::size_t UdpLink::flush()
 {
     Sent held;
@@ -489,8 +516,9 @@ TransportCounters UdpLink::counters() const
 
 void UdpLink::run(int discoverySocket, int dataSocket, AbsLinkListener &listener)
 {
-    // A datagram of the largest size, whatever the size its sender packs to.
-    std::array<std::uint8_t, UDP_DATAGRAM_SIZE> buffer{};
+    // A datagram of the largest size, a bulk block, whatever the size its sender packs to.
+    static_assert(BULK_BLOCK_SIZE >= UDP_DATAGRAM_SIZE);
+    std::array<std::uint8_t, BULK_BLOCK_SIZE> buffer{};
     std::array<pollfd, 2> sockets{{
         {.fd = discoverySocket, .events = POLLIN, .revents = 0},
         {.fd = dataSocket, .events = POLLIN, .revents = 0},
@@ -551,17 +579,25 @@ void UdpLink::receive(int socket, std::span<std::uint8_t> buffer, AbsLinkListene
     }
     m_receiveFailing = false;
     const auto size = static_cast<std::size_t>(received);
-    if (size > buffer.size())
+    const bool isOfBulkLane = size != 0 && codec::isOfBulkLane(buffer);
+    if (size > (isOfBulkLane ? buffer.size() : UDP_DATAGRAM_SIZE))
     {
         m_droppedOversize.fetch_add(1);
         if (logsTheDrop(m_lastOversizeLog))
         {
             m_logger.warning() << "a datagram of " << size << " bytes is dropped: longer than "
-                               << buffer.size() << " bytes";
+                               << UDP_DATAGRAM_SIZE << " bytes";
         }
         return;
     }
     const Neighbour sender = NeighbourOf(nameOf(ntohl(from.sin_addr.s_addr)), ntohs(from.sin_port));
+    if (isOfBulkLane)
+    {
+        framing::giveBulkDatagram(m_bulkListener.load(std::memory_order_acquire),
+                                  sender,
+                                  buffer.first(size));
+        return;
+    }
     // The whole datagram is checked before its first block is given: a damaged one gives none.
     const framing::CutResult cut =
         framing::cutDatagram(buffer.first(size),

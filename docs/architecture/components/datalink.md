@@ -16,6 +16,7 @@ links, changes, after the owner's approval.
   - [The node layer](#the-node-layer)
   - [The services](#the-services)
   - [The reliable delivery](#the-reliable-delivery)
+  - [The bulk lane](#the-bulk-lane)
   - [The counters](#the-counters)
   - [The thread and the lock](#the-thread-and-the-lock)
   - [The memory](#the-memory)
@@ -23,6 +24,7 @@ links, changes, after the owner's approval.
 - [Links](#links)
   - [The transports](#the-transports)
   - [The blocks of the link layer](#the-blocks-of-the-link-layer)
+  - [The blocks of the bulk lane](#the-blocks-of-the-bulk-lane)
   - [The envelope and the ids](#the-envelope-and-the-ids)
 - [Limitations](#limitations)
 - [Rules not followed](#rules-not-followed)
@@ -118,7 +120,7 @@ manager and starts, with the name, the priority and the stack of its node
 | ------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `UdpLink`     | `quadrille-datalink-linux`     | UDP on the laptop: a socket of the discovery, on a shared port, one of the data, on a port the system picks; a sender of the laptop named `127.0.0.1`. Received in a thread of its own.                                            |
 | `Usart1Link`  | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, over a `UsartPort` of [uart](uart.md), through the DMA both ways; received in the thread of `datalink`, which its interrupt wakes.                                                          |
-| `EspUartLink` | `quadrille-datalink-esp32c3`   | UART_NUM_1 of the Wi-Fi module, over the UART driver of ESP-IDF; received in a FreeRTOS task of its own.                                                                                                                           |
+| `EspUartLink` | `quadrille-datalink-esp32c3`   | UART_NUM_1 of the Wi-Fi module, its bytes moved by the DMA (UHCI) both ways; received in a FreeRTOS task of its own, which reads the ring of the DMA.                                                                              |
 | `EspUdpLink`  | `quadrille-datalink-esp32c3`   | UDP on the Wi-Fi module, over the sockets of lwIP, as `UdpLink`: the two sockets, both with `SO_BROADCAST` (the laptop sets it on its data socket only); a broadcast to `255.255.255.255`. Received in a FreeRTOS task of its own. |
 | `MemoryLink`  | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may frame its blocks as a byte stream does, and flip a bit of one frame in n. For the unit tests and the checks on the boards.                                         |
 
@@ -130,8 +132,8 @@ names:
 - In a receive task or thread of its own: `UdpLink`, `EspUartLink`,
   `EspUdpLink`. On the Wi-Fi module, the receive task has the priority
   below the thread of the timers, and the object of `datalink` the
-  priority below it: the receive task empties the ring of the UART driver
-  of ESP-IDF, or the mailbox of a socket that lwIP fills, and is never
+  priority below it: the receive task empties the ring of the DMA of
+  the UART, or the mailbox of a socket that lwIP fills, and is never
   preempted by the work of `datalink`, which never delays a timer; it
   waits at most a turn of `datalink` for its lock, under priority
   inheritance.
@@ -240,7 +242,7 @@ waits for a record, then logs its counters, `relayed` among them. It
 grades nothing: the ends do. As every relay, it drops a message its next
 hop cannot take ([Risks](#risks)): the records of the way into the
 narrower hop come again by the reliable delivery after `RELIABLE_RETRY`,
-so that way is the slower one. On the bench, the UART at 921600 is the
+so that way is the slower one. With the UART at 921600, it is the
 narrower hop, so the way to the board is the slow one
 ([Limitations](#limitations)).
 
@@ -638,6 +640,55 @@ order, to a node that acknowledges: a component that needs a node to
 answer, a command to a drone for instance, adds its own answer and
 timeout.
 
+### The bulk lane
+
+What is too heavy for messages, the samples of
+[telemetry](telemetry.md#publishing-and-the-blocks), goes beside the
+layers, in blocks of up to `BULK_PAYLOAD_SIZE` bytes, from any node to the
+`backend`: `BulkLane`
+([bulk_lane.hpp](../../../cpp/lib/datalink/include/datalink/services/bulk_lane.hpp),
+[ADR-0012](../../decisions/0012-the-samples-beside-the-layers-of-datalink.md)).
+A message costs an envelope, a copy per layer and an acknowledgement per
+hop for 200 bytes; a block fills one Wi-Fi frame, and costs a header of
+`BULK_HEADER_SIZE` bytes and a share of an acknowledgement. The messages,
+the logs and the discovery do not change: they keep the layers above.
+
+The lane is a [service](#the-services) of its manager, whose thread does its
+work, but it speaks to the links itself, by the second interface each has,
+`AbsBulkLink`
+([abs_bulk_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_bulk_link.hpp)).
+It asks the table of the nodes the neighbour that leads to the `backend`.
+
+- A lane holds a fixed number of places, given by its program in a
+  `BulkBuffers`. The owner of the data takes a place with `open()`, writes
+  the block in it, and gives it back with `seal()`: nothing is copied before
+  the DMA of the board. Neither takes a lock nor waits.
+- **Hop by hop.** Each hop keeps a block until the next one acknowledges it,
+  and no longer. The board, short of RAM, holds it for the time of the UART
+  only, and the `gateway` for the time of the Wi-Fi.
+- **Acknowledgements.** One tells the number below which every block came, a
+  bitmap of those above, and the places left. The sender asks for one every
+  quarter of its lane, and one goes after `BULK_ACK_DELAY` in any case. A
+  block goes again when one sent `BULK_REORDER` blocks later is
+  acknowledged, or after the retry time of its link.
+- **Back-pressure.** A sender never has more blocks on their way than the
+  places its next hop told. When every place of the origin is taken,
+  `open()` gives none, and the owner counts what it drops.
+- **Letting go.** The relay with less than a quarter of its places free
+  frees the blocks it sent the longest ago, without waiting for their
+  acknowledgement: `letGo` of its counters. The acknowledgements of the
+  `backend` come late far more often than a block is lost, and a relay that
+  waits for them stops the board, which loses its new samples for certain.
+  Once no acknowledgement came for `BULK_LATE_ACK`, the link is cut: the
+  relay lets go of nothing, and its blocks go again when the link is back.
+- **What never comes.** Each block tells how far behind it the oldest block
+  still held is. The `backend` counts as `missing` those below it that did
+  not come: let go of and lost, or lost with a relay that restarted.
+- Each block is checked at every hop by a CRC-32 of its payload.
+
+The `backend` gives each block once to the owner of the data, as it comes:
+a block sent again comes after those that followed it.
+
 ### The counters
 
 `counters()` of the manager gives, from any thread, what each layer
@@ -702,7 +753,9 @@ there, which are queued as any other, and wake the thread once more; the
 others do nothing. Then it gives the blocks received to their link layer,
 the messages sent to the node layer, a turn to each service, where the
 reliable delivery sends its records due and its acknowledgements, then
-runs every layer: the header of the manager says the order. The thread
+runs every layer, if a frame waited or half a tick passed since it last did:
+the header of the manager says the order. The bulk blocks wake the thread
+far more often than the layers have something due. The thread
 wakes at each tick, not at the next time the layers return: a deadline
 waits at most one tick.
 
@@ -795,36 +848,38 @@ controller board runs no UDP link: its speed test holds a window of 16
 whatever `SPEED_TEST_UDP_WINDOW`, and pays nothing for it. These figures
 are estimated from the sizes of the storage, not measured on a board.
 
-On the flight controller board, a record held takes 216 bytes. The
-program of the board, `flight-controller-board`, takes 53 284 bytes of
-RAM (13 952 of `.data`, 39 332 of `.bss`) without telemetry, the
-components that publish to it, `esc` and `motor`;
+On the flight controller board, a record held takes 216 bytes. Of the RAM
+of its program, `flight-controller-board`, about 54 600 bytes are for what
+is not telemetry, the components that publish to it, `esc` and `motor`;
 [telemetry](telemetry.md#the-memory-on-the-board) says what they add and the
-total. In those 53 284, as measured, from the sizes of its symbols in the ELF:
+total. In those, from the sizes of its symbols in the ELF:
 
 | Part                                                                                                      | RAM          |
 | --------------------------------------------------------------------------------------------------------- | ------------ |
 | `DatalinkBuffers<1, 16, 1, 16, 32>`: 16 nodes, 32 blocks received, 16 outgoing, 16 in flight, 1 neighbour | 19 400 B     |
 | The 64 slots of the lines of its `GroundLogSink`, and its stream                                          | 13 896 B     |
-| `Usart1Link` and its port: the rings, the decoder                                                         | 6 420 B      |
+| `Usart1Link` and its port: the rings, the decoder                                                         | 7 680 B      |
 | The active object of `datalink`, with its 4 KB stack                                                      | 4 284 B      |
-| `DatalinkManager`                                                                                         | 1 328 B      |
+| `DatalinkManager`                                                                                         | 1 344 B      |
 
 So the node of one link, its buffers, link, object and manager, takes
-about 30.7 KB. That program takes 72 404 bytes of flash, the `text` and the
-`data` that `arm-none-eabi-size` prints for its ELF.
+about 32.7 KB. The [bulk lane](#the-bulk-lane) comes on top, 1 512 bytes a
+place and 536 for the lane: telemetry counts it.
 
 The program of the Wi-Fi module, `gateway`, runs the buffers of two
-links, 16 nodes, 4 neighbours each, a window of 16 on both links, and 64
-slots for its lines. Its image holds 110 964 bytes of static DRAM (27 364
-of data, 83 600 of `.bss`) and 74 752 bytes of IRAM; the image is 946 880
-bytes, 10 % of its 1 MB application partition free. These come from
+links, 16 nodes, 4 neighbours each, a window of 16 on both links, 64
+slots for its lines, and 40 places for the bulk blocks it relays, 61 KB.
+Its image holds 198 284 bytes of static DRAM (31 268 of data, 167 016 of
+`.bss`) and 73 216 bytes of IRAM; the image is 941 680 bytes, 10 % of its
+1 MB application partition free. These come from
 `riscv32-esp-elf-size -A gateway.elf` in `cpp/build/esp32c3` (the build
 writes no map file for `esp_idf_size`): `.dram0.data` and `.dram0.bss`, the
 two `.iram0` sections, and the size of `gateway.bin`, which the build prints.
-They are those of the build of 2026-12-20. It logs the heap free
-at its start, once the Wi-Fi and `datalink` run: 134 128 bytes on the
-bench of commit `03ec876`.
+They are those of the build of 2026-12-29. It logs the heap free
+at its start, once the Wi-Fi and `datalink` run: 56 320 bytes on the
+bench. Relaying a megabyte a second, it falls to 12.5 KB at the lowest: the
+frames the Wi-Fi driver holds are on it, 28 of 1.6 KB at the most, by
+[sdkconfig.defaults](../../../cpp/node/esp32c3/sdkconfig.defaults).
 
 The log of a line through `GroundLogSink` runs in several tasks: the
 start-up task and `app_main()` of each program, the threads of `datalink`
@@ -838,13 +893,14 @@ through the sink:
 | Flight controller board | Start-up task                      | 1024 words | 685 words               |
 | Flight controller board | Thread of `datalink`               | 1024 words | 470 words               |
 | Wi-Fi module            | `app_main()`, which returns        | 3584 bytes | 2240 bytes              |
-| Wi-Fi module            | Thread of `datalink`               | 3584 bytes | 1192 bytes              |
-| Wi-Fi module            | Task of `EspUartLink`              | 3584 bytes | 3028 bytes              |
-| Wi-Fi module            | Task of `EspUdpLink`               | 3584 bytes | 2512 bytes              |
-| Wi-Fi module            | `sys_evt` of ESP-IDF, "connected"  | 2304 bytes | 1400 bytes              |
+| Wi-Fi module            | Thread of `datalink`               | 3584 bytes | 1224 bytes              |
+| Wi-Fi module            | Task of `EspUartLink`              | 3584 bytes | 3044 bytes              |
+| Wi-Fi module            | Task of `EspUdpLink`               | 3584 bytes | 2488 bytes              |
+| Wi-Fi module            | `sys_evt` of ESP-IDF, "connected"  | 2304 bytes | 1376 bytes              |
 
-On the board, the thread of `datalink` was measured before it read the UART
-too; what it leaves since is in [Variants](#variants). The start-up task of
+The tasks of the module, but `app_main()`, were measured while it relayed a
+megabyte a second. On the board, the thread of `datalink` was measured before
+it read the UART too; what it leaves since is in [Variants](#variants). The start-up task of
 the board was measured without telemetry and the components that publish to it;
 what it leaves with them is in
 [telemetry](telemetry.md#the-memory-on-the-board).
@@ -889,11 +945,11 @@ The contract of the links between the containers that carry the drone
 data ([containers](../containers.md#links)), decided by their components:
 `datalink` at both ends. Agreed, both ends being in this repository.
 
-| Link                                    | Transport                                                                                                                                                                                                                 | Neighbour                                                                                                         |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                                                                                                          | `127.0.0.1` and the port of the data of the sender, found by its beacon: no port is known in advance.             |
-| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at `QUADRILLE_DATALINK_UART_BAUD` of [default.cmake](../../../cpp/config/default.cmake), 921600, which both programs take; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                            |
-| `gateway` - `backend`                   | UDP on the Wi-Fi network, by `EspUdpLink` on the module, `UdpLink` on the laptop.                                                                                                                                         | The address and the port of the data of the sender, found by its beacon: no address nor port is known in advance. |
+| Link                                    | Transport                                                                                                                                                                                                                     | Neighbour                                                                                                         |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `flight-controller` `sim` - `backend`   | UDP on the laptop, by `UdpLink`.                                                                                                                                                                                              | `127.0.0.1` and the port of the data of the sender, found by its beacon: no port is known in advance.             |
+| `flight-controller` `board` - `gateway` | UART, 8N1, no flow control, framed, at `QUADRILLE_DATALINK_UART_BAUD` of [default.cmake](../../../cpp/config/default.cmake), 10.5 Mbaud, which both programs take; by `Usart1Link` on the board, `EspUartLink` on the module. | None: one at each end.                                                                                            |
+| `gateway` - `backend`                   | UDP on the Wi-Fi network, by `EspUdpLink` on the module, `UdpLink` on the laptop.                                                                                                                                             | The address and the port of the data of the sender, found by its beacon: no address nor port is known in advance. |
 
 ### The transports
 
@@ -992,6 +1048,19 @@ every version of the protocol, so that a node of another version is told
 apart, and refused. The current one is `PROTOCOL_VERSION`. A block of an unknown
 kind or of a wrong size is dropped and counted.
 
+### The blocks of the bulk lane
+
+The kinds `BULK` and `BULK_ACK` are not for the link layer: a link gives
+them to the lane. Their headers, all numbers little-endian, are in
+[bulk_codec.hpp](../../../cpp/lib/datalink/include/datalink/utilities/bulk_codec.hpp).
+
+- On a UART, the header of a block is a frame as the others, with its COBS
+  and its CRC-16; the payload follows it raw, its size being in the header.
+  A payload cut or damaged costs the frames up to the next delimiter that
+  passes its CRC.
+- Over UDP, a block is alone in its datagram, the header then the payload,
+  with no format byte: its kind tells it apart.
+
 ### The envelope and the ids
 
 The envelope of a message, in a `DATA` or a `DATA_NO_ACK`, holds its
@@ -1020,7 +1089,8 @@ What caps the throughput of each path of the speed test
 point at home, channel 6, a signal near -65 dBm; the window and the
 datagram size as committed, unless said. A throughput counts
 `RELIABLE_PAYLOAD_SIZE` bytes per record. From one run to the next, it
-varies by about 6 % on `WIFI` and 15 % on `CHAIN`.
+varies by about 6 % on `WIFI` and 15 % on `CHAIN`. These runs were made
+with the UART at 921600 baud, before the bulk lane, and were not made again.
 
 `WIFI`, from the module to the ground, with the mean round trip of the link
 layer of the module:
@@ -1062,6 +1132,25 @@ layer of the module:
   UART of the relay, 627 to 679 a run.
 - Both ways at once: 21 KB/s from the board, 46 KB/s with the window of 63
   on the relay, and 11 KB/s from the ground.
+
+The [bulk lane](#the-bulk-lane), from the board to the ground through the
+`gateway`, measured on the bench by `telemetry-load-check`
+([tests](../../process/tests.md#manual-tests)) on 2026-12-29, 7 groups of 71
+channels at 1000 Hz, 994 KB/s of counts, a KB being 1000 bytes:
+
+- 0.2 to 0.6 % of the samples lost over 120 s, in three runs, all in 10 to 15
+  of the 120 seconds: the first one, and when the Wi-Fi slows down; no wrong
+  value. With 4 groups, 567 KB/s, none is lost over 30 s.
+- The UART caps it: 10.5 Mbaud is the fastest of USART1, a sixteenth of the
+  clock of the processor, and this load takes 98 % of the line. 72 channels
+  take all of it, and lose samples without end.
+- The processor of the module comes next, 15 to 30 % free at this load. Most
+  of its time goes to the code its 16 KB of cache do not hold, not to a
+  computation. So the whole of datalink is optimised on it, a block goes to
+  the Wi-Fi driver in a frame made by `EspUdpLink`, past lwIP, the UART is
+  read once for several blocks while it is busy, and
+  [sdkconfig.defaults](../../../cpp/node/esp32c3/sdkconfig.defaults) says the
+  rest.
 
 ## Rules not followed
 
@@ -1203,7 +1292,7 @@ layer of the module:
   board does on such a fault in flight; blocked by the owner's choice.
 - On the flight controller board, the DMA overwrites the receive ring
   when the thread of `datalink` is too late, a turn longer than half the
-  ring, 5.6 ms at 921600 baud. The port counts such a lap, in `lostBytes`
+  ring, 1 ms at 10.5 Mbaud. The port counts such a lap, in `lostBytes`
   of `Usart1Link`, but for a lap by less than half the ring, which only
   the CRC of the frames cut shows ([uart](uart.md#risks)).
 - On the Wi-Fi module, the interrupt of the UART runs from flash, not from
@@ -1212,7 +1301,27 @@ layer of the module:
 - On the flight controller board, the receive stream stops for good on a
   DMA transfer error: its error interrupt is not enabled
   ([uart](uart.md#risks)).
-- At 2 Mbaud, loose wires lose bytes, shown as `droppedCrc`.
+- The UART runs at 10.5 Mbaud, twice the 5 Mbaud the datasheet of the
+  ESP32-C3 gives, its divider set by the registers. Over the wires of the
+  bench, 10 minutes both ways lost no byte. Loose wires lose bytes, shown as
+  `droppedCrc`, and at 2 Mbaud already on an earlier bench. 5.25 Mbaud
+  carries half as much, just above the datasheet.
+- At a megabyte a second, the module holds the 2.4 GHz band a large part of
+  the time, beside the receiver of the radio control, on the same band.
+  TBD: the range of the radio control with the telemetry at full rate;
+  blocked by a test with the drone.
+- `EspUdpLink` sends the bulk blocks by `esp_wifi_internal_tx()`, a private
+  call of ESP-IDF, and `EspUartLink` reads the descriptors of the DMA itself,
+  as the driver of ESP-IDF stops for good when two of them end in one
+  interrupt: an update of ESP-IDF may break either.
+- The heap of the module falls to 12.5 KB at the lowest, at a megabyte a
+  second ([The memory](#the-memory)): what the module does next takes its RAM
+  from the places of the relay, 1.5 KB each.
+- At a megabyte a second, when the Wi-Fi slows down, the bulk blocks hold every
+  buffer of its driver, and it refuses datagrams of the layers, about one a
+  second at the most on the bench. The link layer sends a `DATA` again, so a log
+  or a configuration comes later; an announcement or a beacon is lost, and the
+  next one comes. A command that cannot wait needs a buffer of its own.
 - `MemoryLink` is a test double, and not thread-safe: its ends are joined,
   framed and started before the threads of `datalink` run, and only
   `setDown()` and `dropNext()` are called while they run, and `stop()`

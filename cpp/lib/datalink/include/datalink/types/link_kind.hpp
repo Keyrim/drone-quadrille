@@ -23,7 +23,11 @@ enum class LinkKind : std::uint8_t
     DATA_NO_ACK = 7, ///< [kind][envelope]: an envelope that is not acknowledged
     /** @brief [kind][version][start]: broadcast at a period to the neighbours the link reaches, so
      *         that they greet the node; it refreshes nothing */
-    BEACON = 8
+    BEACON = 8,
+    /** @brief The header of a bulk block, then its payload: not of the link layer, which refuses
+     * it, but of the bulk lane (AbsBulkLink) */
+    BULK = 9,
+    BULK_ACK = 10 ///< The acknowledgement of bulk blocks, of the bulk lane too
 };
 
 } // namespace quadrille::datalink

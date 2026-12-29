@@ -2,6 +2,7 @@
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/transport_counters.hpp"
+#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/framing_decoder.hpp"
 #include "datalink/types/neighbour.hpp"
@@ -21,11 +22,15 @@
 namespace quadrille::datalink
 {
 
+class AbsBulkListener;
 class AbsLinkListener;
 
 /**
  * @brief The UART link of the flight controller board: a byte stream of frames
  *        (encodeStreamFrame()) both ways, over a port of uart, read in the thread of its listener
+ *
+ * A bulk block goes as a frame of its header, then its payload raw, which the DMA reads where it
+ * is: neither copied nor encoded. The board sends bulk blocks, and receives none.
  *
  * The port receives into its ring, and tells the link from an interrupt that bytes came; the link
  * tells its listener, AbsLinkListener::onReceiveDue(), whose thread then calls receivePending():
@@ -37,14 +42,14 @@ class AbsLinkListener;
  *       in the thread of the listener only. That thread reads the ring at each half of it at the
  *       latest, or the DMA writes over it.
  */
-class Usart1Link final : public AbsLink, private uart::AbsUartListener
+class Usart1Link final : public AbsLink, public AbsBulkLink, private uart::AbsUartListener
 {
   public:
     /** @brief The bytes of the receive ring of its port. While the bytes come without a pause, the
-     *         thread of the listener reads them at each half of it, 512 bytes, 5.6 ms at 921600
-     *         baud: the most a block waits in the ring, and the least the thread has to read it
+     *         thread of the listener reads them at each half of it, 1024 bytes, 1 ms at 10.5
+     *         Mbaud: the most a block waits in the ring, and the least the thread has to read it
      *         before the DMA writes over it */
-    static constexpr std::size_t RECEIVE_RING_SIZE = 1024;
+    static constexpr std::size_t RECEIVE_RING_SIZE = 2048;
 
     /** @brief The bytes of the send ring of its port: the window of the neighbour,
      *         MAX_IN_FLIGHT_PER_NEIGHBOUR frames of the largest size, and two more for the
@@ -102,6 +107,18 @@ class Usart1Link final : public AbsLink, private uart::AbsUartListener
     /** @brief Send a block to neighbour 0, the one neighbour of the line, as send() does */
     [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
 
+    /** @brief Give the acknowledgements of bulk blocks to a listener, in the thread of
+     *         receivePending() */
+    void setBulkListener(AbsBulkListener *listener) override;
+    /**
+     * @brief Queue a bulk block: its header framed into the send ring, its payload read in place
+     * @param to Not read: the line has one neighbour
+     * @return OK when both are queued; FAILED as send() does, or when the port holds as many
+     *         payloads as it can
+     */
+    [[nodiscard]] SendResult sendBulk(Neighbour to, std::span<const std::uint8_t> block) override;
+    /** @brief Send an acknowledgement, as send() does */
+    [[nodiscard]] SendResult sendBulkAck(Neighbour to, std::span<const std::uint8_t> ack) override;
     /** @brief Does nothing: send() puts each frame in the ring at once; always returns 0 */
     [[nodiscard]] std::size_t flush() override;
 
@@ -126,6 +143,7 @@ class Usart1Link final : public AbsLink, private uart::AbsUartListener
     /** @brief The listener, guarded by m_callMutex; also read by the interrupt of the port, which
      *         runs only while the port is started, so while it is set */
     std::atomic<AbsLinkListener *> m_listener{nullptr};
+    std::atomic<AbsBulkListener *> m_bulkListener{nullptr}; ///< nullptr: they are dropped
     /** @brief Held while the bytes are given to the listener, and while it changes */
     act::os::Mutex m_callMutex;
 

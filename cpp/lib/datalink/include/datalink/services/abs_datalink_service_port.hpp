@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datalink/models/destination.hpp"
+#include "datalink/models/route.hpp"
 #include "datalink/services/node_layer.hpp"
 #include "datalink/types/delivery.hpp"
 #include "datalink/types/node_id.hpp"
@@ -9,6 +10,7 @@
 #include <act_os/clock.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace quadrille::datalink
@@ -21,9 +23,11 @@ namespace quadrille::datalink
  * the boards. So each call says where it may be made, by whether the caller holds the lock:
  *
  * - In the thread of datalink, the lock held, from a method of AbsDatalinkService:
- *   sendFromService(), hasRoomTowards(), isHeard(), callUnlocked(), countMalformed().
+ *   sendFromService(), hasRoomTowards(), isHeard(), routeTowards(), callUnlocked(),
+ *   countMalformed().
  * - The lock held by the caller, in the thread of datalink from a method of AbsDatalinkService, or
  *   in any thread in the call of runLocked(): isKnownLockHeld(), forEachNodeOfLockHeld().
+ * - Anywhere, an interrupt included: wake().
  * - In any thread but an interrupt, the lock not held by the caller: isKnown(), forEachNodeOf(),
  *   runLocked(). They take the lock themselves. In the thread of datalink, this is only in the
  *   call of callUnlocked().
@@ -88,6 +92,14 @@ class AbsDatalinkServicePort
      * @return True when the node is in the table and not lost
      */
     [[nodiscard]] virtual bool isHeard(NodeId node) const = 0;
+
+    /**
+     * @brief Get the route towards a node of a type
+     * @note In the thread of datalink, from a method of AbsDatalinkService.
+     * @param type The type of the node
+     * @return The route of the first node of the type heard in the table; none when none is heard
+     */
+    [[nodiscard]] virtual std::optional<Route> routeTowards(NodeType type) const = 0;
 
     /**
      * @brief Make a call out of datalink, a component for instance, with the lock released
@@ -158,6 +170,12 @@ class AbsDatalinkServicePort
      * @param call The call
      */
     virtual void runLocked(void *context, CallOut call) = 0;
+
+    /**
+     * @brief Wake the thread of datalink, for one more turn
+     * @note In any thread, or in an interrupt whose priority allows calls to the OS. Takes no lock.
+     */
+    virtual void wake() = 0;
 
   protected:
     /** @brief Not destroyed through this interface */

@@ -3,9 +3,11 @@
 #include "datalink/utilities/crc16.hpp"
 #include "datalink/utilities/stream_frame.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <span>
 
@@ -37,6 +39,36 @@ void FramingDecoder::reset()
     m_lastCode = 0;
     m_started = false;
     m_oversize = false;
+}
+
+void FramingDecoder::takeRaw(std::size_t size, std::span<std::uint8_t> place)
+{
+    assert(place.empty() || place.size() == size);
+    m_rawLeft = size;
+    m_rawPlace = place;
+}
+
+bool FramingDecoder::isTakingRaw() const
+{
+    return m_rawLeft != 0;
+}
+
+void FramingDecoder::abandonRaw()
+{
+    m_rawLeft = 0;
+    m_rawPlace = {};
+}
+
+std::size_t FramingDecoder::copyRaw(std::span<const std::uint8_t> bytes)
+{
+    const std::size_t count = std::min(bytes.size(), m_rawLeft);
+    if (!m_rawPlace.empty())
+    {
+        std::memcpy(m_rawPlace.data(), bytes.data(), count);
+        m_rawPlace = m_rawPlace.subspan(count);
+    }
+    m_rawLeft -= count;
+    return count;
 }
 
 std::optional<std::span<const std::uint8_t>> FramingDecoder::push(std::uint8_t byte)

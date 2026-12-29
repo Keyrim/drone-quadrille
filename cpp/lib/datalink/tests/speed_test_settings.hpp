@@ -51,7 +51,7 @@ static_assert(SPEED_TEST_DATAGRAM_SIZE >= ONE_BLOCK_DATAGRAM_SIZE &&
 
 /** @brief The baud rate of the UART between the boards, on the paths UART and CHAIN: each
  *         program gives it to its link */
-constexpr std::uint32_t SPEED_TEST_BAUD = 921'600;
+constexpr std::uint32_t SPEED_TEST_BAUD = 10'500'000;
 
 /** @brief The flight controller board sends its records, when an end of the path */
 constexpr bool FLIGHT_CONTROLLER_SENDS = true;

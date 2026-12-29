@@ -1,10 +1,13 @@
 #include "datalink/stm32f405/usart1_link.hpp"
 
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/models/transport_counters.hpp"
+#include "datalink/services/abs_bulk_listener.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/services/framing_decoder.hpp"
 #include "datalink/types/neighbour.hpp"
+#include "datalink/utilities/bulk_codec.hpp"
 #include "datalink/utilities/stream_frame.hpp"
 #include "uart/models/uart_counters.hpp"
 #include "uart/services/abs_uart_port.hpp"
@@ -84,8 +87,16 @@ void Usart1Link::receivePending()
         return;
     }
     const uart::ring::Pieces pieces = m_port.takeReceived();
-    const auto give = [listener](std::span<const std::uint8_t> block) {
-        listener->onFrame(NEIGHBOUR, block);
+    AbsBulkListener *const bulk = m_bulkListener.load(std::memory_order_acquire);
+    const auto give = [listener, bulk](std::span<const std::uint8_t> block) {
+        if (!codec::isOfBulkLane(block))
+        {
+            listener->onFrame(NEIGHBOUR, block);
+        }
+        else if (bulk != nullptr)
+        {
+            bulk->onBulkAck(NEIGHBOUR, block);
+        }
     };
     m_decoder.feed(pieces.first, give);
     m_decoder.feed(pieces.second, give);
@@ -112,6 +123,26 @@ AbsLink::SendResult Usart1Link::send(Neighbour /*to*/, std::span<const std::uint
 AbsLink::SendResult Usart1Link::broadcast(std::span<const std::uint8_t> block)
 {
     return send(NEIGHBOUR, block);
+}
+
+void Usart1Link::setBulkListener(AbsBulkListener *listener)
+{
+    m_bulkListener.store(listener, std::memory_order_release);
+}
+
+AbsLink::SendResult Usart1Link::sendBulk(Neighbour /*to*/, std::span<const std::uint8_t> block)
+{
+    const std::size_t size = framing::encodeStreamFrame(block.first(BULK_HEADER_SIZE), m_frame);
+    const std::span<const std::uint8_t> header = std::span<const std::uint8_t>(m_frame).first(size);
+    return m_port.sendInPlace(header, block.subspan(BULK_HEADER_SIZE)) ==
+                   uart::AbsUartPort::SendResult::OK
+               ? SendResult::OK
+               : SendResult::FAILED;
+}
+
+AbsLink::SendResult Usart1Link::sendBulkAck(Neighbour to, std::span<const std::uint8_t> ack)
+{
+    return send(to, ack);
 }
 
 std::size_t Usart1Link::flush()

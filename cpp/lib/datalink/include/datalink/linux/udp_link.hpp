@@ -2,6 +2,7 @@
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/transport_counters.hpp"
+#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/datagram_packer.hpp"
 #include "datalink/types/neighbour.hpp"
@@ -26,6 +27,7 @@ class DiagManager;
 namespace quadrille::datalink
 {
 
+class AbsBulkListener;
 class AbsLinkListener;
 
 /**
@@ -51,7 +53,7 @@ class AbsLinkListener;
  *       do not cut, and logs each reason once per second at most, whatever else arrives. Logs as
  *       `udp`.
  */
-class UdpLink : public AbsLink
+class UdpLink : public AbsLink, public AbsBulkLink
 {
   public:
     /**
@@ -111,6 +113,22 @@ class UdpLink : public AbsLink
 
     /** @brief Does nothing: the link gives its blocks from its own receive thread */
     void receivePending() override;
+
+    /** @brief Give the bulk blocks and their acknowledgements to a listener, in the thread of the
+     *         link; each is alone in its datagram, whose first byte is its kind */
+    void setBulkListener(AbsBulkListener *listener) override;
+
+    /**
+     * @brief Send a bulk block, alone in its datagram, at once
+     * @param to The neighbour, as onBulkHeader() or a route gives it
+     * @param block The header, then the payload, at most BULK_BLOCK_SIZE bytes
+     * @return OK when the system took it; FAILED when it refused it, its buffers full for instance,
+     * or when the link is not started: not logged, the lane sends it again
+     */
+    [[nodiscard]] SendResult sendBulk(Neighbour to, std::span<const std::uint8_t> block) override;
+
+    /** @brief Send an acknowledgement of bulk blocks, as sendBulk() does */
+    [[nodiscard]] SendResult sendBulkAck(Neighbour to, std::span<const std::uint8_t> ack) override;
 
     /**
      * @brief Hold a block in the datagram of its neighbour, which flush() sends
@@ -224,7 +242,7 @@ class UdpLink : public AbsLink
      * @brief Receive one datagram of a socket, and give its blocks to the listener, in order,
      *        from its sender named as nameOf() says
      * @param socket The socket that has a datagram, or an error
-     * @param buffer Where the datagram is received, UDP_DATAGRAM_SIZE bytes
+     * @param buffer Where the datagram is received, BULK_BLOCK_SIZE bytes
      * @param listener Given the blocks
      */
     void receive(int socket, std::span<std::uint8_t> buffer, AbsLinkListener &listener);
@@ -279,6 +297,7 @@ class UdpLink : public AbsLink
     std::mutex m_addressesMutex;
     std::vector<std::uint32_t> m_addresses; ///< The IPv4 addresses of the laptop, in host order
 
+    std::atomic<AbsBulkListener *> m_bulkListener{nullptr}; ///< nullptr: they are dropped
     std::atomic<bool> m_stopping{false}; ///< Tells the thread that receives to end
     /// The last datagram sent was refused, or the last send found the link not started: the run
     /// is logged

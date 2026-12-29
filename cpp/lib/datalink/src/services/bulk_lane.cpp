@@ -1,0 +1,690 @@
+#include "datalink/services/bulk_lane.hpp"
+
+#include "act_os/clock.hpp"
+#include "datalink/constants/bulk_constants.hpp"
+#include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/bulk_ack.hpp"
+#include "datalink/models/bulk_buffers.hpp"
+#include "datalink/models/bulk_counters.hpp"
+#include "datalink/models/bulk_header.hpp"
+#include "datalink/models/bulk_slot.hpp"
+#include "datalink/models/service_claim.hpp"
+#include "datalink/services/abs_bulk_link.hpp"
+#include "datalink/services/abs_datalink_service_port.hpp"
+#include "datalink/services/abs_link.hpp"
+#include "datalink/services/bulk_receive_stream.hpp"
+#include "datalink/services/datalink_manager.hpp"
+#include "datalink/types/neighbour.hpp"
+#include "datalink/types/node_id.hpp"
+#include "datalink/types/node_type.hpp"
+#include "datalink/utilities/bulk_codec.hpp"
+#include "datalink/utilities/crc32.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <mutex>
+#include <optional>
+#include <span>
+
+namespace quadrille::datalink
+{
+namespace
+{
+    constexpr std::uint32_t SEQUENCE_MASK = (1U << BULK_SEQUENCE_BITS) - 1U;
+    /** @brief One block in as many asks for its acknowledgement, of those a lane holds: the
+     *         acknowledgements come well before the lane is full, and stay few */
+    constexpr std::size_t ACKS_PER_LANE = 4;
+    /** @brief The room told is low below this part of the lane, and told again once it is above
+     *         twice it */
+    constexpr std::size_t LOW_ROOM_PART = 8;
+    /** @brief The part of the lane a relay keeps free by letting go of blocks sent */
+    constexpr std::size_t SPARE_PART = 4;
+
+    /** @brief Tell whether a number that goes round comes before another */
+    bool isBefore(std::uint32_t one, std::uint32_t other)
+    {
+        return static_cast<std::int32_t>(one - other) < 0;
+    }
+
+    /** @brief The header of a slot */
+    std::span<std::uint8_t, BULK_HEADER_SIZE> headerOf(BulkSlot &slot)
+    {
+        return std::span{slot.block}.first<BULK_HEADER_SIZE>();
+    }
+
+    /** @brief The bytes of a header after its flags and its size: the origin and the start, that
+     *         every block of a start shares */
+    constexpr std::size_t START_KEY_AT = 4;
+    constexpr std::size_t START_KEY_SIZE = 12;
+} // namespace
+
+BulkLane::BulkLane(DatalinkManager &manager,
+                   std::span<AbsBulkLink *const> links,
+                   BulkStorage storage,
+                   act::os::Clock::duration retry)
+    : m_manager(manager),
+      m_port(manager),
+      m_self(manager.self()),
+      m_retry(retry),
+      m_slots(storage.slots.first(std::min(storage.slots.size(), MAX_BULK_SLOTS))),
+      m_receives(storage.receives),
+      m_serviceLink{.service = this,
+                    .claim = {.kind = ServiceKind::BULK_LANE, .messageId = 0},
+                    .next = nullptr},
+      m_room(m_slots.size())
+{
+    // A second lane of the manager is refused, logged by it, and listens to nothing.
+    if (m_manager.linkService(m_serviceLink) != DatalinkManager::LinkServiceResult::OK)
+    {
+        return;
+    }
+    std::ranges::copy(links.first(std::min(links.size(), m_links.size())), m_links.begin());
+    for (std::size_t i = 0; i < m_links.size(); ++i)
+    {
+        m_ears.at(i).bind(*this, static_cast<std::uint8_t>(i));
+        if (m_links.at(i) != nullptr)
+        {
+            m_links.at(i)->setBulkListener(&m_ears.at(i));
+        }
+    }
+}
+
+BulkLane::~BulkLane()
+{
+    for (AbsBulkLink *link : m_links)
+    {
+        if (link != nullptr)
+        {
+            link->setBulkListener(nullptr);
+        }
+    }
+    m_manager.unlinkService(m_serviceLink);
+}
+
+std::span<std::uint8_t> BulkLane::open()
+{
+    if (m_open == nullptr)
+    {
+        m_open = takeFreeSlot();
+    }
+    return m_open == nullptr ? std::span<std::uint8_t>{}
+                             : std::span{m_open->block}.subspan<BULK_HEADER_SIZE>();
+}
+
+void BulkLane::seal(std::size_t size)
+{
+    BulkSlot *const slot = m_open;
+    if (slot == nullptr)
+    {
+        return;
+    }
+    m_open = nullptr;
+    if (size == 0)
+    {
+        slot->state.store(BulkSlotState::FREE, std::memory_order_release);
+        return;
+    }
+    slot->isLocal = true;
+    slot->size = BULK_HEADER_SIZE + std::min(size, BULK_PAYLOAD_SIZE);
+    handOver(*slot);
+}
+
+BulkCounters BulkLane::counters() const
+{
+    return {.sent = m_counts.sent.load(std::memory_order_relaxed),
+            .resent = m_counts.resent.load(std::memory_order_relaxed),
+            .received = m_counts.received.load(std::memory_order_relaxed),
+            .duplicates = m_counts.duplicates.load(std::memory_order_relaxed),
+            .droppedCrc = m_counts.droppedCrc.load(std::memory_order_relaxed),
+            .noPlace = m_counts.noPlace.load(std::memory_order_relaxed),
+            .letGo = m_counts.letGo.load(std::memory_order_relaxed),
+            .missing = m_counts.missing.load(std::memory_order_relaxed)};
+}
+
+std::size_t BulkLane::held() const
+{
+    return m_slots.size() - countIn(BulkSlotState::FREE);
+}
+
+std::size_t BulkLane::capacity() const
+{
+    return m_slots.size();
+}
+
+bool BulkLane::onMessage(NodeId /*source*/,
+                         std::uint32_t /*messageId*/,
+                         std::span<const std::uint8_t> /*payload*/,
+                         act::os::Clock::time_point /*now*/)
+{
+    return false;
+}
+
+void BulkLane::onNodeAppeared(NodeId /*node*/, NodeType /*type*/)
+{
+}
+
+void BulkLane::onNodeLost(NodeId /*node*/, NodeType /*type*/)
+{
+}
+
+void BulkLane::onNodeForgotten(NodeId /*node*/)
+{
+}
+
+void BulkLane::process(act::os::Clock::time_point now)
+{
+    if (!m_touched.exchange(false, std::memory_order_acq_rel) && !m_hasWorkLeft)
+    {
+        return;
+    }
+    m_now = now;
+    m_route =
+        m_self.type == NodeType::BACKEND ? std::nullopt : m_port.routeTowards(NodeType::BACKEND);
+    m_port.callUnlocked(this, [](void *lane) { static_cast<BulkLane *>(lane)->work(); });
+}
+
+void BulkLane::Ear::bind(BulkLane &lane, std::uint8_t link)
+{
+    m_lane = &lane;
+    m_link = link;
+}
+
+std::span<std::uint8_t> BulkLane::Ear::onBulkHeader(Neighbour from,
+                                                    std::span<const std::uint8_t> header)
+{
+    // The slot of a payload that never came is used again.
+    BulkSlot *const slot = m_filling != nullptr ? m_filling : m_lane->takeFreeSlot();
+    m_filling = nullptr;
+    if (slot == nullptr)
+    {
+        m_lane->m_counts.noPlace.fetch_add(1, std::memory_order_relaxed);
+        m_lane->m_refused.at(m_link).store(true, std::memory_order_release);
+        m_lane->wake();
+        return {};
+    }
+    const std::optional<BulkHeader> read = codec::decodeBulkHeader(header);
+    if (!read.has_value())
+    {
+        slot->state.store(BulkSlotState::FREE, std::memory_order_release);
+        return {};
+    }
+    std::ranges::copy(header.first<BULK_HEADER_SIZE>(), slot->block.begin());
+    slot->isLocal = false;
+    slot->link = m_link;
+    slot->from = from;
+    slot->size = BULK_HEADER_SIZE + read->size;
+    m_filling = slot;
+    return std::span{slot->block}.subspan(BULK_HEADER_SIZE, read->size);
+}
+
+void BulkLane::Ear::onBulkPayload()
+{
+    if (m_filling == nullptr)
+    {
+        return;
+    }
+    BulkSlot &slot = *m_filling;
+    m_filling = nullptr;
+    m_lane->handOver(slot);
+}
+
+void BulkLane::Ear::onBulkAck(Neighbour /*from*/, std::span<const std::uint8_t> ack)
+{
+    const std::optional<BulkAck> read = codec::decodeBulkAck(ack);
+    if (!read.has_value())
+    {
+        return;
+    }
+    {
+        const std::lock_guard guard{m_lane->m_acksGuard};
+        if (m_lane->m_ackCount == m_lane->m_acks.size())
+        {
+            return;
+        }
+        m_lane->m_acks.at(m_lane->m_ackCount) = *read;
+        ++m_lane->m_ackCount;
+    }
+    m_lane->wake();
+}
+
+BulkSlot *BulkLane::takeFreeSlot()
+{
+    for (BulkSlot &slot : m_slots)
+    {
+        BulkSlotState expected = BulkSlotState::FREE;
+        if (slot.state.compare_exchange_strong(expected,
+                                               BulkSlotState::FILLING,
+                                               std::memory_order_acq_rel))
+        {
+            return &slot;
+        }
+    }
+    return nullptr;
+}
+
+void BulkLane::handOver(BulkSlot &slot)
+{
+    slot.ticket = m_nextTicket.fetch_add(1, std::memory_order_relaxed);
+    slot.state.store(BulkSlotState::READY, std::memory_order_release);
+    wake();
+}
+
+void BulkLane::wake()
+{
+    m_touched.store(true, std::memory_order_release);
+    m_port.wake();
+}
+
+void BulkLane::work()
+{
+    takeAcks();
+    takeReady();
+    letGo();
+    sendAcks();
+    if (m_self.type != NodeType::BACKEND)
+    {
+        forward();
+    }
+    // A block to send again, or an acknowledgement to send, comes due by the time alone.
+    m_hasWorkLeft = firstIn(BulkSlotState::SENT) != nullptr ||
+                    firstIn(BulkSlotState::PENDING) != nullptr ||
+                    std::ranges::any_of(m_receives, [](const BulkReceiveStream &stream) {
+                        return stream.used && (stream.ackDue || stream.unacked != 0);
+                    });
+}
+
+void BulkLane::takeAcks()
+{
+    std::array<BulkAck, MAX_WAITING_ACKS> acks{};
+    std::size_t count = 0;
+    {
+        const std::lock_guard guard{m_acksGuard};
+        count = m_ackCount;
+        std::ranges::copy(std::span{m_acks}.first(count), acks.begin());
+        m_ackCount = 0;
+    }
+    if (count != 0)
+    {
+        m_ackedAt = m_now;
+    }
+    for (const BulkAck &ack : std::span{acks}.first(count))
+    {
+        apply(ack);
+    }
+}
+
+void BulkLane::apply(const BulkAck &ack)
+{
+    m_room = ack.room;
+    std::optional<std::uint32_t> lastAcked; // by the order they were sent in
+    const auto isOfTheAck = [&ack](BulkSlot &slot) {
+        const BulkSlotState state = slot.state.load(std::memory_order_acquire);
+        if (state != BulkSlotState::SENT && state != BulkSlotState::PENDING)
+        {
+            return false;
+        }
+        const std::optional<BulkHeader> header = codec::decodeBulkHeader(headerOf(slot));
+        return header.has_value() && header->origin == ack.origin && header->start == ack.start;
+    };
+    for (BulkSlot &slot : m_slots)
+    {
+        if (!isOfTheAck(slot))
+        {
+            continue;
+        }
+        const std::int32_t ahead = codec::bulkDistance(slot.sequence, ack.next);
+        const bool isAcked =
+            ahead < 0 || (ahead > 0 && ahead <= std::numeric_limits<std::uint64_t>::digits &&
+                          ((ack.above >> static_cast<unsigned>(ahead - 1)) & 1U) != 0U);
+        if (!isAcked)
+        {
+            continue;
+        }
+        if (!lastAcked.has_value() || isBefore(*lastAcked, slot.sendNumber))
+        {
+            lastAcked = slot.sendNumber;
+        }
+        slot.state.store(BulkSlotState::FREE, std::memory_order_release);
+    }
+    if (!lastAcked.has_value())
+    {
+        return;
+    }
+    // A block sent well before one that came is lost: it goes again without waiting for its time.
+    for (BulkSlot &slot : m_slots)
+    {
+        if (slot.state.load(std::memory_order_acquire) == BulkSlotState::SENT &&
+            !isBefore(*lastAcked, slot.sendNumber + BULK_REORDER) && isOfTheAck(slot))
+        {
+            slot.state.store(BulkSlotState::PENDING, std::memory_order_release);
+            m_counts.resent.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+}
+
+void BulkLane::takeReady()
+{
+    // As many at most as the lane holds: blocks that keep coming leave room for the rest.
+    for (std::size_t taken = 0; taken < m_slots.size(); ++taken)
+    {
+        BulkSlot *const slot = firstIn(BulkSlotState::READY);
+        if (slot == nullptr)
+        {
+            return;
+        }
+        if (slot->isLocal)
+        {
+            number(*slot);
+            slot->state.store(BulkSlotState::PENDING, std::memory_order_release);
+        }
+        else
+        {
+            receive(*slot);
+        }
+    }
+}
+
+void BulkLane::number(BulkSlot &slot)
+{
+    slot.sequence = m_nextSequence;
+    m_nextSequence = (m_nextSequence + 1U) & SEQUENCE_MASK;
+    const std::span<const std::uint8_t> payload =
+        std::span{slot.block}.first(slot.size).subspan(BULK_HEADER_SIZE);
+    codec::encodeBulkHeader({.ackWanted = false,
+                             .size = payload.size(),
+                             .origin = m_self.id,
+                             .start = m_self.start,
+                             .sequence = slot.sequence,
+                             .behind = 0,
+                             .crc = checksum::crc32(payload)},
+                            headerOf(slot));
+}
+
+void BulkLane::receive(BulkSlot &slot)
+{
+    const std::optional<BulkHeader> header = codec::decodeBulkHeader(headerOf(slot));
+    const std::span<const std::uint8_t> payload =
+        std::span{slot.block}.first(slot.size).subspan(BULK_HEADER_SIZE);
+    const bool isIntact = header.has_value() && checksum::crc32(payload) == header->crc;
+    if (isIntact)
+    {
+        take(*header, slot);
+        return;
+    }
+    m_counts.droppedCrc.fetch_add(1, std::memory_order_relaxed);
+    slot.state.store(BulkSlotState::FREE, std::memory_order_release);
+}
+
+void BulkLane::take(const BulkHeader &header, BulkSlot &slot)
+{
+    BulkReceiveStream *const stream = streamOf(header);
+    if (stream == nullptr)
+    {
+        m_counts.droppedCrc.fetch_add(1, std::memory_order_relaxed);
+        slot.state.store(BulkSlotState::FREE, std::memory_order_release);
+        return;
+    }
+    stream->link = slot.link;
+    stream->from = slot.from;
+    const BulkReceiveStream::TakeResult taken = stream->take(header, m_now);
+    const std::uint32_t missing = stream->takeMissing();
+    m_counts.missing.fetch_add(missing, std::memory_order_relaxed);
+    if (taken == BulkReceiveStream::TakeResult::DUPLICATE)
+    {
+        // Its acknowledgement was lost: it goes again at once.
+        stream->ackDue = true;
+        m_counts.duplicates.fetch_add(1, std::memory_order_relaxed);
+        slot.state.store(BulkSlotState::FREE, std::memory_order_release);
+        return;
+    }
+    stream->ackDue = stream->ackDue || header.ackWanted;
+    m_counts.received.fetch_add(1, std::memory_order_relaxed);
+    if (m_self.type == NodeType::BACKEND)
+    {
+        deliver(header, missing, slot);
+        slot.state.store(BulkSlotState::FREE, std::memory_order_release);
+        return;
+    }
+    slot.sequence = header.sequence;
+    slot.state.store(BulkSlotState::PENDING, std::memory_order_release);
+}
+
+void BulkLane::deliver(const BulkHeader &header, std::uint32_t missing, const BulkSlot &slot)
+{
+    const Deliver call = m_deliver.load(std::memory_order_acquire);
+    if (call != nullptr)
+    {
+        call(m_owner,
+             {.origin = header.origin,
+              .start = header.start,
+              .missing = missing,
+              .payload = std::span{slot.block}.first(slot.size).subspan(BULK_HEADER_SIZE)});
+    }
+}
+
+void BulkLane::letGo()
+{
+    if (!m_ackedAt.has_value() || m_now - *m_ackedAt >= BULK_LATE_ACK)
+    {
+        return;
+    }
+    const std::size_t spare = m_slots.size() / SPARE_PART;
+    for (std::size_t room = countIn(BulkSlotState::FREE); room < spare; ++room)
+    {
+        BulkSlot *oldest = nullptr;
+        for (BulkSlot &slot : m_slots)
+        {
+            if (slot.state.load(std::memory_order_acquire) == BulkSlotState::SENT &&
+                !slot.isLocal &&
+                (oldest == nullptr || isBefore(slot.sendNumber, oldest->sendNumber)))
+            {
+                oldest = &slot;
+            }
+        }
+        if (oldest == nullptr)
+        {
+            return;
+        }
+        oldest->state.store(BulkSlotState::FREE, std::memory_order_release);
+        m_counts.letGo.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+BulkReceiveStream *BulkLane::streamOf(const BulkHeader &header)
+{
+    BulkReceiveStream *oldest = nullptr;
+    for (BulkReceiveStream &stream : m_receives)
+    {
+        if (stream.isOf(header.origin, header.start))
+        {
+            return &stream;
+        }
+        if (oldest == nullptr ||
+            (oldest->used && (!stream.used || stream.lastHeard < oldest->lastHeard)))
+        {
+            oldest = &stream;
+        }
+    }
+    if (oldest != nullptr)
+    {
+        oldest->open(header.origin, header.start);
+    }
+    return oldest;
+}
+
+void BulkLane::sendAcks()
+{
+    const std::size_t room = countIn(BulkSlotState::FREE);
+    std::array<bool, MAX_LINKS> refused{};
+    for (std::size_t i = 0; i < refused.size(); ++i)
+    {
+        refused.at(i) = m_refused.at(i).exchange(false, std::memory_order_acq_rel);
+    }
+    const std::size_t lowRoom = m_slots.size() / LOW_ROOM_PART;
+    for (BulkReceiveStream &stream : m_receives)
+    {
+        if (!stream.used)
+        {
+            continue;
+        }
+        const bool isLate = stream.unacked != 0 && m_now - stream.firstUnacked >= BULK_ACK_DELAY;
+        const bool hasRoomAgain = stream.toldRoom <= lowRoom && room > 2 * lowRoom;
+        AbsBulkLink *const link = m_links.at(stream.link);
+        if (link == nullptr ||
+            (!stream.ackDue && !isLate && !hasRoomAgain && !refused.at(stream.link)))
+        {
+            continue;
+        }
+        BulkAck ack = stream.ack();
+        ack.room = static_cast<std::uint8_t>(
+            std::min<std::size_t>(room, std::numeric_limits<std::uint8_t>::max()));
+        std::array<std::uint8_t, BULK_ACK_SIZE> bytes{};
+        codec::encodeBulkAck(ack, bytes);
+        if (link->sendBulkAck(stream.from, bytes) == AbsLink::SendResult::OK)
+        {
+            stream.ackDue = false;
+            stream.unacked = 0;
+            stream.toldRoom = ack.room;
+        }
+    }
+}
+
+void BulkLane::forward()
+{
+    if (!m_route.has_value() || m_links.at(m_route->link) == nullptr)
+    {
+        // The blocks sent may never have come: they go again, to the next backend heard.
+        sendAllAgain();
+        return;
+    }
+    if (m_sentBy != m_route)
+    {
+        sendAllAgain();
+        m_sentBy = m_route;
+        m_room = m_slots.size();
+    }
+    for (BulkSlot &slot : m_slots)
+    {
+        if (slot.state.load(std::memory_order_acquire) == BulkSlotState::SENT &&
+            m_now - slot.sentAt >= m_retry)
+        {
+            slot.state.store(BulkSlotState::PENDING, std::memory_order_release);
+            m_counts.resent.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    std::size_t inFlight = countIn(BulkSlotState::SENT);
+    const std::size_t ackEvery = std::max<std::size_t>(m_slots.size() / ACKS_PER_LANE, 1);
+    while (BulkSlot *const slot = firstIn(BulkSlotState::PENDING))
+    {
+        // No room left in the next hop: one block alone goes now and then, in case the
+        // acknowledgement that told of room was lost.
+        const bool isProbe = inFlight == 0 && m_now - m_lastSend >= m_retry;
+        if (inFlight >= m_room && !isProbe)
+        {
+            return;
+        }
+        const bool ackWanted = isProbe || m_sentSinceAckWanted + 1 >= ackEvery;
+        if (!send(*slot, ackWanted))
+        {
+            return; // no room in the link now: it goes at the next turn
+        }
+        m_sentSinceAckWanted = ackWanted ? 0 : m_sentSinceAckWanted + 1;
+        ++inFlight;
+    }
+}
+
+void BulkLane::sendAllAgain()
+{
+    for (BulkSlot &slot : m_slots)
+    {
+        if (slot.state.load(std::memory_order_acquire) == BulkSlotState::SENT)
+        {
+            slot.state.store(BulkSlotState::PENDING, std::memory_order_release);
+            m_counts.resent.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+}
+
+bool BulkLane::send(BulkSlot &slot, bool ackWanted)
+{
+    if (!m_route.has_value())
+    {
+        return false;
+    }
+    const Route route = *m_route;
+    std::optional<BulkHeader> header = codec::decodeBulkHeader(headerOf(slot));
+    if (!header.has_value())
+    {
+        // Never: the header was checked when it came, or written here.
+        slot.state.store(BulkSlotState::FREE, std::memory_order_release);
+        return true;
+    }
+    // The oldest block of its start that may still come, held here or by the hop before, tells the
+    // next hop what never will.
+    std::int32_t behind = 0;
+    for (const BulkReceiveStream &stream : m_receives)
+    {
+        if (stream.isOf(header->origin, header->start))
+        {
+            behind = std::max(behind, codec::bulkDistance(slot.sequence, stream.ack().next));
+        }
+    }
+    for (const BulkSlot &other : m_slots)
+    {
+        const BulkSlotState state = other.state.load(std::memory_order_acquire);
+        if ((state == BulkSlotState::SENT || state == BulkSlotState::PENDING) &&
+            IsSameStart(slot, other))
+        {
+            behind = std::max(behind, codec::bulkDistance(slot.sequence, other.sequence));
+        }
+    }
+    static_assert(2 * MAX_BULK_SLOTS <= std::numeric_limits<std::uint8_t>::max());
+    header->ackWanted = ackWanted;
+    header->behind = static_cast<std::uint8_t>(behind);
+    codec::encodeBulkHeader(*header, headerOf(slot));
+    if (m_links.at(route.link)->sendBulk(route.neighbour, std::span{slot.block}.first(slot.size)) !=
+        AbsLink::SendResult::OK)
+    {
+        return false;
+    }
+    slot.sendNumber = m_nextSendNumber++;
+    slot.sentAt = m_now;
+    slot.state.store(BulkSlotState::SENT, std::memory_order_release);
+    m_lastSend = m_now;
+    m_counts.sent.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+BulkSlot *BulkLane::firstIn(BulkSlotState state)
+{
+    // NOLINTNEXTLINE(misc-const-correctness): returned, for the caller to change it
+    BulkSlot *first = nullptr;
+    for (BulkSlot &slot : m_slots)
+    {
+        if (slot.state.load(std::memory_order_acquire) == state &&
+            (first == nullptr || isBefore(slot.ticket, first->ticket)))
+        {
+            first = &slot;
+        }
+    }
+    return first;
+}
+
+std::size_t BulkLane::countIn(BulkSlotState state) const
+{
+    return static_cast<std::size_t>(std::ranges::count_if(m_slots, [state](const BulkSlot &slot) {
+        return slot.state.load(std::memory_order_acquire) == state;
+    }));
+}
+
+bool BulkLane::IsSameStart(const BulkSlot &one, const BulkSlot &other)
+{
+    return std::ranges::equal(std::span{one.block}.subspan<START_KEY_AT, START_KEY_SIZE>(),
+                              std::span{other.block}.subspan<START_KEY_AT, START_KEY_SIZE>());
+}
+
+} // namespace quadrille::datalink
