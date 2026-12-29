@@ -545,6 +545,20 @@ namespace
         EXPECT_FALSE(pair.b().isUp(A));
     }
 
+    TEST(LinkLayer, ANodeFromBeforeTheBulkLaneIsIncompatible)
+    {
+        // Version 2 knows no bulk block, and drops the bytes of one as malformed.
+        constexpr std::uint8_t BEFORE_THE_BULK_LANE = 2;
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+
+        pair.linkB.inject(A, beacon(BEFORE_THE_BULK_LANE, A_START));
+        pair.pump(T0);
+
+        EXPECT_EQ(pair.listenerB.kinds(), std::vector<Kind>{Kind::INCOMPATIBLE});
+        EXPECT_FALSE(pair.b().isUp(A));
+    }
+
     TEST(LinkLayer, AKeepaliveGoesOutAfterKeepaliveAfterWithNothingSent)
     {
         LinkLayerPair pair;
