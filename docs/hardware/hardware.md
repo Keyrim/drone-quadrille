@@ -61,6 +61,15 @@ the core 168 MHz and the RNG 48 MHz. The buses run at:
 The reset handler of the node sets them, before `main()`
 ([startup.cpp](../../cpp/node/stm32f405/startup.cpp)).
 
+Three LEDs, each with a 150 ohms resistor to the ground. LED1 on PC13 and
+LED2 on PC14 are those of the software, lit by a high level: only one of the
+two works. TBD: which one; blocked by `led-board-check`, not run yet
+([manual tests](../process/tests.md#manual-tests)). The third, `LED_PWR`, only
+shows the 3.3 V. ST limits PC13 and PC14 to 3 mA and 2 MHz, and says not to
+light a LED from them
+([RM0090](https://www.st.com/resource/en/reference_manual/dm00031020-stm32f405-415-stm32f407-417-stm32f427-437-and-stm32f429-439-advanced-arm-based-32-bit-mcus-stmicroelectronics.pdf),
+the battery backup domain): the board goes over that limit.
+
 Programming and debug: SWD only, on the `Prog` header. BOOT0 is tied to
 ground, so the bootloader of the STM32 cannot be reached, and no USB is
 wired.

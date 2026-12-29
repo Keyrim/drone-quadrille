@@ -1,0 +1,11 @@
+# Same rules as the code of cpp/, except two that the code of the board cannot follow:
+# - the dereference of a fixed address: a register of the chip is one, by design;
+# - include-cleaner on the headers of CMSIS and FreeRTOS: a symbol comes from an internal header
+#   that depends on the compiler (cmsis_gcc_m.h with GCC, cmsis_clang_m.h with clang), which no
+#   code includes directly.
+InheritParentConfig: true
+Checks:
+  - -clang-analyzer-core.FixedAddressDereference
+CheckOptions: {
+        misc-include-cleaner.IgnoreHeaders: "bits/.*;stm32f4.*\\.h;system_stm32f4xx\\.h;core_cm4\\.h;cmsis_.*\\.h;FreeRTOS\\.h;FreeRTOSConfig\\.h;portmacro\\.h;projdefs\\.h;task\\.h;semphr\\.h;queue\\.h",
+    }

@@ -33,6 +33,14 @@ returns `true`: nothing in it can fail.
 ([abs_led_backend.hpp](../../../cpp/lib/led/include/led/services/abs_led_backend.hpp)): one call to
 take hold of it, one to light it or put it out.
 
+On the flight controller board, `GpioLedBackend`
+([gpio_led_backend.hpp](../../../cpp/lib/led/include/led/stm32f405/gpio_led_backend.hpp)) drives
+one of the two pins that have a [LED](../../hardware/hardware.md#flight-controller-board), given
+by the program: a push-pull output, high to light it. The LED is off from `start()`.
+
+The test program of `led` is `led-board-check`, on the board, described in
+[tests](../../process/tests.md#manual-tests).
+
 ## Inside
 
 ### The sequences
@@ -71,4 +79,8 @@ None.
 ## Risks
 
 - A sequence that starts in the middle of another may be miscounted once: the next group is right.
+- The LED of the flight controller board takes more from its pin than
+  [ST allows](../../hardware/hardware.md#flight-controller-board): the pin may weaken in time, and
+  the LED with it. So the flashes are short, and no sequence is a steady light. The other LED of
+  the board has the same limit.
 - Sequences given faster than a group lasts cannot be read.
