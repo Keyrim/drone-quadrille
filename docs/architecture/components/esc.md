@@ -199,14 +199,9 @@ A failure that repeats is logged when it starts and when it ends, never at each
 
 - The backend of the board is written from documents. On the
   [bench](../../process/tests.md#manual-tests), the frames that the chip reads on its own
-  pins, those that ask included, are those of this page, and the ESC follows the commands.
-  TBD: the lines during a reset and a flash, and once the processor is stuck; blocked by a
-  logic analyser on the bench.
-- The ESC has never answered. Asked on the
-  [bench](../../process/tests.md#manual-tests), powered, the motors stopped, it sent not one
-  byte: every report is empty. The port receives, but the line looks wired to nothing
-  ([hardware](../../hardware/hardware.md#wiring)). TBD: why; blocked by the check of that
-  wire, then, if it is good, of the settings of the ESC.
+  pins are those of this page, and the ESC follows them. The frames that ask were never
+  seen. TBD: those frames, and the lines during a reset and a flash, and once the processor
+  is stuck; blocked by a logic analyser on the bench.
 
 ## Rules not followed
 
@@ -222,7 +217,7 @@ A failure that repeats is logged when it starts and when it ends, never at each
   turn after its request goes to the next output: alone, it is kept as the report of
   that one; with the answer of that one, both are dropped, as their size is wrong. An
   ESC always late by one to two turns shifts every report by one output, with every answer counted valid.
-  TBD: how long the ESC takes to answer; blocked by its first [answer](#debt).
+  TBD: how long the ESC takes to answer; blocked by a measurement on the bench.
 - **A stuck processor** sends no frame. The reset that the
   [failsafe](../../specs/scenarios/failsafe.md#other-triggers) asks for then does not
   exist yet: no watchdog of the chip is started. Until it does, only the ESC can stop
@@ -252,12 +247,9 @@ A failure that repeats is logged when it starts and when it ends, never at each
 - **The request of the telemetry** changes two bits of a burst: they are set
   before its frame starts, by an interrupt of the frames or by `send()` in its
   critical section, and taken back in an interrupt once the frame is over, or just
-  before a late one is cut, which the DMA may still be reading.
-- **A request while a motor turns** was never sent to the ESC powered. While the turns of
-  the reports go on, the ESC is asked all the time, the drone in flight too. TBD: that
-  the motors turn as they do with no request; blocked by the `w` of
-  [the motors on the bench](../../process/tests.md#motors-on-the-bench), to be done before
-  the first flight.
+  before a late one is cut, which the DMA may still be reading. The frames that
+  ask are not seen on the lines. TBD: their bits; blocked by a measurement of the
+  lines on the bench.
 - `quadrille-esc-stm32f405` defines the handlers of DMA 1 stream 7 and of TIM6 in
   every program that makes the backend. A later user of one of them, in such a
   program, gets a link error.

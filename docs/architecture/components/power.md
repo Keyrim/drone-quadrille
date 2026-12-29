@@ -115,9 +115,6 @@ As built, in
 
 ## Debt
 
-- No voltage was ever read: [the ESC does not answer](esc.md#debt). Until it does, `power`
-  stays in `STARTING`, its group is empty, and the log tells it once. TBD; blocked by the
-  first answer of the ESC.
 - No warning and no critical threshold on the voltage, as the
   [specs](../../specs/scenarios/failsafe.md) ask. TBD; blocked by the first
   readings of the voltage.
@@ -134,4 +131,4 @@ None.
 - Each ESC measures with its own error: when one does not answer, the mean
   moves a little.
 - The voltage may be off from that of the battery. TBD: by how much; blocked
-  by the first [reading](#debt).
+  by a measurement on the bench.
