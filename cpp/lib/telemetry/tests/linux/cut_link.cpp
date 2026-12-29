@@ -1,6 +1,8 @@
 #include "cut_link.hpp"
 
 #include "datalink/models/transport_counters.hpp"
+#include "datalink/services/abs_bulk_link.hpp"
+#include "datalink/services/abs_bulk_listener.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/types/neighbour.hpp"
@@ -12,8 +14,9 @@
 namespace quadrille::telemetry
 {
 
-CutLink::CutLink(datalink::AbsLink &inner)
-    : m_inner(inner)
+CutLink::CutLink(datalink::AbsLink &inner, datalink::AbsBulkLink &innerBulk)
+    : m_inner(inner),
+      m_innerBulk(innerBulk)
 {
 }
 
@@ -79,6 +82,49 @@ void CutLink::onReceiveDue()
 {
     // Even while cut: the blocks it asks to give are dropped by onFrame().
     m_listener->onReceiveDue();
+}
+
+void CutLink::setBulkListener(datalink::AbsBulkListener *listener)
+{
+    m_bulkListener.store(listener); // before the inner link, which may call it at once
+    m_innerBulk.setBulkListener(listener == nullptr ? nullptr : this);
+}
+
+datalink::AbsLink::SendResult CutLink::sendBulk(datalink::Neighbour to,
+                                                std::span<const std::uint8_t> block)
+{
+    return m_cut.load() ? SendResult::OK : m_innerBulk.sendBulk(to, block);
+}
+
+datalink::AbsLink::SendResult CutLink::sendBulkAck(datalink::Neighbour to,
+                                                   std::span<const std::uint8_t> ack)
+{
+    return m_cut.load() ? SendResult::OK : m_innerBulk.sendBulkAck(to, ack);
+}
+
+std::span<std::uint8_t> CutLink::onBulkHeader(datalink::Neighbour from,
+                                              std::span<const std::uint8_t> header)
+{
+    datalink::AbsBulkListener *const listener = m_bulkListener.load();
+    return m_cut.load() || listener == nullptr ? std::span<std::uint8_t>{}
+                                               : listener->onBulkHeader(from, header);
+}
+
+void CutLink::onBulkPayload()
+{
+    if (datalink::AbsBulkListener *const listener = m_bulkListener.load(); listener != nullptr)
+    {
+        listener->onBulkPayload();
+    }
+}
+
+void CutLink::onBulkAck(datalink::Neighbour from, std::span<const std::uint8_t> ack)
+{
+    if (datalink::AbsBulkListener *const listener = m_bulkListener.load();
+        listener != nullptr && !m_cut.load())
+    {
+        listener->onBulkAck(from, ack);
+    }
 }
 
 } // namespace quadrille::telemetry

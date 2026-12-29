@@ -2,6 +2,7 @@
 
 #include <act_os/clock.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -17,17 +18,18 @@ class AbsSampleSink
 {
   public:
     /**
-     * @brief Keep a sample for the thread of telemetry, its counts written by the caller
+     * @brief Take a sample to send, its counts written by the caller
      * @param time The time of the sample, logical
      * @param group The index of its group
      * @param channels The channels of its group, at least 1
-     * @return The place of its counts, `channels` of them, to fill before the lock is released;
-     *         empty when no place is left, the sample then counted lost by the sink
+     * @return The place of its counts, two bytes for each of the `channels`, to fill with
+     *         writeCounts() before the lock is released; empty when no place is left, the sample
+     *         then counted lost by the sink
      * @note Never waits for datalink.
      */
-    virtual std::span<std::int16_t> reserve(act::os::Clock::time_point time,
-                                            std::uint8_t group,
-                                            std::uint8_t channels) = 0;
+    virtual std::span<std::byte> reserve(act::os::Clock::time_point time,
+                                         std::uint8_t group,
+                                         std::uint8_t channels) = 0;
 
     /**
      * @brief Count samples that were lost before a place was asked for them

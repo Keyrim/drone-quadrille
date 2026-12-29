@@ -1,4 +1,4 @@
-#include "datalink_fixture.hpp"
+#include "lanes_fixture.hpp"
 #include "owned_sample.hpp"
 
 #include "capture_log_sink.hpp"
@@ -6,10 +6,14 @@
 #include "recording_sample_sink.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/bulk_block.hpp"
+#include "datalink/models/bulk_counters.hpp"
 #include "datalink/models/datalink_counters.hpp"
+#include "datalink/models/reliable_counters.hpp"
 #include "datalink/models/reliable_receive_state.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/reliable_receiver.hpp"
 #include "datalink/services/reliable_sender.hpp"
 #include "datalink/services/reliable_sender_base.hpp"
@@ -17,8 +21,8 @@
 #include "datalink/types/take_result.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "telemetry.pb.h"
+#include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/models/rate_entry.hpp"
-#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
@@ -35,6 +39,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -55,8 +60,6 @@ namespace
     using SendResult = AbsTelemetryUplink::SendResult;
 
     constexpr std::size_t SLOTS = 4;
-    /** @brief The bytes of each of the two queues of the drone, those of the queues of the board */
-    constexpr std::size_t QUEUE_SIZE = 1152;
     constexpr std::uint32_t BIG_JUMP = 100'000;
     constexpr std::int16_t SATURATED = 32'767;
     constexpr std::int64_t SECOND_US = 1'000'000;
@@ -66,30 +69,27 @@ namespace
         return act::os::Clock::time_point{microseconds{us}};
     }
 
-    /** @brief Keeps the records of the ground takes */
+    /** @brief Keeps what the ground takes */
     class GroundTelemetry
     {
       public:
         GroundTelemetry(datalink::DatalinkManager &manager,
-                        std::span<datalink::ReliableReceiveState> sampleStreams,
+                        datalink::BulkLane &lane,
                         std::span<datalink::ReliableReceiveState> descriptionStreams)
-            : samplesReceiver(
-                  manager.receiveReliable<telemetry_Samples, &GroundTelemetry::onSamples>(
-                      *this, sampleStreams)),
-              descriptionsReceiver(
+            : descriptionsReceiver(
                   manager.receiveReliable<telemetry_Description, &GroundTelemetry::onDescription>(
                       *this, descriptionStreams))
         {
+            lane.deliverTo<&GroundTelemetry::onSamples>(*this);
         }
 
-        std::vector<telemetry_Samples> samples;          ///< The records of samples taken
+        std::vector<std::vector<std::uint8_t>> samples;  ///< The blocks of samples taken
         std::vector<telemetry_Description> descriptions; ///< The descriptions taken
 
       private:
-        datalink::TakeResult onSamples(datalink::NodeId /*source*/, const telemetry_Samples &record)
+        void onSamples(const datalink::BulkBlock &block)
         {
-            samples.push_back(record);
-            return datalink::TakeResult::OK;
+            samples.emplace_back(block.payload.begin(), block.payload.end());
         }
 
         datalink::TakeResult onDescription(datalink::NodeId /*source*/,
@@ -100,85 +100,86 @@ namespace
         }
 
       public:
-        datalink::ReliableReceiver samplesReceiver;      ///< Takes the samples
         datalink::ReliableReceiver descriptionsReceiver; ///< Takes the descriptions
     };
 
-    class DatalinkTelemetryTest : public datalink::DatalinkFixture
+    class DatalinkTelemetryTest : public LanesFixture<SLOTS>
     {
       protected:
-        datalink::ReliableReceiverBuffers<NODES> m_sampleStreams;
         datalink::ReliableReceiverBuffers<NODES> m_descriptionStreams;
-        datalink::ReliableSenderBuffers<1, SLOTS> m_sampleSlots;
         datalink::ReliableSenderBuffers<1, SLOTS> m_descriptionSlots;
     };
 
     TEST_F(DatalinkTelemetryTest, TheUplinkReachesTheBackend)
     {
-        GroundTelemetry ground{m_ground.manager,
-                               m_sampleStreams.streams(),
-                               m_descriptionStreams.streams()};
+        const GroundTelemetry ground{m_ground.manager,
+                                     m_groundLane,
+                                     m_descriptionStreams.streams()};
         advance(datalink::ANNOUNCE_PERIOD);
-        DatalinkTelemetryUplink uplink{m_drone.manager,
-                                       m_sampleSlots.storage(),
-                                       m_descriptionSlots.storage()};
+        DatalinkTelemetryUplink uplink{m_drone.manager, m_droneLane, m_descriptionSlots.storage()};
 
-        telemetry_Samples samples = telemetry_Samples_init_zero;
-        samples.start = 7;
-        samples.config = 3;
-        samples.lost = 2;
-        samples.first_time_us = -5;
-        samples.rows.size = 4;
-        const std::array<std::uint8_t, 4> rows{1, 2, 3, 4};
-        std::memcpy(samples.rows.bytes, rows.data(), rows.size());
+        const std::array<std::uint8_t, 4> bytes{1, 2, 3, 4};
         telemetry_Description description = telemetry_Description_init_zero;
         description.start = 7;
         description.groups = 1;
         std::memcpy(description.path, "imu.gyro", 8);
         description.natural_hz = 1000;
 
-        ASSERT_EQ(uplink.sendSamples(samples), SendResult::OK);
+        const std::span<std::uint8_t> place = uplink.openBlock();
+        ASSERT_EQ(place.size(), SAMPLE_BLOCK_SIZE);
+        std::ranges::copy(bytes, place.begin());
+        uplink.sealBlock(bytes.size());
         ASSERT_EQ(uplink.sendDescription(description), SendResult::OK);
         advance(datalink::RELIABLE_RETRY);
 
         ASSERT_EQ(ground.samples.size(), 1U);
-        EXPECT_EQ(ground.samples.front().start, 7U);
-        EXPECT_EQ(ground.samples.front().config, 3U);
-        EXPECT_EQ(ground.samples.front().lost, 2U);
-        EXPECT_EQ(ground.samples.front().first_time_us, -5);
-        ASSERT_EQ(ground.samples.front().rows.size, 4U);
-        EXPECT_EQ(std::memcmp(ground.samples.front().rows.bytes, rows.data(), rows.size()), 0);
+        EXPECT_EQ(ground.samples.front(), std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
         ASSERT_EQ(ground.descriptions.size(), 1U);
         EXPECT_STREQ(ground.descriptions.front().path, "imu.gyro");
         EXPECT_EQ(ground.descriptions.front().natural_hz, 1000U);
-        EXPECT_EQ(uplink.samplesCounters().refusedFull, 0U);
+        EXPECT_FALSE(uplink.isBehind());
     }
 
-    TEST_F(DatalinkTelemetryTest, AFullUplinkAnswersFull)
+    TEST_F(DatalinkTelemetryTest, AFullUplinkGivesNoBlock)
     {
-        datalink::ReliableSenderBuffers<1, 1> oneSample;
         datalink::ReliableSenderBuffers<1, 1> oneDescription;
-        // No receiver on the ground: nothing is acknowledged.
-        advance(datalink::ANNOUNCE_PERIOD);
-        DatalinkTelemetryUplink uplink{m_drone.manager,
-                                       oneSample.storage(),
-                                       oneDescription.storage()};
-        const telemetry_Samples samples = telemetry_Samples_init_zero;
+        // No ground heard: nothing leaves.
+        DatalinkTelemetryUplink uplink{m_drone.manager, m_droneLane, oneDescription.storage()};
         const telemetry_Description description = telemetry_Description_init_zero;
 
-        EXPECT_EQ(uplink.sendSamples(samples), SendResult::OK);
-        EXPECT_EQ(uplink.sendSamples(samples), SendResult::FULL);
-        EXPECT_EQ(uplink.samplesCounters().refusedFull, 1U);
+        for (std::size_t i = 0; i < SLOTS; ++i)
+        {
+            ASSERT_FALSE(uplink.openBlock().empty());
+            uplink.sealBlock(1);
+        }
+
+        EXPECT_TRUE(uplink.openBlock().empty());
+        advance(datalink::ANNOUNCE_PERIOD);
         EXPECT_EQ(uplink.sendDescription(description), SendResult::OK);
         EXPECT_EQ(uplink.sendDescription(description), SendResult::FULL);
+    }
+
+    TEST_F(DatalinkTelemetryTest, IsBehindPastHalfOfItsBlocks)
+    {
+        datalink::ReliableSenderBuffers<1, 1> oneDescription;
+        DatalinkTelemetryUplink uplink{m_drone.manager, m_droneLane, oneDescription.storage()};
+        std::vector<bool> behind;
+        for (std::size_t i = 0; i < SLOTS; ++i)
+        {
+            behind.push_back(uplink.isBehind());
+            static_cast<void>(uplink.openBlock());
+            uplink.sealBlock(1);
+        }
+        behind.push_back(uplink.isBehind());
+
+        EXPECT_EQ(behind, (std::vector<bool>{false, false, false, true, true}));
     }
 
     TEST_F(DatalinkTelemetryTest, AConfigOfTheBackendReachesTheManager)
     {
         FakeUplink fake;
         act::ao::ManualActiveObject<TelemetryEvent> events{TelemetryManager::QUEUE_CAPACITY};
-        SampleQueueBuffers<QUEUE_SIZE> queues;
-        TelemetryManager manager{m_clocks, m_drone.diag, events, fake, queues.storage(), 1, SLOTS};
+        TelemetryManager manager{m_clocks, m_drone.diag, events, fake, 1, SLOTS};
         ASSERT_TRUE(manager.init());
         events.start(manager);
         events.runUntilIdle();
@@ -264,10 +265,11 @@ namespace
         DatalinkTelemetry counts{m_tree.root(), 1};
         switchOn();
         const datalink::ReliableCounters none;
+        const datalink::BulkCounters nothing;
 
-        counts.publish(at(0), CountersWith(5), none, none);
-        counts.publish(at(SECOND_US), CountersWith(7), none, none);
-        counts.publish(at(2 * SECOND_US), CountersWith(7 + BIG_JUMP), none, none);
+        counts.publish(at(0), CountersWith(5), none, nothing);
+        counts.publish(at(SECOND_US), CountersWith(7), none, nothing);
+        counts.publish(at(2 * SECOND_US), CountersWith(7 + BIG_JUMP), none, nothing);
 
         // group 0 is datalink.link0.transport, the first channel droppedCobs
         EXPECT_EQ(countsOf(0, 5), (std::vector<std::int16_t>{5, 2, SATURATED}));
@@ -281,6 +283,7 @@ namespace
         const std::array<RateEntry, 1> entries{{{.path = "root", .hz = 1}}};
         EXPECT_TRUE(m_tree.applyRates(entries).changed);
         const datalink::ReliableCounters none;
+        const datalink::BulkCounters nothing;
 
         // Every 100 ms, the counter rising by 1: the gate of 1 Hz keeps the first and the one a
         // second after.
@@ -289,28 +292,24 @@ namespace
             counts.publish(at(static_cast<std::int64_t>(step) * 100'000),
                            CountersWith(step + 1),
                            none,
-                           none);
+                           nothing);
         }
 
         EXPECT_EQ(countsOf(0, 5), (std::vector<std::int16_t>{1, 10}));
     }
 
-    TEST_F(CountersTest, TheReliableGroupHoldsTheTwoSenders)
+    TEST_F(CountersTest, TheLastGroupsHoldTheLogsAndTheSamples)
     {
         DatalinkTelemetry counts{m_tree.root(), 1};
         switchOn();
         datalink::ReliableCounters logs;
-        datalink::ReliableCounters samples;
         logs.refusedFull = 3;
-        samples.refusedFull = 4;
 
-        counts.publish(at(0), datalink::DatalinkCounters{}, logs, samples);
+        counts.publish(at(0), datalink::DatalinkCounters{}, logs, {.sent = 20, .resent = 4});
 
-        ASSERT_EQ(m_sink.samples.size(), 4U);
-        const OwnedSample &reliable = m_sink.samples.back();
-        EXPECT_EQ(reliable.counts.size(), 2U);
-        EXPECT_EQ(reliable.counts.at(0), 3);
-        EXPECT_EQ(reliable.counts.at(1), 4);
+        ASSERT_EQ(m_sink.samples.size(), 5U);
+        EXPECT_EQ(m_sink.samples.at(3).counts, (std::vector<std::int16_t>{3}));
+        EXPECT_EQ(m_sink.samples.at(4).counts, (std::vector<std::int16_t>{20, 4}));
     }
 
     TEST_F(CountersTest, TwoLinksMakeTwoNodes)
@@ -318,11 +317,12 @@ namespace
         DatalinkTelemetry counts{m_tree.root(), 2};
         switchOn();
         const datalink::ReliableCounters none;
+        const datalink::BulkCounters nothing;
 
-        counts.publish(at(0), CountersWith(5), none, none);
+        counts.publish(at(0), CountersWith(5), none, nothing);
 
-        // link0.transport, link0.layer, link1.transport, link1.layer, node, reliable
-        ASSERT_EQ(m_sink.samples.size(), 6U);
+        // link0.transport, link0.layer, link1.transport, link1.layer, node, reliable, bulk
+        ASSERT_EQ(m_sink.samples.size(), 7U);
         EXPECT_EQ(m_sink.samples.at(0).counts.at(0), 5);
         EXPECT_EQ(m_sink.samples.at(1).counts.at(0), 5);
         EXPECT_EQ(m_sink.samples.at(2).counts.at(0), 6);

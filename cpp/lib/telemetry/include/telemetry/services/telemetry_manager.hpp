@@ -3,13 +3,10 @@
 #include "diag/services/logger.hpp"
 #include "telemetry.pb.h"
 #include "telemetry/constants/telemetry_constants.hpp"
-#include "telemetry/models/queued_sample.hpp"
 #include "telemetry/models/rate_entry.hpp"
-#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/models/telemetry_stats.hpp"
 #include "telemetry/services/abs_sample_sink.hpp"
 #include "telemetry/services/config_assembler.hpp"
-#include "telemetry/services/sample_queue.hpp"
 #include "telemetry/services/samples_packer.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/services/telemetry_tree.hpp"
@@ -43,18 +40,20 @@ namespace quadrille::telemetry
 class AbsTelemetryUplink;
 
 /**
- * @brief Telemetry of a drone: the tree where the components make their groups, the queue of the
- *        samples they keep, and the passes that pack them in records and send them through the
- *        uplink; it applies the configurations the ground sends, and describes the groups
+ * @brief Telemetry of a drone: the tree where the components make their groups, the block their
+ *        samples are written in, which goes through the uplink once full, and the passes that send
+ *        the rest; it applies the configurations the ground sends, and describes the groups
  *
+ * A component that publishes writes its sample itself in the block open of the uplink, and hands
+ * the block over when the sample does not fit: a sample is copied nowhere on the way to the link.
  * The handler of an active object it is given: the passes run in the thread of the object, which
- * does all the work of sending, and nothing else calls the uplink. A periodic timer of the system
+ * sends a block that waited FLUSH_PERIOD, and the descriptions. A periodic timer of the system
  * clock posts a pass every TELEMETRY_PERIOD; a configuration whole posts one at once. The lock of
- * telemetry guards the queue, the configuration being received, the counts and the count of the
- * groups; a pass holds it only to move them and to commit the rates to the tree (commitRates,
- * with the swap of the queues), never around a call of the uplink, of the walk of the tree that
- * plans the rates, or of the logger. A publication, and the datalink thread that takes a part of
- * a configuration, wait for it too.
+ * telemetry guards the block open, the configuration being received, the counts and the count of
+ * the groups; a pass holds it only to move them, to send the block, and to commit the rates to the
+ * tree (commitRates, with the block of the old ones sent), never around a description, the walk of
+ * the tree that plans the rates, or the logger. A publication, and the datalink thread that takes a
+ * part of a configuration, wait for it too.
  */
 class TelemetryManager : public act::foundation::AbsManager,
                          public act::ao::AbsActiveObjectHandler<TelemetryEvent>,
@@ -76,25 +75,22 @@ class TelemetryManager : public act::foundation::AbsManager,
   public:
     /**
      * @brief Constructor; nothing runs until init()
-     * @param clocks The timer managers: the system clock times the passes, the flush of a record,
-     *        the warnings of the samples lost and the longest send; each must outlive the manager
+     * @param clocks The timer managers: the system clock times the passes, the flush of a block
+     *        and the warnings of the samples lost; each must outlive the manager
      * @param diag The logs, which gives the logger `telemetry`; must outlive the manager
      * @param events The active object whose handler is the manager, of QUEUE_CAPACITY, started by
      *        the program once init() succeeded; must outlive the manager
-     * @param uplink Where the records go; must outlive the manager
-     * @param queues The memory of the two queues of samples, of a SampleQueueBuffers; must outlive
-     *        the manager
+     * @param uplink Where the samples and the descriptions go; must outlive the manager
      * @param start The number of this start of the drone
-     * @param sampleSlots The records the drone holds for a cut of the link, for the estimate of
-     *                    the time they hold
+     * @param sampleBlocks The blocks of samples the uplink holds, for the estimate of the time of
+     *                     a cut they hold
      */
     TelemetryManager(time::Clocks clocks,
                      diag::DiagManager &diag,
                      act::ao::AbsActiveObject<TelemetryEvent> &events,
                      AbsTelemetryUplink &uplink,
-                     SampleQueueStorage queues,
                      std::uint32_t start,
-                     std::size_t sampleSlots);
+                     std::size_t sampleBlocks);
 
     /** @brief Nothing special: the timer, the last member, waits for its call in progress */
     ~TelemetryManager() override = default;
@@ -204,14 +200,14 @@ class TelemetryManager : public act::foundation::AbsManager,
     /** @brief Run a pass, which applies the configuration @param whole The wake-up */
     void take(const TelemetryConfigWhole &whole);
 
-    /** @brief The pass: apply a configuration whole, pack the samples, send what is due */
+    /** @brief The pass: apply a configuration whole, send what is due */
     void pass();
 
-    /** @brief Give the place of a sample in the queue being filled, or count it lost when it does
-     *         not fit */
-    std::span<std::int16_t> reserve(act::os::Clock::time_point time,
-                                    std::uint8_t group,
-                                    std::uint8_t channels) override;
+    /** @brief Give the place of a sample in the block open, or in the next one when it does not
+     * fit; count it lost when the uplink has no block */
+    std::span<std::byte> reserve(act::os::Clock::time_point time,
+                                 std::uint8_t group,
+                                 std::uint8_t channels) override;
 
     /** @brief Count samples lost before a place was asked for them */
     void countLost(std::uint32_t samples) override;
@@ -219,20 +215,17 @@ class TelemetryManager : public act::foundation::AbsManager,
     /** @brief Take a whole configuration out of the assembler, if there is one @return Whether */
     [[nodiscard]] bool takeWholeConfig();
 
-    /** @brief Number the configuration just set, and describe the groups again */
+    /** @brief Send the block open; with the lock of telemetry held */
+    void sealBlock();
+
+    /** @brief Number the configuration just committed; with the lock of telemetry held */
+    void numberConfig();
+
+    /** @brief Describe the groups again, and log the configuration just set */
     void startConfig();
 
     /** @brief Log the groups on, and the time of a cut they hold */
     void logConfig();
-
-    /** @brief Pack the samples of a queue, then empty it */
-    void packQueue(std::size_t queue);
-
-    /** @brief Pack a sample, sending the record when it is full */
-    void pack(const QueuedSample &sample);
-
-    /** @brief Send the record being made, and begin another */
-    void sendRecord();
 
     /** @brief Send the parts of the descriptions not sent yet, until the uplink refuses one */
     void sendDescriptions();
@@ -255,7 +248,7 @@ class TelemetryManager : public act::foundation::AbsManager,
     AbsTelemetryUplink &m_uplink;
     diag::Logger m_logger;
     std::uint32_t m_start;
-    std::size_t m_sampleSlots;
+    std::size_t m_sampleBlocks;
     /** @brief The lock of telemetry: guards what the comments below say, and the count of the
      *         groups of the tree; before the tree, which is given it */
     mutable act::os::Mutex m_mutex;
@@ -269,9 +262,11 @@ class TelemetryManager : public act::foundation::AbsManager,
     std::atomic<bool> m_configWholeWaits{false};
 
     // Guarded by the lock of telemetry
-    std::array<SampleQueue, 2> m_queues; ///< One fills while the thread packs the other
-    std::size_t m_filling{0};            ///< The queue the groups fill
-    std::uint32_t m_pendingLost{0};
+    SamplesPacker m_packer;                     ///< The block open, in the uplink
+    act::os::Clock::time_point m_blockOpenedAt; ///< On the system clock
+    std::uint32_t m_config{0};                  ///< The number of the configuration applied
+    std::uint32_t m_pendingLost{0};    ///< Lost since the last block opened, for the next one
+    std::uint32_t m_lostUnreported{0}; ///< Lost since the last warning
     ConfigAssembler m_assembler;
     bool m_configWhole{false};
     TelemetryStats m_stats;
@@ -279,15 +274,10 @@ class TelemetryManager : public act::foundation::AbsManager,
     // Of the thread of the object only
     Applying m_applying;
     TelemetryTree::RatePlan m_plan;
-    SamplesPacker m_packer;
-    std::optional<act::os::Clock::time_point> m_firstSampleAt; ///< On the system clock
-    std::uint32_t m_lostCarry{0};
-    std::uint32_t m_lostUnreported{0};
     std::optional<act::os::Clock::time_point> m_lastLostWarning; ///< On the system clock
     std::uint8_t m_describeNext{0};                              ///< The next group to describe
     std::uint8_t m_describeFirst{0}; ///< The first channel of its next part
     bool m_configured{false};
-    std::uint32_t m_config{0};
 
     // The timer last: destroyed first, waiting for its call in progress, before what the call
     // uses.

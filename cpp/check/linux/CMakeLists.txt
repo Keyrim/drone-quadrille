@@ -25,6 +25,12 @@ target_link_libraries(telemetry-ground-check PRIVATE telemetry-linux-check)
 target_compile_definitions(telemetry-ground-check
     PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})
 
+# The ground of the check of the load of telemetry, against the same drones: a megabyte a second.
+quadrille_linux_executable(telemetry-load-check telemetry_load_check_main.cpp)
+target_link_libraries(telemetry-load-check PRIVATE telemetry-linux-check)
+target_compile_definitions(telemetry-load-check
+    PRIVATE QUADRILLE_DATALINK_PORT=${QUADRILLE_DATALINK_PORT})
+
 # The drone of the checks of telemetry on the laptop: the groups of the check, published each
 # millisecond, until a signal.
 quadrille_linux_executable(telemetry-sim-check telemetry_sim_check_main.cpp)

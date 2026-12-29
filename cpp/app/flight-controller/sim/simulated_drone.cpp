@@ -5,13 +5,17 @@
 #include "attitude/services/complementary_filter.hpp"
 #include "attitude/services/kalman_filter.hpp"
 #include "attitude/services/null_attitude_listener.hpp"
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
 #include "datalink/linux/udp_link.hpp"
+#include "datalink/models/bulk_buffers.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
+#include "datalink/services/abs_bulk_link.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id_text.hpp"
@@ -26,7 +30,6 @@
 #include "sim/services/sim_manager.hpp"
 #include "sim/types/link_state.hpp"
 #include "sim/utilities/describe.hpp"
-#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
@@ -73,12 +76,9 @@ namespace
     constexpr std::size_t RECEIVED = 64;
     /** @brief The lines kept while the backend is not heard, or has not acknowledged them */
     constexpr std::size_t KEPT_LINES = 256;
-    /** @brief The places of the records of samples kept while the backend is not heard, or has not
-     *         acknowledged them */
-    constexpr std::size_t TELEMETRY_SLOTS = 1024;
-    /** @brief The bytes of each of the two queues of the samples waiting to be packed: more than
-     *         the board, for the groups published at 1000 Hz */
-    constexpr std::size_t TELEMETRY_QUEUE_SIZE = 16384;
+    /** @brief The blocks of samples kept while the backend is not heard, or has not acknowledged
+     *         them */
+    constexpr std::size_t TELEMETRY_BLOCKS = quadrille::datalink::MAX_BULK_SLOTS;
     /** @brief The places of the records of descriptions kept the same way */
     constexpr std::size_t DESCRIPTION_SLOTS = 4;
     /** @brief The time between two publications of the counters of datalink, which is the time a
@@ -213,26 +213,29 @@ RunResult runSimulatedDrone(std::string_view program,
         return RunResult::FAILED;
     }
 
-    // The telemetry: the records go to the backend through two senders, the descriptions apart
-    // from the samples, and its configuration comes back through a receiver. Each is started once
+    // The telemetry: the samples go to the backend by the bulk lane, the descriptions through a
+    // sender, and its configuration comes back through a receiver. Each is started once
     // the one before it succeeded (CPP-21); datalink and its thread are stopped on a failure. Its
     // thread is made before it, which posts to it.
-    quadrille::datalink::ReliableSenderBuffers<1, TELEMETRY_SLOTS> sampleSlots;
+    const std::array<quadrille::datalink::AbsBulkLink *, 1> bulkLinks{&link};
+    quadrille::datalink::BulkBuffers<TELEMETRY_BLOCKS, 0> sampleBlocks;
+    quadrille::datalink::BulkLane samples{datalink,
+                                          bulkLinks,
+                                          sampleBlocks.storage(),
+                                          quadrille::datalink::BULK_UDP_RETRY};
     quadrille::datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
     quadrille::telemetry::DatalinkTelemetryUplink uplink{datalink,
-                                                         sampleSlots.storage(),
+                                                         samples,
                                                          descriptionSlots.storage()};
     act::ao::ActiveObject<quadrille::telemetry::TelemetryEvent,
                           quadrille::telemetry::TelemetryManager::QUEUE_CAPACITY>
         telemetryThread;
-    quadrille::telemetry::SampleQueueBuffers<TELEMETRY_QUEUE_SIZE> sampleQueues;
     quadrille::telemetry::TelemetryManager telemetry{clocks,
                                                      diag,
                                                      telemetryThread,
                                                      uplink,
-                                                     sampleQueues.storage(),
                                                      start,
-                                                     TELEMETRY_SLOTS};
+                                                     TELEMETRY_BLOCKS};
     if (!telemetry.init())
     {
         sim.stop();
@@ -332,7 +335,7 @@ RunResult runSimulatedDrone(std::string_view program,
             datalinkTelemetry.publish(clocks.logical.now(),
                                       datalink.counters(),
                                       groundSink.counters(),
-                                      uplink.samplesCounters());
+                                      samples.counters());
             if (beats % BEATS_PER_HEARTBEAT == 0)
             {
                 diag.rootLogger().debug() << "heartbeat " << beats / BEATS_PER_HEARTBEAT;

@@ -9,6 +9,7 @@
 #include <act_os/clock.hpp>
 #include <act_os/mutex.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -57,9 +58,9 @@ class SilentTelemetry final : private AbsSampleSink
      * @brief Keep nothing: no room is given
      * @return An empty span
      */
-    std::span<std::int16_t> reserve(act::os::Clock::time_point /*time*/,
-                                    std::uint8_t /*group*/,
-                                    std::uint8_t /*channels*/) override
+    std::span<std::byte> reserve(act::os::Clock::time_point /*time*/,
+                                 std::uint8_t /*group*/,
+                                 std::uint8_t /*channels*/) override
     {
         return {};
     }

@@ -8,6 +8,7 @@
 #include "telemetry/linux/abs_telemetry_writer.hpp"
 #include "telemetry/linux/ground_row.hpp"
 #include "telemetry/linux/start_info.hpp"
+#include "telemetry/services/samples_packer.hpp"
 #include "telemetry/services/samples_reader.hpp"
 
 #include <algorithm>
@@ -182,11 +183,11 @@ void StartStream::open()
     }
     m_state = State::OPEN;
     giveConfigs();
-    const std::vector<telemetry_Samples> held = std::move(m_held);
+    const std::vector<std::vector<std::uint8_t>> held = std::move(m_held);
     m_held.clear();
-    for (const telemetry_Samples &record : held)
+    for (const std::vector<std::uint8_t> &block : held)
     {
-        decode(record);
+        decode(block);
     }
 }
 
@@ -202,28 +203,28 @@ void StartStream::giveConfigs()
     }
 }
 
-void StartStream::takeSamples(const telemetry_Samples &samples)
+void StartStream::takeSamples(std::span<const std::uint8_t> block)
 {
     switch (m_state)
     {
         case State::WAITING:
-            if (m_held.size() < MAX_HELD_RECORDS)
+            if (m_held.size() < MAX_HELD_BLOCKS)
             {
-                m_held.push_back(samples);
+                m_held.emplace_back(block.begin(), block.end());
             }
             else
             {
                 if (m_dropped == 0)
                 {
                     m_logger.warning()
-                        << "records of the start " << m_start << " of node " << m_drone
-                        << " dropped: no description after " << MAX_HELD_RECORDS << " records";
+                        << "blocks of samples of the start " << m_start << " of node " << m_drone
+                        << " dropped: no description after " << MAX_HELD_BLOCKS << " blocks";
                 }
                 ++m_dropped;
             }
             break;
         case State::OPEN:
-            decode(samples);
+            decode(block);
             break;
         case State::FAILED:
         case State::CLOSED:
@@ -231,9 +232,10 @@ void StartStream::takeSamples(const telemetry_Samples &samples)
     }
 }
 
-void StartStream::decode(const telemetry_Samples &samples)
+void StartStream::decode(std::span<const std::uint8_t> block)
 {
-    SamplesReader reader{samples, m_channels};
+    SamplesReader reader{block, m_channels};
+    const SamplesPacker::Header header = reader.header();
     DecodedRow decoded;
     bool first = true;
     SamplesReader::ReadResult result = reader.next(decoded);
@@ -241,10 +243,10 @@ void StartStream::decode(const telemetry_Samples &samples)
     {
         GroundRow row;
         row.timeUs = decoded.timeUs;
-        row.config = samples.config;
+        row.config = header.config;
         if (first)
         {
-            row.lost = samples.lost + m_carriedLost;
+            row.lost = header.lost + m_carriedLost;
             m_carriedLost = 0;
             first = false;
         }
@@ -261,14 +263,14 @@ void StartStream::decode(const telemetry_Samples &samples)
     }
     if (result != SamplesReader::ReadResult::END && !m_loggedDecode)
     {
-        m_logger.warning() << "a record of the start " << m_start << " of node " << m_drone
-                           << " does not decode: dropped from the row where it breaks";
+        m_logger.warning() << "a block of samples of the start " << m_start << " of node "
+                           << m_drone << " does not decode: dropped from the row where it breaks";
         m_loggedDecode = true;
     }
     if (first)
     {
-        // No row to carry them: the next record tells the samples lost
-        m_carriedLost += samples.lost;
+        // No row to carry them: the next block tells the samples lost
+        m_carriedLost += header.lost;
     }
     write(m_reorder.takeReady());
 }
@@ -307,14 +309,15 @@ void StartStream::flush()
     }
     else if (m_state == State::WAITING && !m_held.empty())
     {
-        m_logger.warning() << m_held.size() << " records of the start " << m_start << " of node "
-                           << m_drone << " dropped: its description never came whole";
+        m_logger.warning() << m_held.size() << " blocks of samples of the start " << m_start
+                           << " of node " << m_drone
+                           << " dropped: its description never came whole";
     }
     m_held.clear();
     m_state = State::CLOSED;
 }
 
-std::uint32_t StartStream::recordsDropped() const
+std::uint32_t StartStream::blocksDropped() const
 {
     return m_dropped;
 }

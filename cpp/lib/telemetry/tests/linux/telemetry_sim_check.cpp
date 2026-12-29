@@ -4,14 +4,19 @@
 #include "telemetry_sim_check.hpp"
 
 #include "check_groups.hpp"
+#include "load_groups.hpp"
 
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
 #include "datalink/linux/udp_link.hpp"
+#include "datalink/models/bulk_buffers.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
+#include "datalink/services/abs_bulk_link.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id.hpp"
@@ -19,7 +24,6 @@
 #include "datalink/types/node_type.hpp"
 #include "diag/linux/stdout_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
-#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
@@ -56,13 +60,11 @@ namespace
     constexpr std::size_t IN_FLIGHT = 32;  ///< The DATA in flight to the ground: two windows
     /** @brief The blocks queued: each beacon of a node of the laptop comes once per interface */
     constexpr std::size_t RECEIVED = 64;
-    /** @brief The places of the records of samples kept while the ground is not heard, or has not
-     *         acknowledged them, as the board */
-    constexpr std::size_t TELEMETRY_SLOTS = 64;
-    /** @brief The bytes of each of the two queues of samples, as the board */
-    constexpr std::size_t TELEMETRY_QUEUE_SIZE = 1152;
+    /** @brief The blocks of samples kept while the ground is not heard, or has not acknowledged
+     *         them, as the board */
+    constexpr std::size_t TELEMETRY_BLOCKS = 8;
     /** @brief The places of the records of descriptions kept the same way */
-    constexpr std::size_t DESCRIPTION_SLOTS = 4;
+    constexpr std::size_t DESCRIPTION_SLOTS = 16;
     /** @brief The streams of the configuration: one per ground heard, so that a ground of the
      *         check started again finds one */
     constexpr std::size_t CONFIG_STREAMS = NODES;
@@ -87,11 +89,13 @@ namespace
     /**
      * @brief Publish the groups each millisecond, every cycle with its time, until told to stop
      * @param logical The logical clock, for the origin of the cycles
-     * @param groups The groups
+     * @param groups The groups of the check
+     * @param load The groups of the load
      * @param stopping Set to stop
      */
     void publishCycles(const act::timer::AbsTimerManager &logical,
                        CheckGroups &groups,
+                       LoadGroups &load,
                        const std::atomic<bool> &stopping)
     {
         // A whole second: the periods of the rates fall on whole milliseconds of the cycles
@@ -101,6 +105,8 @@ namespace
         for (std::uint32_t cycle = 0; !stopping.load(); ++cycle)
         {
             groups.publish(origin, cycle);
+            load.prepare(origin + std::chrono::milliseconds{cycle});
+            load.publishPrepared();
             std::this_thread::sleep_until(start + std::chrono::milliseconds{cycle + 1});
         }
     }
@@ -179,13 +185,16 @@ SimCheckResult runTelemetrySimCheck(std::uint16_t discoveryPort)
 
     // The telemetry, as the flight controller, its groups those of the check. Its thread is made
     // before it, which posts to it. datalink, then its thread, are stopped on a failure.
-    datalink::ReliableSenderBuffers<1, TELEMETRY_SLOTS> sampleSlots;
+    const std::array<datalink::AbsBulkLink *, 1> bulkLinks{&link};
+    datalink::BulkBuffers<TELEMETRY_BLOCKS, 0> sampleBlocks;
+    datalink::BulkLane samples{datalink,
+                               bulkLinks,
+                               sampleBlocks.storage(),
+                               datalink::BULK_UDP_RETRY};
     datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
-    DatalinkTelemetryUplink uplink{datalink, sampleSlots.storage(), descriptionSlots.storage()};
+    DatalinkTelemetryUplink uplink{datalink, samples, descriptionSlots.storage()};
     act::ao::ActiveObject<TelemetryEvent, TelemetryManager::QUEUE_CAPACITY> telemetryThread;
-    SampleQueueBuffers<TELEMETRY_QUEUE_SIZE> queues;
-    TelemetryManager
-        telemetry{clocks, diag, telemetryThread, uplink, queues.storage(), start, TELEMETRY_SLOTS};
+    TelemetryManager telemetry{clocks, diag, telemetryThread, uplink, start, TELEMETRY_BLOCKS};
     if (!telemetry.init())
     {
         datalink.stop();
@@ -205,6 +214,7 @@ SimCheckResult runTelemetrySimCheck(std::uint16_t discoveryPort)
     }
     // The groups are made before the configuration can come, which refuses a group made after.
     CheckGroups groups{telemetry.root()};
+    LoadGroups load{telemetry.root()};
     datalink::ReliableReceiverBuffers<CONFIG_STREAMS> configStreams;
     const TelemetryConfigReceiver configReceiver{datalink,
                                                  telemetry,
@@ -220,8 +230,9 @@ SimCheckResult runTelemetrySimCheck(std::uint16_t discoveryPort)
     // std::thread throws when the OS cannot make a thread (CPP-5): logged, and what started stops
     try
     {
-        publisher = std::thread{
-            [&clocks, &groups, &stopping] { publishCycles(clocks.logical, groups, stopping); }};
+        publisher = std::thread{[&clocks, &groups, &load, &stopping] {
+            publishCycles(clocks.logical, groups, load, stopping);
+        }};
     }
     catch (const std::system_error &error)
     {

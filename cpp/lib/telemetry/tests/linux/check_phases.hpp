@@ -34,9 +34,9 @@ struct CheckPhase
 /**
  * @brief Get the phases of the checks of telemetry, in their order: every group on, each at its
  *        own rate, every group off, a cut the drone holds, a cut it does not hold
- * @param shortened True for the lengths of the unit test, which holds 8 records of samples for a
- *                  cut; false for those of telemetry-ground-check, against a drone that holds
- *                  TELEMETRY_SLOTS
+ * @param shortened True for the lengths of the unit test, whose drone holds few blocks of samples
+ *                  for a cut; false for those of telemetry-ground-check, against
+ * telemetry-sim-check or the board
  * @return The phases
  */
 [[nodiscard]] std::vector<CheckPhase> checkPhases(bool shortened);

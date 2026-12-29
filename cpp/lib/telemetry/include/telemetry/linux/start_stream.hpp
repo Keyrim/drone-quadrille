@@ -13,26 +13,28 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace quadrille::telemetry
 {
 
 /**
- * @brief One start of one drone on the ground: keeps its descriptions, then turns its records
+ * @brief One start of one drone on the ground: keeps its descriptions, then turns its blocks
  *        into rows in order of time, and writes them
  * @note The description of a group comes in parts, in any order and under any configuration.
  *       Once every channel of every group came, the writer is opened with the groups, and given
- *       the rates of each configuration of which a part of every group came. A record that comes
- *       before is held, as it came, up to MAX_HELD_RECORDS, then decoded; past that it is
+ *       the rates of each configuration of which a part of every group came. A block that comes
+ *       before is held, as it came, up to MAX_HELD_BLOCKS, then decoded; past that it is
  *       dropped, counted and logged once. No datalink and no thread: the caller calls it from one
  *       thread at a time.
  */
 class StartStream
 {
   public:
-    /** @brief The most records of samples held while the description is not whole */
-    static constexpr std::size_t MAX_HELD_RECORDS = 1024;
+    /** @brief The most blocks of samples held while the description is not whole: 24 MB, over 20 s
+     *         at a megabyte a second; the description of 500 channels takes one to two */
+    static constexpr std::size_t MAX_HELD_BLOCKS = 16384;
 
     /**
      * @brief Constructor
@@ -56,11 +58,11 @@ class StartStream
     void takeDescription(const telemetry_Description &description);
 
     /**
-     * @brief Take a record of samples; a record that does not decode is logged once per start,
+     * @brief Take a block of samples; a block that does not decode is logged once per start,
      *        and dropped
-     * @param samples The record
+     * @param block Its bytes, copied when it is held
      */
-    void takeSamples(const telemetry_Samples &samples);
+    void takeSamples(std::span<const std::uint8_t> block);
 
     /** @brief Write every row held, and leave the writer open: the drone is lost */
     void writeHeld();
@@ -69,10 +71,10 @@ class StartStream
     void flush();
 
     /**
-     * @brief Count the records dropped for want of a description
-     * @return The records
+     * @brief Count the blocks dropped for want of a description
+     * @return The blocks
      */
-    [[nodiscard]] std::uint32_t recordsDropped() const;
+    [[nodiscard]] std::uint32_t blocksDropped() const;
 
   private:
     /** @brief Where the stream is */
@@ -110,14 +112,14 @@ class StartStream
     /** @brief Open the writer when no group misses a channel, and give the configurations whole */
     void advance();
 
-    /** @brief Open the writer, then decode the records held */
+    /** @brief Open the writer, then decode the blocks held */
     void open();
 
     /** @brief Tell the writer the configurations whole that it was not told */
     void giveConfigs();
 
-    /** @brief Turn a record into rows, held by the reorder, and write those that are ready */
-    void decode(const telemetry_Samples &samples);
+    /** @brief Turn a block into rows, held by the reorder, and write those that are ready */
+    void decode(std::span<const std::uint8_t> block);
 
     /** @brief Write rows, logging the first failure */
     void write(const std::vector<GroundRow> &rows);
@@ -131,11 +133,11 @@ class StartStream
     std::vector<std::optional<Group>> m_groups;     ///< By index; its size is the count of groups
     std::map<std::uint32_t, ConfigRates> m_configs; ///< By number of configuration
     std::array<std::uint8_t, MAX_GROUPS> m_channels{}; ///< The channels of each group
-    std::vector<telemetry_Samples> m_held;             ///< The records held, in order of arrival
+    std::vector<std::vector<std::uint8_t>> m_held;     ///< The blocks held, in order of arrival
     RowReorder m_reorder;
-    std::uint32_t m_carriedLost{0}; ///< Lost of records with no row, for the next row
-    std::uint32_t m_dropped{0};     ///< The records dropped for want of a description
-    bool m_loggedDecode{false};     ///< A record that does not decode was logged
+    std::uint32_t m_carriedLost{0}; ///< Lost of blocks with no row, for the next row
+    std::uint32_t m_dropped{0};     ///< The blocks dropped for want of a description
+    bool m_loggedDecode{false};     ///< A block that does not decode was logged
     bool m_loggedWrite{false};      ///< A failed write was logged
 };
 

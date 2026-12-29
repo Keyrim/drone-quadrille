@@ -14,13 +14,17 @@
 #include "baro/services/bmp581_backend.hpp"
 #include "baro/services/null_baro_listener.hpp"
 #include "baro/types/baro_event.hpp"
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
+#include "datalink/models/bulk_buffers.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
+#include "datalink/services/abs_bulk_link.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/stm32f405/hardware_identity.hpp"
 #include "datalink/stm32f405/usart1_link.hpp"
@@ -48,7 +52,6 @@
 #include "rc/services/ibus_backend.hpp"
 #include "rc/services/rc_manager.hpp"
 #include "rc/types/rc_event.hpp"
-#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
@@ -91,11 +94,9 @@ constexpr std::size_t IN_FLIGHT = quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBO
 constexpr std::size_t RECEIVED = 2 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBOUR;
 /** @brief The lines kept while the backend is not heard, or has not acknowledged them */
 constexpr std::size_t KEPT_LINES = 64;
-/** @brief The places of the records of samples kept while the backend is not heard, or has not
- *         acknowledged them */
-constexpr std::size_t TELEMETRY_SLOTS = 64;
-/** @brief The bytes of each of the two queues of the samples waiting to be packed */
-constexpr std::size_t TELEMETRY_QUEUE_SIZE = 1152;
+/** @brief The blocks of samples kept while the backend is not heard, or has not acknowledged them:
+ *         18 KB, 17 ms at a megabyte a second */
+constexpr std::size_t TELEMETRY_BLOCKS = 12;
 /** @brief The places of the records of descriptions kept the same way */
 constexpr std::size_t DESCRIPTION_SLOTS = 4;
 /** @brief The time between two publications of the counters of datalink */
@@ -191,8 +192,7 @@ std::optional<quadrille::datalink::DatalinkManager> datalinkManager;
 quadrille::datalink::ReliableSenderBuffers<1, KEPT_LINES> lines;
 /** @brief Made by the start-up task, once datalink is started */
 std::optional<quadrille::diag::GroundLogSink> groundSink;
-quadrille::datalink::ReliableSenderBuffers<1, TELEMETRY_SLOTS> sampleSlots;
-quadrille::telemetry::SampleQueueBuffers<TELEMETRY_QUEUE_SIZE> sampleQueues;
+quadrille::datalink::BulkBuffers<TELEMETRY_BLOCKS, 0> sampleBlocks;
 quadrille::datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
 act::ao::ActiveObject<quadrille::telemetry::TelemetryEvent,
                       quadrille::telemetry::TelemetryManager::QUEUE_CAPACITY>
@@ -200,6 +200,7 @@ act::ao::ActiveObject<quadrille::telemetry::TelemetryEvent,
 act::os::ThreadStack<TELEMETRY_STACK_BYTES> telemetryStack;
 quadrille::datalink::ReliableReceiverBuffers<NODES> configStreams;
 /** @brief Made by the start-up task, once the sink of the ground is added */
+std::optional<quadrille::datalink::BulkLane> samples;
 std::optional<quadrille::telemetry::DatalinkTelemetryUplink> uplink;
 std::optional<quadrille::telemetry::TelemetryManager> telemetryManager;
 std::optional<quadrille::telemetry::DatalinkTelemetry> datalinkTelemetry;
@@ -263,6 +264,8 @@ StaticTask_t startTaskBuffer{};
 /** @brief The one link of the board: the UART towards the gateway of the Wi-Fi module */
 const std::array<quadrille::datalink::LinkConfig, 1> links{
     {{.link = &uartLink, .timing = quadrille::datalink::UART_TIMING}}};
+/** @brief The links of the bulk lane, in the order of `links` */
+const std::array<quadrille::datalink::AbsBulkLink *, 1> bulkLinks{&uartLink};
 
 /** @brief What startComponents() answers */
 enum class StartComponentsResult : std::uint8_t
@@ -425,18 +428,21 @@ void startProgram()
         return;
     }
 
-    // The telemetry: its records go to the backend through two senders, and its configuration
-    // comes back through a receiver.
+    // The telemetry: its samples go to the backend by the bulk lane, its descriptions through a
+    // sender, and its configuration comes back through a receiver.
     quadrille::telemetry::DatalinkTelemetryUplink &telemetryUplink =
-        uplink.emplace(datalink, sampleSlots.storage(), descriptionSlots.storage());
-    quadrille::telemetry::TelemetryManager &telemetry =
-        telemetryManager.emplace(clocks,
-                                 diagManager,
-                                 telemetryThread,
-                                 telemetryUplink,
-                                 sampleQueues.storage(),
-                                 self.start,
-                                 TELEMETRY_SLOTS);
+        uplink.emplace(datalink,
+                       samples.emplace(datalink,
+                                       bulkLinks,
+                                       sampleBlocks.storage(),
+                                       quadrille::datalink::BULK_UART_RETRY),
+                       descriptionSlots.storage());
+    quadrille::telemetry::TelemetryManager &telemetry = telemetryManager.emplace(clocks,
+                                                                                 diagManager,
+                                                                                 telemetryThread,
+                                                                                 telemetryUplink,
+                                                                                 self.start,
+                                                                                 TELEMETRY_BLOCKS);
     if (!telemetry.init())
     {
         datalink.stop();
@@ -464,14 +470,14 @@ void startProgram()
 void publishCounters()
 {
     if (!datalinkTelemetry.has_value() || !datalinkManager.has_value() || !groundSink.has_value() ||
-        !uplink.has_value())
+        !samples.has_value())
     {
         return;
     }
     datalinkTelemetry->publish(clocks.logical.now(),
                                datalinkManager->counters(),
                                groundSink->counters(),
-                               uplink->samplesCounters());
+                               samples->counters());
 }
 
 /** @brief Log how many frames of the ESC were lost since the start, late ones and errors of the

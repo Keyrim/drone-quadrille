@@ -1,9 +1,8 @@
-#include "datalink_fixture.hpp"
-
 #include "check_groups.hpp"
 #include "check_phases.hpp"
 #include "check_verdict.hpp"
 #include "check_writer_factory.hpp"
+#include "lanes_fixture.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
@@ -16,7 +15,6 @@
 #include "telemetry/linux/start_info.hpp"
 #include "telemetry/linux/telemetry_config_store.hpp"
 #include "telemetry/linux/telemetry_receiver.hpp"
-#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
@@ -42,13 +40,11 @@ namespace quadrille::telemetry
 namespace
 {
 
-    /** @brief The records of samples the drone holds for a cut: the short cut of the shortened
+    /** @brief The blocks of samples the drone holds for a cut: the short cut of the shortened
      *         phases fits in them at 100 Hz, the long cut does not */
-    constexpr std::size_t SAMPLE_SLOTS = 8;
+    constexpr std::size_t SAMPLE_BLOCKS = 3;
     /** @brief The records of descriptions the drone holds, as its programs */
     constexpr std::size_t DESCRIPTION_SLOTS = 4;
-    /** @brief The bytes of each of the two queues of the drone, those of the queues of the board */
-    constexpr std::size_t QUEUE_SIZE = 1152;
     /** @brief The places of the sender of the configuration per drone, as the backend */
     constexpr std::size_t CONFIG_SLOTS = 18;
     /** @brief The longest a configuration takes from its setting to its description */
@@ -136,14 +132,14 @@ namespace
      *        of the check each millisecond, the ground sets the configurations of the phases and
      *        checks every row, the link of the drone cut by the phases
      */
-    class CheckScenarioTest : public datalink::DatalinkFixture
+    class CheckScenarioTest : public LanesFixture<SAMPLE_BLOCKS>
     {
       protected:
         /** @brief Start the receiver of the ground, then the telemetry of the drone and its
          *         receiver of the configuration, the groups made before; let the nodes appear */
         void SetUp() override
         {
-            DatalinkFixture::SetUp();
+            LanesFixture<SAMPLE_BLOCKS>::SetUp();
             if (HasFatalFailure())
             {
                 return;
@@ -151,10 +147,10 @@ namespace
             m_storeEvents.start(m_store);
             m_storeEvents.runUntilIdle();
             m_receiver.emplace(m_ground.manager,
+                               m_groundLane,
                                m_ground.diag,
                                writers(),
-                               m_descriptionStreams.streams(),
-                               m_sampleStreams.streams());
+                               m_descriptionStreams.streams());
             ASSERT_TRUE(m_telemetry.init());
             m_events.start(m_telemetry);
             m_events.runUntilIdle();
@@ -200,9 +196,8 @@ namespace
                 {
                     appliedAfter = elapsed;
                 }
-                m_drone.link().setDown(phase.cutFor > act::os::Clock::duration{} &&
-                                       elapsed >= phase.cutAt &&
-                                       elapsed < phase.cutAt + phase.cutFor);
+                setLinkDown(phase.cutFor > act::os::Clock::duration{} && elapsed >= phase.cutAt &&
+                            elapsed < phase.cutAt + phase.cutFor);
                 step();
             }
             return appliedAfter;
@@ -248,18 +243,11 @@ namespace
         /** @brief The thread of telemetry, run by the test; before the manager, which posts to
          *         it */
         act::ao::ManualActiveObject<TelemetryEvent> m_events{TelemetryManager::QUEUE_CAPACITY};
-        datalink::ReliableSenderBuffers<1, SAMPLE_SLOTS> m_sampleSlots;
         datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> m_descriptionSlots;
         DatalinkTelemetryUplink m_uplink{
-            m_drone.manager, m_sampleSlots.storage(), m_descriptionSlots.storage()};
-        SampleQueueBuffers<QUEUE_SIZE> m_queues;
-        TelemetryManager m_telemetry{m_clocks,
-                                     m_drone.diag,
-                                     m_events,
-                                     m_uplink,
-                                     m_queues.storage(),
-                                     FIRST_START,
-                                     SAMPLE_SLOTS};
+            m_drone.manager, m_droneLane, m_descriptionSlots.storage()};
+        TelemetryManager m_telemetry{
+            m_clocks, m_drone.diag, m_events, m_uplink, FIRST_START, SAMPLE_BLOCKS};
         CheckGroups m_groups{m_telemetry.root()};
         std::uint32_t m_cycle{0}; ///< The next cycle published
         datalink::ReliableReceiverBuffers<NODES> m_configStreams;
@@ -267,7 +255,6 @@ namespace
 
         // The ground
         datalink::ReliableReceiverBuffers<NODES> m_descriptionStreams;
-        datalink::ReliableReceiverBuffers<NODES> m_sampleStreams;
         datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> m_configSlots;
         /** @brief The thread of the store, run by the test; before the store, which posts to it */
         act::ao::ManualActiveObject<ConfigStoreEvent> m_storeEvents{

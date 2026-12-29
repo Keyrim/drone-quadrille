@@ -9,7 +9,6 @@ add_library(quadrille-telemetry STATIC
     src/services/config_assembler.cpp
     src/services/datalink_telemetry.cpp
     src/services/datalink_telemetry_uplink.cpp
-    src/services/sample_queue.cpp
     src/services/samples_packer.cpp
     src/services/sample_gate.cpp
     src/services/samples_reader.cpp
@@ -21,6 +20,14 @@ add_library(quadrille-telemetry STATIC
     src/utilities/counts.cpp
     src/utilities/seconds_held.cpp
     src/utilities/telemetry_path.cpp
+)
+# A sample is written and sent within the call of the component that publishes it, up to half a
+# million values a second on the board: what runs per value is optimised in the Debug build too.
+set_source_files_properties(
+    src/services/samples_packer.cpp
+    src/services/telemetry_group.cpp
+    src/utilities/counts.cpp
+    PROPERTIES COMPILE_OPTIONS "-O2"
 )
 quadrille_nanopb(quadrille-telemetry PROTOS proto/telemetry.proto)
 target_include_directories(quadrille-telemetry PUBLIC include PRIVATE src)
@@ -37,8 +44,10 @@ target_link_libraries(telemetry-test-support INTERFACE quadrille-telemetry)
 
 if(QUADRILLE_NODE STREQUAL "linux" OR QUADRILLE_NODE STREQUAL "stm32f405")
     # The groups the test programs of the drone publish, each channel a known function of the time
-    # of its sample, which the ground checks.
-    add_library(telemetry-check STATIC tests/check/check_groups.cpp)
+    # of its sample, which the ground checks, and those of the load.
+    add_library(telemetry-check STATIC tests/check/check_groups.cpp tests/check/load_groups.cpp)
+    # Half a million values a second, computed by the board that is measured.
+    set_source_files_properties(tests/check/load_groups.cpp PROPERTIES COMPILE_OPTIONS "-O2")
     target_include_directories(telemetry-check PUBLIC tests/check)
     target_link_libraries(telemetry-check
         PUBLIC quadrille-telemetry
@@ -69,14 +78,17 @@ if(QUADRILLE_NODE STREQUAL "linux")
     )
 
     # The checks of telemetry on the laptop: the phases the ground plays, the verdict on its rows,
-    # the link it cuts, and the two test programs, telemetry-ground-check and telemetry-sim-check.
+    # the link it cuts, the tally of the load, and the three test programs, telemetry-ground-check,
+    # telemetry-load-check and telemetry-sim-check.
     add_library(telemetry-linux-check STATIC
         tests/linux/check_phases.cpp
         tests/linux/check_verdict.cpp
         tests/linux/check_writer.cpp
         tests/linux/check_writer_factory.cpp
         tests/linux/cut_link.cpp
+        tests/linux/load_tally.cpp
         tests/linux/telemetry_ground_check.cpp
+        tests/linux/telemetry_load_check.cpp
         tests/linux/telemetry_sim_check.cpp
     )
     target_include_directories(telemetry-linux-check PUBLIC tests/linux)
@@ -94,8 +106,8 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_csv_telemetry_writer.cpp
             tests/test_datalink_telemetry.cpp
             tests/test_ground_config.cpp
+            tests/test_load_tally.cpp
             tests/test_row_reorder.cpp
-            tests/test_sample_queue.cpp
             tests/test_samples_packer.cpp
             tests/test_start_stream.cpp
             tests/test_telemetry_manager.cpp

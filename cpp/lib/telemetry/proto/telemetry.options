@@ -15,5 +15,3 @@ telemetry.Description.channel_count int_size:IS_8
 telemetry.Description.first_channel int_size:IS_8
 telemetry.Channel.name max_size:17
 telemetry.Channel.unit max_size:9
-telemetry.Samples msgid:19
-telemetry.Samples.rows max_size:160

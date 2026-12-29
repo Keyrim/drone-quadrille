@@ -1,37 +1,46 @@
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 
-#include "datalink/models/reliable_counters.hpp"
 #include "datalink/models/reliable_sender_storage.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/reliable_sender_base.hpp"
 #include "datalink/types/node_type.hpp"
 #include "telemetry.pb.h"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
 namespace quadrille::telemetry
 {
 
 DatalinkTelemetryUplink::DatalinkTelemetryUplink(datalink::DatalinkManager &datalink,
-                                                 datalink::ReliableSenderStorage samples,
+                                                 datalink::BulkLane &samples,
                                                  datalink::ReliableSenderStorage descriptions)
-    : m_samples(datalink, datalink::NodeType::BACKEND, samples),
+    : m_samples(samples),
       m_descriptions(datalink, datalink::NodeType::BACKEND, descriptions)
 {
 }
 
-AbsTelemetryUplink::SendResult DatalinkTelemetryUplink::sendSamples(const telemetry_Samples &record)
+std::span<std::uint8_t> DatalinkTelemetryUplink::openBlock()
 {
-    return Result(m_samples.send(record));
+    return m_samples.open();
+}
+
+void DatalinkTelemetryUplink::sealBlock(std::size_t size)
+{
+    m_samples.seal(size);
+}
+
+bool DatalinkTelemetryUplink::isBehind() const
+{
+    return m_samples.held() > m_samples.capacity() / 2;
 }
 
 AbsTelemetryUplink::SendResult DatalinkTelemetryUplink::sendDescription(
     const telemetry_Description &record)
 {
     return Result(m_descriptions.send(record));
-}
-
-datalink::ReliableCounters DatalinkTelemetryUplink::samplesCounters() const
-{
-    return m_samples.counters();
 }
 
 AbsTelemetryUplink::SendResult DatalinkTelemetryUplink::Result(datalink::ReliableSendResult result)

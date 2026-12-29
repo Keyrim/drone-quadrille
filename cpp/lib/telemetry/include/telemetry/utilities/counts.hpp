@@ -1,6 +1,10 @@
 #pragma once
 
+#include "telemetry/models/channel_spec.hpp"
+
+#include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace quadrille::telemetry
 {
@@ -14,6 +18,17 @@ namespace quadrille::telemetry
  * @return The count, saturated at the bounds of std::int16_t; 0 for a NaN
  */
 [[nodiscard]] std::int16_t toCount(float value, float scale, float offset);
+
+/**
+ * @brief Writes the counts of the values of a sample
+ * @param values One value per channel
+ * @param channels The channels, as many
+ * @param out Where the counts are written, CHANNEL_COUNT_SIZE bytes each, little-endian, with no
+ *            alignment; as many as the channels, or empty to write none
+ */
+void writeCounts(std::span<const float> values,
+                 std::span<const ChannelSpec> channels,
+                 std::span<std::byte> out);
 
 /**
  * @brief The value of a count

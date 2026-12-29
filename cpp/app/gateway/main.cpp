@@ -1,15 +1,19 @@
 // gateway: carries the drone data between the flight controller board and the Wi-Fi network. Its
 // logs go to the USB serial port, and to the backend by the reliable delivery.
 
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/esp32c3/esp_uart_link.hpp"
 #include "datalink/esp32c3/esp_udp_link.hpp"
 #include "datalink/esp32c3/hardware_identity.hpp"
+#include "datalink/models/bulk_buffers.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
+#include "datalink/services/abs_bulk_link.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id_text.hpp"
@@ -65,6 +69,13 @@ constexpr std::size_t IN_FLIGHT = 2 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEI
 constexpr std::size_t RECEIVED = 4 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBOUR;
 /** @brief The lines kept while the backend is not heard, or has not acknowledged them */
 constexpr std::size_t KEPT_LINES = 64;
+
+/** @brief The blocks of the bulk lane held until the backend acknowledges them: 58 KB, 55 ms at a
+ *         megabyte a second, for the pauses of the Wi-Fi */
+constexpr std::size_t RELAYED_BLOCKS = 40;
+/** @brief The nodes whose blocks are relayed at once: the flight controller board, and the one it
+ *         was before, when another is plugged */
+constexpr std::size_t RELAYED_ORIGINS = 2;
 
 // The program lives as long as the module runs: its objects are static. app_main() makes the
 // others in their turn.
@@ -150,6 +161,14 @@ extern "C" void app_main()
     datalinkThread.start(
         datalink,
         {.name = "datalink", .priority = DATALINK_PRIORITY, .stack = datalinkStack});
+
+    // The bulk lane, which relays the samples of telemetry, over the same links in the same order.
+    static const std::array<quadrille::datalink::AbsBulkLink *, 2> bulkLinks{&uartLink, &udpLink};
+    static quadrille::datalink::BulkBuffers<RELAYED_BLOCKS, RELAYED_ORIGINS> relayedBlocks;
+    static const quadrille::datalink::BulkLane bulkLane{datalink,
+                                                        bulkLinks,
+                                                        relayedBlocks.storage(),
+                                                        quadrille::datalink::BULK_UDP_RETRY};
 
     // The lines go to the backend too, kept until it acknowledges them. Without the sink,
     // datalink runs on: it relays the drone data.

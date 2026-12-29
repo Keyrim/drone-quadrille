@@ -15,7 +15,6 @@
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <mutex>
@@ -162,8 +161,8 @@ bool TelemetryGroup::publish(act::os::Clock::time_point time, std::span<const fl
     {
         return false;
     }
-    // The sample is decided and queued under one hold of the lock: a configuration is set under
-    // the lock too, so that the sample is kept by the rates of the configuration it is queued in.
+    // The sample is decided and packed under one hold of the lock: a configuration is set under
+    // the lock too, so that the sample is kept by the rates of the configuration of its block.
     const std::lock_guard lock{m_tree.m_mutex};
     return publishLocked(time, values);
 }
@@ -181,13 +180,9 @@ bool TelemetryGroup::publishLocked(act::os::Clock::time_point time, std::span<co
     }
 
     // Empty when there is no place: the sink then counted the sample lost
-    const std::span<std::int16_t> counts =
-        m_tree.m_sink.reserve(time, m_index, static_cast<std::uint8_t>(m_channels.size()));
-    for (std::size_t channel = 0; channel < counts.size(); ++channel)
-    {
-        const ChannelSpec &spec = m_channels[channel];
-        counts[channel] = toCount(values[channel], spec.scale, spec.offset);
-    }
+    writeCounts(values,
+                m_channels,
+                m_tree.m_sink.reserve(time, m_index, static_cast<std::uint8_t>(m_channels.size())));
     return true;
 }
 
