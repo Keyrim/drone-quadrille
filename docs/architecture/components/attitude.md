@@ -460,6 +460,25 @@ turn come with it, at that time too.
 | `attitude.setpoint` | `throttle`                                             | None    | 1000 Hz      | 0.0001 | 0      |
 | `attitude.thrusts`  | `front_right`, `rear_left`, `front_left`, `rear_right` | None    | 1000 Hz      | 0.0001 | 0      |
 
+What is inside the loop comes at the same time, to tune it:
+
+| Group                  | Channels                              | Unit    | Natural rate | Scale   |
+| ---------------------- | ------------------------------------- | ------- | ------------ | ------- |
+| `attitude.orientation` | `w`, `x`, `y`, `z`                    | None    | 1000 Hz      | 0.00005 |
+| `attitude.offset`      | `x`, `y`, `z`                         | `rad/s` | 1000 Hz      | 0.00001 |
+| `attitude.control`     | `p_x`, `p_y`, `p_z`                   | None    | 1000 Hz      | 0.0001  |
+| `attitude.control`     | `i_x`, `i_y`, `i_z`, `d_x` to `d_z`   | None    | 1000 Hz      | 0.00002 |
+| `attitude.loop`        | `period`, `latency`                   | `us`    | 1000 Hz      | 1       |
+
+- `orientation` is the quaternion, and `offset` what [the filter](#the-filter) learnt of the
+  gyroscope.
+- `control` has the three terms of [the control](#the-control), each as the demand that it adds
+  around the axis, signs included. With the torque of the spin, their sum is the demand given to
+  [the mix](#the-mix). They are 0 while the motors are cut, as the control is held at its start.
+- `loop` has the time since the attitude before, and that from the sample to the thrusts given to
+  `motor`. The first attitude after a loss has no sample. The latency is a measure on the logical
+  clock, not a timeout: in simulation, where that clock stands still during a turn, it is 0.
+
 Asked for angles only, the group `attitude.wanted.angles` has them, `roll` and `pitch`, with the
 unit, the scale and the signs of `attitude.angles`, and at its time: to compare one with the other.
 `attitude.setpoint` holds what the control was given, so the rates of
