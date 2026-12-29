@@ -62,8 +62,7 @@ The reset handler of the node sets them, before `main()`
 ([startup.cpp](../../cpp/node/stm32f405/startup.cpp)).
 
 Three LEDs, each with a 150 ohms resistor to the ground. LED1 on PC13 and
-LED2 on PC14 are those of the software, lit by a high level: only one of the
-two works. TBD: which one; blocked by `led-board-check`, not run yet
+LED2 on PC14 are those of the software, lit by a high level: only LED1 works
 ([manual tests](../process/tests.md#manual-tests)). The third, `LED_PWR`, only
 shows the 3.3 V. ST limits PC13 and PC14 to 3 mA and 2 MHz, and says not to
 light a LED from them

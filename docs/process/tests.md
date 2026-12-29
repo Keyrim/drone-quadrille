@@ -753,6 +753,17 @@ processor are of a temporary build that reads them, with the example YAML file a
 | Stacks                                      | Free, at least, of 1024 words: 783 for `imu`, 616 for `attitude`, 713 for `baro`, 458 for `datalink`, 598 for `rc`, with a refusal and an arming of `flight`. The timers: 159 words of 256. `telemetry` and the start-up task: [telemetry](../architecture/components/telemetry.md#the-memory-on-the-board).                        |
 | Not checked                                 | The radio out of range, then back, the arm switch on. The lines of the ESC at the logic analyser.                                                                                                                                                                                                                                   |
 
+What the bench measured of [the LED](#manual-tests), on 2026-12-29, on commit `fdbd723`, the ESC
+not powered, the radio on and the propellers removed:
+
+| Check                                   | Measured                                                                                                                                                             |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `led-board-check`                       | The LED of PC13 plays the five sequences, each told from the others at first sight. That of PC14 does not light.                                                     |
+| The states of `flight-controller-board` | Each one seen on the LED, as [hmi](../architecture/components/hmi.md#what-the-led-says) says. 22 armings, all in acro, the shortest time between two 0.18 s.         |
+| Stack of the object of `led`            | Free, at least: 163 words of 256, after 205 s, these armings and two unplugs of the GY-86.                                                                           |
+| The samples of `attitude`, over 205 s   | None written over.                                                                                                                                                   |
+| Not checked                             | On this commit, the refusals, angle, the cuts by the radio and by the GY-86, and the link back: [the arming](#the-arming-on-the-bench) has them on `11b87e0`, above. |
+
 What was measured of `flight-controller-sim`, on 2026-12-22, on commit `fa21ad1`, in
 Gazebo without its window, over a flight of 37 s with the example YAML file:
 
