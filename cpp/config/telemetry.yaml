@@ -20,9 +20,19 @@ flight: 50
 # The node attitude: the groups angles, rate, setpoint and thrusts, and wanted.angles, published in
 # angle only (1000 Hz at most).
 attitude: 50
+# What is inside the loop of attitude, to tune it: the quaternion, the offset learnt of the
+# gyroscope, the terms P, I and D of the control, and the period and the latency of the turns
+# (1000 Hz at most). Off: at 50, the board would hold 1.5 s of a cut of the link, not 2.4 s.
+attitude.orientation: 0
+attitude.offset: 0
+attitude.control: 0
+attitude.loop: 0
 # The node sim: the groups angles, rate, position and velocity, the exact state of the drone in
 # Gazebo (1000 Hz at most). At the rate of attitude, for both to be on the same rows. In simulation
 # only: the board logs that it names no node, and ignores it.
 sim: 50
 # The counters of datalink, at most 10 Hz, its natural rate; 10 gives about 10 rows a second.
 datalink: 0
+# The share of the processor that each task of the board takes, in percent, at most 10 Hz. On the
+# board only: the simulated drone logs that it names no node, and ignores it.
+processor: 0

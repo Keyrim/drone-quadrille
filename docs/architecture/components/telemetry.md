@@ -328,16 +328,32 @@ each second; in simulation, the main loop of the program,
 between two waits for the signal that stops it. The counters are
 [datalink's own](datalink.md#the-counters).
 
+### The share of the processor
+
+`ProcessorTelemetry`
+([processor_telemetry.hpp](../../../cpp/lib/telemetry/include/telemetry/services/processor_telemetry.hpp))
+makes the group `processor`, a channel per task: the share of the processor that
+the task took since the sample kept before, in percent, at `NATURAL_HZ` natural.
+It is given the counters, so it knows neither the kernel nor the clock, and is
+tested on the laptop. The program of the board names the tasks, the idle one
+included, and publishes the group with the counters of `datalink`, from the
+start-up task. In simulation, nothing makes it.
+
+The counters are those of FreeRTOS, in cycles, read at each switch
+([FreeRTOSConfig.h](../../../cpp/node/stm32f405/freertos/FreeRTOSConfig.h)). An
+interrupt counts in the task that it stops. The counters are read one after the
+other: a switch in between moves a few microseconds from a task to another.
+
 ### The memory on the board
 
-`flight-controller-board` takes 105 908 bytes of the 128 KB of RAM, 15 544 of
-`.data` and 90 364 of `.bss`, as `arm-none-eabi-size` prints them:
+`flight-controller-board` takes 106 600 bytes of the 128 KB of RAM, 15 544 of
+`.data` and 91 056 of `.bss`, as `arm-none-eabi-size` prints them:
 
 - about 54 600 without telemetry, the components that publish to it, `esc` and `motor`
   ([datalink](datalink.md#the-memory));
-- about 29 600 for telemetry, beside its code;
-- 20 812 for `imu`, `baro`, `rc` and `attitude`: 16 384 for their stacks, 4 KB
-  each, 2 208 for their managers and 1 080 for their active objects; what is
+- about 30 000 for telemetry, beside its code;
+- 21 124 for `imu`, `baro`, `rc` and `attitude`: 16 384 for their stacks, 4 KB
+  each, 2 504 for their managers and 1 096 for their active objects; what is
   left holds the I2C bus, their backends, the filter of `attitude` and the
   receive ring of `rc`;
 - 588 for `esc` and `motor`, which publish nothing: 460 for the backend of the
@@ -355,8 +371,9 @@ that started again. The parts of telemetry, as measured with
 | The 12 blocks of samples, and the bulk lane                                    | 18 688 B |
 | The 4 slots of the descriptions, and their stream (`.data`)                    | 936 B    |
 | `TelemetryManager`: what the thread holds                                      | 4 656 B  |
-| The active object of `telemetry`, with its 3 KB stack                          | 3 304 B  |
+| The active object of `telemetry`, with its 3 KB stack                          | 3 308 B  |
 | `DatalinkTelemetry`                                                            | 784 B    |
+| `ProcessorTelemetry`, and the handles of the tasks                             | 356 B    |
 | `DatalinkTelemetryUplink`, the streams of the configuration and their receiver | 1 212 B  |
 
 In the manager, the configuration is held three times, by the assembler, by
@@ -374,10 +391,11 @@ The figures of the board, measured by `telemetry-board-check`, run as
   lowest, and that of the task of the check that publishes, 2 KB too,
   266 words.
 
-In `flight-controller-board`, with every component started and every group at
-its highest rate, 39 KB/s of counts, no sample is lost over 39 s, the processor
-is used at 33 %, and the thread of `telemetry` keeps 345 words of its 768 free,
-that of `datalink` 435 of its 1 024, and the start-up task 657 of its 1 024.
+In `flight-controller-board`, with every component started, the radio off and
+every group at its highest rate, 77 KB/s of counts, no sample is lost over 25 s,
+the processor is used at 35 %, and the thread of `telemetry` keeps 325 words of
+its 768 free, that of `datalink` 431 of its 1 024, and the start-up task 633 of
+its 1 024.
 
 ## The ground
 
@@ -574,9 +592,9 @@ second, checks every value, and passes when none is lost nor wrong.
 - A recording may begin with samples of before the `backend`: the board and the
   `gateway` keep the first blocks that no `backend` took, however old, and give
   them to the next one. The time of the rows then jumps. And a `backend`
-  started less than `LOST_AFTER`, 1 s, after the end of another one, at 665 KB/s
-  or more, has a gap of 0.6 to 0.9 s in its first second: it ends when the board
-  tells the first one lost.
+  started less than `LOST_AFTER`, 1 s, after the end of another one may have a
+  gap in its first second, which ends when the board tells the first one lost:
+  0.03 s at 77 KB/s, 0.6 to 0.9 s at 665 KB/s or more.
 - A cut holds what the blocks hold: on the board, 12 blocks, 17 KB, about 2 s
   of the IMU (9 channels at 250 Hz), about 1 s of the whole loop at 250 Hz, and
   17 ms at full rate; `estimateSecondsHeld()` computes it for each

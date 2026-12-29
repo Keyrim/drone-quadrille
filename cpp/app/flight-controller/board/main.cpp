@@ -54,6 +54,7 @@
 #include "rc/types/rc_event.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
+#include "telemetry/services/processor_telemetry.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
 #include "telemetry/services/telemetry_node.hpp"
@@ -75,6 +76,7 @@
 #include <act_os/critical_section.hpp>
 #include <act_os/thread.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -99,12 +101,17 @@ constexpr std::size_t KEPT_LINES = 64;
 constexpr std::size_t TELEMETRY_BLOCKS = 12;
 /** @brief The places of the records of descriptions kept the same way */
 constexpr std::size_t DESCRIPTION_SLOTS = 4;
-/** @brief The time between two publications of the counters of datalink */
+/** @brief The time between two publications of the counters of datalink and of the processor */
 constexpr TickType_t COUNTERS_PERIOD = pdMS_TO_TICKS(100);
 /** @brief The publications of the counters between two looks at the frames of the ESC lost, those
  * of a second: a warning at each one, in a fault that lasts, would fill the lines kept */
 constexpr std::uint32_t BEATS_PER_LOOK = pdMS_TO_TICKS(1000) / COUNTERS_PERIOD;
 static_assert(BEATS_PER_LOOK > 0);
+
+/** @brief The tasks whose share of the processor is published: every one that runs, by the name it
+ *         is started with; the idle one, by that of FreeRTOSConfig.h */
+constexpr std::array<const char *, 9> TASKS{
+    "timers", "imu", "attitude", "datalink", "rc", "baro", "telemetry", "start", "idle"};
 
 /** @brief The priority of the thread of the timers: the highest, as their calls only post */
 constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
@@ -204,6 +211,9 @@ std::optional<quadrille::datalink::BulkLane> samples;
 std::optional<quadrille::telemetry::DatalinkTelemetryUplink> uplink;
 std::optional<quadrille::telemetry::TelemetryManager> telemetryManager;
 std::optional<quadrille::telemetry::DatalinkTelemetry> datalinkTelemetry;
+std::optional<quadrille::telemetry::ProcessorTelemetry> processorTelemetry;
+/** @brief The tasks of TASKS, found once they are started; null, one that is not */
+std::array<TaskHandle_t, TASKS.size()> taskHandles{};
 std::optional<quadrille::telemetry::TelemetryConfigReceiver> configReceiver;
 quadrille::esc::Tim3DshotBackend escBackend;
 /** @brief Made by the start-up task, first of the components, as motor */
@@ -455,12 +465,14 @@ void startProgram()
         {.name = "telemetry", .priority = TELEMETRY_PRIORITY, .stack = telemetryStack});
     // The groups are made before the configuration can come, which refuses a group made after.
     datalinkTelemetry.emplace(telemetry.root(), links.size());
+    processorTelemetry.emplace(telemetry.root(), TASKS);
     if (startComponents(telemetry.root()) != StartComponentsResult::OK)
     {
         // With no receiver of the configuration, no group is ever turned on.
         logger.error() << "the configuration of telemetry is not received: no telemetry is sent";
         return;
     }
+    std::ranges::transform(TASKS, taskHandles.begin(), &xTaskGetHandle);
     configReceiver.emplace(datalink, telemetry, diagManager, configStreams.streams());
     logger.info() << "flight-controller-board started, identity "
                   << quadrille::datalink::NodeIdText{self.id}.text();
@@ -478,6 +490,22 @@ void publishCounters()
                                datalinkManager->counters(),
                                groundSink->counters(),
                                samples->counters());
+}
+
+/** @brief Publish what each task took of the processor, once telemetry is started */
+void publishProcessor()
+{
+    if (!processorTelemetry.has_value())
+    {
+        return;
+    }
+    // Read one after the other, not at one instant: a switch in between moves a few microseconds
+    // from a task to another.
+    std::array<std::uint32_t, TASKS.size()> runTimes{};
+    std::ranges::transform(taskHandles, runTimes.begin(), [](TaskHandle_t task) {
+        return task == nullptr ? 0U : ulTaskGetRunTimeCounter(task);
+    });
+    processorTelemetry->publish(clocks.logical.now(), portGET_RUN_TIME_COUNTER_VALUE(), runTimes);
 }
 
 /** @brief Log how many frames of the ESC were lost since the start, late ones and errors of the
@@ -503,8 +531,8 @@ void followLostFrames()
 }
 
 /** @brief The start-up task: starts the program (startProgram()), then, for ever, publishes the
- *         counters of datalink and, once a second, follows the frames of the ESC lost, while the
- *         threads of the objects and of the timers run */
+ *         counters of datalink and of the processor and, once a second, follows the frames of the
+ * ESC lost, while the threads of the objects and of the timers run */
 void startTask(void * /*unused*/)
 {
     startProgram();
@@ -513,6 +541,7 @@ void startTask(void * /*unused*/)
     {
         vTaskDelay(COUNTERS_PERIOD);
         publishCounters();
+        publishProcessor();
         ++beats;
         if (beats % BEATS_PER_LOOK == 0)
         {

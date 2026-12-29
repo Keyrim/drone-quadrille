@@ -121,14 +121,20 @@ namespace
 
         ASSERT_EQ(parse(text, config), YamlResult::OK);
 
-        const std::vector<std::pair<std::string, std::uint16_t>> expected{{"root", 0},
-                                                                          {"imu", 250},
-                                                                          {"baro", 50},
-                                                                          {"rc", 50},
-                                                                          {"flight", 50},
-                                                                          {"attitude", 50},
-                                                                          {"sim", 50},
-                                                                          {"datalink", 0}};
+        const std::vector<std::pair<std::string, std::uint16_t>> expected{
+            {"root", 0},
+            {"imu", 250},
+            {"baro", 50},
+            {"rc", 50},
+            {"flight", 50},
+            {"attitude", 50},
+            {"attitude.orientation", 0},
+            {"attitude.offset", 0},
+            {"attitude.control", 0},
+            {"attitude.loop", 0},
+            {"sim", 50},
+            {"datalink", 0},
+            {"processor", 0}};
         ASSERT_EQ(config.entries.size(), expected.size());
         for (std::size_t i = 0; i < expected.size(); ++i)
         {
