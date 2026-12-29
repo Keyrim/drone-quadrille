@@ -16,7 +16,8 @@ class AbsLinkListener;
  * @brief A transport from a node to its neighbours: it sends a frame to one neighbour, or to
  *        every neighbour it reaches, and receives frames from any
  * @note The contract: onFrame() gives only whole, intact frames. What the transport frames (COBS,
- *       CRC) it checks itself, drops what fails and counts it in counters().
+ *       CRC) it checks itself, drops what fails and counts it in counters(). What the stack under
+ *       the link drops is not counted.
  * @note One implementation per transport, each in its own files: the target of the program picks
  *       the ones it links (rules/coding-rules/cpp.md, CPP-10).
  * @note The listener is called only between start() and the return of stop().

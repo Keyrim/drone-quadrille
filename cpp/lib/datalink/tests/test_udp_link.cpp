@@ -1,10 +1,12 @@
 #include "capture_log_sink.hpp"
 #include "free_udp_port.hpp"
 
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/linux/udp_link.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
+#include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
 #include "diag/services/diag_manager.hpp"
 
@@ -635,6 +637,23 @@ namespace
         ASSERT_TRUE(sendOversizeThenValid(link.dataPort()));
         ASSERT_TRUE(listener.waitFor(4));
         EXPECT_EQ(countLines(m_sink, DROPPED), 2U);
+    }
+
+    TEST_F(UdpLinkTest, LogsTheLargestSizeOfABlockForABlockTooLong)
+    {
+        UdpLink link{m_diag, m_discoveryPort};
+        RecordingListener listener;
+        ASSERT_EQ(link.start(listener), StartResult::OK);
+        std::vector<std::uint8_t> block = bytesOf(BULK_BLOCK_SIZE + 1);
+        block.front() = static_cast<std::uint8_t>(LinkKind::BULK);
+
+        ASSERT_TRUE(sendRaw(link.dataPort(), block));
+        ASSERT_TRUE(sendRaw(link.dataPort(), datagramOf({bytesOf(2)})));
+
+        ASSERT_TRUE(listener.waitFor(1));
+        EXPECT_EQ(link.counters().droppedOversize, 1U);
+        EXPECT_EQ(countLines(m_sink, "a datagram of 1473 bytes is dropped: longer than 1472 bytes"),
+                  1U);
     }
 
     TEST_F(UdpLinkTest, ASendAfterStopFails)

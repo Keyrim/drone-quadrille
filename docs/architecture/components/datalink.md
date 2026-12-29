@@ -704,7 +704,10 @@ numbers
 - **What never comes.** Each block tells how far behind it the oldest block
   still held is. The `backend` counts as `missing` those below it that did
   not come: let go of and lost, or lost with a relay that restarted. The
-  owner of the data is told them with the next block it is given.
+  owner of the data is told them with the next block of that start it is
+  given. So nothing tells the blocks lost that no later one of their start
+  follows: the last ones let go of, and those a board held when it
+  restarted. The counters of the lane of the `gateway` are logged by nothing.
 - Each block is checked at every hop: its payload by a CRC-32, its header by
   its [transport](#the-blocks-of-the-bulk-lane).
 
@@ -948,8 +951,8 @@ accelerated or paused simulation does not touch them.
 | `retries`                     | A few, as the layers the design follows ([ADR-0005](../../decisions/0005-the-protocol-of-datalink.md)); a frame lives `ackTimeout` x (`retries` + 1) at most. |
 | `keepaliveAfter`              | Several heartbeats before `neighbourLostAfter`.                                                                                                               |
 | `neighbourLostAfter`          | Longer than the life of a frame, so its duplicates are forgotten only once it cannot come again.                                                              |
-| `beaconPeriod`                | A node that appears or restarts is found within one period; the beacons of a link up cost little: 0.2 % of a UART at 921600 baud.                             |
-| `bulkRetry`                   | The wait before a bulk block with no acknowledgement goes again: above the time a full lane takes on a UART, and above the round trips of a busy Wi-Fi.       |
+| `beaconPeriod`                | A node that appears or restarts is found within one period; the beacons of a link up, a few bytes each, cost a UART next to nothing.                          |
+| `bulkRetry`                   | The wait before a bulk block with no acknowledgement goes again; `link_timings.hpp` says what that of each transport covers.                                  |
 | `ANNOUNCE_PERIOD`             | A drone seen on the ground less than 2 s after its power-up ([QG-3](../../specs/context.md#quality-goals)), with room for the Wi-Fi to join.                  |
 | `LOST_AFTER`                  | Several periods of announcement: one announcement lost does not lose a node.                                                                                  |
 | `RELIABLE_RETRY`              | Longer than a frame lives on every hop: it only covers what a hop dropped.                                                                                    |
@@ -979,7 +982,7 @@ data ([containers](../containers.md#links)), decided by their components:
 
 A transport gives only whole, intact frames, each with its neighbour
 ([abs_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_link.hpp)).
-How it checks them is its own, and what it drops it counts:
+How it checks them is its own, and it counts what the link itself drops:
 
 - **On a byte stream**, a UART: a frame is sent as
   `COBS(frame || CRC16) || 0x00`, the CRC over the frame, big-endian,
@@ -1000,14 +1003,15 @@ How it checks them is its own, and what it drops it counts:
   - A datagram is the format byte `0xB1`, then the frames, each its length
     on one byte, 1 to `FRAME_SIZE`, then its bytes. A frame stays at most
     `FRAME_SIZE`, so a message relayed to a UART still fits. Every datagram
-    has the format byte, a broadcast included, and no old format is kept: a
-    node of the old format and a node of the new one ignore each other,
-    each counting the other's datagrams as malformed. A datagram whose
-    frames do not cut, the last one cut or a length of 0 or past
-    `FRAME_SIZE`, is dropped whole, counted once in `droppedMalformed`, and
-    gives no frame. A datagram longer than `UDP_DATAGRAM_SIZE` is dropped,
-    counted in `droppedOversize`, and logged once per second at most,
-    whatever arrives between.
+    of frames has the format byte, a broadcast included; a
+    [block](#the-blocks-of-the-bulk-lane) or its acknowledgement goes alone,
+    without it. No old format is kept: a node of the old format and a node of
+    the new one ignore each other, each counting the other's datagrams as
+    malformed. A datagram whose frames do not cut, the last one cut or a
+    length of 0 or past `FRAME_SIZE`, is dropped whole, counted once in
+    `droppedMalformed`, and gives no frame. A datagram longer than its
+    receiver takes is dropped, counted in `droppedOversize`, and logged once
+    per second at most, whatever arrives between.
   - A link packs the frames sent to one neighbour into one datagram it
     holds. It sends that datagram when the next frame does not fit, when
     the next frame is for another neighbour, and at `flush()`, which the
@@ -1020,8 +1024,10 @@ How it checks them is its own, and what it drops it counts:
     UDP payload in one Wi-Fi frame. A link of exactly
     `ONE_FRAME_DATAGRAM_SIZE`, `FRAME_SIZE` + 2, holds one frame per
     datagram, small ones included: the behaviour before the packing, the
-    baseline of the bench. A receiver takes up to 1400 bytes, whatever its
-    sender packs to.
+    baseline of the bench. A receiver takes up to 1400 bytes of frames,
+    whatever its sender packs to. `UdpLink` also takes a block, of 1472 bytes
+    at most; `EspUdpLink` takes no datagram above 1400 bytes, and only sends
+    such a block.
   - `stop()` drops the datagram held, and counts its frames as refused at
     the next `flush()`.
   - Each link has two sockets. The socket of the **discovery** is bound to

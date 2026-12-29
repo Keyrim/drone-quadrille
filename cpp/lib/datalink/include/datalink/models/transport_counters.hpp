@@ -11,7 +11,7 @@ struct TransportCounters
     std::uint32_t droppedCobs{};     ///< Encoded frames whose COBS decoding failed
     std::uint32_t droppedCrc{};      ///< Encoded frames whose CRC did not match
     std::uint32_t droppedOversize{}; ///< Encoded frames longer than FRAME_SIZE, datagrams longer
-                                     ///< than the largest, UDP_DATAGRAM_SIZE
+                                     ///< than the largest their link takes
     std::uint32_t lostBytes{};  ///< Times bytes were lost, where the link can tell it: a FIFO or a
                                 ///< ring full, an overrun
     std::uint32_t lineErrors{}; ///< Framing, noise and parity errors

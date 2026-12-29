@@ -185,9 +185,11 @@ whole refused is applied by the next pass, which finds it whole.
 The lock of `telemetry` is an `act::os::Mutex` of the manager, held where
 [Publishing and the blocks](#publishing-and-the-blocks) and
 [The thread and its pass](#the-thread-and-its-pass) say; on the board, a
-mutex of FreeRTOS with priority inheritance. Nothing posts, logs or calls
-`datalink` with it held: `takeConfigPart()` posts the configuration whole
-once it released it.
+mutex of FreeRTOS with priority inheritance. Nothing logs, posts to the
+object of `telemetry` or takes the lock of `datalink` with it held:
+`takeConfigPart()` posts the configuration whole once it released it. A
+block of samples is opened and sealed under it, which takes no lock and never
+waits, and wakes the thread of `datalink`.
 
 The program makes the object before the manager, which posts to it until
 its timer is gone, and destroys it after. It starts the object once
@@ -640,7 +642,9 @@ second, checks every value, and passes when none is lost nor wrong.
   yet: only the logs are.
 - The telemetry of the Wi-Fi module is not made.
 - The check programs send no logs to the ground.
-- The check with the board passes on the first run after a reset of the Wi-Fi
-  module, 7 runs of 7, and loses samples in the later ones, 6 runs of 6,
-  with or without a wide group. The cause is TBD, blocked by a study of the
-  path through the Wi-Fi module when a second ground node comes.
+- Measured before the bulk lane, the check with the board passed on the first
+  run after a reset of the Wi-Fi module, 7 runs of 7, and lost samples in the
+  later ones, 6 runs of 6, with or without a wide group. With the bulk lane,
+  on 2026-12-29, runs one after the other with a reset of the module only, not
+  of the board, lost no block on a quiet laptop. TBD: whether later runs with
+  no reset still lose samples; blocked by such runs on the bench.

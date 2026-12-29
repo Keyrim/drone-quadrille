@@ -38,7 +38,8 @@ class AbsLinkListener;
  *       (utilities/datagram_frame.hpp), as UdpLink sends it. send() holds the frames of one
  *       neighbour in one datagram, of the size given at construction at most, and sends it when a
  *       frame does not fit in it, a frame to another neighbour included, and at flush(). A
- *       broadcast goes at once, alone in its datagram.
+ *       broadcast goes at once, alone in its datagram. So does a bulk block or its
+ *       acknowledgement, with no format byte.
  * @note Two sockets, on the address of the module. The socket of the discovery is bound to the
  *       port of the discovery (SO_REUSEADDR), and only receives. The socket of the data is bound
  *       to a port lwIP picks; it sends every frame and every broadcast, and receives the frames
@@ -55,9 +56,9 @@ class AbsLinkListener;
  * @note A receive task, made by the first start(), waits on both sockets with lwip_select(). It
  *       takes a datagram of UDP_DATAGRAM_SIZE bytes at most, whatever the size its sender packs
  *       to, and gives its frames to the listener once the whole datagram is checked. It drops a
- *       datagram longer, or one whose frames do not cut, and logs each reason once per second at
- *       most. The task has the priority below the tasks of the clocks, above the task of
- *       datalink. Logs as `udp`.
+ *       datagram longer, a bulk block of BULK_BLOCK_SIZE too, which the link only sends, or one
+ *       whose frames do not cut, and logs each reason once per second at most. The task has the
+ *       priority below the tasks of the clocks, above the task of datalink. Logs as `udp`.
  * @note A send hands the datagram to the task of lwIP, and waits for it to take it, not for the
  *       network.
  */

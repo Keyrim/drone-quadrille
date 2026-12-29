@@ -12,8 +12,8 @@ namespace quadrille::datalink
  *
  * `ackTimeout` covers a round trip with a full window queued on each way, at the baud rate of the
  * configuration; `neighbourLostAfter` stays longer than the life of a frame,
- * `ackTimeout` x (`retries` + 1); `bulkRetry` is above the time a full lane of bulk blocks takes
- * on the line.
+ * `ackTimeout` x (`retries` + 1); `bulkRetry` is above the time that the full lane of the board
+ * takes on the line: a lane of many more blocks needs a longer one.
  */
 constexpr LinkTiming UART_TIMING{
     .ackTimeout = std::chrono::milliseconds(150),

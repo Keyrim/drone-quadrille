@@ -42,7 +42,8 @@ the layers, with the guarantee of ADR-0005.
 ## Consequences
 
 - A sample may be lost: when the lane is full, when the `gateway` restarts, or when the `gateway`
-  lets go of a block to keep up. What is lost is counted, never silent.
+  lets go of a block to keep up. A later block of the same start tells the loss: when none comes, or
+  when the board restarts, nothing tells it.
 - What the `gateway` holds adds to what the board holds in a cut of the Wi-Fi.
 - The drone, the `gateway` and the `backend` are updated together.
 - How it works and what it carries are in

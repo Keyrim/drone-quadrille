@@ -580,13 +580,14 @@ void UdpLink::receive(int socket, std::span<std::uint8_t> buffer, AbsLinkListene
     m_receiveFailing = false;
     const auto size = static_cast<std::size_t>(received);
     const bool isOfBulkLane = size != 0 && codec::isOfBulkLane(buffer);
-    if (size > (isOfBulkLane ? buffer.size() : UDP_DATAGRAM_SIZE))
+    const std::size_t longest = isOfBulkLane ? buffer.size() : UDP_DATAGRAM_SIZE;
+    if (size > longest)
     {
         m_droppedOversize.fetch_add(1);
         if (logsTheDrop(m_lastOversizeLog))
         {
             m_logger.warning() << "a datagram of " << size << " bytes is dropped: longer than "
-                               << UDP_DATAGRAM_SIZE << " bytes";
+                               << longest << " bytes";
         }
         return;
     }

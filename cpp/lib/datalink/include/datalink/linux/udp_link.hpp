@@ -37,7 +37,7 @@ class AbsLinkListener;
  *       (utilities/datagram_frame.hpp). send() holds the frames of one neighbour in one datagram,
  *       of the size given at construction at most, and sends it when a frame does not fit in it, a
  *       frame to another neighbour included, and at flush(). A broadcast goes at once, alone in
- *       its datagram.
+ *       its datagram. So does a bulk block or its acknowledgement, with no format byte.
  * @note Two sockets, on every address of the laptop. The socket of the discovery is bound to the
  *       port of the discovery, shared by every link of the laptop (SO_REUSEADDR), and only
  *       receives: each link gets every broadcast. The socket of the data is bound to a port the
@@ -49,9 +49,9 @@ class AbsLinkListener;
  *       link heard by every interface is one neighbour.
  * @note Receives in a thread of its own, which waits on both sockets. It takes a datagram of
  *       UDP_DATAGRAM_SIZE bytes at most, whatever the size its sender packs to, and gives its
- *       frames once the whole datagram is checked. It drops a datagram longer, or one whose frames
- *       do not cut, and logs each reason once per second at most, whatever else arrives. Logs as
- *       `udp`.
+ *       frames once the whole datagram is checked; for a bulk block, BULK_BLOCK_SIZE at most. It
+ *       drops a datagram longer, or one whose frames do not cut, and logs each reason once per
+ *       second at most, whatever else arrives. Logs as `udp`.
  */
 class UdpLink : public AbsLink, public AbsBulkLink
 {
@@ -171,9 +171,9 @@ class UdpLink : public AbsLink, public AbsBulkLink
 
     /**
      * @brief Get what the link dropped before it gave a frame
-     * @note Only droppedOversize counts, a datagram longer than UDP_DATAGRAM_SIZE, and
-     *       droppedMalformed, a datagram whose frames do not cut, on either socket. Callable from
-     *       any thread.
+     * @note Only droppedOversize counts, a datagram longer than UDP_DATAGRAM_SIZE, or than
+     *       BULK_BLOCK_SIZE for a bulk block, and droppedMalformed, a datagram whose frames do not
+     *       cut, on either socket. Callable from any thread.
      * @return The counts since start()
      */
     [[nodiscard]] TransportCounters counters() const override;
@@ -306,7 +306,7 @@ class UdpLink : public AbsLink, public AbsBulkLink
     std::atomic<bool> m_discoveryRefusing{false};
     /// The last broadcast found the link not started: the run is logged
     std::atomic<bool> m_broadcastFailing{false};
-    /// The datagrams longer than UDP_DATAGRAM_SIZE
+    /// The datagrams longer than UDP_DATAGRAM_SIZE, or than BULK_BLOCK_SIZE for a bulk block
     std::atomic<std::uint32_t> m_droppedOversize{0};
     std::atomic<std::uint32_t> m_droppedMalformed{0}; ///< The datagrams whose frames do not cut
 
