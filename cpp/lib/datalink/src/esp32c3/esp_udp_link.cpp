@@ -295,6 +295,8 @@ EspUdpLink::StartResult EspUdpLink::start(AbsLinkListener &listener)
     m_discoverySocket = discovery;
     m_dataSocket = data;
     m_dataPort = port;
+    // The route kept holds the port of the socket before, where no acknowledgement comes any more.
+    m_hasRoute = false;
     m_started = true;
     xSemaphoreGive(m_socketsMutex);
 
