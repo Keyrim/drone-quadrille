@@ -13,7 +13,7 @@ approval.
 - [Inside](#inside)
   - [The tree and its paths](#the-tree-and-its-paths)
   - [The rates and the gate](#the-rates-and-the-gate)
-  - [Publishing and the queues](#publishing-and-the-queues)
+  - [Publishing and the blocks](#publishing-and-the-blocks)
   - [The active object](#the-active-object)
   - [The thread and its pass](#the-thread-and-its-pass)
   - [The messages and the rows](#the-messages-and-the-rows)
@@ -50,7 +50,7 @@ A component of the drone uses it through `TelemetryManager`
   channel.
 
 The groups are made at start-up, before the first configuration can come
-([Publishing and the queues](#publishing-and-the-queues)). The `backend` uses
+([Publishing and the blocks](#publishing-and-the-blocks)). The `backend` uses
 the targets of the ground, `quadrille-telemetry-ground`: the store of the
 configuration and its YAML file, the receiver, and the CSV writer
 ([The ground](#the-ground)).
@@ -68,16 +68,15 @@ of its two clocks, `time::Clocks` ([time](time.md)). Its lock is an
 | `flight-controller-board`                             | A task of FreeRTOS at `configMAX_PRIORITIES - 5`, below the object of `datalink`, with a stack of 3 KB; the timer manager of the board for both clocks. |
 | `flight-controller-sim`, `flight-controller-scripted` | A thread of the laptop; the timers of the laptop for the system clock, those of [sim](sim.md) for the logical clock.                                    |
 
-The program also gives the two [queues](#publishing-and-the-queues) their
-size, with a `SampleQueueBuffers`, and the uplink its slots of samples:
+The program also makes the [bulk lane](datalink.md#the-bulk-lane) that
+carries the samples, and chooses the blocks it holds:
 
-| Program                                               | Each queue | Slots of samples |
-| ----------------------------------------------------- | ---------- | ---------------- |
-| `flight-controller-board`                             | 1 152 B    | 64               |
-| `flight-controller-sim`, `flight-controller-scripted` | 16 384 B   | 1 024            |
+| Program                                               | Blocks of samples |
+| ----------------------------------------------------- | ----------------- |
+| `flight-controller-board`                             | 12                |
+| `flight-controller-sim`, `flight-controller-scripted` | `MAX_BULK_SLOTS`  |
 
-The board keeps them to its RAM; the simulation has no such limit, and
-takes groups published at 1000 Hz.
+The board keeps them to its RAM; the simulation has no such limit.
 
 The drone side, `quadrille-telemetry`, is the same on every node and builds
 for every preset, the Wi-Fi module included, which runs no telemetry. The
@@ -97,8 +96,8 @@ which its component publishes it. A **channel** has a name, a unit, a
 of the count 0, for values far from 0; it is 0 by default. The sizes are in
 [telemetry_constants.hpp](../../../cpp/lib/telemetry/include/telemetry/constants/telemetry_constants.hpp).
 Those of the names, the units and the paths are choices. A group holds up to
-`MAX_CHANNELS` channels, no more than a sample can have in one record: a
-sample is never cut. The description of a group does not limit it: it goes in
+`MAX_CHANNELS` channels, a choice; a sample is never cut between two blocks.
+The description of a group does not limit it: it goes in
 [parts](#the-messages-and-the-rows).
 
 The nodes and the groups are members of their owners and linked into a list
@@ -136,31 +135,27 @@ starts, which Gazebo gives far from zero, or negative.
 
 The samples kept with one time are a **row**.
 
-### Publishing and the queues
+### Publishing and the blocks
 
 `publish()` returns at once when the group is off: the applied rate is an
 atomic, read with no lock. Otherwise it takes the lock of `telemetry` once,
 runs the gate, turns each value into a count on 16 bits (the value less the
 offset, divided by the scale, rounded to the nearest and saturated at the
-bounds of `int16_t`; `counts.hpp`) and queues the sample, then releases the
-lock. It never takes the lock of `datalink` nor waits for it. It returns
-whether the sample passed its gate, queued or counted lost, which a caller
-may ignore.
+bounds of `int16_t`; `counts.hpp`) and writes the counts straight in the
+block open, then releases the lock. It never takes the lock of `datalink`
+nor waits for it. It returns whether the sample passed its gate, written or
+counted lost, which a caller may ignore.
 
-There are two queues, one that the groups fill and one that the thread
-packs; the thread swaps them under the lock, which takes no time
-proportional to the samples. Their memory, of the size the program chooses
-([Variants](#variants)), is a `SampleQueueBuffers`
-([sample_queue_buffers.hpp](../../../cpp/lib/telemetry/include/telemetry/models/sample_queue_buffers.hpp)),
-which the manager is given. A sample takes in its queue the size of its own
-channels, beside its time and its group
-([sample_queue.hpp](../../../cpp/lib/telemetry/include/telemetry/services/sample_queue.hpp)).
+The block open is a place of the [bulk lane](datalink.md#the-bulk-lane): the
+DMA of the UART sends it from there, so a sample is written once, and there
+is no queue. A sample that does not fit seals the block, which leaves at
+once, and opens the next. When no place is free, the sample is dropped and
+counted lost.
 
-A sample that does not fit in what is left is dropped and counted lost; a
-smaller one that comes after may still fit. The gate, the conversion and the
-queuing are one hold of the lock, and a new configuration is committed under
-the same lock as the swap: so every sample lands under the configuration whose
-rates kept it, and a row never mixes two configurations.
+The gate, the conversion and the writing are one hold of the lock, and a new
+configuration seals the block and commits its rates under one hold too: so
+every sample lands under the configuration whose rates kept it, and a block
+never mixes two configurations.
 
 ### The active object
 
@@ -188,7 +183,7 @@ due refused is posted at the next call of the timer, and a configuration
 whole refused is applied by the next pass, which finds it whole.
 
 The lock of `telemetry` is an `act::os::Mutex` of the manager, held where
-[Publishing and the queues](#publishing-and-the-queues) and
+[Publishing and the blocks](#publishing-and-the-blocks) and
 [The thread and its pass](#the-thread-and-its-pass) say; on the board, a
 mutex of FreeRTOS with priority inheritance. Nothing posts, logs or calls
 `datalink` with it held: `takeConfigPart()` posts the configuration whole
@@ -223,49 +218,40 @@ changes nothing.
 The timer of the passes wakes the thread every `TELEMETRY_PERIOD`, and a
 configuration whole wakes it at once
 ([telemetry_timings.hpp](../../../cpp/lib/telemetry/include/telemetry/constants/telemetry_timings.hpp)).
-The time of a record and of a warning is read on the system clock. At each
+The time of a block and of a warning is read on the system clock. At each
 pass, the thread:
 
 1. takes the configuration whole, if there is one, and works out the new rates
    outside the lock;
-2. swaps the queues, committing the rates under the same lock;
-3. packs the samples of the queue swapped and sends each record full; on a
-   new configuration it first sends the record in progress, so that a record
-   holds one configuration, then numbers the configuration, logs it and
-   starts its descriptions again;
-4. sends the record whose first sample is `FLUSH_PERIOD` old;
-5. sends the parts of the descriptions not sent yet, group after group,
+2. under the lock, seals the block open if there is a new configuration, or if
+   it was opened `FLUSH_PERIOD` ago, unless blocks wait already: a block then
+   fills instead; commits the rates, and numbers the configuration;
+3. on a new configuration, logs it and starts its descriptions again;
+4. sends the parts of the descriptions not sent yet, group after group,
    until the sender refuses one, from which the next pass goes on; a new
    configuration starts again from the first part of the first group;
-6. warns of the samples lost, once per `LOST_WARNING_PERIOD` at most.
+5. warns of the samples lost, once per `LOST_WARNING_PERIOD` at most.
 
-The thread alone calls the uplink, and holds no lock around the call:
+The samples and the descriptions leave by
 `AbsTelemetryUplink`, whose implementation over `datalink` is
 `DatalinkTelemetryUplink`
 ([datalink_telemetry_uplink.hpp](../../../cpp/lib/telemetry/include/telemetry/services/datalink_telemetry_uplink.hpp)).
-The uplink holds two `OneOfTypeSender`, one for the samples over
-`TELEMETRY_SLOTS` slots and one for the descriptions over a few of their
-own, so that a description never waits behind samples; both go to the first
-`backend` heard, through the [reliable delivery](datalink.md#the-reliable-delivery),
-which keeps each record until the `backend` acknowledges it. A record that
-finds the slots full is dropped, its samples counted lost; the next record
-kept carries the count in `lost`, and the drone logs it.
+The uplink gives the places of the bulk lane to the samples, and holds a
+`OneOfTypeSender` for the descriptions, which go to the first `backend` heard
+through the [reliable delivery](datalink.md#the-reliable-delivery): a
+description never waits behind samples. The next block opened after samples
+are lost carries their count in `lost`, and the drone logs it.
 
 When a configuration is applied, the thread logs one line per group on, with
-its applied rate, then the seconds of a cut its slots hold at those rates, and
+its applied rate, then the seconds of a cut its blocks hold at those rates, and
 the paths of the file that name no node of the tree, which it ignores.
 `estimateSecondsHeld()`
 ([seconds_held.hpp](../../../cpp/lib/telemetry/include/telemetry/utilities/seconds_held.hpp))
-computes them by placing whole samples over the slots, each group at its own
-rate, as the packer does. The flush period bounds the figure: a record leaves
-once its first sample is `FLUSH_PERIOD` old, so at a light load it holds the
-rows of that period, not `ROWS_SIZE` bytes of them. The figure is what the
-slots hold when the first row has every group, within about a tenth of what
-they hold on average.
+computes them from the bytes each group takes a second.
 
 ### The messages and the rows
 
-Three messages, in
+Two messages, in
 [telemetry.proto](../../../cpp/lib/telemetry/proto/telemetry.proto), their ids
 in [message-ids.txt](../../../cpp/config/message-ids.txt):
 
@@ -273,7 +259,6 @@ in [message-ids.txt](../../../cpp/config/message-ids.txt):
 | ----------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `telemetry.Config`      | `backend` to drone | Some entries of a configuration, path and rate, as a part `i` of `n` with the number the `backend` gives.                                    |
 | `telemetry.Description` | drone to `backend` | A part of one group: its index, path, rates, count of channels, and some channels with name, unit, scale and offset; count of groups; start. |
-| `telemetry.Samples`     | drone to `backend` | Rows, the configuration, the samples lost just before, and the start of the drone.                                                           |
 
 A part of a description holds up to `CHANNELS_PER_PART` channels, those from
 the index it gives on. It also holds the configuration and everything else of
@@ -288,20 +273,17 @@ The start number of the drone is in its descriptions and its samples: a
 receiver of `datalink` is given the identity of the sender, not its start, and
 the file of the ground is per start.
 
-A row is packed by `SamplesPacker`
-([samples_packer.hpp](../../../cpp/lib/telemetry/include/telemetry/services/samples_packer.hpp)),
-and read back by `SamplesReader`: the time since the row before as a varint,
-the mask of the groups in the row, then the counts of each group of the mask.
-The packing spends a few bytes per row, not per group. A record holds
-`ROWS_SIZE` bytes of rows.
+The samples are not a message: a bulk block holds them as bytes, written by
+`SamplesPacker` and read back by `SamplesReader`. The layout is in
+[samples_packer.hpp](../../../cpp/lib/telemetry/include/telemetry/services/samples_packer.hpp):
+a header, with the format, the start, the configuration, the samples lost just
+before and the first time; then the samples, each a byte for its group, its
+time only when it differs from the one before, and two bytes per channel. A
+sample so costs one to three bytes more than its counts.
 
-A row may be split between two records: the packer adds sample by sample, and
-when a sample does not fit it answers that the record is full, the row being
-made is closed in it, and the sample goes first into the next record, which
-opens a row of the same time. The ground merges the rows of one time and one
-configuration ([The order of the rows](#the-order-of-the-rows)); so do the samples of one
-time that reach two passes of the thread, the gyro before it runs and the PID
-after.
+A row may be split between two blocks, and a block sent again comes late: the
+ground merges the samples of one time and one configuration, whatever the order
+they came in ([The order of the rows](#the-order-of-the-rows)).
 
 ### The configuration and its numbers
 
@@ -320,7 +302,7 @@ applied rate changes. A part that is not valid, or a whole of more than
 
 The drone numbers the configurations it applies from 1 at each start: the
 first is number 1, whatever it turns on, and each one after that changes an
-applied rate takes the next number. The number is in every record and
+applied rate takes the next number. The number is in every block and
 description made under it.
 
 The drone sends its descriptions, every group, each time it applies a
@@ -333,8 +315,9 @@ gets them. Nothing is sent before the first configuration.
 ([datalink_telemetry.hpp](../../../cpp/lib/telemetry/include/telemetry/services/datalink_telemetry.hpp))
 makes the groups of what `datalink` counts, under the node `datalink`, at `NATURAL_HZ`
 natural: `datalink.link<i>.transport` and `datalink.link<i>.layer` per link,
-`datalink.node` for the node layer, and `datalink.reliable` for what the
-senders of the logs and of the samples refused. A channel is what its counter
+`datalink.node` for the node layer, `datalink.reliable` for what the sender of
+the logs refused, and `datalink.bulk` for the blocks of samples sent, and sent
+again. A channel is what its counter
 counted since the sample kept before, saturated at 32 767: the previous values
 move only when the sample passes the gate of its rate, so that at a lower rate
 the delta covers the whole interval. The program of the drone makes it before a
@@ -347,13 +330,12 @@ between two waits for the signal that stops it. The counters are
 
 ### The memory on the board
 
-`flight-controller-board` takes 102 380 bytes of the 128 KB of RAM, 29 440 of
-`.data` and 72 940 of `.bss`, as `arm-none-eabi-size` prints them:
+`flight-controller-board` takes 105 908 bytes of the 128 KB of RAM, 15 544 of
+`.data` and 90 364 of `.bss`, as `arm-none-eabi-size` prints them:
 
-- 53 284 without telemetry, the components that publish to it, `esc` and `motor`
+- about 54 600 without telemetry, the components that publish to it, `esc` and `motor`
   ([datalink](datalink.md#the-memory));
-- 27 560 for telemetry, of which 14 832 of `.data`, which are in flash too,
-  beside about 22 KB of code;
+- about 29 600 for telemetry, beside its code;
 - 20 812 for `imu`, `baro`, `rc` and `attitude`: 16 384 for their stacks, 4 KB
   each, 2 208 for their managers and 1 080 for their active objects; what is
   left holds the I2C bus, their backends, the filter of `attitude` and the
@@ -368,35 +350,34 @@ board holds, so that a drone still takes the configuration of a `backend`
 that started again. The parts of telemetry, as measured with
 `arm-none-eabi-nm --size-sort -S` on the `.elf`:
 
-| Part                                                                                                              | RAM      |
-| ----------------------------------------------------------------------------------------------------------------- | -------- |
-| The 64 slots of the samples, and their stream (`.data`: a stream starts its counters at 1)                        | 13 896 B |
-| The 4 slots of the descriptions, and their stream (`.data`)                                                       | 936 B    |
-| The two queues of samples, 1 152 bytes each                                                                       | 2 304 B  |
-| `TelemetryManager`: what the thread holds                                                                         | 5 112 B  |
-| The active object of `telemetry`, with its 3 KB stack                                                             | 3 304 B  |
-| `DatalinkTelemetry`                                                                                               | 712 B    |
-| `DatalinkTelemetryUplink`, the streams of the configuration and their receiver                                    | 1 280 B  |
+| Part                                                                           | RAM      |
+| ------------------------------------------------------------------------------ | -------- |
+| The 12 blocks of samples, and the bulk lane                                    | 18 688 B |
+| The 4 slots of the descriptions, and their stream (`.data`)                    | 936 B    |
+| `TelemetryManager`: what the thread holds                                      | 4 656 B  |
+| The active object of `telemetry`, with its 3 KB stack                          | 3 304 B  |
+| `DatalinkTelemetry`                                                            | 784 B    |
+| `DatalinkTelemetryUplink`, the streams of the configuration and their receiver | 1 212 B  |
 
-In the 5 KB of the manager, the configuration is held three times, by the
-assembler, by the copy being applied and by the plan, beside the record being
-packed, the tree, the lock and the timer of the passes. The slots are the
-bulk, and the owner's choice of 64 sets what a cut holds ([Risks](#risks)).
+In the manager, the configuration is held three times, by the assembler, by
+the copy being applied and by the plan, beside the tree, the lock and the
+timer of the passes. The blocks are the bulk: their number sets what a cut
+holds ([Risks](#risks)), and the time the relay may take to acknowledge them
+at full rate, 17 ms.
 
 The figures of the board, measured by `telemetry-board-check`, run as
 [its manual test](../../process/tests.md#manual-tests) says:
 
-- the calls of `publish()` of a cycle take 65 to 66 us at the longest, with a
-  sample of 75 channels, one of 3 and one of 2;
-- the longest send of a record by the thread of `telemetry` takes 689 to
-  935 us over the runs;
-- the stack of the thread of `telemetry` keeps 149 words of 512 free at the
+- the calls of `publish()` of a cycle take 73 us at the longest, with a sample
+  of 75 channels, one of 3 and one of 2, and 302 us with 7 of 71 beside;
+- the stack of the thread of `telemetry` keeps 172 words of 512 free at the
   lowest, and that of the task of the check that publishes, 2 KB too,
-  302 words.
+  266 words.
 
-In `flight-controller-board`, with every component started, the thread of
-`telemetry` keeps 347 words of its 768 free, and the start-up task 618 of its
-1 024.
+In `flight-controller-board`, with every component started and every group at
+its highest rate, 39 KB/s of counts, no sample is lost over 39 s, the processor
+is used at 33 %, and the thread of `telemetry` keeps 345 words of its 768 free,
+that of `datalink` 435 of its 1 024, and the start-up task 657 of its 1 024.
 
 ## The ground
 
@@ -462,21 +443,21 @@ to a drone that appears, until `datalink` stops.
 
 `TelemetryReceiver`
 ([telemetry_receiver.hpp](../../../cpp/lib/telemetry/include/telemetry/linux/telemetry_receiver.hpp))
-receives the descriptions and the records of samples through two
-`ReliableReceiver`, a stream per node each, and keeps one `StartStream` per
+receives the descriptions through a `ReliableReceiver`, a stream per node, and
+the blocks of samples from the bulk lane, and keeps one `StartStream` per
 start of each drone, which opens a writer once every group of the start is
 described whole: every channel of it came, in any order and under any
 configuration, a channel that came already being kept as it first came. The
 writer is told a configuration once a part of every group came under it, and
 the rates are those of these parts. A part that is not valid, or whose path or
 count of channels is not the one held for its group, is dropped with a warning.
-Records that come before the writer opens are held, up to a limit, then
-decoded: a record is never refused for coming before its description, as after
-a restart of the `backend`. A record of a start never seen closes the stream
+Blocks that come before the writer opens are held, up to a limit, then
+decoded: a block is never refused for coming before its description, as after
+a restart of the `backend`. A block of a start never seen closes the stream
 kept, and opens another: the rows held of the old start go to its file, the new
 start to a new one. The receiver remembers the last `CLOSED_STARTS_KEPT` starts
-it closed for a drone, and drops a record of one of them, logged once per
-start, so that a stray record never replaces the file of the current start.
+it closed for a drone, and drops a block of one of them, logged once per
+start, so that a stray block never replaces the file of the current start.
 When a drone is lost, the receiver writes the rows it holds and keeps the file
 open: heard again with the same start, the drone goes on in the same file.
 
@@ -487,7 +468,7 @@ open: heard again with the same start, the drone goes on in the same file.
 holds the rows of a start and gives them back in order of time, once they are
 `REORDER_WINDOW` of drone time older than the newest row. It merges the rows
 of one time and one configuration into one, the samples of both and their
-`lost` added, whatever the order the records came in. Rows of one time under
+`lost` added, whatever the order the blocks came in. Rows of one time under
 two configurations stay two rows, each with its own `config`: a row never mixes
 two configurations in the file either. A row that comes later than the window is
 written when it comes. Every row held is written when the `backend` stops.
@@ -519,9 +500,11 @@ sink and writer, and with the manual active object and timer manager of
 process over the links of `datalink` in memory, a clock moved by the test, and
 the scenario of the check programs with its cuts.
 
-Three programs send planned data, which the ground checks: `telemetry-board-check`
-on the flight controller board, `telemetry-sim-check` on the laptop, and the
-ground of either, `telemetry-ground-check`. The drone publishes the groups of
+Four programs check planned data. Two are the drone: `telemetry-board-check`
+on the flight controller board, `telemetry-sim-check` on the laptop. Two are the
+ground of either: `telemetry-ground-check`, which checks every sample through
+configurations and cuts, and `telemetry-load-check`, which measures the
+throughput. For the first, the drone publishes the groups of
 `CheckGroups`
 ([check_groups.hpp](../../../cpp/lib/telemetry/tests/check/check_groups.hpp)),
 each channel a known function of the time of its sample. `check.wide` has
@@ -535,6 +518,12 @@ plays the phases of
 it sets a configuration, cuts its own link, and `CheckVerdict` checks every row
 written against what the rates should give. They need one `flight-controller`
 on the network, started fresh: the verdict checks one start of one drone.
+
+For the second, it publishes the groups of `LoadGroups`
+([load_groups.hpp](../../../cpp/lib/telemetry/tests/check/load_groups.hpp)),
+under `load`, off until `telemetry-load-check` turns on as many as it is asked:
+each adds 142 KB/s of counts. It logs the rate and the samples lost each
+second, checks every value, and passes when none is lost nor wrong.
 [tests](../../process/tests.md#manual-tests) says how they run.
 
 ## Rules not followed
@@ -557,44 +546,43 @@ on the network, started fresh: the verdict checks one start of one drone.
 
 ## Risks
 
-- The throughput. The whole loop at 250 Hz, 27 channels, the setpoint and the
-  thrusts among them, takes about 90 records a second, about 19 KB/s, of the 26
-  to 31 KB/s measured through the `gateway`, which the logs share
-  ([datalink](datalink.md#variants)). The rates that hold are known with the
-  loop. The [example YAML file](#the-store-and-the-yaml-file), about 30 channels,
-  most of them at 50 Hz, takes about 45 records a second, about 10 KB/s.
-- A wide group fills records badly: from 39 channels, a record holds one of
-  its samples. 40 channels at 250 Hz take 250 records a second, more than the
-  link carries.
-- A record dropped on the way holds its stream until `datalink` sends it again
-  ([datalink](datalink.md#limitations)), and every slot from that record on
-  stays taken meanwhile: with the 64 slots of the board, above 64 records a
-  second, samples are lost at each record dropped. A wide group reaches it
-  sooner: 75 channels at 50 Hz alone make 50 records a second; with
-  `check.fast` at 250 Hz beside it, 100, since a wide sample closes the record
-  begun before it.
+- The throughput. From the board to the ground, about a megabyte of samples a
+  second at the most, with losses when the Wi-Fi slows down
+  ([datalink](datalink.md#limitations)). The whole loop at 250 Hz, 27 channels,
+  the setpoint and the thrusts among them, takes under 2 % of it, and at
+  1000 Hz under 7 %.
+- The processor of the board pays for the throughput: `telemetry-board-check`
+  uses 18 % of it for 143 KB/s of counts and 58 % for 994 KB/s, the making of
+  the values included. TBD: what is left beside the flight loop at full rate;
+  blocked by a measure in `flight-controller-board`.
 - A large group waits longer for its file: at most about 80 parts of
   descriptions a second go through their 4 slots, which are acknowledged once
   per `RELIABLE_ACK_PERIOD`, 50 ms
-  ([datalink](datalink.md#the-reliable-delivery)). The samples that come
+  ([datalink](datalink.md#the-reliable-delivery)): one to two seconds for 500
+  channels. The samples that come
   meanwhile are held by the ground, up to a limit.
-- A cut holds what its slots hold: on the board, 64 slots of `ROWS_SIZE` bytes
-  of rows, about 1.9 s of the IMU (9 channels at 250 Hz), about 0.7 s of the
-  whole loop at 250 Hz, about 1.7 s at 100 Hz, as `estimateSecondsHeld()`
-  computes them. A cut longer loses samples, counted in `lost`. The slots are
-  RAM the flight software will want.
-- A row may be split between two records, which the ground merges. A record
-  lost takes with it the half of a row it held: the other half is written as a
-  row of its own.
-- A publication takes the lock of `telemetry`, which the thread holds to swap
-  the queues and to commit the rates (a call into the tree), and which
+- A cut holds what the blocks hold: on the board, 12 blocks, 17 KB, about 2 s
+  of the IMU (9 channels at 250 Hz), about 1 s of the whole loop at 250 Hz, and
+  17 ms at full rate; `estimateSecondsHeld()` computes it for each
+  configuration. In a cut of the Wi-Fi, the 40 blocks of the `gateway` come on
+  top: about 4 s more of either, one block leaving the board per `FLUSH_PERIOD`
+  at least, and 57 ms more at full rate. So above a few tens of KB/s, a cut of a
+  few seconds leaves a gap in the recording, against
+  [QG-3](../../specs/context.md#quality-goals). The samples lost are counted in
+  `lost`. The blocks are RAM the flight software will want.
+- What the `gateway` holds is lost when it restarts: the board let go of it
+  once the `gateway` acknowledged it.
+- A block lost takes with it the part of a row it held: the other part is
+  written as a row of its own.
+- A publication takes the lock of `telemetry`, which the thread holds to seal
+  the block and to commit the rates (a call into the tree), and which
   `takeConfigPart`, in the thread of `datalink`, and `takeWholeConfig` hold to
   take a part and to copy the entries. The loop may wait for the longest of
   those holds, which the priority inheritance of the mutex bounds. A
   `publish()` of 75 channels holds it for 75 conversions
   ([the figures of the board](#the-memory-on-the-board)).
-- The thread falls behind when `datalink` holds its lock long or the loop
-  leaves it little time: the queue fills, and samples are lost, counted. In
+- The blocks leave in the thread of `datalink`: when the loop leaves it little
+  time, they fill, and samples are lost, counted. In
   simulation, a Gazebo that goes much faster than real time does the same, as the
   passes are on the system clock. With the example YAML file, on 2026-12-24, no
   sample was lost at real time nor at 5 times it; some were with Gazebo as fast as
@@ -615,7 +603,7 @@ on the network, started fresh: the verdict checks one start of one drone.
 ## Debt
 
 - The reliable senders of the other components are not in `datalink.reliable`
-  yet: only the logs and the samples are.
+  yet: only the logs are.
 - The telemetry of the Wi-Fi module is not made.
 - The check programs send no logs to the ground.
 - The check with the board passes on the first run after a reset of the Wi-Fi
