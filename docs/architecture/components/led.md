@@ -64,9 +64,12 @@ is the handler, as [baro](baro.md#the-active-object). The events, `LedEvent`
 change of sequence, and a step that has ended.
 
 `play()` keeps the sequence asked last apart from the queue, and posts one change at most: however
-often it is called, the queue does not fill, and the last sequence is the one that plays. The call
-of the timer posts the number of its start, so that the end of a step of the sequence before is
-dropped.
+often it is called, the last sequence is the one that plays. The call of the timer posts the number
+of its start, so that the end of a step of the sequence before is dropped.
+
+The object holds `LedManager::QUEUE_CAPACITY` events: every one that can wait, even when its thread
+is late by whole steps. So the queue never refuses one: a refusal is an assertion, which would stop
+the node, and the drone with it.
 
 ## Debt
 

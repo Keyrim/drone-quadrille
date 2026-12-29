@@ -3,6 +3,7 @@
 #include "led/types/led_sequence.hpp"
 #include "recording_led_backend.hpp"
 
+#include <act_ao/abs_active_object_handler.hpp>
 #include <act_ao/manual_active_object.hpp>
 #include <act_timer/manual_timer_manager.hpp>
 
@@ -11,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <utility>
 
@@ -25,6 +27,36 @@ namespace
 
     /** @brief The LED off for the pause of a group, 1 s */
     const std::string PAUSE_CELLS(20, '.');
+
+    /** @brief The handler of the object of led, whose thread is stopped once, just before it frees
+     *         the place of the event it has handled */
+    class LateHandler final : public act::ao::AbsActiveObjectHandler<LedEvent>
+    {
+      public:
+        /**
+         * @brief Constructor
+         * @param manager What handles the events; must outlive the handler
+         * @param meanwhile What happens while the thread is stopped, after the first event
+         */
+        LateHandler(LedManager &manager, std::function<void()> meanwhile)
+            : m_manager(manager),
+              m_meanwhile(std::move(meanwhile))
+        {
+        }
+
+        void handle(const LedEvent &event) override
+        {
+            m_manager.handle(event);
+            if (m_meanwhile)
+            {
+                std::exchange(m_meanwhile, nullptr)();
+            }
+        }
+
+      private:
+        LedManager &m_manager;
+        std::function<void()> m_meanwhile;
+    };
 
     /** @brief led over a LED that the test looks at, and a clock that it moves */
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
@@ -135,6 +167,30 @@ namespace
         m_events.runUntilIdle();
 
         EXPECT_EQ(shown(6), "#..#..");
+    }
+
+    TEST_F(LedManagerTest, AThreadLateByWholeStepsNeverFillsTheQueue)
+    {
+        constexpr std::chrono::milliseconds FLASH_TIME{100};
+        play(LedSequence::ONE_FLASH);
+        // While a change is handled, the state changes again and the step that ran ends.
+        m_backend.atNextSet = [this, FLASH_TIME] {
+            m_manager.play(LedSequence::THREE_FLASHES);
+            m_clock.advance(FLASH_TIME);
+        };
+        m_manager.play(LedSequence::TWO_FLASHES);
+        m_events.runOne();
+        // The thread is late by the step that this change started.
+        m_clock.advance(FLASH_TIME);
+        // The same again at the next change, whose event holds its place until it is handled.
+        m_backend.atNextSet = [this] { m_manager.play(LedSequence::FOUR_FLASHES); };
+        LateHandler late{m_manager, [this, FLASH_TIME] { m_clock.advance(FLASH_TIME); }};
+        m_events.start(late);
+        m_events.runOne();
+        EXPECT_EQ(m_events.refusedCount(), 0U);
+
+        m_events.runUntilIdle();
+        EXPECT_EQ(shown(40), "##....##....##....##" + PAUSE_CELLS);
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

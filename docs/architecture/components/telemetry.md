@@ -349,8 +349,8 @@ between two waits for the signal that stops it. The counters are
 
 ### The memory on the board
 
-`flight-controller-board` takes 109 240 bytes of the 128 KB of RAM, 29 464 of
-`.data` and 79 776 of `.bss`, as `arm-none-eabi-size` prints them:
+`flight-controller-board` takes 109 256 bytes of the 128 KB of RAM, 29 464 of
+`.data` and 79 792 of `.bss`, as `arm-none-eabi-size` prints them:
 
 - 53 284 without telemetry, the components that publish to it, `esc` and `motor`
   ([datalink](datalink.md#the-memory));
@@ -367,8 +367,8 @@ between two waits for the signal that stops it. The counters are
   rest for that line, its port and the two managers mostly;
 - 144 for `flight`, which has no thread: 136 for its manager, the rest for the
   list of the listeners of `rc`;
-- 1 352 for `led` and `hmi`, which publish nothing: 1 024 for the stack of
-  `led`, 216 for its active object, 88 for its manager, the rest for that of
+- 1 368 for `led` and `hmi`, which publish nothing: 1 024 for the stack of
+  `led`, 232 for its active object, 88 for its manager, the rest for that of
   `hmi` and the LED.
 
 The streams of the configuration are as many as the nodes the table of the

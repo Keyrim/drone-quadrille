@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <variant>
 
 namespace quadrille::led
 {
@@ -31,10 +30,12 @@ class LedManager : public act::foundation::AbsManager,
                    public act::ao::AbsActiveObjectHandler<LedEvent>
 {
   public:
-    /** @brief The events the object of led holds; a program declares its object with it. One change
-     *         waits at most, by a flag, beside the one handled; and one step due, beside one of a
-     *         timer started again since */
-    static constexpr std::size_t QUEUE_CAPACITY = 2 * std::variant_size_v<LedEvent>;
+    /** @brief The events the object of led holds: every one that can wait, the one handled
+     *         included, even when its thread is late by whole steps. 2 changes, the one handled and
+     *         the next; 3 steps due, those of the last three starts of the timer; 1 step due more,
+     *         of an older start, where the thread of the timers can be paused between taking a call
+     *         and posting it, as on the laptop. A program declares its object with it */
+    static constexpr std::size_t QUEUE_CAPACITY = 2 + 3 + 1;
 
   public:
     /**
