@@ -106,7 +106,8 @@ FlightComponents::StartResult FlightComponents::start(telemetry::TelemetryNode &
     m_baroEvents.start(baro);
 
     // flight before rc, whose listener it is.
-    flight::FlightManager &flight = m_flight.emplace(m_diag, parent, attitude, motor);
+    flight::FlightManager &flight =
+        m_flight.emplace(m_diag, parent, attitude, motor, m_flightListener);
     if (!flight.init())
     {
         logger.error() << "flight did not start: no flight, no rc";

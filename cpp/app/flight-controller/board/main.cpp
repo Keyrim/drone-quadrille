@@ -36,6 +36,7 @@
 #include "esc/services/esc_report_line.hpp"
 #include "esc/stm32f405/tim3_dshot_backend.hpp"
 #include "flight/services/flight_manager.hpp"
+#include "flight/services/null_flight_listener.hpp"
 #include "i2c/services/i2c_bus_port.hpp"
 #include "i2c/services/shared_i2c_bus.hpp"
 #include "i2c/stm32f405/i2c1_bus.hpp"
@@ -261,6 +262,7 @@ act::ao::ActiveObject<quadrille::baro::BaroEvent, quadrille::baro::BaroManager::
     baroThread;
 act::os::ThreadStack<BARO_STACK_BYTES> baroStack;
 std::optional<quadrille::baro::BaroManager> baroManager;
+quadrille::flight::NullFlightListener nullFlightListener;
 std::optional<quadrille::flight::FlightManager> flightManager;
 /** @brief The listeners of rc, flight alone, set once it is started */
 std::array<quadrille::rc::AbsRcListener *, 1> rcListeners{};
@@ -386,7 +388,7 @@ enum class StartComponentsResult : std::uint8_t
 
     // flight before rc, whose listener it is.
     quadrille::flight::FlightManager &flight =
-        flightManager.emplace(diagManager, parent, attitude, motor);
+        flightManager.emplace(diagManager, parent, attitude, motor, nullFlightListener);
     if (!flight.init())
     {
         logger.error() << "flight did not start: no flight, no rc";
