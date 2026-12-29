@@ -553,8 +553,16 @@ second, checks every value, and passes when none is lost nor wrong.
   1000 Hz under 7 %.
 - The processor of the board pays for the throughput: `telemetry-board-check`
   uses 18 % of it for 143 KB/s of counts and 58 % for 994 KB/s, the making of
-  the values included. TBD: what is left beside the flight loop at full rate;
-  blocked by a measure in `flight-controller-board`.
+  the values included. Beside the flight loop at 1000 Hz, a temporary build of
+  `flight-controller-board` with the load of `telemetry-load-check`, the
+  motors disarmed and the radio off, leaves 23 % of it at 994 KB/s, and 22 %
+  with every group of the drone at its highest rate and 6 groups of the load,
+  891 KB/s; 69 % are left with the groups of the drone alone, 39 KB/s. The
+  loop does not feel it: from a sample of the IMU to the end of its turn,
+  0.59 ms on average and 0.97 ms at the longest at 891 KB/s, against 0.55 and
+  0.96 ms with no telemetry, over 21 s each, and no sample is missed. What
+  publishes at the priority of `datalink` does: about 1 % of the cycles of the
+  load start late.
 - A large group waits longer for its file: at most about 80 parts of
   descriptions a second go through their 4 slots, which are acknowledged once
   per `RELIABLE_ACK_PERIOD`, 50 ms
