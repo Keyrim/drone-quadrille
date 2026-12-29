@@ -53,14 +53,16 @@ class LoadGroups
      */
     void prepare(act::os::Clock::time_point time);
 
-    /** @brief Publish the groups of the cycle last prepared */
+    /** @brief Publish the groups that the last prepare() computed: one turned on since waits for
+     *         the next cycle, as it has no value of this one */
     void publishPrepared();
 
   private:
     TelemetryNode m_node; ///< The node `load`
     std::array<TelemetryGroup, GROUPS> m_groups;
     std::array<std::array<float, CHANNELS>, GROUPS> m_values{};
-    act::os::Clock::time_point m_time; ///< The time of the cycle prepared
+    std::array<bool, GROUPS> m_isPrepared{}; ///< Whether the last prepare() computed the group
+    act::os::Clock::time_point m_time;       ///< The time of the cycle prepared
 };
 
 /**

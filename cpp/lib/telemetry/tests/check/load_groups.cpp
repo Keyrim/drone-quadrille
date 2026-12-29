@@ -44,7 +44,8 @@ void LoadGroups::prepare(act::os::Clock::time_point time)
     const auto step = static_cast<std::uint16_t>(loadCount(0, 1, 0));
     for (std::size_t group = 0; group < GROUPS; ++group)
     {
-        if (m_groups.at(group).appliedHz() == 0)
+        m_isPrepared.at(group) = m_groups.at(group).appliedHz() != 0;
+        if (!m_isPrepared.at(group))
         {
             continue;
         }
@@ -62,7 +63,10 @@ void LoadGroups::publishPrepared()
 {
     for (std::size_t group = 0; group < GROUPS; ++group)
     {
-        m_groups.at(group).publish(m_time, m_values.at(group));
+        if (m_isPrepared.at(group))
+        {
+            m_groups.at(group).publish(m_time, m_values.at(group));
+        }
     }
 }
 

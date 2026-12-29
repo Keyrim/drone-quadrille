@@ -106,6 +106,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_csv_telemetry_writer.cpp
             tests/test_datalink_telemetry.cpp
             tests/test_ground_config.cpp
+            tests/test_load_groups.cpp
             tests/test_load_tally.cpp
             tests/test_row_reorder.cpp
             tests/test_samples_packer.cpp
