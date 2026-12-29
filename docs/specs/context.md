@@ -107,6 +107,8 @@ flowchart LR
     SYS <-->|UART| GPS[GPS]
     SYS -->|DShot| ESC[ESC]
     ESC -->|telemetry| SYS
+    SYS -->|pin| LED[LED]
+    LED -->|flashes| P
     SYS <-->|Wi-Fi| N[Wi-Fi network]
     SYS <-->|Unix socket, gz-transport| G[Gazebo]
 ```
@@ -121,6 +123,7 @@ flowchart LR
 | Barometer     | I2C                                                    | Datasheet of the part                                                                                                                                                                                                                                                                            |
 | GPS           | UART                                                   | Interface description of the part                                                                                                                                                                                                                                                                |
 | ESC           | DShot, and the telemetry line of the ESC               | The references below                                                                                                                                                                                                                                                                             |
+| LED           | A pin of the flight controller board                   | The schematic of the board, in [hardware](../hardware/hardware.md#flight-controller-board)                                                                                                                                                                                                       |
 | Wi-Fi network | Wi-Fi                                                  | None: it carries what the drone and the ground exchange, both in the system                                                                                                                                                                                                                      |
 | Browser       | The web page                                           | Web standards                                                                                                                                                                                                                                                                                    |
 | Gazebo        | Unix socket and gz-transport, simulation platform only | The messages of [the link of the simulated drone](../architecture/components/sim.md#the-link-with-gazebo) for the socket; the message definitions of Gazebo for gz-transport                                                                                                                     |
