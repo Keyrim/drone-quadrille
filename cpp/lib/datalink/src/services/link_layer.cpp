@@ -128,11 +128,11 @@ namespace
     }
 
     /** @brief Reads the start number of a greeting or a beacon of this version, big-endian */
-    std::uint32_t readStart(std::span<const std::uint8_t> block)
+    std::uint32_t readStart(std::span<const std::uint8_t> frame)
     {
-        assert(block.size() >= START_OFFSET + START_SIZE); // isGreetingSized() checked it
+        assert(frame.size() >= START_OFFSET + START_SIZE); // isGreetingSized() checked it
         std::uint32_t start = 0;
-        for (const std::uint8_t byte : block.subspan<START_OFFSET, START_SIZE>())
+        for (const std::uint8_t byte : frame.subspan<START_OFFSET, START_SIZE>())
         {
             start = (start << BYTE_SHIFT) | byte;
         }
@@ -143,10 +143,10 @@ namespace
      * @brief Tell whether a greeting or a beacon holds what its version needs: its version, and at
      *        this version its start number and nothing more; another version may differ after it
      */
-    bool isGreetingSized(std::span<const std::uint8_t> block)
+    bool isGreetingSized(std::span<const std::uint8_t> frame)
     {
-        return block.size() > VERSION_OFFSET &&
-               (block[VERSION_OFFSET] != PROTOCOL_VERSION || block.size() == GREETING_SIZE);
+        return frame.size() > VERSION_OFFSET &&
+               (frame[VERSION_OFFSET] != PROTOCOL_VERSION || frame.size() == GREETING_SIZE);
     }
 
     /** @brief A greeting or a beacon of this version: [kind][version][start, big-endian] */
@@ -189,39 +189,39 @@ void LinkLayer::start(AbsLinkLayerListener &listener, SysTime now)
     sendBeacon(now);
 }
 
-void LinkLayer::onBlock(Neighbour from, std::span<const std::uint8_t> block, SysTime now)
+void LinkLayer::onFrame(Neighbour from, std::span<const std::uint8_t> frame, SysTime now)
 {
     if (m_listener == nullptr)
     {
         return;
     }
-    if (block.empty())
+    if (frame.empty())
     {
         ++m_counters.malformed;
         return;
     }
-    const auto kind = static_cast<LinkKind>(block.front());
+    const auto kind = static_cast<LinkKind>(frame.front());
     switch (kind)
     {
         case LinkKind::HELLO:
         case LinkKind::HELLO_ACK:
         case LinkKind::BEACON:
-            if (!isGreetingSized(block))
+            if (!isGreetingSized(frame))
             {
                 ++m_counters.malformed;
                 return;
             }
             if (kind == LinkKind::BEACON)
             {
-                onBeacon(from, block, now);
+                onBeacon(from, frame, now);
             }
             else
             {
-                onGreeting(from, kind, block, now);
+                onGreeting(from, kind, frame, now);
             }
             return;
         case LinkKind::NACK:
-            if (block.size() != ID_HEADER_SIZE)
+            if (frame.size() != ID_HEADER_SIZE)
             {
                 ++m_counters.malformed;
                 return;
@@ -232,7 +232,7 @@ void LinkLayer::onBlock(Neighbour from, std::span<const std::uint8_t> block, Sys
         case LinkKind::DATA_NO_ACK:
         case LinkKind::ACK:
         case LinkKind::KEEPALIVE:
-            onFrame(from, kind, block, now);
+            onTraffic(from, kind, frame, now);
             return;
         case LinkKind::BULK:
         case LinkKind::BULK_ACK:
@@ -241,11 +241,11 @@ void LinkLayer::onBlock(Neighbour from, std::span<const std::uint8_t> block, Sys
     ++m_counters.malformed; // a kind this version does not know
 }
 
-void LinkLayer::onBeacon(Neighbour from, std::span<const std::uint8_t> block, SysTime now)
+void LinkLayer::onBeacon(Neighbour from, std::span<const std::uint8_t> frame, SysTime now)
 {
     // A beacon refreshes nothing: a neighbour up stays up by what it sends to this node, which
     // tests the path its frames take, as a broadcast does not.
-    const std::uint8_t version = block[VERSION_OFFSET];
+    const std::uint8_t version = frame[VERSION_OFFSET];
     NeighbourEntry *entry = find(from);
     if (version != PROTOCOL_VERSION)
     {
@@ -261,7 +261,7 @@ void LinkLayer::onBeacon(Neighbour from, std::span<const std::uint8_t> block, Sy
         makeIncompatible(*entry, version);
         return;
     }
-    const std::uint32_t start = readStart(block);
+    const std::uint32_t start = readStart(frame);
     if (start == m_ownStart)
     {
         return; // its own, come back by the loopback of the transport
@@ -298,17 +298,17 @@ void LinkLayer::onBeacon(Neighbour from, std::span<const std::uint8_t> block, Sy
 
 void LinkLayer::onGreeting(Neighbour from,
                            LinkKind kind,
-                           std::span<const std::uint8_t> block,
+                           std::span<const std::uint8_t> frame,
                            SysTime now)
 {
-    const std::uint8_t version = block[VERSION_OFFSET];
+    const std::uint8_t version = frame[VERSION_OFFSET];
     NeighbourEntry *entry = find(from);
     if (version == PROTOCOL_VERSION && (entry == nullptr || entry->state != NeighbourState::UP))
     {
         // A node heard by a second address keeps its one place. Up elsewhere, the greeting is
         // ignored. Greeted only elsewhere, the node is reached where it answers from: the place
         // greeted moves there, or is freed when the greeting has a place of its own.
-        NeighbourEntry *const same = holding(readStart(block), from);
+        NeighbourEntry *const same = holding(readStart(frame), from);
         if (same != nullptr && same->state == NeighbourState::UP)
         {
             ++m_counters.secondAddress;
@@ -352,7 +352,7 @@ void LinkLayer::onGreeting(Neighbour from,
         return;
     }
 
-    const std::uint32_t start = readStart(block);
+    const std::uint32_t start = readStart(frame);
     const bool wasUp = entry->state == NeighbourState::UP;
     const bool restarted = wasUp && entry->start != start;
     entry->start = start;
@@ -385,15 +385,15 @@ void LinkLayer::onNack(Neighbour from, SysTime now)
     greet(*entry, entry->start, now); // it no longer knows this node: it restarted, or lost it
 }
 
-void LinkLayer::onFrame(Neighbour from,
-                        LinkKind kind,
-                        std::span<const std::uint8_t> block,
-                        SysTime now)
+void LinkLayer::onTraffic(Neighbour from,
+                          LinkKind kind,
+                          std::span<const std::uint8_t> frame,
+                          SysTime now)
 {
-    const bool sizeOk = (kind == LinkKind::DATA && block.size() >= ID_HEADER_SIZE) ||
-                        (kind == LinkKind::ACK && block.size() == ID_HEADER_SIZE) ||
-                        (kind == LinkKind::DATA_NO_ACK && block.size() >= KIND_SIZE) ||
-                        (kind == LinkKind::KEEPALIVE && block.size() == KIND_SIZE);
+    const bool sizeOk = (kind == LinkKind::DATA && frame.size() >= ID_HEADER_SIZE) ||
+                        (kind == LinkKind::ACK && frame.size() == ID_HEADER_SIZE) ||
+                        (kind == LinkKind::DATA_NO_ACK && frame.size() >= KIND_SIZE) ||
+                        (kind == LinkKind::KEEPALIVE && frame.size() == KIND_SIZE);
     if (!sizeOk)
     {
         ++m_counters.malformed;
@@ -410,7 +410,7 @@ void LinkLayer::onFrame(Neighbour from,
         {
             const std::array<std::uint8_t, ID_HEADER_SIZE> nack{byteOf(LinkKind::NACK),
                                                                 NOT_CONNECTED};
-            sendBlock(from, nack, {}, now);
+            sendFrame(from, nack, {}, now);
         }
         return;
     }
@@ -420,9 +420,9 @@ void LinkLayer::onFrame(Neighbour from,
     {
         case LinkKind::DATA:
         {
-            const std::uint8_t id = block[1];
+            const std::uint8_t id = frame[1];
             const std::array<std::uint8_t, ID_HEADER_SIZE> ack{byteOf(LinkKind::ACK), id};
-            sendBlock(from, ack, {}, now); // at once, duplicate or not
+            sendFrame(from, ack, {}, now); // at once, duplicate or not
             if (recordId(*entry, id, now, m_timing.neighbourLostAfter) == Arrival::DUPLICATE)
             {
                 ++m_counters.duplicates;
@@ -431,15 +431,15 @@ void LinkLayer::onFrame(Neighbour from,
             m_listener->onEnvelope(m_index,
                                    from,
                                    Delivery::ACKED,
-                                   block.subspan(ID_HEADER_SIZE),
+                                   frame.subspan(ID_HEADER_SIZE),
                                    now);
             return;
         }
         case LinkKind::DATA_NO_ACK:
-            m_listener->onEnvelope(m_index, from, Delivery::NO_ACK, block.subspan(KIND_SIZE), now);
+            m_listener->onEnvelope(m_index, from, Delivery::NO_ACK, frame.subspan(KIND_SIZE), now);
             return;
         case LinkKind::ACK:
-            onAck(from, block[1], now);
+            onAck(from, frame[1], now);
             return;
         default:
             return; // KEEPALIVE: refresh the neighbour only
@@ -486,7 +486,7 @@ LinkLayer::SendResult LinkLayer::send(Neighbour to,
     if (delivery == Delivery::NO_ACK)
     {
         const std::array<std::uint8_t, KIND_SIZE> header{byteOf(LinkKind::DATA_NO_ACK)};
-        sendBlock(to, header, envelope, now);
+        sendFrame(to, header, envelope, now);
         return SendResult::OK;
     }
     if (!windowHasRoom(*entry))
@@ -502,12 +502,12 @@ LinkLayer::SendResult LinkLayer::send(Neighbour to,
     frame->sends = 1;
     frame->firstSent = now;
     frame->lastSent = now;
-    frame->block[0] = byteOf(LinkKind::DATA);
-    frame->block[1] = entry->nextId;
-    std::ranges::copy(envelope, std::next(frame->block.begin(), ID_HEADER_SIZE));
+    frame->bytes[0] = byteOf(LinkKind::DATA);
+    frame->bytes[1] = entry->nextId;
+    std::ranges::copy(envelope, std::next(frame->bytes.begin(), ID_HEADER_SIZE));
     frame->size = ID_HEADER_SIZE + envelope.size();
     ++entry->nextId;
-    sendBlock(to, std::span(frame->block).first(frame->size), {}, now);
+    sendFrame(to, std::span(frame->bytes).first(frame->size), {}, now);
     return SendResult::OK;
 }
 
@@ -555,7 +555,7 @@ SysTime LinkLayer::process(SysTime now)
         if (now - entry.lastSent >= m_timing.keepaliveAfter)
         {
             const std::array<std::uint8_t, KIND_SIZE> keepalive{byteOf(LinkKind::KEEPALIVE)};
-            sendBlock(entry.address, keepalive, {}, now);
+            sendFrame(entry.address, keepalive, {}, now);
         }
         next = std::min({next,
                          entry.lastHeard + m_timing.neighbourLostAfter,
@@ -642,7 +642,7 @@ void LinkLayer::retry(Neighbour to, SysTime now, SysTime &next)
                 ++m_counters.failedAfterRetries;
                 continue;
             }
-            sendBlock(to, std::span(frame.block).first(frame.size), {}, now);
+            sendFrame(to, std::span(frame.bytes).first(frame.size), {}, now);
             ++frame.sends;
             frame.lastSent = now;
         }
@@ -652,7 +652,7 @@ void LinkLayer::retry(Neighbour to, SysTime now, SysTime &next)
 
 void LinkLayer::sendBeacon(SysTime now)
 {
-    // A block the transport refuses is as one it loses: the next beacon goes a period later.
+    // A frame the transport refuses is as one it loses: the next beacon goes a period later.
     if (m_link.broadcast(greetingOf(LinkKind::BEACON, m_ownStart)) == AbsLink::SendResult::FAILED)
     {
         ++m_counters.transportRefused;
@@ -662,20 +662,20 @@ void LinkLayer::sendBeacon(SysTime now)
 
 void LinkLayer::sendGreeting(Neighbour to, LinkKind kind, SysTime now)
 {
-    sendBlock(to, greetingOf(kind, m_ownStart), {}, now);
+    sendFrame(to, greetingOf(kind, m_ownStart), {}, now);
 }
 
-void LinkLayer::sendBlock(Neighbour to,
+void LinkLayer::sendFrame(Neighbour to,
                           std::span<const std::uint8_t> header,
                           std::span<const std::uint8_t> body,
                           SysTime now)
 {
-    std::array<std::uint8_t, BLOCK_SIZE> block{};
-    assert(header.size() + body.size() <= block.size());
-    std::ranges::copy(body, std::ranges::copy(header, block.begin()).out);
-    // A block the transport refuses is as one it loses: the acknowledgement covers it. It is
+    std::array<std::uint8_t, FRAME_SIZE> frame{};
+    assert(header.size() + body.size() <= frame.size());
+    std::ranges::copy(body, std::ranges::copy(header, frame.begin()).out);
+    // A frame the transport refuses is as one it loses: the acknowledgement covers it. It is
     // counted here, for every transport; a transport counts what it drops on reception.
-    if (m_link.send(to, std::span(block).first(header.size() + body.size())) ==
+    if (m_link.send(to, std::span(frame).first(header.size() + body.size())) ==
         AbsLink::SendResult::FAILED)
     {
         ++m_counters.transportRefused;

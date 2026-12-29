@@ -19,8 +19,8 @@ struct NeighbourEntry
     NeighbourState state{NeighbourState::DOWN}; ///< Where the handshake is
     std::uint32_t start{};                      ///< The start number of its last greeting
     std::uint8_t nextId{};                      ///< The id of the next DATA sent to it
-    act::os::Clock::time_point lastHeard;       ///< The last block that refreshed it
-    act::os::Clock::time_point lastSent;        ///< The last block sent to it, or when up
+    act::os::Clock::time_point lastHeard;       ///< The last frame that refreshed it
+    act::os::Clock::time_point lastSent;        ///< The last frame sent to it, or when up
     bool idSeen{false};                  ///< A DATA came from it since its ids were last forgotten
     std::uint8_t highestId{};            ///< The highest id of a DATA from it, modulo 256
     std::uint64_t seenBelow{};           ///< Bit k set: the id highestId - 1 - k came from it

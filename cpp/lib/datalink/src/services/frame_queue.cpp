@@ -20,7 +20,7 @@ FrameQueue::PushResult FrameQueue::push(Neighbour from,
                                         std::span<const std::uint8_t> bytes,
                                         std::uint8_t link)
 {
-    if (bytes.size() > BLOCK_SIZE)
+    if (bytes.size() > FRAME_SIZE)
     {
         return PushResult::TOO_LARGE;
     }

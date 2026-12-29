@@ -24,7 +24,7 @@ class FrameQueue
     {
         OK,       ///< The frame waits in the queue
         FULL,     ///< No free place: the frame is dropped
-        TOO_LARGE ///< The frame is longer than BLOCK_SIZE: dropped
+        TOO_LARGE ///< The frame is longer than FRAME_SIZE: dropped
     };
 
     /**

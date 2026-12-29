@@ -88,14 +88,14 @@ void Usart1Link::receivePending()
     }
     const uart::ring::Pieces pieces = m_port.takeReceived();
     AbsBulkListener *const bulk = m_bulkListener.load(std::memory_order_acquire);
-    const auto give = [listener, bulk](std::span<const std::uint8_t> block) {
-        if (!codec::isOfBulkLane(block))
+    const auto give = [listener, bulk](std::span<const std::uint8_t> decoded) {
+        if (!codec::isOfBulkLane(decoded))
         {
-            listener->onFrame(NEIGHBOUR, block);
+            listener->onFrame(NEIGHBOUR, decoded);
         }
         else if (bulk != nullptr)
         {
-            bulk->onBulkAck(NEIGHBOUR, block);
+            bulk->onBulkAck(NEIGHBOUR, decoded);
         }
     };
     m_decoder.feed(pieces.first, give);
@@ -108,21 +108,22 @@ void Usart1Link::receivePending()
     m_counts.droppedOversize = decoded.droppedOversize;
 }
 
-AbsLink::SendResult Usart1Link::send(Neighbour /*to*/, std::span<const std::uint8_t> block)
+AbsLink::SendResult Usart1Link::send(Neighbour /*to*/, std::span<const std::uint8_t> frame)
 {
-    const std::size_t size = framing::encodeStreamFrame(block, m_frame);
+    const std::size_t size = framing::encodeStreamFrame(frame, m_encodedFrame);
     if (size == 0)
     {
         return SendResult::FAILED;
     }
-    const std::span<const std::uint8_t> frame = std::span<const std::uint8_t>(m_frame).first(size);
-    return m_port.send(frame) == uart::AbsUartPort::SendResult::OK ? SendResult::OK
-                                                                   : SendResult::FAILED;
+    const std::span<const std::uint8_t> encoded =
+        std::span<const std::uint8_t>(m_encodedFrame).first(size);
+    return m_port.send(encoded) == uart::AbsUartPort::SendResult::OK ? SendResult::OK
+                                                                     : SendResult::FAILED;
 }
 
-AbsLink::SendResult Usart1Link::broadcast(std::span<const std::uint8_t> block)
+AbsLink::SendResult Usart1Link::broadcast(std::span<const std::uint8_t> frame)
 {
-    return send(NEIGHBOUR, block);
+    return send(NEIGHBOUR, frame);
 }
 
 void Usart1Link::setBulkListener(AbsBulkListener *listener)
@@ -132,8 +133,10 @@ void Usart1Link::setBulkListener(AbsBulkListener *listener)
 
 AbsLink::SendResult Usart1Link::sendBulk(Neighbour /*to*/, std::span<const std::uint8_t> block)
 {
-    const std::size_t size = framing::encodeStreamFrame(block.first(BULK_HEADER_SIZE), m_frame);
-    const std::span<const std::uint8_t> header = std::span<const std::uint8_t>(m_frame).first(size);
+    const std::size_t size =
+        framing::encodeStreamFrame(block.first(BULK_HEADER_SIZE), m_encodedFrame);
+    const std::span<const std::uint8_t> header =
+        std::span<const std::uint8_t>(m_encodedFrame).first(size);
     return m_port.sendInPlace(header, block.subspan(BULK_HEADER_SIZE)) ==
                    uart::AbsUartPort::SendResult::OK
                ? SendResult::OK

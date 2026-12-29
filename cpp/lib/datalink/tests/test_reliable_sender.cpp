@@ -105,13 +105,13 @@ namespace
      */
     std::vector<std::uint8_t> hello(std::uint32_t start)
     {
-        std::vector<std::uint8_t> block{static_cast<std::uint8_t>(LinkKind::HELLO),
+        std::vector<std::uint8_t> frame{static_cast<std::uint8_t>(LinkKind::HELLO),
                                         PROTOCOL_VERSION};
         for (std::size_t i = START_BYTES; i > 0; --i)
         {
-            block.push_back(static_cast<std::uint8_t>(start >> ((i - 1) * BYTE_BITS)));
+            frame.push_back(static_cast<std::uint8_t>(start >> ((i - 1) * BYTE_BITS)));
         }
-        return block;
+        return frame;
     }
 
     /** @brief The DATA_NO_ACK of the announcement of a flight controller, of start FIRST_START */
@@ -131,12 +131,12 @@ namespace
         std::ranges::copy(std::span(payload).first(stream.bytes_written), envelope.payload.begin());
         envelope.payloadSize = stream.bytes_written;
 
-        std::vector<std::uint8_t> block(BLOCK_SIZE);
-        block.front() = static_cast<std::uint8_t>(LinkKind::DATA_NO_ACK);
-        const std::size_t size = codec::encodeEnvelope(envelope, std::span(block).subspan(1));
+        std::vector<std::uint8_t> frame(FRAME_SIZE);
+        frame.front() = static_cast<std::uint8_t>(LinkKind::DATA_NO_ACK);
+        const std::size_t size = codec::encodeEnvelope(envelope, std::span(frame).subspan(1));
         EXPECT_GT(size, 0U);
-        block.resize(1 + size);
-        return block;
+        frame.resize(1 + size);
+        return frame;
     }
 
     /**
@@ -187,7 +187,7 @@ namespace
         return kept;
     }
 
-    /** @brief Set both ends of a hop down, losing every block they send, or up */
+    /** @brief Set both ends of a hop down, losing every frame they send, or up */
     void setHopDown(MemoryLink &first, MemoryLink &second, bool down)
     {
         first.setDown(down);

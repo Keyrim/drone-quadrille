@@ -18,7 +18,7 @@ constexpr std::size_t MAC_SIZE = 6;
 /** @brief A MAC address, in the order of the network */
 using MacAddress = std::array<std::uint8_t, MAC_SIZE>;
 
-/** @brief Where the frames of one flow go, and where they come from */
+/** @brief Where the Ethernet frames of one flow go, and where they come from */
 struct Route
 {
     MacAddress toMac{};       ///< The next hop

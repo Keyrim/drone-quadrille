@@ -31,25 +31,25 @@ class AbsBulkListener;
 class AbsLinkListener;
 
 /**
- * @brief A link over UDP on the laptop: a datagram carries several blocks, the neighbour is the
+ * @brief A link over UDP on the laptop: a datagram carries several frames, the neighbour is the
  *        IPv4 address and the port of the data of its sender
- * @note A datagram is the format byte, then each block after its length on one byte
- *       (utilities/datagram_frame.hpp). send() holds the blocks of one neighbour in one datagram,
- *       of the size given at construction at most, and sends it when a block does not fit in it, a
- *       block to another neighbour included, and at flush(). A broadcast goes at once, alone in
+ * @note A datagram is the format byte, then each frame after its length on one byte
+ *       (utilities/datagram_frame.hpp). send() holds the frames of one neighbour in one datagram,
+ *       of the size given at construction at most, and sends it when a frame does not fit in it, a
+ *       frame to another neighbour included, and at flush(). A broadcast goes at once, alone in
  *       its datagram.
  * @note Two sockets, on every address of the laptop. The socket of the discovery is bound to the
  *       port of the discovery, shared by every link of the laptop (SO_REUSEADDR), and only
  *       receives: each link gets every broadcast. The socket of the data is bound to a port the
- *       system picks; it sends every block and every broadcast, and receives the blocks sent to
- *       this link. A block is never sent to the port of the discovery, which one socket of the
+ *       system picks; it sends every frame and every broadcast, and receives the frames sent to
+ *       this link. A frame is never sent to the port of the discovery, which one socket of the
  *       laptop only would get.
  * @note A datagram from an address of the laptop is named as from 127.0.0.1, with its port: two
  *       links of the laptop name each other the same whatever interface a datagram took, and a
  *       link heard by every interface is one neighbour.
  * @note Receives in a thread of its own, which waits on both sockets. It takes a datagram of
  *       UDP_DATAGRAM_SIZE bytes at most, whatever the size its sender packs to, and gives its
- *       blocks once the whole datagram is checked. It drops a datagram longer, or one whose blocks
+ *       frames once the whole datagram is checked. It drops a datagram longer, or one whose frames
  *       do not cut, and logs each reason once per second at most, whatever else arrives. Logs as
  *       `udp`.
  */
@@ -62,7 +62,7 @@ class UdpLink : public AbsLink, public AbsBulkLink
      * @param discoveryPort The port of the discovery, that every node of the network binds and
      *        broadcasts to
      * @param datagramSize The most bytes of a datagram the link sends, from
-     *        ONE_BLOCK_DATAGRAM_SIZE, one block per datagram, to UDP_DATAGRAM_SIZE
+     *        ONE_FRAME_DATAGRAM_SIZE, one frame per datagram, to UDP_DATAGRAM_SIZE
      */
     UdpLink(diag::DiagManager &diag,
             std::uint16_t discoveryPort,
@@ -106,12 +106,12 @@ class UdpLink : public AbsLink, public AbsBulkLink
 
     /**
      * @brief Stop the thread, then close both sockets; a send after it fails
-     * @note The datagram held is dropped, never sent: its blocks are counted as refused by the
+     * @note The datagram held is dropped, never sent: its frames are counted as refused by the
      *       next flush(), after a start again too.
      */
     void stop() override;
 
-    /** @brief Does nothing: the link gives its blocks from its own receive thread */
+    /** @brief Does nothing: the link gives its frames from its own receive thread */
     void receivePending() override;
 
     /** @brief Give the bulk blocks and their acknowledgements to a listener, in the thread of the
@@ -131,48 +131,48 @@ class UdpLink : public AbsLink, public AbsBulkLink
     [[nodiscard]] SendResult sendBulkAck(Neighbour to, std::span<const std::uint8_t> ack) override;
 
     /**
-     * @brief Hold a block in the datagram of its neighbour, which flush() sends
+     * @brief Hold a frame in the datagram of its neighbour, which flush() sends
      * @note Sends the datagram held first, from the socket of the data and without waiting, when
-     *       the block does not fit in it or is to another neighbour. A datagram the system
+     *       the frame does not fit in it or is to another neighbour. A datagram the system
      *       refuses is counted by the next flush(), and logged once per run of failures. May be
      *       called after stop() returned: it then returns FAILED.
      * @param to The neighbour, as onFrame() gave it: the address and the port of the data of a
      *        link
-     * @param block The bytes to send, 1 to BLOCK_SIZE
-     * @return OK when the block is held; FAILED when the block is empty or longer than
-     *         BLOCK_SIZE, logged each time; when the neighbour has the port of the discovery,
-     *         which no block is sent to, logged once per run of such refusals; when the link is
+     * @param frame The bytes to send, 1 to FRAME_SIZE
+     * @return OK when the frame is held; FAILED when the frame is empty or longer than
+     *         FRAME_SIZE, logged each time; when the neighbour has the port of the discovery,
+     *         which no frame is sent to, logged once per run of such refusals; when the link is
      *         not started, logged once per run of failures
      */
-    [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
+    [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override;
 
     /**
-     * @brief Send a block at once, alone in its datagram, from the socket of the data, to the port
+     * @brief Send a frame at once, alone in its datagram, from the socket of the data, to the port
      *        of the discovery at the broadcast address of each IPv4 interface up that has one, and
      *        at 127.255.255.255
      * @note The datagram held stays held. Reads the interfaces of the laptop at each call while
      *       started, and keeps their addresses; never waits.
-     * @param block The bytes to send, 1 to BLOCK_SIZE
+     * @param frame The bytes to send, 1 to FRAME_SIZE
      * @return OK when one address took it; FAILED when none did, the link is not started, or
-     *         the block is empty or longer than BLOCK_SIZE. An address that refuses it is logged
+     *         the frame is empty or longer than FRAME_SIZE. An address that refuses it is logged
      *         once per run of failures of that address, whether the others took it or not; a link
-     *         not started, once per run of failures; a block empty or too long, each time
+     *         not started, once per run of failures; a frame empty or too long, each time
      */
-    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
+    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override;
 
     /**
      * @brief Send the datagram held, from the socket of the data and without waiting, and hold
      *        none
      * @note A datagram the system refuses is logged once per run of failures.
-     * @return The blocks send() answered OK since the last flush that the system refused, or that
+     * @return The frames send() answered OK since the last flush that the system refused, or that
      *         stop() dropped
      */
     [[nodiscard]] std::size_t flush() override;
 
     /**
-     * @brief Get what the link dropped before it gave a block
+     * @brief Get what the link dropped before it gave a frame
      * @note Only droppedOversize counts, a datagram longer than UDP_DATAGRAM_SIZE, and
-     *       droppedMalformed, a datagram whose blocks do not cut, on either socket. Callable from
+     *       droppedMalformed, a datagram whose frames do not cut, on either socket. Callable from
      *       any thread.
      * @return The counts since start()
      */
@@ -182,7 +182,7 @@ class UdpLink : public AbsLink, public AbsBulkLink
     /** @brief A datagram handed to the system, or refused by it */
     struct Sent
     {
-        std::size_t blocks{0}; ///< Its blocks; 0 when no datagram was sent
+        std::size_t frames{0}; ///< Its frames; 0 when no datagram was sent
         int reason{0};         ///< 0 when the system took it, else the error number of the system
     };
 
@@ -197,7 +197,7 @@ class UdpLink : public AbsLink, public AbsBulkLink
      * @brief The loop of the thread: waits on both sockets, and receives what comes
      * @param discoverySocket The socket of the discovery, open until the thread ends
      * @param dataSocket The socket of the data, open until the thread ends
-     * @param listener Given each block received
+     * @param listener Given each frame received
      */
     void run(int discoverySocket, int dataSocket, AbsLinkListener &listener);
 
@@ -214,7 +214,7 @@ class UdpLink : public AbsLink, public AbsBulkLink
                              std::span<const std::uint8_t> datagram) const;
 
     /**
-     * @brief Send the datagram held to its neighbour, then hold none; its blocks are counted as
+     * @brief Send the datagram held to its neighbour, then hold none; its frames are counted as
      *        refused when the system refuses it
      * @note With the mutex held, the link started, a datagram held.
      * @return The datagram sent, for report() once the mutex is released
@@ -239,11 +239,11 @@ class UdpLink : public AbsLink, public AbsBulkLink
         const std::vector<BroadcastFailure> &failures);
 
     /**
-     * @brief Receive one datagram of a socket, and give its blocks to the listener, in order,
+     * @brief Receive one datagram of a socket, and give its frames to the listener, in order,
      *        from its sender named as nameOf() says
      * @param socket The socket that has a datagram, or an error
      * @param buffer Where the datagram is received, BULK_BLOCK_SIZE bytes
-     * @param listener Given the blocks
+     * @param listener Given the frames
      */
     void receive(int socket, std::span<std::uint8_t> buffer, AbsLinkListener &listener);
 
@@ -285,13 +285,13 @@ class UdpLink : public AbsLink, public AbsBulkLink
     int m_discoverySocket{-1};   ///< The socket of the discovery, or -1 when not started
     int m_dataSocket{-1};        ///< The socket of the data, or -1 when not started
     std::uint16_t m_dataPort{0}; ///< The port of the socket of the data
-    /// The blocks held for one neighbour, while started; sent by send() or flush()
+    /// The frames held for one neighbour, while started; sent by send() or flush()
     DatagramPacker m_held;
-    /// The blocks send() answered OK since the last flush() that the system refused, or that
+    /// The frames send() answered OK since the last flush() that the system refused, or that
     /// stop() dropped; kept across a start again
     std::size_t m_refused{0};
     /// A broadcast, alone in its datagram
-    std::array<std::uint8_t, ONE_BLOCK_DATAGRAM_SIZE> m_alone{};
+    std::array<std::uint8_t, ONE_FRAME_DATAGRAM_SIZE> m_alone{};
 
     /// Guards m_addresses; taken with m_mutex held by broadcast(), never the other way round
     std::mutex m_addressesMutex;
@@ -308,7 +308,7 @@ class UdpLink : public AbsLink, public AbsBulkLink
     std::atomic<bool> m_broadcastFailing{false};
     /// The datagrams longer than UDP_DATAGRAM_SIZE
     std::atomic<std::uint32_t> m_droppedOversize{0};
-    std::atomic<std::uint32_t> m_droppedMalformed{0}; ///< The datagrams whose blocks do not cut
+    std::atomic<std::uint32_t> m_droppedMalformed{0}; ///< The datagrams whose frames do not cut
 
     /// The broadcast addresses that refused the last broadcast, in host order: their run is
     /// logged. Cleared by start().
@@ -319,7 +319,7 @@ class UdpLink : public AbsLink, public AbsBulkLink
     bool m_receiveFailing{false}; ///< The last receive failed: the run is logged
     /// When an oversize datagram was last logged
     std::optional<std::chrono::steady_clock::time_point> m_lastOversizeLog;
-    /// When a datagram whose blocks do not cut was last logged
+    /// When a datagram whose frames do not cut was last logged
     std::optional<std::chrono::steady_clock::time_point> m_lastMalformedLog;
     /// When the interfaces were last read for a datagram from an address not known
     std::optional<std::chrono::steady_clock::time_point> m_lastAddressesRead;

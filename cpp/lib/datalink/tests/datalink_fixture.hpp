@@ -41,7 +41,7 @@ namespace quadrille::datalink
  *
  * The drone and the ground are joined by a link; the gateway has a link towards each, joined by
  * connectThroughGateway() in place of the link between them. Each link has a side for the bulk
- * blocks, which a test joins itself. The managers are started by SetUp(),
+ * frames, which a test joins itself. The managers are started by SetUp(),
  * and nothing runs until the test settles them or moves the time: a test makes its watches
  * first, then lets the nodes greet and announce each other.
  *
@@ -61,7 +61,7 @@ class DatalinkFixture : public ::testing::Test
     static constexpr Neighbour GROUND_ADDRESS = 2;
     /** @brief The address of the link of the gateway towards the ground */
     static constexpr Neighbour GATEWAY_GROUND_SIDE = 3;
-    /** @brief The start number of the drone, and of the blocks a test makes for a node */
+    /** @brief The start number of the drone, and of the frames a test makes for a node */
     static constexpr std::uint32_t FIRST_START = 1;
     /** @brief The start number of the ground: each node meets the others with a start of its own */
     static constexpr std::uint32_t GROUND_START = 0x100;
@@ -72,7 +72,7 @@ class DatalinkFixture : public ::testing::Test
     static constexpr std::size_t NEIGHBOURS = 4; ///< The neighbours of each link layer
     /** @brief The DATA in flight on each link layer */
     static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR;
-    /** @brief The blocks a node that relays queues: the windows of both its links at once */
+    /** @brief The frames a node that relays queues: the windows of both its links at once */
     static constexpr std::size_t RELAY_RECEIVED = 4 * MAX_IN_FLIGHT_PER_NEIGHBOUR;
     static constexpr int MAX_SETTLE_ROUNDS = 1000; ///< Beyond, the nodes never settle
     /** @brief The times of every link layer: those of a UART, the quickest */
@@ -92,7 +92,7 @@ class DatalinkFixture : public ::testing::Test
      * @brief One node: its logs, its thread, its links and its manager
      * @tparam LINKS Its links
      * @tparam NODE_PLACES The nodes its table holds
-     * @tparam RECEIVED The blocks it queues for its thread
+     * @tparam RECEIVED The frames it queues for its thread
      */
     template <std::size_t LINKS,
               std::size_t NODE_PLACES = NODES,
@@ -311,7 +311,7 @@ class DatalinkFixture : public ::testing::Test
                           {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = GATEWAY_START},
                           {{{.address = GROUND_ADDRESS}, {.address = GATEWAY_GROUND_SIDE}}}};
     /**
-     * @brief The threads settle() runs, in turn, in the order the blocks go to the ground: the
+     * @brief The threads settle() runs, in turn, in the order the frames go to the ground: the
      *        gateway takes the ACKs of the ground before the next DATA of the drone, as a gateway
      *        whose hop to the ground is the quicker. In the other order, every other window the
      *        drone sends finds the window of the gateway to the ground full, and is dropped there

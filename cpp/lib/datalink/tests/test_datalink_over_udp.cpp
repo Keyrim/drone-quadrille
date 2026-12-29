@@ -53,7 +53,7 @@ namespace
     constexpr std::size_t DRONES = 4;
     constexpr std::size_t NODES = 8;
     constexpr std::size_t NEIGHBOURS = 8;
-    /** @brief The blocks queued: each beacon of a node of the laptop comes once per interface */
+    /** @brief The frames queued: each beacon of a node of the laptop comes once per interface */
     constexpr std::size_t RECEIVED = 64;
 
     /** @brief Throws the lines away: the lines of the threads of the nodes are not read */

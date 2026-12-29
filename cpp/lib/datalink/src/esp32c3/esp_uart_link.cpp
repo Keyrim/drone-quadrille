@@ -55,7 +55,7 @@ namespace
     constexpr TickType_t PIECE_WAIT = pdMS_TO_TICKS(20);
 
     /** @brief The waits with nothing received in the middle of a bulk payload after which its
-     * sender is taken for restarted: what it sends next is read as frames */
+     * sender is taken for restarted: what it sends next is read as encoded frames */
     constexpr std::uint32_t SILENT_WAITS = 2;
 
     /** @brief The clock of the UART, the one of APB */
@@ -93,7 +93,7 @@ namespace
     std::atomic<const EspUartLink *> owner{nullptr};
 
     /** @brief The pieces read at once from which the line is busy: the task then pauses, so that it
-     *         and the task of datalink wake once for several blocks. A frame alone is given at
+     *         and the task of datalink wake once for several frames. A frame alone is given at
      *         once. */
     constexpr std::size_t BUSY_PIECES = 2;
 
@@ -245,7 +245,7 @@ bool EspUartLink::startReceiving()
 void EspUartLink::tearDown()
 {
     uhci_stop_receive(m_controller);
-    // The frames queued go first: the driver is not given back with one in progress.
+    // The encoded frames queued go first: the driver is not given back with one in progress.
     constexpr int SEND_WAIT_MS = 100;
     uhci_wait_all_tx_transaction_done(m_controller, SEND_WAIT_MS);
     uhci_del_controller(m_controller);
@@ -254,8 +254,8 @@ void EspUartLink::tearDown()
 
 void EspUartLink::stop()
 {
-    // From here, send() refuses: it never gives a frame to the driver again. A send in progress
-    // ends first, as it holds the mutex.
+    // From here, send() refuses: it never gives an encoded frame to the driver again. A send in
+    // progress ends first, as it holds the mutex.
     xSemaphoreTake(m_sendMutex, portMAX_DELAY);
     const bool started = m_started;
     m_started = false;
@@ -279,16 +279,16 @@ void EspUartLink::receivePending()
 {
 }
 
-AbsLink::SendResult EspUartLink::send(Neighbour /*to*/, std::span<const std::uint8_t> block)
+AbsLink::SendResult EspUartLink::send(Neighbour /*to*/, std::span<const std::uint8_t> frame)
 {
     xSemaphoreTake(m_sendMutex, portMAX_DELAY);
     SendResult result = SendResult::FAILED;
     if (m_started && m_framesQueued - m_framesSent.load() < SEND_FRAMES)
     {
-        std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> &frame =
-            m_frames.at(m_framesQueued % SEND_FRAMES);
-        const std::size_t size = framing::encodeStreamFrame(block, frame);
-        if (size != 0 && uhci_transmit(m_controller, frame.data(), size) == ESP_OK)
+        std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> &encoded =
+            m_encodedFrames.at(m_framesQueued % SEND_FRAMES);
+        const std::size_t size = framing::encodeStreamFrame(frame, encoded);
+        if (size != 0 && uhci_transmit(m_controller, encoded.data(), size) == ESP_OK)
         {
             ++m_framesQueued;
             result = SendResult::OK;
@@ -298,9 +298,9 @@ AbsLink::SendResult EspUartLink::send(Neighbour /*to*/, std::span<const std::uin
     return result;
 }
 
-AbsLink::SendResult EspUartLink::broadcast(std::span<const std::uint8_t> block)
+AbsLink::SendResult EspUartLink::broadcast(std::span<const std::uint8_t> frame)
 {
-    return send(NEIGHBOUR, block);
+    return send(NEIGHBOUR, frame);
 }
 
 void EspUartLink::setBulkListener(AbsBulkListener *listener)
@@ -441,7 +441,7 @@ void EspUartLink::read(std::span<const std::uint8_t> piece)
 {
     m_decoder.feed(
         piece,
-        [this](std::span<const std::uint8_t> block) { give(block); },
+        [this](std::span<const std::uint8_t> decoded) { give(decoded); },
         [this] {
             AbsBulkListener *const bulk = m_bulkListener.load(std::memory_order_acquire);
             if (bulk != nullptr)
@@ -451,32 +451,32 @@ void EspUartLink::read(std::span<const std::uint8_t> piece)
         });
 }
 
-void EspUartLink::give(std::span<const std::uint8_t> block)
+void EspUartLink::give(std::span<const std::uint8_t> decoded)
 {
-    if (!codec::isOfBulkLane(block))
+    if (!codec::isOfBulkLane(decoded))
     {
         if (m_listener != nullptr)
         {
-            m_listener->onFrame(NEIGHBOUR, block);
+            m_listener->onFrame(NEIGHBOUR, decoded);
         }
         return;
     }
     AbsBulkListener *const bulk = m_bulkListener.load(std::memory_order_acquire);
-    if (block.front() == static_cast<std::uint8_t>(LinkKind::BULK_ACK))
+    if (decoded.front() == static_cast<std::uint8_t>(LinkKind::BULK_ACK))
     {
         if (bulk != nullptr)
         {
-            bulk->onBulkAck(NEIGHBOUR, block);
+            bulk->onBulkAck(NEIGHBOUR, decoded);
         }
         return;
     }
-    // The payload follows, taken or not: skipped, it is not read as frames.
-    const std::optional<BulkHeader> header = codec::decodeBulkHeader(block);
+    // The payload follows, taken or not: skipped, it is not read as encoded frames.
+    const std::optional<BulkHeader> header = codec::decodeBulkHeader(decoded);
     if (header.has_value())
     {
         m_decoder.takeRaw(header->size,
                           bulk == nullptr ? std::span<std::uint8_t>{}
-                                          : bulk->onBulkHeader(NEIGHBOUR, block));
+                                          : bulk->onBulkHeader(NEIGHBOUR, decoded));
     }
 }
 

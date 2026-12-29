@@ -71,10 +71,10 @@ namespace quadrille::datalink
  *
  * One thread does all the work, the one of the active object it is given, and is the only caller
  * of the layers. At each turn it has each link receive (AbsLink::receivePending()): a link with no
- * thread of its own gives its blocks there. Then it tells the new node watches of the nodes heard,
- * gives each block received to the link layer of its link, gives each message sent to the node
+ * thread of its own gives its frames there. Then it tells the new node watches of the nodes heard,
+ * gives each frame received to the link layer of its link, gives each message sent to the node
  * layer, runs process() of each service; then it runs process() of every layer. A Timer of the
- * system clock wakes it every TICK_PERIOD; a block received, a link that asks to receive
+ * system clock wakes it every TICK_PERIOD; a frame received, a link that asks to receive
  * (AbsLinkListener::onReceiveDue(), from an interrupt too), a message sent or a call of
  * runLocked() wake it at once. The methods of the watches and of the services are called in it.
  *
@@ -87,7 +87,7 @@ namespace quadrille::datalink
  * @note The lock, an act::os::Mutex, guards what the other threads share with the thread: the
  *       queues, the lists of the watches and of the services, and the layers. The thread holds it
  *       while it runs the layers and the services, and releases it around each call out of
- *       datalink: a block given to a link, a log, a watch, AbsDatalinkServicePort::callUnlocked().
+ *       datalink: a frame given to a link, a log, a watch, AbsDatalinkServicePort::callUnlocked().
  *       So a watch may use the manager, and a log may come back into a reliable sender through a
  *       sink that sends to another node.
  * @note The program declares the object before the manager, which posts to it until the tick is
@@ -156,7 +156,7 @@ class DatalinkManager : public act::foundation::AbsManager,
     /**
      * @brief Start the links and the tick, and wake the thread up: its first turn starts the
      *        layers, which broadcast their first beacon
-     * @note Called before the object starts. A block a link gives before the thread runs is
+     * @note Called before the object starts. A frame a link gives before the thread runs is
      *       queued for it.
      * @return true if all started, false otherwise, the reason logged, and the links started
      *         stopped: the links or their storage given to the constructor are not valid, or a
@@ -365,13 +365,13 @@ class DatalinkManager : public act::foundation::AbsManager,
 
     /**
      * @brief Do the work of a turn: have each link receive, the lock released; tell the new node
-     *        watches, give the blocks received to their link layer, the messages sent to the node
+     *        watches, give the frames received to their link layer, the messages sent to the node
      *        layer, run process() of each service, then run process() of every layer; called by
      *        the object, in its thread
      * @note The wake-up is cleared first: one that comes during the turn makes one more turn. A
-     *       block a link gives in its receivePending() wakes the thread again, so it makes one
+     *       frame a link gives in its receivePending() wakes the thread again, so it makes one
      *       more turn, which finds the queue taken.
-     * @note Takes at most RECEIVED_FRAMES blocks and OUTGOING_FRAMES messages, so that blocks
+     * @note Takes at most RECEIVED_FRAMES frames and OUTGOING_FRAMES messages, so that frames
      *       that keep coming leave room for the rest; with some left, it asks another turn.
      * @param wakeUp The wake-up
      */
@@ -394,7 +394,7 @@ class DatalinkManager : public act::foundation::AbsManager,
 
     /**
      * @brief A link as its link layer sees it, and the listener of the link: it releases the lock
-     *        of the manager around each block sent, and queues each block received for the
+     *        of the manager around each frame sent, and queues each frame received for the
      *        thread with the index of its link
      * @note Bound once, by the constructor of the manager. The manager starts, stops and has the
      *       link receive itself, with the port as its listener: start(), stop() and
@@ -427,12 +427,12 @@ class DatalinkManager : public act::foundation::AbsManager,
         /** @brief Not used: receives nothing */
         void receivePending() override;
 
-        /** @brief Gives the block to the link, the lock of the manager released meanwhile */
-        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
+        /** @brief Gives the frame to the link, the lock of the manager released meanwhile */
+        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override;
 
-        /** @brief Gives the block to the link to broadcast, the lock of the manager released
+        /** @brief Gives the frame to the link to broadcast, the lock of the manager released
          *         meanwhile */
-        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override;
 
         /** @brief Flushes the link, the lock of the manager released meanwhile */
         [[nodiscard]] std::size_t flush() override;
@@ -440,7 +440,7 @@ class DatalinkManager : public act::foundation::AbsManager,
         /** @brief The counts of the link */
         [[nodiscard]] TransportCounters counters() const override;
 
-        /** @brief Queues the block for the thread, with the index of the link */
+        /** @brief Queues the frame for the thread, with the index of the link */
         void onFrame(Neighbour from, std::span<const std::uint8_t> frame) override;
 
         /** @brief Wakes the thread, which has the link receive in its next turn; from an
@@ -469,8 +469,8 @@ class DatalinkManager : public act::foundation::AbsManager,
     /** @brief Queue an envelope encoded with its delivery for the thread; see send() */
     [[nodiscard]] SendResult queueMessage(const Envelope &envelope, Delivery delivery);
 
-    /** @brief Queue a block received by a link for the thread; from its port */
-    void receive(std::uint8_t link, Neighbour from, std::span<const std::uint8_t> block);
+    /** @brief Queue a frame received by a link for the thread; from its port */
+    void receive(std::uint8_t link, Neighbour from, std::span<const std::uint8_t> frame);
 
     /**
      * @brief Wake the thread up, from any thread, or from an interrupt whose priority allows calls
@@ -493,8 +493,8 @@ class DatalinkManager : public act::foundation::AbsManager,
     void introduceNodeWatches();
     /** @brief Start the layers, at the first turn; the lock held */
     void startLayers(act::os::Clock::time_point now);
-    /** @brief Give the blocks queued to their link layer; true when some may be left */
-    [[nodiscard]] bool receiveBlocks(act::os::Clock::time_point now);
+    /** @brief Give the frames queued to their link layer; true when some may be left */
+    [[nodiscard]] bool receiveFrames(act::os::Clock::time_point now);
     /** @brief Give the messages queued to the node layer; true when some may be left */
     [[nodiscard]] bool sendMessages(act::os::Clock::time_point now);
     // AbsDatalinkServicePort: see where each may be called there.
@@ -561,9 +561,9 @@ class DatalinkManager : public act::foundation::AbsManager,
     FrameQueue m_received;
     /** @brief Under the lock */
     FrameQueue m_outgoing;
-    /** @brief Under the lock: the blocks dropped per link, the queue full */
+    /** @brief Under the lock: the frames dropped per link, the queue full */
     std::array<std::uint32_t, MAX_LINKS> m_receivedQueueFull{};
-    /** @brief Under the lock: the blocks dropped per link, longer than BLOCK_SIZE */
+    /** @brief Under the lock: the frames dropped per link, longer than FRAME_SIZE */
     std::array<std::uint32_t, MAX_LINKS> m_oversize{};
     /** @brief Under the lock: the payloads of datalink or of a watch that do not decode, counted
      *         in NodeLayerCounters::malformed */

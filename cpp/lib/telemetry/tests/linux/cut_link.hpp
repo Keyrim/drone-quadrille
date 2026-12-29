@@ -16,9 +16,9 @@ namespace quadrille::telemetry
 {
 
 /**
- * @brief A link that cuts another one when told: while cut, every block sent is dropped, and every
- *        block received too, as a link out of range
- * @note A block dropped is answered OK, as a transport that loses it on the way. setCut() is
+ * @brief A link that cuts another one when told: while cut, every frame and every bulk
+ *        block sent is dropped, and those received too, as a link out of range
+ * @note A frame dropped is answered OK, as a transport that loses it on the way. setCut() is
  *       called from any thread; the rest as AbsLink says.
  */
 class CutLink final : public datalink::AbsLink,
@@ -37,25 +37,25 @@ class CutLink final : public datalink::AbsLink,
   public:
     /**
      * @brief Cut the link, or join it again
-     * @param cut True to drop every block, false to pass them
+     * @param cut True to drop every frame, false to pass them
      */
     void setCut(bool cut);
 
-    /** @brief Start the inner link, its blocks received given to the listener unless cut */
+    /** @brief Start the inner link, its frames received given to the listener unless cut */
     [[nodiscard]] StartResult start(datalink::AbsLinkListener &listener) override;
 
     /** @copydoc datalink::AbsLink::stop() */
     void stop() override;
 
-    /** @brief Have the inner link give the blocks it received; each goes through onFrame() */
+    /** @brief Have the inner link give the frames it received; each goes through onFrame() */
     void receivePending() override;
 
-    /** @brief Send a block through the inner link, or drop it while cut */
+    /** @brief Send a frame through the inner link, or drop it while cut */
     [[nodiscard]] SendResult send(datalink::Neighbour to,
-                                  std::span<const std::uint8_t> block) override;
+                                  std::span<const std::uint8_t> frame) override;
 
-    /** @brief Broadcast a block through the inner link, or drop it while cut */
-    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
+    /** @brief Broadcast a frame through the inner link, or drop it while cut */
+    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override;
 
     /** @copydoc datalink::AbsLink::flush() */
     [[nodiscard]] std::size_t flush() override;
@@ -76,11 +76,11 @@ class CutLink final : public datalink::AbsLink,
                                          std::span<const std::uint8_t> ack) override;
 
   private:
-    /** @brief Give a block received to the listener, unless cut; in the context of the inner
+    /** @brief Give a frame received to the listener, unless cut; in the context of the inner
      *         link */
     void onFrame(datalink::Neighbour from, std::span<const std::uint8_t> frame) override;
 
-    /** @brief Tell the listener that the inner link has blocks to give; in the context of the
+    /** @brief Tell the listener that the inner link has frames to give; in the context of the
      *         inner link */
     void onReceiveDue() override;
 

@@ -311,7 +311,7 @@ void EspUdpLink::stop()
     const bool started = m_started;
     m_started = false;
     // Never sent: refused, as the next flush() tells. A start again sends nothing of it.
-    m_refused += m_held.blocks();
+    m_refused += m_held.frames();
     m_held.clear();
     xSemaphoreGive(m_socketsMutex);
     if (!started)
@@ -338,17 +338,17 @@ void EspUdpLink::receivePending()
 {
 }
 
-AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t> block)
+AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t> frame)
 {
-    if (block.empty())
+    if (frame.empty())
     {
         // Its length, 0, would make its whole datagram dropped where it arrives.
-        m_logger.error() << "an empty block is refused";
+        m_logger.error() << "an empty frame is refused";
         return SendResult::FAILED;
     }
-    if (block.size() > BLOCK_SIZE)
+    if (frame.size() > FRAME_SIZE)
     {
-        m_logger.error() << "a block of " << block.size() << " bytes is longer than a block";
+        m_logger.error() << "a frame of " << frame.size() << " bytes is longer than a frame";
         return SendResult::FAILED;
     }
     const auto port = static_cast<std::uint16_t>(to & PORT_MASK);
@@ -357,7 +357,7 @@ AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t>
         // In unicast, one socket of the machine only would get it, not each link of the machine.
         if (!m_discoveryRefusing.exchange(true))
         {
-            m_logger.warning() << "a block to the port of the discovery, " << port
+            m_logger.warning() << "a frame to the port of the discovery, " << port
                                << ", is refused";
         }
         return SendResult::FAILED;
@@ -368,13 +368,13 @@ AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t>
     const bool started = m_started;
     if (started)
     {
-        // The datagram held goes first when the block does not fit in it: no room left, or
+        // The datagram held goes first when the frame does not fit in it: no room left, or
         // another neighbour.
-        if (!m_held.fits(to, block.size()))
+        if (!m_held.fits(to, frame.size()))
         {
             held = sendHeld();
         }
-        m_held.append(to, block);
+        m_held.append(to, frame);
     }
     // Released before logging: a log may come back into the link.
     xSemaphoreGive(m_socketsMutex);
@@ -382,7 +382,7 @@ AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t>
     {
         if (!m_sendFailing.exchange(true))
         {
-            m_logger.warning() << "a block was not sent: " << std::strerror(ENOTCONN);
+            m_logger.warning() << "a frame was not sent: " << std::strerror(ENOTCONN);
         }
         return SendResult::FAILED;
     }
@@ -390,17 +390,17 @@ AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t>
     return SendResult::OK;
 }
 
-AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> block)
+AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> frame)
 {
-    if (block.empty())
+    if (frame.empty())
     {
         // Its length, 0, would make its datagram dropped where it arrives.
         m_logger.error() << "an empty broadcast is refused";
         return SendResult::FAILED;
     }
-    if (block.size() > BLOCK_SIZE)
+    if (frame.size() > FRAME_SIZE)
     {
-        m_logger.error() << "a broadcast of " << block.size() << " bytes is longer than a block";
+        m_logger.error() << "a broadcast of " << frame.size() << " bytes is longer than a frame";
         return SendResult::FAILED;
     }
     int reason = ENOTCONN;
@@ -409,7 +409,7 @@ AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> block)
     {
         // Alone and at once: the datagram held stays for its neighbour. One address: a broadcast
         // is taken or refused as a whole.
-        reason = sendTo(BROADCAST_ADDRESS, m_discoveryPort, framing::datagramOfOne(block, m_alone));
+        reason = sendTo(BROADCAST_ADDRESS, m_discoveryPort, framing::datagramOfOne(frame, m_alone));
     }
     // Released before logging: a log may come back into the link.
     xSemaphoreGive(m_socketsMutex);
@@ -502,7 +502,7 @@ bool EspUdpLink::sendFrame(std::span<const std::uint8_t> block)
     std::memcpy(payload.data(), block.data(), block.size());
     // Its checksum is that of the copy, which is on a word: read four bytes at a time.
     udpframe::encodeHeader(m_route, payload, frame.first<udpframe::HEADER_SIZE>());
-    // The driver copies the frame before it returns.
+    // The driver copies the Wi-Fi frame before it returns.
     return esp_wifi_internal_tx(WIFI_IF_STA,
                                 frame.data(),
                                 static_cast<std::uint16_t>(frame.size())) == ESP_OK;
@@ -511,14 +511,14 @@ bool EspUdpLink::sendFrame(std::span<const std::uint8_t> block)
 EspUdpLink::Sent EspUdpLink::sendHeld()
 {
     const Neighbour to = m_held.destination();
-    const Sent sent{.blocks = m_held.blocks(),
+    const Sent sent{.frames = m_held.frames(),
                     .reason = sendTo(static_cast<std::uint32_t>(to >> PORT_BITS),
                                      static_cast<std::uint16_t>(to & PORT_MASK),
                                      m_held.bytes())};
     if (sent.reason != 0)
     {
         // Each was answered OK by send(): the next flush() tells they are lost.
-        m_refused += sent.blocks;
+        m_refused += sent.frames;
     }
     m_held.clear();
     return sent;
@@ -526,7 +526,7 @@ EspUdpLink::Sent EspUdpLink::sendHeld()
 
 void EspUdpLink::report(const Sent &sent)
 {
-    if (sent.blocks == 0)
+    if (sent.frames == 0)
     {
         return;
     }
@@ -659,12 +659,12 @@ void EspUdpLink::receive(int socket)
         framing::giveBulkDatagram(m_bulkListener.load(std::memory_order_acquire), sender, datagram);
         return;
     }
-    // The whole datagram is checked before its first block is given: a damaged one gives none.
+    // The whole datagram is checked before its first frame is given: a damaged one gives none.
     const framing::CutResult cut =
-        framing::cutDatagram(datagram, [this, sender](std::span<const std::uint8_t> block) {
+        framing::cutDatagram(datagram, [this, sender](std::span<const std::uint8_t> frame) {
             if (m_listener != nullptr)
             {
-                m_listener->onFrame(sender, block);
+                m_listener->onFrame(sender, frame);
             }
         });
     if (cut != framing::CutResult::OK)
@@ -682,7 +682,7 @@ void EspUdpLink::receive(int socket)
             else
             {
                 m_logger.warning()
-                    << "a datagram of " << size << " bytes is dropped: its blocks do not cut";
+                    << "a datagram of " << size << " bytes is dropped: its frames do not cut";
             }
         }
     }

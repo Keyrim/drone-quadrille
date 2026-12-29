@@ -42,22 +42,22 @@ void CutLink::receivePending()
 }
 
 datalink::AbsLink::SendResult CutLink::send(datalink::Neighbour to,
-                                            std::span<const std::uint8_t> block)
+                                            std::span<const std::uint8_t> frame)
 {
     if (m_cut.load())
     {
         return SendResult::OK;
     }
-    return m_inner.send(to, block);
+    return m_inner.send(to, frame);
 }
 
-datalink::AbsLink::SendResult CutLink::broadcast(std::span<const std::uint8_t> block)
+datalink::AbsLink::SendResult CutLink::broadcast(std::span<const std::uint8_t> frame)
 {
     if (m_cut.load())
     {
         return SendResult::OK;
     }
-    return m_inner.broadcast(block);
+    return m_inner.broadcast(frame);
 }
 
 std::size_t CutLink::flush()
@@ -80,7 +80,7 @@ void CutLink::onFrame(datalink::Neighbour from, std::span<const std::uint8_t> fr
 
 void CutLink::onReceiveDue()
 {
-    // Even while cut: the blocks it asks to give are dropped by onFrame().
+    // Even while cut: the frames it asks to give are dropped by onFrame().
     m_listener->onReceiveDue();
 }
 

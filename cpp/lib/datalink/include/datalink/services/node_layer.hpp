@@ -52,7 +52,7 @@ class NodeLayer final : public AbsLinkLayerListener
     /** @brief Why send() did not send a message */
     enum class SendResult : std::uint8_t
     {
-        OK,              ///< Given to the link layer of each route; a block it refuses is counted
+        OK,              ///< Given to the link layer of each route; a frame it refuses is counted
         UNKNOWN_NODE,    ///< The destination node is not in the table: dropped
         NO_NODE_OF_TYPE, ///< No node of the destination type is heard: dropped
         NO_ROUTE,        ///< The destination node is lost: dropped
@@ -83,7 +83,7 @@ class NodeLayer final : public AbsLinkLayerListener
      * @param payload The encoded message, at most PAYLOAD_SIZE bytes
      * @param now The time
      * @return OK when given to the link layer of each route, else why it is dropped; UNKNOWN_NODE
-     *         and NO_ROUTE are counted in noRoute, NO_NODE_OF_TYPE in noNodeOfType. A block that
+     *         and NO_ROUTE are counted in noRoute, NO_NODE_OF_TYPE in noNodeOfType. A frame that
      *         a link layer refuses is counted in linkRefused; hasRoomTowards() says beforehand
      *         whether it would be.
      */

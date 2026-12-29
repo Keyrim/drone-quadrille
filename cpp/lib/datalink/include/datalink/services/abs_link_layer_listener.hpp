@@ -14,7 +14,7 @@ namespace quadrille::datalink
 /**
  * @brief What a link layer tells the layer above: the envelopes received, and its neighbours
  *        that come and go
- * @note Called from the call of the link layer that found it, onBlock() or process(), in the
+ * @note Called from the call of the link layer that found it, onFrame() or process(), in the
  *       thread that called it.
  */
 class AbsLinkLayerListener

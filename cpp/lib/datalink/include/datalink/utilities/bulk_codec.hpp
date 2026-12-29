@@ -14,7 +14,7 @@ namespace quadrille::datalink::codec
 
 /**
  * @brief Tells whether bytes that came from a link are for the bulk lane, not for the link layer
- * @param bytes A block of a stream, or a datagram
+ * @param bytes What an encoded frame of a stream holds, or a datagram
  * @return true when they are the header of a bulk block, or an acknowledgement of bulk blocks
  */
 [[nodiscard]] bool isOfBulkLane(std::span<const std::uint8_t> bytes);

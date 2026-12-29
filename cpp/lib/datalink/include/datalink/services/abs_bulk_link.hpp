@@ -12,7 +12,7 @@ namespace quadrille::datalink
 class AbsBulkListener;
 
 /**
- * @brief The side of a transport that carries bulk blocks, beside the blocks of AbsLink: up to
+ * @brief The side of a transport that carries bulk blocks, beside the frames of AbsLink: up to
  *        BULK_BLOCK_SIZE bytes each, one datagram or one run of the line
  * @note The transport drops a header that is damaged. The payload of a block may come damaged on a
  *       stream: the CRC of its header tells.

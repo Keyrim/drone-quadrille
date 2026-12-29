@@ -20,7 +20,7 @@ struct DatalinkStorage
     /** @brief The places of the link layer of each link, in the order of the links */
     std::array<LinkLayerStorage, MAX_LINKS> links{};
     std::span<NodeEntry> nodes; ///< The places of the table of the nodes
-    std::span<Frame> received;  ///< The blocks from the links, waiting for the thread
+    std::span<Frame> received;  ///< The frames from the links, waiting for the thread
     std::span<Frame> outgoing;  ///< The messages sent, waiting for the thread
 };
 

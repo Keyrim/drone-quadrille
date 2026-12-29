@@ -268,7 +268,7 @@ Two settings are the levers of the throughput of the UDP links:
   only, both ends taking it. The UART links keep 16, and so does `CHAIN` on
   both its hops.
 - `SPEED_TEST_DATAGRAM_SIZE`, the most bytes of a datagram of a UDP link,
-  `UDP_DATAGRAM_SIZE` by default. `ONE_BLOCK_DATAGRAM_SIZE` sends one block
+  `UDP_DATAGRAM_SIZE` by default. `ONE_FRAME_DATAGRAM_SIZE` sends one block
   per datagram: the baseline of the bench.
 
 The relay of `CHAIN` keeps a window of 16 on both its links, whatever
@@ -951,7 +951,7 @@ accelerated or paused simulation does not touch them.
 | `MAX_IN_FLIGHT_PER_NEIGHBOUR` | The default window of a link. Below the 64 ids a receiver tells apart.                                                                                        |
 | `MAX_WINDOW`                  | The largest window of a link, 63: below the 64 ids a receiver tells apart.                                                                                    |
 | `UDP_DATAGRAM_SIZE`           | Below the 1472 bytes of a UDP payload in one Wi-Fi frame, so a datagram is not cut.                                                                           |
-| `ONE_BLOCK_DATAGRAM_SIZE`     | One block, `BLOCK_SIZE` + 2: a datagram of one block per datagram, as before the packing.                                                                     |
+| `ONE_FRAME_DATAGRAM_SIZE`     | One block, `FRAME_SIZE` + 2: a datagram of one block per datagram, as before the packing.                                                                     |
 | `PAYLOAD_SIZE`                | A message, in an envelope, in a block, in the buffers of every node.                                                                                          |
 | `RELIABLE_PAYLOAD_SIZE`       | A message, in a record, in the payload of an envelope.                                                                                                        |
 
@@ -990,13 +990,13 @@ How it checks them is its own, and what it drops it counts:
   uncounted: that of the laptop, and lwIP on the module, by an option of
   [sdkconfig.defaults](../../../cpp/node/esp32c3/sdkconfig.defaults).
   - A datagram is the format byte `0xB1`, then the blocks, each its length
-    on one byte, 1 to `BLOCK_SIZE`, then its bytes. A block stays at most
-    `BLOCK_SIZE`, so a message relayed to a UART still fits. Every datagram
+    on one byte, 1 to `FRAME_SIZE`, then its bytes. A block stays at most
+    `FRAME_SIZE`, so a message relayed to a UART still fits. Every datagram
     has the format byte, a broadcast included, and no old format is kept: a
     node of the old format and a node of the new one ignore each other,
     each counting the other's datagrams as malformed. A datagram whose
     blocks do not cut, the last one cut or a length of 0 or past
-    `BLOCK_SIZE`, is dropped whole, counted once in `droppedMalformed`, and
+    `FRAME_SIZE`, is dropped whole, counted once in `droppedMalformed`, and
     gives no block. A datagram longer than `UDP_DATAGRAM_SIZE` is dropped,
     counted in `droppedOversize`, and logged once per second at most,
     whatever arrives between.
@@ -1010,7 +1010,7 @@ How it checks them is its own, and what it drops it counts:
   - The size of a datagram is a parameter of each UDP link:
     `UDP_DATAGRAM_SIZE`, 1400 bytes by default, below the 1472 bytes of a
     UDP payload in one Wi-Fi frame. A link of exactly
-    `ONE_BLOCK_DATAGRAM_SIZE`, `BLOCK_SIZE` + 2, holds one block per
+    `ONE_FRAME_DATAGRAM_SIZE`, `FRAME_SIZE` + 2, holds one block per
     datagram, small ones included: the behaviour before the packing, the
     baseline of the bench. A receiver takes up to 1400 bytes, whatever its
     sender packs to.

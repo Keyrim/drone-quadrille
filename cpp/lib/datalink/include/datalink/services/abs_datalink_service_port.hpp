@@ -59,7 +59,7 @@ class AbsDatalinkServicePort
     /**
      * @brief Send a message straight to the node layer
      * @note In the thread of datalink, from a method of AbsDatalinkService.
-     * @note The lock is released while a block goes to a link, and taken back before it returns,
+     * @note The lock is released while a frame goes to a link, and taken back before it returns,
      *       as in callUnlocked(): what other threads write under the lock may have changed across
      *       the call, the own state of the service through runLocked() for instance. The table of
      *       the nodes has not: only the thread of datalink writes it.

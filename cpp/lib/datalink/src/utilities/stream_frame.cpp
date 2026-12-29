@@ -15,31 +15,31 @@ namespace
     constexpr unsigned BYTE_SHIFT = 8;
     constexpr std::uint8_t BYTE_MASK = 0xFF;
 
-    /** The bytes to encode: the block, then the CRC big-endian. */
-    std::uint8_t byteAt(std::span<const std::uint8_t> block, std::uint16_t crc, std::size_t index)
+    /** The bytes to encode: the frame, then the CRC big-endian. */
+    std::uint8_t byteAt(std::span<const std::uint8_t> frame, std::uint16_t crc, std::size_t index)
     {
-        if (index < block.size())
+        if (index < frame.size())
         {
-            return block[index];
+            return frame[index];
         }
-        return index == block.size() ? static_cast<std::uint8_t>(crc >> BYTE_SHIFT)
+        return index == frame.size() ? static_cast<std::uint8_t>(crc >> BYTE_SHIFT)
                                      : static_cast<std::uint8_t>(crc & BYTE_MASK);
     }
 } // namespace
 
-std::size_t encodeStreamFrame(std::span<const std::uint8_t> block, std::span<std::uint8_t> out)
+std::size_t encodeStreamFrame(std::span<const std::uint8_t> frame, std::span<std::uint8_t> out)
 {
-    if (block.size() > BLOCK_SIZE)
+    if (frame.size() > FRAME_SIZE)
     {
         return 0;
     }
-    const std::size_t payloadSize = block.size() + CRC_SIZE;
+    const std::size_t payloadSize = frame.size() + CRC_SIZE;
     if (out.size() < payloadSize + cobsOverhead(payloadSize) + 1)
     {
         return 0;
     }
 
-    const std::uint16_t crc = checksum::crc16CcittFalse(block);
+    const std::uint16_t crc = checksum::crc16CcittFalse(frame);
     std::size_t codeAt = 0;
     std::size_t size = 1;
     std::uint8_t code = 1;
@@ -52,7 +52,7 @@ std::size_t encodeStreamFrame(std::span<const std::uint8_t> block, std::span<std
             codeAt = size++;
             code = 1;
         }
-        const std::uint8_t byte = byteAt(block, crc, i);
+        const std::uint8_t byte = byteAt(frame, crc, i);
         if (byte == 0)
         {
             out[codeAt] = code;

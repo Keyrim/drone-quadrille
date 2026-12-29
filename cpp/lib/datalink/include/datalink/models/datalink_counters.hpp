@@ -17,10 +17,10 @@ namespace quadrille::datalink
  */
 struct DatalinkCounters
 {
-    /** @brief Per link: what the transport dropped, and the blocks longer than a block */
+    /** @brief Per link: what the transport dropped, and the frames longer than FRAME_SIZE */
     std::array<TransportCounters, MAX_LINKS> transport{};
     std::array<LinkLayerCounters, MAX_LINKS> link{}; ///< Per link: what its link layer dropped
-    /** @brief Per link: the blocks dropped because the queue of the thread was full */
+    /** @brief Per link: the frames dropped because the queue of the thread was full */
     std::array<std::uint32_t, MAX_LINKS> receivedQueueFull{};
     /** @brief What the node layer relayed and dropped; its `malformed` also counts the messages
      *         whose payload does not decode, for datalink or for their watch */

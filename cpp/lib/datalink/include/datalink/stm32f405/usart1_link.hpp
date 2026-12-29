@@ -26,19 +26,19 @@ class AbsBulkListener;
 class AbsLinkListener;
 
 /**
- * @brief The UART link of the flight controller board: a byte stream of frames
+ * @brief The UART link of the flight controller board: a byte stream of encoded frames
  *        (encodeStreamFrame()) both ways, over a port of uart, read in the thread of its listener
  *
- * A bulk block goes as a frame of its header, then its payload raw, which the DMA reads where it
- * is: neither copied nor encoded. The board sends bulk blocks, and receives none.
+ * A bulk block goes as an encoded frame of its header, then its payload raw, which the DMA reads
+ * where it is: neither copied nor encoded. The board sends bulk blocks, and receives none.
  *
  * The port receives into its ring, and tells the link from an interrupt that bytes came; the link
  * tells its listener, AbsLinkListener::onReceiveDue(), whose thread then calls receivePending():
- * the link cuts the bytes into blocks with a FramingDecoder and gives each to the listener there.
- * send() frames a block into the send ring of the port, which sends it.
+ * the link cuts the bytes into frames with a FramingDecoder and gives each to the listener there.
+ * send() encodes a frame into the send ring of the port, which sends it.
  * @note One object, made at start-up, never destroyed. Its port has the rings of RECEIVE_RING_SIZE
  *       and SEND_RING_SIZE.
- * @note The interrupts only tell the listener: the blocks, whose listener takes a lock, are given
+ * @note The interrupts only tell the listener: the frames, whose listener takes a lock, are given
  *       in the thread of the listener only. That thread reads the ring at each half of it at the
  *       latest, or the DMA writes over it.
  */
@@ -47,13 +47,13 @@ class Usart1Link final : public AbsLink, public AbsBulkLink, private uart::AbsUa
   public:
     /** @brief The bytes of the receive ring of its port. While the bytes come without a pause, the
      *         thread of the listener reads them at each half of it, 1024 bytes, 1 ms at 10.5
-     *         Mbaud: the most a block waits in the ring, and the least the thread has to read it
-     *         before the DMA writes over it */
+     *         Mbaud: the most an encoded frame waits in the ring, and the least the thread has to
+     * read it before the DMA writes over it */
     static constexpr std::size_t RECEIVE_RING_SIZE = 2048;
 
     /** @brief The bytes of the send ring of its port: the window of the neighbour,
-     *         MAX_IN_FLIGHT_PER_NEIGHBOUR frames of the largest size, and two more for the
-     *         acknowledgements, the greetings and the blocks with no acknowledgement sent among
+     *         MAX_IN_FLIGHT_PER_NEIGHBOUR encoded frames of the largest size, and two more for the
+     *         acknowledgements, the greetings and the frames with no acknowledgement sent among
      *         them */
     static constexpr std::size_t SEND_RING_SIZE =
         (MAX_IN_FLIGHT_PER_NEIGHBOUR + 2U) * framing::STREAM_FRAME_SIZE;
@@ -78,7 +78,7 @@ class Usart1Link final : public AbsLink, public AbsBulkLink, private uart::AbsUa
     /**
      * @brief Start the port, and start receiving
      * @note Once the clocks of the chip are set: the port reads them. Started again after stop(),
-     *       the link gives its blocks to the new listener, and counts from zero.
+     *       the link gives its frames to the new listener, and counts from zero.
      * @return OK if the link runs; NO_CONTEXT when the port is started already, by this link or
      *         another
      */
@@ -91,27 +91,27 @@ class Usart1Link final : public AbsLink, public AbsBulkLink, private uart::AbsUa
     void stop() override;
 
     /**
-     * @brief Give the listener the blocks of the bytes received since the last call, if started
+     * @brief Give the listener the frames of the bytes received since the last call, if started
      * @note In the thread of the listener, never at once with itself.
      */
     void receivePending() override;
 
     /**
-     * @brief Frame a block into the send ring of the port, which sends it
+     * @brief Encode a frame into the send ring of the port, which sends it
      * @param to Not read: the line has one neighbour
-     * @return OK when the frame is in the ring; FAILED when the link is not started, the block is
-     *         longer than BLOCK_SIZE, or the ring has no room for the whole frame
+     * @return OK when the encoded frame is in the ring; FAILED when the link is not started, the
+     * frame is longer than FRAME_SIZE, or the ring has no room for the whole encoded frame
      */
-    [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
+    [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override;
 
-    /** @brief Send a block to neighbour 0, the one neighbour of the line, as send() does */
-    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
+    /** @brief Send a frame to neighbour 0, the one neighbour of the line, as send() does */
+    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override;
 
     /** @brief Give the acknowledgements of bulk blocks to a listener, in the thread of
      *         receivePending() */
     void setBulkListener(AbsBulkListener *listener) override;
     /**
-     * @brief Queue a bulk block: its header framed into the send ring, its payload read in place
+     * @brief Queue a bulk block: its header encoded into the send ring, its payload read in place
      * @param to Not read: the line has one neighbour
      * @return OK when both are queued; FAILED as send() does, or when the port holds as many
      *         payloads as it can
@@ -119,11 +119,11 @@ class Usart1Link final : public AbsLink, public AbsBulkLink, private uart::AbsUa
     [[nodiscard]] SendResult sendBulk(Neighbour to, std::span<const std::uint8_t> block) override;
     /** @brief Send an acknowledgement, as send() does */
     [[nodiscard]] SendResult sendBulkAck(Neighbour to, std::span<const std::uint8_t> ack) override;
-    /** @brief Does nothing: send() puts each frame in the ring at once; always returns 0 */
+    /** @brief Does nothing: send() puts each encoded frame in the ring at once; always returns 0 */
     [[nodiscard]] std::size_t flush() override;
 
     /**
-     * @brief Get what the link dropped or lost before it gave a block
+     * @brief Get what the link dropped or lost before it gave a frame
      * @note lostBytes counts the overruns of the port and the laps of its receive ring, the
      *       bytes the DMA wrote over before the thread read them; lineErrors the bytes received
      *       with a framing or a noise error. A lap by less than half the ring is not counted, and
@@ -150,7 +150,8 @@ class Usart1Link final : public AbsLink, public AbsBulkLink, private uart::AbsUa
     std::array<std::uint8_t, FramingDecoder::DECODER_BUFFER_SIZE> m_decoderBuffer{};
     FramingDecoder m_decoder{m_decoderBuffer}; ///< Guarded by m_callMutex
 
-    std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> m_frame{}; ///< send(): one caller at once
+    std::array<std::uint8_t, framing::STREAM_FRAME_SIZE>
+        m_encodedFrame{}; ///< send(): one caller at once
 
     /** @brief Guards m_counts: a copy of a few words, which counters() reads from any thread */
     mutable act::os::CriticalSection m_countsGuard;

@@ -62,7 +62,7 @@ struct BoardScenarioResults
     /** @brief Times the drone lost the ground: at least once, as the hop to the ground is down
      *         longer than LOST_AFTER */
     std::uint32_t backendLost;
-    /** @brief Blocks the gateway could not give to its next hop (NodeLayerCounters::linkRefused):
+    /** @brief Frames the gateway could not give to its next hop (NodeLayerCounters::linkRefused):
      *         while the hop to the ground is down, or its window is full; the records among them
      *         come again, as the reliable delivery sends them again. For information: 0 when every
      *         record the drone sent during the link down was already in flight on the hop when it
@@ -440,7 +440,7 @@ class BoardScenario
     /** @brief The lines of log the drone holds: those of the nodes lost and appeared again while
      *         the hop is down, with a margin */
     static constexpr std::size_t LOG_SLOTS = 32;
-    /** @brief The blocks the gateway and the ground queue: the windows of two links at once */
+    /** @brief The frames the gateway and the ground queue: the windows of two links at once */
     static constexpr std::size_t RELAY_RECEIVED = 2 * MAX_IN_FLIGHT_PER_NEIGHBOUR;
     static constexpr std::uint32_t RETRY_PAUSE_MS = 20; ///< The wait before a refused send again
     static constexpr std::uint32_t POLL_MS = 20;        ///< The period of the waits for a result

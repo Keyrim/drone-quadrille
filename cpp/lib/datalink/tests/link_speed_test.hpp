@@ -115,9 +115,9 @@ struct LinkSpeedTestResult
  *    `speed test: done` or `speed test: no peer`.
  *
  * A throughput counts RELIABLE_PAYLOAD_SIZE bytes per record, as the theoretical throughput does
- * (speed::theoretical()). The theoretical throughput takes the frame of a record of this node
- * (speed::recordFrameBytes()): the start number of the peer, which sizes the frames of its
- * records, is not known here.
+ * (speed::theoretical()). The theoretical throughput takes the encoded frame of a record of this
+ * node (speed::recordFrameBytes()): the start number of the peer, which sizes the encoded frames of
+ * its records, is not known here.
  *
  * @tparam LARGEST_WINDOW The largest window the test holds, options.window at the most: it sizes
  *         the buffers of the link layer. The default holds SPEED_TEST_UDP_WINDOW and the window of
@@ -295,7 +295,7 @@ class BasicLinkSpeedTest
     static constexpr std::size_t NEIGHBOURS = 1; ///< The link has one other end
     /** @brief The DATA in flight on the link layer: the window of its one neighbour */
     static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * LARGEST_WINDOW;
-    /** @brief The blocks queued for the thread: a window of DATA of the peer, and the ACK of a
+    /** @brief The frames queued for the thread: a window of DATA of the peer, and the ACK of a
      *         window of its own */
     static constexpr std::size_t RECEIVED = 2 * LARGEST_WINDOW;
     static constexpr std::size_t SENDERS = 1;    ///< The streams received: those of the peer
@@ -495,16 +495,17 @@ class BasicLinkSpeedTest
         const std::uint32_t theoretical = speed::theoretical(m_options.baud, frameBytes);
         line("received: share of the theoretical, in tenths of a percent ",
              speed::shareTenths(receivedRate, theoretical));
-        line("theoretical: bytes of the frame of a record ", frameBytes);
+        line("theoretical: bytes of the encoded frame of a record ", frameBytes);
         line("theoretical: bytes per second, baud / ",
              speed::BITS_PER_BYTE,
              " x ",
              RELIABLE_PAYLOAD_SIZE,
-             " / bytes of a frame: ",
+             " / bytes of an encoded frame: ",
              theoretical);
         if (m_options.sends && m_options.peerSends)
         {
-            line("theoretical: both ways at once, each ACK waits behind the frames of the other "
+            line("theoretical: both ways at once, each ACK waits behind the encoded frames of the "
+                 "other "
                  "way: the window of the link, ",
                  m_options.window,
                  " frames, bounds each way below the theoretical");

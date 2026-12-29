@@ -52,8 +52,8 @@ class DatalinkManager;
  * and it keeps its blocks for its return.
  *
  * It is a service of its manager, whose thread does all the work, and it speaks to the links
- * itself, by the bulk side each LinkConfig gives: the blocks go beside those of the link layer, to
- * the neighbour the table of the nodes gives for the backend.
+ * itself, by the bulk side each LinkConfig gives: the blocks go beside the frames of the link
+ * layer, to the neighbour the table of the nodes gives for the backend.
  *
  * @note open() and seal() take no lock and never wait: a slot goes from a thread to another by its
  *       state, an atomic.

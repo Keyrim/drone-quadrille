@@ -44,7 +44,7 @@ namespace quadrille::datalink
  * greeted holds moves that place to its address, or frees it when the greeting has a place of its
  * own. A HELLO with another start number from a neighbour up is a restart, told down then up. A
  * greeting of another version leaves the neighbour incompatible.
- * Any other block from a neighbour down, or not known, is answered by a NACK; from a neighbour
+ * Any other frame from a neighbour down, or not known, is answered by a NACK; from a neighbour
  * greeted or incompatible, it is dropped: a NACK sent while greeted would reach the other side once
  * up, and put it down again. A NACK puts a neighbour up down, and greets it at once. A NACK from a
  * neighbour not up changes nothing: one HELLO for the NACK of a whole window. A KEEPALIVE goes to
@@ -65,8 +65,8 @@ namespace quadrille::datalink
  * counters(): their count, sum, shortest and longest.
  *
  * Passive: it reads no clock, arms no timer and starts no thread; the time is given to each call.
- * Not reentrant: onBlock() and process() are never called from inside a call of this layer, from
- * its listener or from its link; a link hands its blocks to a queue, emptied between the calls.
+ * Not reentrant: onFrame() and process() are never called from inside a call of this layer, from
+ * its listener or from its link; a link hands its frames to a queue, emptied between the calls.
  * Its listener may call send(), hasRoom(), isUp() and forEachUp(). It allocates nothing: its
  * places are given by the program.
  */
@@ -82,8 +82,8 @@ class LinkLayer
         TOO_LARGE    ///< The envelope is longer than MAX_ENVELOPE_SIZE: dropped
     };
 
-    /** @brief The longest envelope, in bytes: a block less the header of a DATA */
-    static constexpr std::size_t MAX_ENVELOPE_SIZE = BLOCK_SIZE - 2;
+    /** @brief The longest envelope, in bytes: a frame less the header of a DATA */
+    static constexpr std::size_t MAX_ENVELOPE_SIZE = FRAME_SIZE - 2;
 
     /**
      * @brief The longest wait process() returns: what it returns when nothing else is due, as
@@ -94,7 +94,7 @@ class LinkLayer
     /**
      * @brief Makes a link layer over a link, with no neighbour known
      * @param index The index of the link in its node, given back to the listener
-     * @param link The link it sends with; its blocks are given to onBlock() by the caller
+     * @param link The link it sends with; its frames are given to onFrame() by the caller
      * @param timing The times of the link layer, consistent (LinkTiming::isConsistent())
      * @param window The most DATA in flight to one neighbour, 1 to MAX_WINDOW
      * @param ownStart The start number of this run of the node, different at each start
@@ -109,20 +109,20 @@ class LinkLayer
 
     /**
      * @brief Starts: broadcasts the first beacon
-     * @note Blocks given before start() are dropped.
+     * @note Frames given before start() are dropped.
      * @param listener Told the envelopes and the neighbours, from the calls of this layer
      * @param now The time
      */
     void start(AbsLinkLayerListener &listener, act::os::Clock::time_point now);
 
     /**
-     * @brief Takes a block that the link received
+     * @brief Takes a frame that the link received
      * @param from The neighbour it came from
-     * @param block Its bytes, valid only during the call
+     * @param frame Its bytes, valid only during the call
      * @param now The time
      */
-    void onBlock(Neighbour from,
-                 std::span<const std::uint8_t> block,
+    void onFrame(Neighbour from,
+                 std::span<const std::uint8_t> frame,
                  act::os::Clock::time_point now);
 
     /**
@@ -176,7 +176,7 @@ class LinkLayer
     /**
      * @brief Does what is due: the neighbours lost, the places greeted freed, the DATA sent again
      *        or failed, the KEEPALIVE, the beacon
-     * @note onBlock() and send() can bring a deadline earlier than the last value returned: a
+     * @note onFrame() and send() can bring a deadline earlier than the last value returned: a
      *       DATA sent is due again after ackTimeout, a neighbour up needs its KEEPALIVE. The
      *       caller runs process() again after them.
      * @param now The time
@@ -186,7 +186,7 @@ class LinkLayer
     [[nodiscard]] act::os::Clock::time_point process(act::os::Clock::time_point now);
 
     /**
-     * @brief Flush the link, and count the blocks it refused
+     * @brief Flush the link, and count the frames it refused
      * @note Called by the caller of process(), after it, at the end of each turn.
      */
     void flush();
@@ -206,20 +206,20 @@ class LinkLayer
   private:
     /** @brief Takes a BEACON of the right size, by the rules of the class */
     void onBeacon(Neighbour from,
-                  std::span<const std::uint8_t> block,
+                  std::span<const std::uint8_t> frame,
                   act::os::Clock::time_point now);
     /** @brief Takes a HELLO or a HELLO_ACK of the right size */
     void onGreeting(Neighbour from,
                     LinkKind kind,
-                    std::span<const std::uint8_t> block,
+                    std::span<const std::uint8_t> frame,
                     act::os::Clock::time_point now);
     /** @brief Takes a NACK */
     void onNack(Neighbour from, act::os::Clock::time_point now);
     /** @brief Takes a DATA, a DATA_NO_ACK, an ACK or a KEEPALIVE */
-    void onFrame(Neighbour from,
-                 LinkKind kind,
-                 std::span<const std::uint8_t> block,
-                 act::os::Clock::time_point now);
+    void onTraffic(Neighbour from,
+                   LinkKind kind,
+                   std::span<const std::uint8_t> frame,
+                   act::os::Clock::time_point now);
 
     /**
      * @brief Takes an ACK: frees the DATA in flight it names, if any, and measures its round trip
@@ -250,8 +250,8 @@ class LinkLayer
     void sendBeacon(act::os::Clock::time_point now);
     /** @brief Sends a HELLO or a HELLO_ACK */
     void sendGreeting(Neighbour to, LinkKind kind, act::os::Clock::time_point now);
-    /** @brief Sends a block of a header and an optional body; refreshes lastSent of its entry */
-    void sendBlock(Neighbour to,
+    /** @brief Sends a frame of a header and an optional body; refreshes lastSent of its entry */
+    void sendFrame(Neighbour to,
                    std::span<const std::uint8_t> header,
                    std::span<const std::uint8_t> body,
                    act::os::Clock::time_point now);

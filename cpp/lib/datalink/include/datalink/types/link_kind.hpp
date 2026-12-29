@@ -6,8 +6,8 @@ namespace quadrille::datalink
 {
 
 /**
- * @brief The kind of a block of the link layer: its first byte
- * @note The values are those of the protocol of the links, never changed: a block names its kind
+ * @brief The kind of a frame of the link layer: its first byte
+ * @note The values are those of the protocol of the links, never changed: a frame names its kind
  *       on the wire.
  */
 enum class LinkKind : std::uint8_t

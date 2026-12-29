@@ -13,16 +13,16 @@ namespace quadrille::datalink
 class AbsLinkListener;
 
 /**
- * @brief A transport from a node to its neighbours: it sends a block to one neighbour, or to
- *        every neighbour it reaches, and receives blocks from any
- * @note The contract: onFrame() gives only whole, intact blocks. What the transport frames (COBS,
+ * @brief A transport from a node to its neighbours: it sends a frame to one neighbour, or to
+ *        every neighbour it reaches, and receives frames from any
+ * @note The contract: onFrame() gives only whole, intact frames. What the transport frames (COBS,
  *       CRC) it checks itself, drops what fails and counts it in counters().
  * @note One implementation per transport, each in its own files: the target of the program picks
  *       the ones it links (rules/coding-rules/cpp.md, CPP-10).
  * @note The listener is called only between start() and the return of stop().
- * @note A link that receives in a thread of its own gives each block from it. A link that has no
+ * @note A link that receives in a thread of its own gives each frame from it. A link that has no
  *       thread, whose bytes an interrupt only signals, tells the listener so with onReceiveDue(),
- *       and gives the blocks in the thread of the listener, which calls receivePending().
+ *       and gives the frames in the thread of the listener, which calls receivePending().
  */
 class AbsLink
 {
@@ -38,8 +38,8 @@ class AbsLink
     /** @brief Why send() failed */
     enum class SendResult : std::uint8_t
     {
-        OK,     ///< The block is handed to the transport, which may still lose it
-        FAILED, ///< The transport refused the block
+        OK,     ///< The frame is handed to the transport, which may still lose it
+        FAILED, ///< The transport refused the frame
     };
 
   public:
@@ -48,8 +48,8 @@ class AbsLink
 
   public:
     /**
-     * @brief Open the transport, and give each block received to the listener
-     * @param listener Called for each block received, until stop() returns
+     * @brief Open the transport, and give each frame received to the listener
+     * @param listener Called for each frame received, until stop() returns
      * @return OK if the link runs, else why not
      */
     [[nodiscard]] virtual StartResult start(AbsLinkListener &listener) = 0;
@@ -62,7 +62,7 @@ class AbsLink
     virtual void stop() = 0;
 
     /**
-     * @brief Give the listener the blocks received since the last call, in the thread of the
+     * @brief Give the listener the frames received since the last call, in the thread of the
      *        caller; does nothing for a link that receives in a thread of its own
      * @note Called by the thread of the listener: after each AbsLinkListener::onReceiveDue(), and
      *       at each of its turns. Never at once with itself, nor from an interrupt.
@@ -70,32 +70,32 @@ class AbsLink
     virtual void receivePending() = 0;
 
     /**
-     * @brief Send a block to a neighbour; never waits for it
+     * @brief Send a frame to a neighbour; never waits for it
      * @note Called by one thread at a time, never from an interrupt.
      * @param to The neighbour, as onFrame() gave it
-     * @param block The bytes to send, 1 to BLOCK_SIZE
-     * @return OK when the block is handed to the transport, else why not
+     * @param frame The bytes to send, 1 to FRAME_SIZE
+     * @return OK when the frame is handed to the transport, else why not
      */
-    [[nodiscard]] virtual SendResult send(Neighbour to, std::span<const std::uint8_t> block) = 0;
+    [[nodiscard]] virtual SendResult send(Neighbour to, std::span<const std::uint8_t> frame) = 0;
 
     /**
-     * @brief Send a block to every neighbour the transport reaches without knowing it; never
+     * @brief Send a frame to every neighbour the transport reaches without knowing it; never
      *        waits for them
      * @note Called as send() is, never at once with it.
-     * @param block The bytes to send, 1 to BLOCK_SIZE
-     * @return OK when the block is handed to the transport, else why not
+     * @param frame The bytes to send, 1 to FRAME_SIZE
+     * @return OK when the frame is handed to the transport, else why not
      */
-    [[nodiscard]] virtual SendResult broadcast(std::span<const std::uint8_t> block) = 0;
+    [[nodiscard]] virtual SendResult broadcast(std::span<const std::uint8_t> frame) = 0;
 
     /**
      * @brief Send what the link holds; called by the thread that sends, at the end of each of its
      *        turns
-     * @return The blocks the transport refused since the last flush that send() had answered OK
+     * @return The frames the transport refused since the last flush that send() had answered OK
      */
     [[nodiscard]] virtual std::size_t flush() = 0;
 
     /**
-     * @brief Get what the transport dropped before it gave a block
+     * @brief Get what the transport dropped before it gave a frame
      * @return The counts since start()
      */
     [[nodiscard]] virtual TransportCounters counters() const = 0;

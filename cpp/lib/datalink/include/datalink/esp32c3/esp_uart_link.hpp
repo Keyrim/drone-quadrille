@@ -28,20 +28,21 @@ class AbsLinkListener;
 
 /**
  * @brief The UART link of the Wi-Fi module: UART_NUM_1, TX on GPIO4 and RX on GPIO3, 8N1, no flow
- *        control, a byte stream of frames (encodeStreamFrame()) both ways, moved by the DMA through
+ *        control, a byte stream of encoded frames
+ *        (encodeStreamFrame()) both ways, moved by the DMA through
  *        the UHCI driver of ESP-IDF
  *
  * The DMA writes the bytes received into a ring, in pieces: a piece ends when it is full, or when
  * the line goes idle. The FIFO of 128 bytes, 0.12 ms at 10.5 Mbaud, is emptied with no interrupt.
- * The payload of a bulk block follows the frame of its header raw, and is copied once, from the
- * ring to the place its listener gives.
+ * The payload of a bulk block follows the encoded frame of its header raw, and is copied once, from
+ * the ring to the place its listener gives.
  * @note UART_NUM_1 and the UHCI controller belong to this class: one object, made at start-up,
  *       never destroyed. The driver allocates its descriptors in start(), at start-up, and gives
  *       them back in stop().
  * @note The driver tells one piece per interrupt, even when two ended before it: it then names the
  *       wrong piece for ever. The link takes from it only that something came, and reads in the
  *       descriptors of the DMA themselves which pieces are written.
- * @note A receive task, which waits for the interrupt, cuts the pieces into blocks with a
+ * @note A receive task, which waits for the interrupt, cuts the pieces into frames with a
  *       FramingDecoder and gives each to the listener: the listener, which takes a lock, is never
  *       called from an interrupt. The task has the priority below the tasks of the clocks.
  */
@@ -49,7 +50,7 @@ class EspUartLink final : public AbsLink, public AbsBulkLink
 {
   public:
     /** @brief The depth of the stack of the receive task, in bytes, as ESP-IDF counts it: the
-     *         decoder, the read of the driver and a call of the listener, which queues the block;
+     *         decoder, the read of the driver and a call of the listener, which queues the frame;
      *         minimumFreeStackBytes() measures what is left */
     static constexpr std::size_t STACK_DEPTH = 3584;
 
@@ -59,9 +60,9 @@ class EspUartLink final : public AbsLink, public AbsBulkLink
     /** @brief The bytes of the receive ring: the task may be held for the time the DMA takes to go
      *         round it, 15 ms at 10.5 Mbaud, 170 ms at 921600 baud */
     static constexpr std::size_t RECEIVE_RING_SIZE = RECEIVE_PIECES * 512;
-    /** @brief The frames sent held until the DMA took them: the window of the neighbour, and two
-     * more for the acknowledgements, the greetings and the blocks with no acknowledgement sent
-     *         among them */
+    /** @brief The encoded frames sent, held until the DMA took them: the window of the neighbour,
+     * and two more for the acknowledgements, the greetings and the frames with no acknowledgement
+     * sent among them */
     static constexpr std::size_t SEND_FRAMES = MAX_IN_FLIGHT_PER_NEIGHBOUR + 2U;
 
   public:
@@ -100,20 +101,20 @@ class EspUartLink final : public AbsLink, public AbsBulkLink
      */
     void stop() override;
 
-    /** @brief Does nothing: the link gives its blocks from its own receive task */
+    /** @brief Does nothing: the link gives its frames from its own receive task */
     void receivePending() override;
 
     /**
-     * @brief Frame a block and give it to the DMA, which does not wait for it
+     * @brief Encode a frame and give it to the DMA, which does not wait for it
      * @param to Not read: the line has one neighbour
      * @note Called by the task of datalink only, never from an interrupt.
-     * @return OK when the frame is queued for the DMA; FAILED when the link is not started, the
-     *         block is longer than BLOCK_SIZE, or SEND_FRAMES frames wait already
+     * @return OK when the encoded frame is queued for the DMA; FAILED when the link is not started,
+     * the frame is longer than FRAME_SIZE, or SEND_FRAMES encoded frames wait already
      */
-    [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override;
+    [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override;
 
-    /** @brief Send a block to neighbour 0, the one neighbour of the line, as send() does */
-    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override;
+    /** @brief Send a frame to neighbour 0, the one neighbour of the line, as send() does */
+    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override;
 
     /** @brief Give the bulk blocks and their acknowledgements to a listener, in the receive task */
     void setBulkListener(AbsBulkListener *listener) override;
@@ -122,11 +123,11 @@ class EspUartLink final : public AbsLink, public AbsBulkLink
     [[nodiscard]] SendResult sendBulk(Neighbour to, std::span<const std::uint8_t> block) override;
     /** @brief Send an acknowledgement, as send() does */
     [[nodiscard]] SendResult sendBulkAck(Neighbour to, std::span<const std::uint8_t> ack) override;
-    /** @brief Does nothing: send() queues each frame at once; always returns 0 */
+    /** @brief Does nothing: send() queues each encoded frame at once; always returns 0 */
     [[nodiscard]] std::size_t flush() override;
 
     /**
-     * @brief Get what the link dropped or lost before it gave a block
+     * @brief Get what the link dropped or lost before it gave a frame
      * @note lostBytes counts the overflows of the FIFO and the times the DMA went round the
      *       ring over what was not read, the task late: it then starts again;
      *       lineErrors the framing errors. The flags of the UART are read at each piece: several
@@ -151,7 +152,7 @@ class EspUartLink final : public AbsLink, public AbsBulkLink
     static bool OnPieceReceived(uhci_controller_handle_t controller,
                                 const uhci_rx_event_data_t *event,
                                 void *link);
-    /** @brief From the interrupt of the DMA: the oldest frame queued is sent */
+    /** @brief From the interrupt of the DMA: the oldest encoded frame queued is sent */
     static bool OnFrameSent(uhci_controller_handle_t controller,
                             const uhci_tx_done_event_data_t *event,
                             void *link);
@@ -172,11 +173,12 @@ class EspUartLink final : public AbsLink, public AbsBulkLink
      * @return How many it read
      */
     [[nodiscard]] std::size_t readPieces();
-    /** @brief Give the blocks a piece holds to their listeners */
+    /** @brief Decode the encoded frames a piece holds, and give each to its listener */
     void read(std::span<const std::uint8_t> piece);
-    /** @brief Give a block to its listener; the header of a bulk block has the bytes that follow
+    /** @brief Give a decoded frame to its listener: a frame of the link layer, or what the bulk
+     *         lane sends the same way; the header of a bulk block has the bytes that follow
      *         taken raw */
-    void give(std::span<const std::uint8_t> block);
+    void give(std::span<const std::uint8_t> decoded);
     /** @brief Count the errors the flags of the UART tell, and clear them */
     void countLineFlags();
 
@@ -209,8 +211,8 @@ class EspUartLink final : public AbsLink, public AbsBulkLink
     StaticSemaphore_t m_sendMutexBuffer{};
     SemaphoreHandle_t m_sendMutex{nullptr}; ///< Guards m_started and what follows, to send
     bool m_started{false};                  ///< Guarded by m_sendMutex
-    /** @brief The frames read by the DMA, used in a circle; guarded by m_sendMutex */
-    std::array<std::array<std::uint8_t, framing::STREAM_FRAME_SIZE>, SEND_FRAMES> m_frames{};
+    /** @brief The encoded frames, read by the DMA, used in a circle; guarded by m_sendMutex */
+    std::array<std::array<std::uint8_t, framing::STREAM_FRAME_SIZE>, SEND_FRAMES> m_encodedFrames{};
     std::uint32_t m_framesQueued{0};            ///< Ever, modulo 2^32; guarded by m_sendMutex
     std::atomic<std::uint32_t> m_framesSent{0}; ///< Ever, modulo 2^32; from the interrupt
 

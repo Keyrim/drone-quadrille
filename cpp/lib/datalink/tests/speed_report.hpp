@@ -19,7 +19,7 @@ namespace quadrille::datalink::speed
 
 /**
  * @brief Log the counters of a link of a manager, one per line: of its transport, of the queue of
- *        the thread for its blocks, and of its link layer
+ *        the thread for its frames, and of its link layer
  * @tparam TLine A callable that logs one line of the parts it is given, each written as the log
  *               writes it
  * @param counters The counters of the manager
