@@ -468,18 +468,23 @@ namespace
     TEST_F(BulkLaneTest, AcknowledgesABlockPastItsWindowAndCountsItAsWithNoPlace)
     {
         advance(500ms);
+        // The first block of a stream is acknowledged for the room it has not told yet.
+        GiveBlockOfAnotherNode(m_droneLink, GROUND_ADDRESS, 0, 0);
+        advance(TICK_PERIOD);
+        ASSERT_EQ(m_gatewayDroneSide.acksSent(), 1U);
+
         // No sender that keeps BULK_WINDOW sends it: the oldest it holds is BULK_WINDOW behind.
         GiveBlockOfAnotherNode(m_droneLink,
                                GROUND_ADDRESS,
-                               BULK_WINDOW,
+                               BULK_WINDOW + 1,
                                static_cast<std::uint8_t>(BULK_WINDOW));
         advance(TICK_PERIOD);
 
         EXPECT_EQ(m_gatewayLane->counters().noPlace, 1U);
-        EXPECT_EQ(m_gatewayLane->counters().received, 0U);
+        EXPECT_EQ(m_gatewayLane->counters().received, 1U);
         EXPECT_EQ(m_gatewayLane->counters().duplicates, 0U);
         EXPECT_EQ(m_gatewayLane->held(), 0U);
-        EXPECT_EQ(m_gatewayDroneSide.acksSent(), 1U);
+        EXPECT_EQ(m_gatewayDroneSide.acksSent(), 2U);
     }
 
     TEST_F(BulkLaneTest, TellsTheOwnerWhatABlockThatIsNotNewGivesUp)

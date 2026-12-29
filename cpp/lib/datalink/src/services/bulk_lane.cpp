@@ -34,7 +34,8 @@
 namespace quadrille::datalink
 {
 
-// Numbers that follow each other, as those of one start in a full lane, are all within its window.
+// Blocks of a start with consecutive numbers fill a lane without leaving its window; after a loss,
+// forward() holds back those past it.
 static_assert(MAX_BULK_SLOTS <= BULK_WINDOW,
               "a lane full of consecutive blocks of a start must stay in its window");
 

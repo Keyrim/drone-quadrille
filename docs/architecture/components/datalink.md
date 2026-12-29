@@ -607,12 +607,9 @@ The receiver, `ReliableReceiver`, one per message type and node, made by
 `receiveReliable()` with the method of its owner that takes each record:
 
 - It keeps a stream per sender node: the number up to which it has taken
-  everything, and which of the `RELIABLE_WINDOW` records that follow it
-  has taken
-  ([sequence_window.hpp](../../../cpp/lib/datalink/include/datalink/services/sequence_window.hpp),
-  which the [bulk lane](#the-bulk-lane) follows its blocks by too). A
-  record further ahead, or of a new sender while every stream is taken,
-  is dropped and counted, and comes again.
+  everything, and which of the `RELIABLE_WINDOW` records after it are
+  taken. A record further ahead, or of a new sender while every stream is
+  taken, is dropped and counted, and comes again.
 - It delivers each record when it comes, in any order: the hops do not
   keep the order, and a record after a gap waits for nothing, so a retry
   on a hop never stalls the stream.
@@ -660,7 +657,10 @@ The lane is a [service](#the-services) of its manager, whose thread does its
 work, but it speaks to the links itself, by the second interface each has,
 `AbsBulkLink`
 ([abs_bulk_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_bulk_link.hpp)).
-It asks the table of the nodes the neighbour that leads to the `backend`.
+It asks the table of the nodes the neighbour that leads to the `backend`,
+and follows which blocks came of each start of a node with a window of
+numbers
+([sequence_window.hpp](../../../cpp/lib/datalink/include/datalink/services/sequence_window.hpp)).
 
 - A lane holds a fixed number of places, given by its program in a
   `BulkBuffers`. The owner of the data takes a place with `open()`, writes
