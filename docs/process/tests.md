@@ -433,8 +433,9 @@ four, it does not.
    for `rc: receiving`, then 10 s more, and look for `armed in` again. None comes before a new
    gesture, and no `not armed` either: it tells a gesture that nobody made too. **If one of them
    appears, put the arm switch off, and do not power the ESC**: the drone may arm with no
-   gesture, and its motors turn as the link comes back. Stop the test. Meanwhile, the LED gives
-   four flashes, for the arm switch left on, and never the fast ones.
+   gesture, and its motors turn as the link comes back. Stop the test. Once the
+   radio and the attitude are back, the LED gives four flashes, for the arm switch left on: one
+   flash, or the fast ones, before a new gesture, is a failure too.
 
 If one point of this first part fails, do not power the ESC.
 
