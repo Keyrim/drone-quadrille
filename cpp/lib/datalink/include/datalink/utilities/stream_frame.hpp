@@ -37,4 +37,18 @@ constexpr std::size_t STREAM_FRAME_SIZE =
 [[nodiscard]] std::size_t encodeStreamFrame(std::span<const std::uint8_t> frame,
                                             std::span<std::uint8_t> out);
 
+/**
+ * @brief Encodes a frame that announces raw bytes after it (FramingDecoder::takeRaw()): 0x00, then
+ *        the frame as encodeStreamFrame() encodes it
+ *
+ * Raw bytes end with no delimiter. Once they are misread, after an encoded frame damaged or a byte
+ * lost, the first 0x00 ends what the decoder made of them, so that this frame is read whole.
+ * @param frame The frame, at most FRAME_SIZE bytes
+ * @param out Where the bytes are written; it must hold one byte more than encodeStreamFrame() needs
+ * @return The bytes written, both delimiters included; 0 when out is too small or the frame is
+ *         longer than FRAME_SIZE
+ */
+[[nodiscard]] std::size_t encodeStreamFrameBeforeRaw(std::span<const std::uint8_t> frame,
+                                                     std::span<std::uint8_t> out);
+
 } // namespace quadrille::datalink::framing

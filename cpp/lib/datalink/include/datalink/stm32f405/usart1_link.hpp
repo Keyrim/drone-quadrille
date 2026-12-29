@@ -29,8 +29,9 @@ class AbsLinkListener;
  * @brief The UART link of the flight controller board: a byte stream of encoded frames
  *        (encodeStreamFrame()) both ways, over a port of uart, read in the thread of its listener
  *
- * A bulk block goes as an encoded frame of its header, then its payload raw, which the DMA reads
- * where it is: neither copied nor encoded. The board sends bulk blocks, and receives none.
+ * A bulk block goes as an encoded frame of its header, a delimiter before it
+ * (encodeStreamFrameBeforeRaw()), then its payload raw, which the DMA reads where it is: neither
+ * copied nor encoded. The board sends bulk blocks, and receives none.
  *
  * The port receives into its ring, and tells the link from an interrupt that bytes came; the link
  * tells its listener, AbsLinkListener::onReceiveDue(), whose thread then calls receivePending():

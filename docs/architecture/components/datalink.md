@@ -1081,9 +1081,14 @@ them to the lane. Their headers, all numbers little-endian, are in
 [bulk_codec.hpp](../../../cpp/lib/datalink/include/datalink/utilities/bulk_codec.hpp).
 
 - On a UART, the header of a block is encoded as a frame is, with COBS and
-  a CRC-16; the payload follows it raw, its size being in the header.
-  A payload cut or damaged costs the encoded frames up to the next
-  delimiter that passes its CRC.
+  a CRC-16, and one `0x00` more before it; the payload follows it raw, its
+  size being in the header. The payload has no delimiter at its end: after a
+  damaged header the decoder reads it as encoded frames, and after a byte of
+  it lost, it takes the next byte of the line for its last one. The `0x00`
+  before the next header ends the first, and is the byte taken in the second:
+  such a fault costs its block only, which goes again. Several bytes lost at
+  once cost the next block too, and a frame of the link layer that comes right
+  after the block is dropped with it.
 - Over UDP, a block is alone in its datagram, the header then the payload,
   with no format byte: its kind tells it apart. The checksum of UDP covers
   both; `EspUdpLink`, which makes the Wi-Fi frame of a block itself, writes it too.

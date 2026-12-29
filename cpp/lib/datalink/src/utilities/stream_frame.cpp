@@ -70,4 +70,16 @@ std::size_t encodeStreamFrame(std::span<const std::uint8_t> frame, std::span<std
     return size;
 }
 
+std::size_t encodeStreamFrameBeforeRaw(std::span<const std::uint8_t> frame,
+                                       std::span<std::uint8_t> out)
+{
+    if (out.empty())
+    {
+        return 0;
+    }
+    out.front() = 0x00;
+    const std::size_t size = encodeStreamFrame(frame, out.subspan(1));
+    return size == 0 ? 0 : size + 1;
+}
+
 } // namespace quadrille::datalink::framing

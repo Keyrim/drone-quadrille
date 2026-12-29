@@ -134,7 +134,7 @@ void Usart1Link::setBulkListener(AbsBulkListener *listener)
 AbsLink::SendResult Usart1Link::sendBulk(Neighbour /*to*/, std::span<const std::uint8_t> block)
 {
     const std::size_t size =
-        framing::encodeStreamFrame(block.first(BULK_HEADER_SIZE), m_encodedFrame);
+        framing::encodeStreamFrameBeforeRaw(block.first(BULK_HEADER_SIZE), m_encodedFrame);
     const std::span<const std::uint8_t> header =
         std::span<const std::uint8_t>(m_encodedFrame).first(size);
     return m_port.sendInPlace(header, block.subspan(BULK_HEADER_SIZE)) ==

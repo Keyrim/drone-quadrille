@@ -1,7 +1,11 @@
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/bulk_header.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/framing_decoder.hpp"
+#include "datalink/utilities/bulk_codec.hpp"
 #include "datalink/utilities/crc16.hpp"
+#include "datalink/utilities/crc32.hpp"
 #include "datalink/utilities/stream_frame.hpp"
 
 #include <gtest/gtest.h>
@@ -10,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <span>
 #include <vector>
@@ -597,6 +602,154 @@ namespace
 
         ASSERT_EQ(f.frames.size(), 1U);
         EXPECT_EQ(f.frames[0], next);
+    }
+
+    /** The payload of a bulk block that no 0x00 cuts, and whose end, 0xFF, read as a code of COBS,
+     *  opens a group over what follows; `first` tells two payloads apart. */
+    Bytes payloadWithNoZero(std::size_t size, std::uint8_t first)
+    {
+        Bytes payload(size);
+        for (std::size_t i = 0; i < size; ++i)
+        {
+            payload[i] = static_cast<std::uint8_t>(((i + first) % BYTE_MAX) + 1U);
+        }
+        payload.back() = BYTE_MAX;
+        return payload;
+    }
+
+    /** What goes on a UART before the payload of a bulk block. */
+    Bytes encodedHeaderOf(std::span<const std::uint8_t> payload)
+    {
+        std::array<std::uint8_t, BULK_HEADER_SIZE> header{};
+        codec::encodeBulkHeader({.size = payload.size(), .crc = checksum::crc32(payload)}, header);
+        Bytes out(framing::STREAM_FRAME_SIZE);
+        out.resize(framing::encodeStreamFrameBeforeRaw(header, out));
+        return out;
+    }
+
+    /** A bulk block as it goes on a UART. */
+    Bytes blockOnTheLine(std::span<const std::uint8_t> payload)
+    {
+        Bytes out = encodedHeaderOf(payload);
+        out.insert(out.end(), payload.begin(), payload.end());
+        return out;
+    }
+
+    /** The end of a UART that receives bulk blocks: a decoder, the frames that are no header, and
+     *  the payloads that came whole. */
+    struct BlockReceiver
+    {
+        std::array<std::uint8_t, FramingDecoder::DECODER_BUFFER_SIZE> buffer{};
+        FramingDecoder decoder{buffer};
+        std::uint32_t crc{0};
+        Bytes place;
+        std::vector<Bytes> frames;
+        std::vector<Bytes> payloads;
+
+        void feed(std::span<const std::uint8_t> bytes)
+        {
+            const auto onFrame = [this](std::span<const std::uint8_t> frame) {
+                const std::optional<BulkHeader> header = codec::decodeBulkHeader(frame);
+                if (!header.has_value())
+                {
+                    frames.emplace_back(frame.begin(), frame.end());
+                    return;
+                }
+                crc = header->crc;
+                place.assign(header->size, 0);
+                decoder.takeRaw(place.size(), place);
+            };
+            decoder.feed(bytes, onFrame, [this] {
+                if (checksum::crc32(place) == crc)
+                {
+                    payloads.push_back(place);
+                }
+            });
+        }
+    };
+
+    /** The payloads tried: read as COBS, the short one ends in a group left open, the long one in
+     *  an encoded frame longer than any. */
+    constexpr std::array<std::size_t, 2> PAYLOAD_SIZES{40, BULK_PAYLOAD_SIZE};
+
+    TEST(Framing, GivesTheBlocksAndTheFramesAmongThem)
+    {
+        const Bytes frame{1, 2, 3};
+        for (const std::size_t size : PAYLOAD_SIZES)
+        {
+            const Bytes one = payloadWithNoZero(size, 1);
+            const Bytes two = payloadWithNoZero(size, 2);
+            BlockReceiver receiver;
+
+            receiver.feed(blockOnTheLine(one));
+            receiver.feed(frameOf(frame));
+            receiver.feed(blockOnTheLine(two));
+            receiver.feed(blockOnTheLine(one));
+
+            EXPECT_EQ(receiver.payloads, (std::vector<Bytes>{one, two, one})) << size;
+            EXPECT_EQ(receiver.frames, std::vector<Bytes>{frame}) << size;
+            const TransportCounters c = receiver.decoder.counters();
+            EXPECT_EQ(c.droppedCobs + c.droppedCrc + c.droppedOversize, 0U) << size;
+        }
+    }
+
+    TEST(Framing, ADamagedHeaderCostsItsBlockOnly)
+    {
+        for (const std::size_t size : PAYLOAD_SIZES)
+        {
+            const Bytes hit = payloadWithNoZero(size, 1);
+            const Bytes next = payloadWithNoZero(size, 2);
+            const Bytes last = payloadWithNoZero(size, 3);
+            for (std::size_t at = 0; at < encodedHeaderOf(hit).size(); ++at)
+            {
+                Bytes damaged = blockOnTheLine(hit);
+                damaged[at] ^= 1U;
+                BlockReceiver receiver;
+
+                receiver.feed(damaged);
+                receiver.feed(blockOnTheLine(next));
+                receiver.feed(blockOnTheLine(last));
+
+                EXPECT_EQ(receiver.payloads, (std::vector<Bytes>{next, last})) << size << "/" << at;
+            }
+        }
+    }
+
+    TEST(Framing, AByteLostInAPayloadCostsItsBlockOnly)
+    {
+        for (const std::size_t size : PAYLOAD_SIZES)
+        {
+            const Bytes hit = payloadWithNoZero(size, 1);
+            const Bytes next = payloadWithNoZero(size, 2);
+            const Bytes last = payloadWithNoZero(size, 3);
+            const std::size_t headerSize = encodedHeaderOf(hit).size();
+            for (const std::size_t at : {std::size_t{0}, size / 2, size - 1})
+            {
+                Bytes cut = blockOnTheLine(hit);
+                cut.erase(cut.begin() + static_cast<std::ptrdiff_t>(headerSize + at));
+                BlockReceiver receiver;
+
+                receiver.feed(cut);
+                receiver.feed(blockOnTheLine(next));
+                receiver.feed(blockOnTheLine(last));
+
+                EXPECT_EQ(receiver.payloads, (std::vector<Bytes>{next, last})) << size << "/" << at;
+            }
+        }
+    }
+
+    TEST(Framing, EncodeBeforeRawNeedsOneByteMore)
+    {
+        const Bytes frame{1, 2, 3};
+        const Bytes encoded = frameOf(frame);
+        const std::size_t needed = encoded.size() + 1;
+        Bytes out(needed);
+
+        EXPECT_EQ(framing::encodeStreamFrameBeforeRaw(frame, std::span(out).first(needed - 1)), 0U);
+        EXPECT_EQ(framing::encodeStreamFrameBeforeRaw(frame, {}), 0U);
+        ASSERT_EQ(framing::encodeStreamFrameBeforeRaw(frame, out), needed);
+        EXPECT_EQ(out.front(), 0x00);
+        EXPECT_EQ(Bytes(out.begin() + 1, out.end()), encoded);
     }
 
 } // namespace
