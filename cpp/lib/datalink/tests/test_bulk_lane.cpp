@@ -79,10 +79,7 @@ namespace
                                                      m_droneBuffers.storage(),
                                                      RETRY);
             makeGateway();
-            m_groundLane = std::make_unique<BulkLane>(m_ground.manager,
-                                                      m_groundLinks,
-                                                      m_groundBuffers.storage(),
-                                                      RETRY);
+            makeGround();
             m_groundLane->deliverTo<&Ground::take>(m_received);
         }
 
@@ -102,6 +99,17 @@ namespace
                                                        m_gatewayLinks,
                                                        m_gatewayBuffers->storage(),
                                                        RETRY);
+        }
+
+        /** A ground that starts: its lane listens, and gives its blocks to nobody yet. */
+        void makeGround()
+        {
+            m_groundLane.reset();
+            m_groundBuffers = std::make_unique<BulkBuffers<GROUND_SLOTS, 2>>();
+            m_groundLane = std::make_unique<BulkLane>(m_ground.manager,
+                                                      m_groundLinks,
+                                                      m_groundBuffers->storage(),
+                                                      RETRY);
         }
 
         /** Fill the next block, of a size, and send it; false when no slot is free. */
@@ -187,7 +195,7 @@ namespace
         std::array<AbsBulkLink *, 1> m_groundLinks{&m_groundLink};
         BulkBuffers<DRONE_SLOTS, 0> m_droneBuffers;
         std::unique_ptr<BulkBuffers<GATEWAY_SLOTS, 2>> m_gatewayBuffers;
-        BulkBuffers<GROUND_SLOTS, 2> m_groundBuffers;
+        std::unique_ptr<BulkBuffers<GROUND_SLOTS, 2>> m_groundBuffers;
         std::unique_ptr<BulkLane> m_droneLane;
         std::unique_ptr<BulkLane> m_gatewayLane;
         std::unique_ptr<BulkLane> m_groundLane;
@@ -413,6 +421,25 @@ namespace
 
         EXPECT_EQ(m_received.numbers.size(), 40U);
         EXPECT_EQ(m_received.missing, 10U);
+    }
+
+    TEST_F(BulkLaneTest, KeepsTheBlocksUntilTheGroundGivesThemToItsOwner)
+    {
+        advance(500ms);
+        makeGround();
+        for (int i = 0; i < 20; ++i)
+        {
+            ASSERT_TRUE(fill());
+            advance(TICK_PERIOD);
+        }
+        EXPECT_EQ(m_groundLane->counters().received, 0U);
+        EXPECT_GT(m_groundLane->counters().noPlace, 0U);
+
+        m_groundLane->deliverTo<&Ground::take>(m_received);
+        advance(1s);
+
+        expectAllOnce();
+        EXPECT_EQ(m_gatewayLane->held(), 0U);
     }
 
     TEST_F(BulkLaneTest, GivesASlotSealedEmptyBack)

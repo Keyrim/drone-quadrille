@@ -107,7 +107,8 @@ class BulkLane final : public AbsDatalinkService
 
     /**
      * @brief Give the blocks received to a method of an owner, on the backend
-     * @note Before the first block comes, or it is dropped.
+     * @note Until then the lane takes no block, as with no slot free: none is acknowledged, and its
+     *       sender keeps it.
      * @tparam Method `void (Owner::*)(const BulkBlock &block)`: called in the thread of datalink,
      *                with no lock of datalink held
      * @param owner The object whose method is called; must outlive the lane
@@ -188,6 +189,9 @@ class BulkLane final : public AbsDatalinkService
         std::atomic<std::uint32_t> missing{0};
     };
 
+    /** @brief Tell whether a block received has somewhere to go: the next hop or, on the backend,
+     *         the owner of deliverTo(); from any thread */
+    [[nodiscard]] bool isTaking() const;
     /** @brief Take a free slot, to fill it; nullptr when there is none; from any thread */
     [[nodiscard]] BulkSlot *takeFreeSlot();
     /** @brief Give a slot filled to the thread, and wake it; from any thread */

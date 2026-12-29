@@ -693,7 +693,8 @@ It asks the table of the nodes the neighbour that leads to the `backend`.
   its [transport](#the-blocks-of-the-bulk-lane).
 
 The `backend` gives each block once to the owner of the data, as it comes:
-a block sent again comes after those that followed it.
+a block sent again comes after those that followed it. Its lane takes none
+until that owner is there: their sender keeps them meanwhile.
 
 ### The counters
 

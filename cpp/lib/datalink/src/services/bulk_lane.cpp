@@ -196,8 +196,12 @@ void BulkLane::Ear::bind(BulkLane &lane, std::uint8_t link)
 std::span<std::uint8_t> BulkLane::Ear::onBulkHeader(Neighbour from,
                                                     std::span<const std::uint8_t> header)
 {
-    // The slot of a payload that never came is used again.
-    BulkSlot *const slot = m_filling != nullptr ? m_filling : m_lane->takeFreeSlot();
+    BulkSlot *slot = nullptr;
+    if (m_lane->isTaking())
+    {
+        // The slot of a payload that never came is used again.
+        slot = m_filling != nullptr ? m_filling : m_lane->takeFreeSlot();
+    }
     m_filling = nullptr;
     if (slot == nullptr)
     {
@@ -249,6 +253,11 @@ void BulkLane::Ear::onBulkAck(Neighbour /*from*/, std::span<const std::uint8_t> 
         ++m_lane->m_ackCount;
     }
     m_lane->wake();
+}
+
+bool BulkLane::isTaking() const
+{
+    return m_self.type != NodeType::BACKEND || m_deliver.load(std::memory_order_acquire) != nullptr;
 }
 
 BulkSlot *BulkLane::takeFreeSlot()
@@ -455,15 +464,13 @@ void BulkLane::take(const BulkHeader &header, BulkSlot &slot)
 
 void BulkLane::deliver(const BulkHeader &header, std::uint32_t missing, const BulkSlot &slot)
 {
+    // Never null: isTaking() lets no block in before deliverTo().
     const Deliver call = m_deliver.load(std::memory_order_acquire);
-    if (call != nullptr)
-    {
-        call(m_owner,
-             {.origin = header.origin,
-              .start = header.start,
-              .missing = missing,
-              .payload = std::span{slot.block}.first(slot.size).subspan(BULK_HEADER_SIZE)});
-    }
+    call(m_owner,
+         {.origin = header.origin,
+          .start = header.start,
+          .missing = missing,
+          .payload = std::span{slot.block}.first(slot.size).subspan(BULK_HEADER_SIZE)});
 }
 
 void BulkLane::letGo()
