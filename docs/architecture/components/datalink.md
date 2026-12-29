@@ -147,7 +147,7 @@ names:
 
 `Usart1Link`
 ([usart1_link.hpp](../../../cpp/lib/datalink/include/datalink/stm32f405/usart1_link.hpp))
-keeps what is of `datalink`: the framing of the frames, the decoder, the
+keeps what is of `datalink`: the framing, the decoder, the
 listener, its counts, and the lock that lets `stop()` wait for a read of
 the ring in progress. Its USART is a port of [uart](uart.md), which the
 program makes with the rings that `Usart1Link` sizes.
@@ -988,7 +988,7 @@ How it checks them is its own, and what it drops it counts:
   [crc16.hpp](../../../cpp/lib/datalink/include/datalink/utilities/crc16.hpp)).
   The decoder takes the bytes in any chunks; any `0x00` ends an encoded
   frame, so one cut or garbage is dropped at the next delimiter. One that
-  fails COBS or the CRC, or is longer than a frame, is dropped and
+  fails COBS or the CRC, or holds more than `FRAME_SIZE`, is dropped and
   counted, with no answer: the link layer sends it again.
   A UART also counts the bytes it lost before its decoder, where the link
   can tell it (a FIFO or a ring full, an overrun) and the errors of its line (framing, noise,

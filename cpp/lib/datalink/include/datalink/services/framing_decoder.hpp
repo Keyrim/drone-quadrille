@@ -31,8 +31,8 @@ class FramingDecoder
     /**
      * @brief Makes a decoder over a buffer
      * @param buffer The place for an encoded frame while it is decoded; at least
-     * DECODER_BUFFER_SIZE bytes, checked with an assertion. A smaller buffer never overflows: the
-     * encoded frames that do not fit are dropped as oversize.
+     *        DECODER_BUFFER_SIZE bytes, checked with an assertion. A smaller buffer never
+     *        overflows: the encoded frames that do not fit are dropped as oversize.
      */
     explicit FramingDecoder(std::span<std::uint8_t> buffer);
 

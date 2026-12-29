@@ -28,9 +28,8 @@ class AbsLinkListener;
 
 /**
  * @brief The UART link of the Wi-Fi module: UART_NUM_1, TX on GPIO4 and RX on GPIO3, 8N1, no flow
- *        control, a byte stream of encoded frames
- *        (encodeStreamFrame()) both ways, moved by the DMA through
- *        the UHCI driver of ESP-IDF
+ *        control, a byte stream of encoded frames (encodeStreamFrame()) both ways, moved by the
+ *        DMA through the UHCI driver of ESP-IDF
  *
  * The DMA writes the bytes received into a ring, in pieces: a piece ends when it is full, or when
  * the line goes idle. The FIFO of 128 bytes, 0.12 ms at 10.5 Mbaud, is emptied with no interrupt.
@@ -60,9 +59,9 @@ class EspUartLink final : public AbsLink, public AbsBulkLink
     /** @brief The bytes of the receive ring: the task may be held for the time the DMA takes to go
      *         round it, 15 ms at 10.5 Mbaud, 170 ms at 921600 baud */
     static constexpr std::size_t RECEIVE_RING_SIZE = RECEIVE_PIECES * 512;
-    /** @brief The encoded frames sent, held until the DMA took them: the window of the neighbour,
-     * and two more for the acknowledgements, the greetings and the frames with no acknowledgement
-     * sent among them */
+    /** @brief The encoded frames sent, held until the DMA took them: the window of the
+     *         neighbour, and two more for the acknowledgements, the greetings and the frames
+     *         with no acknowledgement sent among them */
     static constexpr std::size_t SEND_FRAMES = MAX_IN_FLIGHT_PER_NEIGHBOUR + 2U;
 
   public:
@@ -109,7 +108,7 @@ class EspUartLink final : public AbsLink, public AbsBulkLink
      * @param to Not read: the line has one neighbour
      * @note Called by the task of datalink only, never from an interrupt.
      * @return OK when the encoded frame is queued for the DMA; FAILED when the link is not started,
-     * the frame is longer than FRAME_SIZE, or SEND_FRAMES encoded frames wait already
+     *         the frame is longer than FRAME_SIZE, or SEND_FRAMES encoded frames wait already
      */
     [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override;
 

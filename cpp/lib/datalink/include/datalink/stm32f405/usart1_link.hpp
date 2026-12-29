@@ -45,10 +45,10 @@ class AbsLinkListener;
 class Usart1Link final : public AbsLink, public AbsBulkLink, private uart::AbsUartListener
 {
   public:
-    /** @brief The bytes of the receive ring of its port. While the bytes come without a pause, the
-     *         thread of the listener reads them at each half of it, 1024 bytes, 1 ms at 10.5
-     *         Mbaud: the most an encoded frame waits in the ring, and the least the thread has to
-     * read it before the DMA writes over it */
+    /** @brief The bytes of the receive ring of its port. While the bytes come without a pause,
+     *         the thread of the listener reads them at each half of it, 1024 bytes, 1 ms at 10.5
+     *         Mbaud: the most an encoded frame waits in the ring, and the least the thread has
+     *         to read it before the DMA writes over it */
     static constexpr std::size_t RECEIVE_RING_SIZE = 2048;
 
     /** @brief The bytes of the send ring of its port: the window of the neighbour,
@@ -100,7 +100,7 @@ class Usart1Link final : public AbsLink, public AbsBulkLink, private uart::AbsUa
      * @brief Encode a frame into the send ring of the port, which sends it
      * @param to Not read: the line has one neighbour
      * @return OK when the encoded frame is in the ring; FAILED when the link is not started, the
-     * frame is longer than FRAME_SIZE, or the ring has no room for the whole encoded frame
+     *         frame is longer than FRAME_SIZE, or the ring has no room for the whole encoded frame
      */
     [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override;
 
@@ -127,8 +127,8 @@ class Usart1Link final : public AbsLink, public AbsBulkLink, private uart::AbsUa
      * @note lostBytes counts the overruns of the port and the laps of its receive ring, the
      *       bytes the DMA wrote over before the thread read them; lineErrors the bytes received
      *       with a framing or a noise error. A lap by less than half the ring is not counted, and
-     *       shows only in the frames it cut. The counts of the decoder are those of its last read
-     *       of the ring.
+     *       shows only in the encoded frames it cut. The counts of the decoder are those of its
+     *       last read of the ring.
      * @return The counts since start()
      */
     [[nodiscard]] TransportCounters counters() const override;

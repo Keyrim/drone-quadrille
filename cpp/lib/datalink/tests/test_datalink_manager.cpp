@@ -1107,7 +1107,8 @@ namespace
         advance(ANNOUNCE_PERIOD);
         const DatalinkCounters before = m_ground.manager.counters();
 
-        // A kind no version knows, a frame longer than a frame, an envelope that does not decode.
+        // A kind no version knows, a frame longer than FRAME_SIZE, an envelope that does not
+        // decode.
         m_ground.link().inject(STRANGER_ADDRESS, std::vector<std::uint8_t>{KIND_UNKNOWN, 1, 2});
         m_ground.link().inject(STRANGER_ADDRESS, std::vector<std::uint8_t>(FRAME_SIZE + 1, 0));
         m_ground.link().inject(

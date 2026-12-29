@@ -71,7 +71,7 @@ namespace
      *         hears and greets as it does the backend */
     constexpr std::size_t NEIGHBOURS = 16;
     constexpr std::size_t IN_FLIGHT = 32; ///< The DATA in flight to the backend: two windows
-    /** @brief The blocks queued: each beacon of a node of the laptop comes once per interface */
+    /** @brief The frames queued: each beacon of a node of the laptop comes once per interface */
     constexpr std::size_t RECEIVED = 64;
     /** @brief The lines kept while the backend is not heard, or has not acknowledged them */
     constexpr std::size_t KEPT_LINES = 256;

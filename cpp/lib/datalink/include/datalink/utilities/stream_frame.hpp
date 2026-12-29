@@ -30,7 +30,7 @@ constexpr std::size_t STREAM_FRAME_SIZE =
  * @brief Encodes a frame for a byte stream: COBS(frame || CRC16 big-endian) || 0x00
  * @param frame The frame, at most FRAME_SIZE bytes
  * @param out Where the encoded frame is written; it must hold the worst case of the size of the
- * frame (STREAM_FRAME_SIZE for a frame of FRAME_SIZE)
+ *            frame (STREAM_FRAME_SIZE for a frame of FRAME_SIZE)
  * @return The bytes written, delimiter included; 0 when out is too small or the frame is longer
  *         than FRAME_SIZE
  */

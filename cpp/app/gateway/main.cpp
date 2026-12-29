@@ -64,7 +64,7 @@ constexpr std::size_t NODES = 16;
 constexpr std::size_t NEIGHBOURS = 4;
 /** @brief The DATA in flight on each link layer, its neighbours together: two windows */
 constexpr std::size_t IN_FLIGHT = 2 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBOUR;
-/** @brief The blocks queued for the thread, as the relay of CHAIN: on each link, a window of DATA
+/** @brief The frames queued for the thread, as the relay of CHAIN: on each link, a window of DATA
  *         of its other end, and the ACK of a window of its own */
 constexpr std::size_t RECEIVED = 4 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBOUR;
 /** @brief The lines kept while the backend is not heard, or has not acknowledged them */

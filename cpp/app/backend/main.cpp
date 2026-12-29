@@ -57,7 +57,7 @@ constexpr std::size_t NODES = 128; ///< The nodes heard at once
 /** @brief The places of its link: one per drone it serves, each found by its beacon */
 constexpr std::size_t NEIGHBOURS = 128;
 constexpr std::size_t IN_FLIGHT = 256; ///< The DATA in flight, all its neighbours together
-constexpr std::size_t RECEIVED = 64;   ///< The blocks queued, for the backlog of the drones
+constexpr std::size_t RECEIVED = 64;   ///< The frames queued, for the backlog of the drones
 constexpr const char *DEFAULT_LOG_FOLDER = "logs";
 constexpr const char *DEFAULT_TELEMETRY_FILE = "telemetry.yaml";
 /** @brief The places of the sender of the configuration, per drone: 8 parts for a configuration

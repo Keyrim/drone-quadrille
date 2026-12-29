@@ -23,8 +23,9 @@
 #include <optional>
 #include <span>
 
-// What the speed test of a link computes: its records, their frames on the line, the throughput
-// and its share of the theoretical, in integers only, so that a board prints them with no float.
+// What the speed test of a link computes: its records, their encoded frames on the line, the
+// throughput and its share of the theoretical, in integers only, so that a board prints them with
+// no float.
 
 namespace quadrille::datalink::speed
 {

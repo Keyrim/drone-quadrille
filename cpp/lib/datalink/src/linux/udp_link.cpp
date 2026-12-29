@@ -294,7 +294,7 @@ AbsLink::SendResult UdpLink::send(Neighbour to, std::span<const std::uint8_t> fr
     }
     if (frame.size() > FRAME_SIZE)
     {
-        m_logger.error() << "a frame of " << frame.size() << " bytes is longer than a frame";
+        m_logger.error() << "a frame of " << frame.size() << " bytes is longer than FRAME_SIZE";
         return SendResult::FAILED;
     }
     const auto port = static_cast<std::uint16_t>(to & PORT_MASK);
@@ -348,7 +348,7 @@ AbsLink::SendResult UdpLink::broadcast(std::span<const std::uint8_t> frame)
     }
     if (frame.size() > FRAME_SIZE)
     {
-        m_logger.error() << "a broadcast of " << frame.size() << " bytes is longer than a frame";
+        m_logger.error() << "a broadcast of " << frame.size() << " bytes is longer than FRAME_SIZE";
         return SendResult::FAILED;
     }
     bool started = false;

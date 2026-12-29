@@ -89,7 +89,7 @@ constexpr std::size_t NODES = 16;
 constexpr std::size_t NEIGHBOURS = 1; ///< The UART has one other end: the gateway
 /** @brief The DATA in flight on the link layer: the window of its one neighbour */
 constexpr std::size_t IN_FLIGHT = quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBOUR;
-/** @brief The blocks queued for the thread: a window of DATA of the gateway, and the ACK of a
+/** @brief The frames queued for the thread: a window of DATA of the gateway, and the ACK of a
  *         window of its own */
 constexpr std::size_t RECEIVED = 2 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBOUR;
 /** @brief The lines kept while the backend is not heard, or has not acknowledged them */

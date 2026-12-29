@@ -53,7 +53,7 @@ using quadrille::datalink::NodeType;
 constexpr std::size_t NODES = 16;      ///< The nodes heard at once
 constexpr std::size_t NEIGHBOURS = 16; ///< The places of its link
 constexpr std::size_t IN_FLIGHT = 16;  ///< The DATA in flight: it sends none of its own
-/** @brief The blocks queued: each beacon of a node of the laptop comes once per interface */
+/** @brief The frames queued: each beacon of a node of the laptop comes once per interface */
 constexpr std::size_t RECEIVED = 64;
 constexpr std::size_t ARGUMENTS = 4; ///< The name of the program, then its three arguments
 constexpr const char *USAGE =

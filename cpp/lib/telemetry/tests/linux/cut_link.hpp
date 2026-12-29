@@ -18,7 +18,7 @@ namespace quadrille::telemetry
 /**
  * @brief A link that cuts another one when told: while cut, every frame and every bulk
  *        block sent is dropped, and those received too, as a link out of range
- * @note A frame dropped is answered OK, as a transport that loses it on the way. setCut() is
+ * @note What is dropped is answered OK, as a transport that loses it on the way. setCut() is
  *       called from any thread; the rest as AbsLink says.
  */
 class CutLink final : public datalink::AbsLink,

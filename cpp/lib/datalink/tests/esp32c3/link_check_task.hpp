@@ -46,9 +46,9 @@ enum class LinkCheckTaskResult : std::uint8_t
  *                       job ended
  * @return OK once the job ended; NOT_ENDED when it did not in time, printed
  * @note The task has the priority below the object of datalink, so that the job never starves the
- *       link, and a stack of 4096 bytes, for the speed test, which encodes a record and an encoded
- * frame on it. Called once, from app_main(): the task and its stack are static, and the task
- * suspends itself once the job ended.
+ *       link, and a stack of 4096 bytes, for the speed test, which encodes a record and a frame on
+ *       it. Called once, from app_main(): the task and its stack are static, and the task suspends
+ *       itself once the job ended.
  */
 [[nodiscard]] LinkCheckTaskResult runLinkCheckTask(const char *check,
                                                    void (*job)(),
