@@ -6,6 +6,7 @@
 #include "datalink/services/abs_link.hpp"
 #include "datalink/types/link_kind.hpp"
 #include "datalink/types/neighbour.hpp"
+#include "datalink/utilities/bulk_codec.hpp"
 #include "datalink/utilities/bulk_datagram.hpp"
 
 #include <algorithm>
@@ -50,6 +51,23 @@ class BulkMemoryLink final : public AbsBulkLink
         m_loseEvery = every;
     }
 
+    /**
+     * @brief Lose one block each time this end sends it, until it is lost as many times
+     * @param sequence The number of the block in its header
+     * @param times How many times it is lost
+     */
+    void loseBlock(std::uint32_t sequence, std::size_t times)
+    {
+        m_lostSequence = sequence;
+        m_timesToLose = times;
+    }
+
+    /** @brief Get how many times the block of loseBlock() is still to be lost */
+    [[nodiscard]] std::size_t timesToLose() const
+    {
+        return m_timesToLose;
+    }
+
     /** @brief Damage the payload of one of as many blocks sent by this end; 0 for none */
     void damageEvery(std::size_t every)
     {
@@ -87,6 +105,11 @@ class BulkMemoryLink final : public AbsBulkLink
             return AbsLink::SendResult::FAILED;
         }
         ++m_blocksSent;
+        if (isBlockToLose(block))
+        {
+            --m_timesToLose;
+            return AbsLink::SendResult::OK;
+        }
         std::vector<std::uint8_t> sent(block.begin(), block.end());
         if (m_damageEvery != 0 && m_blocksSent % m_damageEvery == 0)
         {
@@ -108,6 +131,13 @@ class BulkMemoryLink final : public AbsBulkLink
     }
 
   private:
+    /** @brief Tell whether a block is the one of loseBlock(), still to be lost */
+    [[nodiscard]] bool isBlockToLose(std::span<const std::uint8_t> block) const
+    {
+        const auto header = codec::decodeBulkHeader(block);
+        return m_timesToLose != 0 && header.has_value() && header->sequence == m_lostSequence;
+    }
+
     /** @brief Give a datagram to the other end, unless it is lost or not for it */
     void give(Neighbour to, std::span<const std::uint8_t> datagram)
     {
@@ -126,6 +156,8 @@ class BulkMemoryLink final : public AbsBulkLink
     bool m_isDown{false};
     bool m_isRefusing{false};
     std::size_t m_loseEvery{0};
+    std::uint32_t m_lostSequence{0};
+    std::size_t m_timesToLose{0};
     std::size_t m_damageEvery{0};
     std::size_t m_sent{0};
     std::size_t m_blocksSent{0};

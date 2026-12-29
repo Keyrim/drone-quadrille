@@ -60,8 +60,8 @@ BulkReceiveStream::TakeResult BulkReceiveStream::take(const BulkHeader &header,
         ++m_missing;
         step();
     }
-    // `behind` is on 8 bits, but a lane holds MAX_BULK_SLOTS blocks: a number past the bitmap is
-    // not one of a lane.
+    // `behind` is on 8 bits, but a sender stays in BULK_WINDOW: a number past the bitmap is not one
+    // of a lane.
     const std::int32_t ahead = codec::bulkDistance(header.sequence, m_next);
     if (ahead < 0 || ahead > ABOVE_BITS)
     {

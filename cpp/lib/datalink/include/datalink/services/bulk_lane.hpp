@@ -222,14 +222,20 @@ class BulkLane final : public AbsDatalinkService
     void letGo();
     /** @brief Send the acknowledgements due */
     void sendAcks();
-    /** @brief Send what is to send, as far as the room of the next hop goes */
+    /** @brief Send what is to send, as far as the room of the next hop goes; a block past the
+     *         window of its start waits, and holds no other back */
     void forward();
     /** @brief Mark every block sent as to send again: its next hop changed, or is gone */
     void sendAllAgain();
-    /** @brief Send a block to the next hop @return Whether the link took it */
-    [[nodiscard]] bool send(BulkSlot &slot, bool ackWanted);
-    /** @brief Find the slot in a state filled first; nullptr when there is none */
-    [[nodiscard]] BulkSlot *firstIn(BulkSlotState state);
+    /** @brief Find the number of the oldest block of the start of a slot that may still come: held
+     *         here, or by the hop before; it tells the next hop what never will */
+    [[nodiscard]] std::uint32_t oldestOf(const BulkSlot &slot) const;
+    /** @brief Send a block to the next hop, `behind` numbers after the oldest of its start
+     *         @return Whether the link took it */
+    [[nodiscard]] bool send(BulkSlot &slot, std::uint32_t behind, bool ackWanted);
+    /** @brief Find the slot in a state filled first, of those filled after another one when it is
+     *         given; nullptr when there is none */
+    [[nodiscard]] BulkSlot *firstIn(BulkSlotState state, const BulkSlot *after = nullptr);
     /** @brief Count the slots in a state */
     [[nodiscard]] std::size_t countIn(BulkSlotState state) const;
     /** @brief Tell whether two blocks are of the same start of the same node */

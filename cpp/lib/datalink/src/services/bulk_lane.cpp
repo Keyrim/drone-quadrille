@@ -578,8 +578,24 @@ void BulkLane::forward()
     }
     std::size_t inFlight = countIn(BulkSlotState::SENT);
     const std::size_t ackEvery = std::max<std::size_t>(m_slots.size() / ACKS_PER_LANE, 1);
-    while (BulkSlot *const slot = firstIn(BulkSlotState::PENDING))
+    const BulkSlot *last = nullptr;    // the block looked at last
+    std::uint32_t oldest = 0;          // the oldest number of its start
+    const BulkSlot *waiting = nullptr; // the last block past the window of its start
+    while (BulkSlot *const slot = firstIn(BulkSlotState::PENDING, waiting))
     {
+        // No block is taken nor freed while they go: the oldest of a start does not change.
+        if (last == nullptr || !IsSameStart(*last, *slot))
+        {
+            oldest = oldestOf(*slot);
+        }
+        last = slot;
+        const auto behind = static_cast<std::uint32_t>(codec::bulkDistance(slot->sequence, oldest));
+        static_assert(MAX_BULK_SLOTS <= BULK_WINDOW, "a full lane stays in its window");
+        if (behind >= BULK_WINDOW)
+        {
+            waiting = slot;
+            continue;
+        }
         // No room left in the next hop: one block alone goes now and then, in case the
         // acknowledgement that told of room was lost.
         const bool isProbe = inFlight == 0 && m_now - m_lastSend >= m_retry;
@@ -588,7 +604,7 @@ void BulkLane::forward()
             return;
         }
         const bool ackWanted = isProbe || m_sentSinceAckWanted + 1 >= ackEvery;
-        if (!send(*slot, ackWanted))
+        if (!send(*slot, behind, ackWanted))
         {
             return; // no room in the link now: it goes at the next turn
         }
@@ -609,7 +625,36 @@ void BulkLane::sendAllAgain()
     }
 }
 
-bool BulkLane::send(BulkSlot &slot, bool ackWanted)
+std::uint32_t BulkLane::oldestOf(const BulkSlot &slot) const
+{
+    std::uint32_t oldest = slot.sequence;
+    const auto keepOldest = [&oldest](std::uint32_t sequence) {
+        if (codec::bulkDistance(sequence, oldest) < 0)
+        {
+            oldest = sequence;
+        }
+    };
+    const std::optional<BulkHeader> header = codec::decodeBulkHeader(slot.block);
+    for (const BulkReceiveStream &stream : m_receives)
+    {
+        if (header.has_value() && stream.isOf(header->origin, header->start))
+        {
+            keepOldest(stream.ack().next);
+        }
+    }
+    for (const BulkSlot &other : m_slots)
+    {
+        const BulkSlotState state = other.state.load(std::memory_order_acquire);
+        if ((state == BulkSlotState::SENT || state == BulkSlotState::PENDING) &&
+            IsSameStart(slot, other))
+        {
+            keepOldest(other.sequence);
+        }
+    }
+    return oldest;
+}
+
+bool BulkLane::send(BulkSlot &slot, std::uint32_t behind, bool ackWanted)
 {
     if (!m_route.has_value())
     {
@@ -623,26 +668,7 @@ bool BulkLane::send(BulkSlot &slot, bool ackWanted)
         slot.state.store(BulkSlotState::FREE, std::memory_order_release);
         return true;
     }
-    // The oldest block of its start that may still come, held here or by the hop before, tells the
-    // next hop what never will.
-    std::int32_t behind = 0;
-    for (const BulkReceiveStream &stream : m_receives)
-    {
-        if (stream.isOf(header->origin, header->start))
-        {
-            behind = std::max(behind, codec::bulkDistance(slot.sequence, stream.ack().next));
-        }
-    }
-    for (const BulkSlot &other : m_slots)
-    {
-        const BulkSlotState state = other.state.load(std::memory_order_acquire);
-        if ((state == BulkSlotState::SENT || state == BulkSlotState::PENDING) &&
-            IsSameStart(slot, other))
-        {
-            behind = std::max(behind, codec::bulkDistance(slot.sequence, other.sequence));
-        }
-    }
-    static_assert(2 * MAX_BULK_SLOTS <= std::numeric_limits<std::uint8_t>::max());
+    static_assert(BULK_WINDOW <= std::numeric_limits<std::uint8_t>::max());
     header->ackWanted = ackWanted;
     header->behind = static_cast<std::uint8_t>(behind);
     codec::encodeBulkHeader(*header, headerOf(slot));
@@ -659,13 +685,14 @@ bool BulkLane::send(BulkSlot &slot, bool ackWanted)
     return true;
 }
 
-BulkSlot *BulkLane::firstIn(BulkSlotState state)
+BulkSlot *BulkLane::firstIn(BulkSlotState state, const BulkSlot *after)
 {
     // NOLINTNEXTLINE(misc-const-correctness): returned, for the caller to change it
     BulkSlot *first = nullptr;
     for (BulkSlot &slot : m_slots)
     {
         if (slot.state.load(std::memory_order_acquire) == state &&
+            (after == nullptr || isBefore(after->ticket, slot.ticket)) &&
             (first == nullptr || isBefore(slot.ticket, first->ticket)))
         {
             first = &slot;

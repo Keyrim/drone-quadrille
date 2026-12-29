@@ -6,8 +6,12 @@
 #include "datalink/models/bulk_block.hpp"
 #include "datalink/models/bulk_buffers.hpp"
 #include "datalink/services/abs_bulk_link.hpp"
+#include "datalink/services/abs_link.hpp"
 #include "datalink/services/bulk_lane.hpp"
+#include "datalink/types/neighbour.hpp"
 #include "datalink/types/node_id.hpp"
+#include "datalink/utilities/bulk_codec.hpp"
+#include "datalink/utilities/crc32.hpp"
 
 #include <gtest/gtest.h>
 
@@ -31,6 +35,7 @@ namespace
     constexpr std::size_t GATEWAY_SLOTS = 40;
     constexpr std::size_t GROUND_SLOTS = 64;
     constexpr auto RETRY = 30ms;
+    constexpr NodeId OTHER_ID = 0xD2;
 
     // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the blocks
     // sent and lost, and the times, are the data of the tests
@@ -112,6 +117,19 @@ namespace
             ++m_filled;
             m_droneLane->seal(size);
             return true;
+        }
+
+        /** Send the first block of a node that has no lane here, by an end of a link. */
+        static void GiveFirstBlockOfAnotherNode(BulkMemoryLink &link, Neighbour to)
+        {
+            std::array<std::uint8_t, BULK_HEADER_SIZE + 100> block{};
+            const std::span<std::uint8_t> payload = std::span{block}.subspan(BULK_HEADER_SIZE);
+            codec::encodeBulkHeader({.size = payload.size(),
+                                     .origin = OTHER_ID,
+                                     .start = 1,
+                                     .crc = checksum::crc32(payload)},
+                                    std::span{block}.first<BULK_HEADER_SIZE>());
+            ASSERT_EQ(link.sendBulk(to, block), AbsLink::SendResult::OK);
         }
 
         /** Send blocks, moving the time each time the drone has no slot, then let all come. */
@@ -217,6 +235,47 @@ namespace
         EXPECT_GT(m_gatewayLane->counters().resent, 0U);
         EXPECT_EQ(m_droneLane->held(), 0U);
         EXPECT_EQ(m_gatewayLane->held(), 0U);
+    }
+
+    TEST_F(BulkLaneTest, StaysInTheWindowOfTheGroundWhileABlockIsLostAgainAndAgain)
+    {
+        advance(500ms);
+        fillAll(20);
+        // Sent again after its retry time at the latest, it is lost while more than BULK_WINDOW
+        // blocks come after it.
+        m_gatewayGroundSide.loseBlock(m_filled, 25);
+
+        while (m_filled < 20 + BULK_WINDOW + 20)
+        {
+            ASSERT_TRUE(fill());
+            advance(TICK_PERIOD);
+        }
+        advance(1s);
+
+        EXPECT_EQ(m_gatewayGroundSide.timesToLose(), 0U);
+        expectAllOnce();
+        EXPECT_EQ(m_groundLane->counters().duplicates, 0U);
+        EXPECT_EQ(m_gatewayLane->counters().letGo, 0U);
+        EXPECT_EQ(m_gatewayLane->held(), 0U);
+    }
+
+    TEST_F(BulkLaneTest, SendsTheBlocksOfAnotherStartWhenTheWindowOfOneIsFull)
+    {
+        advance(500ms);
+        fillAll(20);
+        m_gatewayGroundSide.loseBlock(m_filled, 1000);
+        while (m_filled < 20 + BULK_WINDOW + 5)
+        {
+            ASSERT_TRUE(fill());
+            advance(TICK_PERIOD);
+        }
+        ASSERT_EQ(m_received.numbers.size(), 20 + BULK_WINDOW - 1);
+
+        GiveFirstBlockOfAnotherNode(m_droneLink, GROUND_ADDRESS);
+        advance(TICK_PERIOD);
+
+        EXPECT_EQ(m_received.numbers.size(), 20 + BULK_WINDOW);
+        EXPECT_EQ(m_received.lastOrigin, OTHER_ID);
     }
 
     TEST_F(BulkLaneTest, DropsADamagedBlockWhichComesAgain)

@@ -24,6 +24,10 @@ constexpr unsigned BULK_SEQUENCE_BITS = 24;
 /** @brief The most blocks a lane holds: the blocks an acknowledgement tells apart above its first
  *         missing one */
 constexpr std::size_t MAX_BULK_SLOTS = 64;
+/** @brief The window of a sender: a block goes only when fewer than this many numbers separate it
+ *         from the oldest block of its start that may still come. Its receiver, which tells as many
+ *         apart after the first it misses, would refuse one past them. */
+constexpr std::uint32_t BULK_WINDOW = 64;
 
 /** @brief A block sent is taken for lost once one sent this many blocks later is acknowledged: UDP
  *         may swap two datagrams */

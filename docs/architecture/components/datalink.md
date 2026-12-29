@@ -674,6 +674,11 @@ It asks the table of the nodes the neighbour that leads to the `backend`.
 - **Back-pressure.** A sender never has more blocks on their way than the
   places its next hop told. When every place of the origin is taken,
   `open()` gives none, and the owner counts what it drops.
+- **The window.** A block goes only when fewer than `BULK_WINDOW` numbers
+  separate it from the oldest one of its start that may still come: past
+  them, its receiver would take it for one that came already. A block lost
+  several times then holds back those of its start, until it comes or the
+  relay lets go of it.
 - **Letting go.** The relay with less than a quarter of its places free
   frees the blocks it sent the longest ago, without waiting for their
   acknowledgement: `letGo` of its counters. The acknowledgements of the
