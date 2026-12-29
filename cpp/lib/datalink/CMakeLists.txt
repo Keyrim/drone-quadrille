@@ -30,6 +30,7 @@ add_library(quadrille-datalink STATIC
     src/services/reliable_receiver.cpp
     src/services/reliable_sender_base.cpp
     src/services/reliable_stream.cpp
+    src/services/sequence_window.cpp
     src/services/service_list.cpp
     src/types/node_type.cpp
     src/utilities/bulk_codec.cpp
@@ -45,6 +46,7 @@ add_library(quadrille-datalink STATIC
 set_source_files_properties(
     src/services/bulk_lane.cpp
     src/services/bulk_receive_stream.cpp
+    src/services/sequence_window.cpp
     src/utilities/bulk_codec.cpp
     ${QUADRILLE_CRC32_SOURCE}
     PROPERTIES COMPILE_OPTIONS "-O2"
@@ -105,6 +107,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_reliable_receiver.cpp
             tests/test_reliable_sender.cpp
             tests/test_reliable_stream.cpp
+            tests/test_sequence_window.cpp
             tests/test_service_list.cpp
             tests/test_type_senders.cpp
             tests/test_udp_frame.cpp
