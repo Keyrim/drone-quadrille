@@ -23,7 +23,7 @@ links, changes, after the owner's approval.
   - [The values](#the-values)
 - [Links](#links)
   - [The transports](#the-transports)
-  - [The blocks of the link layer](#the-blocks-of-the-link-layer)
+  - [The frames of the link layer](#the-frames-of-the-link-layer)
   - [The blocks of the bulk lane](#the-blocks-of-the-bulk-lane)
   - [The envelope and the ids](#the-envelope-and-the-ids)
 - [Limitations](#limitations)
@@ -122,7 +122,7 @@ manager and starts, with the name, the priority and the stack of its node
 | `Usart1Link`  | `quadrille-datalink-stm32f405` | USART1 of the flight controller board, over a `UsartPort` of [uart](uart.md), through the DMA both ways; received in the thread of `datalink`, which its interrupt wakes.                                                          |
 | `EspUartLink` | `quadrille-datalink-esp32c3`   | UART_NUM_1 of the Wi-Fi module, its bytes moved by the DMA (UHCI) both ways; received in a FreeRTOS task of its own, which reads the ring of the DMA.                                                                              |
 | `EspUdpLink`  | `quadrille-datalink-esp32c3`   | UDP on the Wi-Fi module, over the sockets of lwIP, as `UdpLink`: the two sockets, both with `SO_BROADCAST` (the laptop sets it on its data socket only); a broadcast to `255.255.255.255`. Received in a FreeRTOS task of its own. |
-| `MemoryLink`  | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may frame its blocks as a byte stream does, and flip a bit of one frame in n. For the unit tests and the checks on the boards.                                         |
+| `MemoryLink`  | None: a header of `tests/`     | Ends in memory, joined two by two or one to several; an end may encode its frames as a byte stream does, and flip a bit of one in n.       For the unit tests and the checks on the boards.                                        |
 
 Each link has its own code for its node, as in [time](time.md#variants),
 by the owner's choice. A link receives in one of two ways, which `AbsLink`
@@ -147,7 +147,7 @@ names:
 
 `Usart1Link`
 ([usart1_link.hpp](../../../cpp/lib/datalink/include/datalink/stm32f405/usart1_link.hpp))
-keeps what is of `datalink`: the framing of the blocks, the decoder, the
+keeps what is of `datalink`: the framing of the frames, the decoder, the
 listener, its counts, and the lock that lets `stop()` wait for a read of
 the ring in progress. Its USART is a port of [uart](uart.md), which the
 program makes with the rings that `Usart1Link` sizes.
@@ -186,7 +186,7 @@ the speed test of the UART link, and, in the scenario, drone 446,
 On the board, the scenario ended with `done` 1, 200 records received by
 the ground, 50 acknowledged messages received, no duplicate, none refused
 for lack of room, 14 lines of log received, the backend lost once, 25
-blocks dropped by the relay, in 2280 ms; on the module, every record of
+frames dropped by the relay, in 2280 ms; on the module, every record of
 2000 reached the other end each way, none missing, none unacknowledged.
 
 The check of each board also reads the least stack the thread of the timers
@@ -228,8 +228,8 @@ passes when every record arrives once, none lost and none taken twice; the
 throughput is reported, not graded. It is read against the theoretical
 one of the UART on the path, its narrowest hop; the Wi-Fi has no rate to
 compare to, so `WIFI` has none. One way, it is expected close to it. Both
-ways at once, each `ACK` waits behind the frames of the other way in the
-send ring, so the window of the link bounds each way: the share of each
+ways at once, each `ACK` waits behind the encoded frames of the other
+way in the send ring, so the window of the link bounds each way: the share of each
 is expected well below the one-way share, and that is the design, not a
 fault. A refused send is tried again after the sleep the node gives: 1 ms,
 on the boards too, whose tick is 1000 Hz.
@@ -268,7 +268,7 @@ Two settings are the levers of the throughput of the UDP links:
   only, both ends taking it. The UART links keep 16, and so does `CHAIN` on
   both its hops.
 - `SPEED_TEST_DATAGRAM_SIZE`, the most bytes of a datagram of a UDP link,
-  `UDP_DATAGRAM_SIZE` by default. `ONE_FRAME_DATAGRAM_SIZE` sends one block
+  `UDP_DATAGRAM_SIZE` by default. `ONE_FRAME_DATAGRAM_SIZE` sends one frame
   per datagram: the baseline of the bench.
 
 The relay of `CHAIN` keeps a window of 16 on both its links, whatever
@@ -283,7 +283,7 @@ A run of `WIFI` is read against its round trip:
   where it was: the window caps. A bigger window is the lever.
 - The throughput does not grow with the window, and the round trip grows
   with it: the frames queue, so the packets per second cap. Packing, 1400
-  bytes against one block, then raises the throughput.
+  bytes against one frame, then raises the throughput.
 - The mean round trip tells the queue: far above the shortest, the frames
   wait in the module, lwIP or the radio.
 - Only a `DATA` acknowledged at its first send is measured, and a `DATA`
@@ -306,17 +306,25 @@ each path.
 
 From the transport up. Each layer is passive: it is given the time, arms
 no timer, starts no thread, and tells the next one by a call. None is
-reentrant: a link gives its blocks to a queue, which the thread of
+reentrant: a link gives its frames to a queue, which the thread of
 `datalink` empties between the calls of the layers.
+
+A **frame** is what the link layer gives to a link and gets from it,
+`FRAME_SIZE` bytes at most; on a byte stream, it goes as its **encoded
+frame** ([The transports](#the-transports)). A **block** is what the
+[bulk lane](#the-bulk-lane) carries, `BULK_BLOCK_SIZE` bytes at most.
+A Wi-Fi frame or an Ethernet frame, under UDP, is another thing, and
+always named in full.
 
 | Layer             | Code                                                                                                                                                                                                                         | Does                                                                                                                           |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Link              | [abs_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_link.hpp)                                                                                                                                             | One transport. Gives whole, intact blocks, each from a neighbour; sends a block to a neighbour, or broadcasts it.              |
-| Framing           | [stream_frame.hpp](../../../cpp/lib/datalink/include/datalink/utilities/stream_frame.hpp), [framing_decoder.hpp](../../../cpp/lib/datalink/include/datalink/services/framing_decoder.hpp)                                    | On a byte stream only, inside its link: delimits a block and checks it.                                                        |
+| Link              | [abs_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_link.hpp)                                                                                                                                             | One transport. Gives whole, intact frames, each from a neighbour; sends a frame to a neighbour, or broadcasts it.              |
+| Framing           | [stream_frame.hpp](../../../cpp/lib/datalink/include/datalink/utilities/stream_frame.hpp), [framing_decoder.hpp](../../../cpp/lib/datalink/include/datalink/services/framing_decoder.hpp)                                    | On a byte stream only, inside its link: delimits a frame and checks it.                                                        |
 | Link layer        | [link_layer.hpp](../../../cpp/lib/datalink/include/datalink/services/link_layer.hpp)                                                                                                                                         | Per neighbour of one link: discovery, handshake, heartbeat, version, acknowledgement and retry of a frame, duplicates.         |
 | Node layer        | [node_layer.hpp](../../../cpp/lib/datalink/include/datalink/services/node_layer.hpp), [node_table.hpp](../../../cpp/lib/datalink/include/datalink/services/node_table.hpp)                                                   | The table of the nodes, the announcements, the routes, the relay, a message to its listener.                                   |
 | Services          | [abs_datalink_service.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_datalink_service.hpp), [abs_datalink_service_port.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_datalink_service_port.hpp) | What components hold to communicate, run in the thread of `datalink`: the reliable delivery, and the helpers to come.          |
 | Reliable delivery | [reliable_stream.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_stream.hpp), [reliable_receive_streams.hpp](../../../cpp/lib/datalink/include/datalink/services/reliable_receive_streams.hpp)             | A service. Numbers, keeps and sends again what goes to a node, until it acknowledges it; delivers each record once, any order. |
+| Bulk lane         | [bulk_lane.hpp](../../../cpp/lib/datalink/include/datalink/services/bulk_lane.hpp)                                                                                                                                           | A service, beside the link and node layers: blocks to the `backend`, from hop to hop, over the links.                          |
 
 `DatalinkManager` holds the layers of its node, one link layer per link,
 the thread that runs them, the watches of the components, and the list
@@ -411,19 +419,19 @@ Its header says how it behaves. What it does not say is why:
   `LinkLayerCounters` holds how many were measured, their total, the
   shortest and the longest. The times are those of the turns of the
   thread: on the laptop, the thread wakes on a notify and the clock counts
-  microseconds; on the boards, the tick, or the block received that wakes
+  microseconds; on the boards, the tick, or the frame received that wakes
   the thread.
 - The receiver acknowledges each `DATA` at once, duplicate or not, and
   gives it up only when it is new. Order is not kept: a `DATA` sent again
   arrives after those sent behind it.
-- A block the transport refuses to send is as one it loses: the
+- A frame the transport refuses to send is as one it loses: the
   acknowledgement covers it. The link layer counts it
-  (`transportRefused`), for every transport. A link may hold a block
+  (`transportRefused`), for every transport. A link may hold a frame
   before it sends it ([The transports](#the-transports)): `flush()` of the
   link layer sends what the link holds, and counts in `transportRefused`
-  the blocks the transport refused since the last flush, those `send()`
+  the frames the transport refused since the last flush, those `send()`
   had answered `OK` included. The manager flushes every link layer at the
-  end of each of its turns, so a block waits at most until the end of its
+  end of each of its turns, so a frame waits at most until the end of its
   turn.
 
 ### The node layer
@@ -458,7 +466,7 @@ A message to a node goes to the neighbour of its route; a message to a
 type, to the neighbour of the route of each node of that type heard, each
 neighbour once. A message to a type with no node heard, or to a node lost,
 is dropped and counted: a program sends to a node once its watch of the
-nodes tells it appeared. A block the link layer refuses, its neighbour not
+nodes tells it appeared. A frame the link layer refuses, its neighbour not
 up or its window full, is dropped and counted (`linkRefused`), and `send()`
 has already answered `OK`, as it only queues the message. So an `ACKED`
 message whose first hop has its window full is lost at its own node: the
@@ -733,8 +741,8 @@ counts. Four count wider than their name:
   included, which `linkRefused` counts too. The announcements forwarded
   are not counted: it stays still while the nodes send nothing.
 
-A transport counts `droppedMalformed`, the datagrams whose blocks do not cut,
-and `droppedOversize`, the frames or datagrams too long. `roundTrips` of the
+A transport counts `droppedMalformed`, the datagrams whose frames do not cut,
+and `droppedOversize`, the encoded frames or datagrams too long. `roundTrips` of the
 link layer is not a loss: it holds the round trips it measured.
 
 Nothing is logged per frame or per message: anything on the network can
@@ -755,7 +763,7 @@ drone publishes them as groups of
 The one message, `DatalinkWakeUp`, carries nothing: each `handle()` is a
 turn
 ([datalink_wake_up.hpp](../../../cpp/lib/datalink/include/datalink/types/datalink_wake_up.hpp)).
-`send()`, a send of a reliable sender and a block from a link only queue
+`send()`, a send of a reliable sender and a frame from a link only queue
 what they bring and wake the thread: they return at once, whatever the
 links. A link with no thread of its own wakes it by `onReceiveDue()`, from
 the interrupt of its port: the wake-up is an atomic flag and a post, which
@@ -763,9 +771,9 @@ an interrupt may make. The `act::timer::Timer` of the tick, on the system
 clock the manager is given, wakes it every `TICK_PERIOD` too.
 
 Each turn first has each link give what it received, `receivePending()`,
-with the lock released: a link with no thread of its own gives its blocks
+with the lock released: a link with no thread of its own gives its frames
 there, which are queued as any other, and wake the thread once more; the
-others do nothing. Then it gives the blocks received to their link layer,
+others do nothing. Then it gives the frames received to their link layer,
 the messages sent to the node layer, a turn to each service, where the
 reliable delivery sends its records due and its acknowledgements, then
 runs every layer, if a frame waited or half a tick passed since it last did:
@@ -784,7 +792,7 @@ and `datalink` does not stall.
 
 The lock, an `act::os::Mutex`, guards what the thread shares with the
 other threads. The thread holds it while it runs the layers and the
-services, and releases it around each call out of `datalink`: a block given to a
+services, and releases it around each call out of `datalink`: a frame given to a
 link, a log, a watch, a call of a service out of `datalink`. So a watch
 may use the manager, and a log of `datalink` in its own thread goes
 through the sink of `diag` that sends to the ground, back into a sender
@@ -797,7 +805,7 @@ which releases the lock around the call: a log written with the lock held
 would wait for ever in the sink that sends it to the ground, which takes
 the lock. Its questions on the table of the nodes go through the calls of
 the port made for a caller that holds the lock. The lock is released too
-while a service gives a block to a link: across either, the other threads
+while a service gives a frame to a link: across either, the other threads
 may have changed what they write under the lock, and the service reads it
 again. A send of a reliable sender, from the thread of its component,
 takes the lock through `runLocked()` of the port, keeps the record,
@@ -812,7 +820,7 @@ the tick, then wakes the thread once; the program starts the object once
 program, not of `init()`: on the laptop, its `start()` throws
 `std::system_error`, which the program catches in its own file. The
 layers start in the first turn, and their first beacons find the links
-started. A block a link gives before that turn is queued for it.
+started. A frame a link gives before that turn is queued for it.
 
 A watch or a service may be in a call of the thread with the lock
 released, so the thread cannot wait for one that is being destroyed.
@@ -847,13 +855,13 @@ The program of each node holds its own capacities. The table of the
 `gateway` ([QG-4](../../specs/context.md#quality-goals)); the table of a
 drone, its `backend`, its `gateway`, and room to spare. A node that
 relays, and the `backend`, receive the window of each neighbour at once:
-their queue of the blocks received is larger than the default.
+their queue of the frames received is larger than the default.
 
 The storage of a link layer is sized for the window of its link: a slot
 costs about 300 bytes per neighbour, about 19 KB in all at a window of 63.
 The program of each node sizes it for the windows of its links. The nodes
-of the speed test size it, and their queue of the blocks received, from
-the largest window they hold: the queue, two windows of blocks, is about
+of the speed test size it, and their queue of the frames received, from
+the largest window they hold: the queue, two windows of frames, is about
 33 KB in all at 63. Against the default window of 16, a window of 63 costs
 about 40 KB more for both, on the module. The speed test class takes that
 largest window as a template parameter, which defaults to the larger of
@@ -871,7 +879,7 @@ total. In those, from the sizes of its symbols in the ELF:
 
 | Part                                                                                                      | RAM          |
 | --------------------------------------------------------------------------------------------------------- | ------------ |
-| `DatalinkBuffers<1, 16, 1, 16, 32>`: 16 nodes, 32 blocks received, 16 outgoing, 16 in flight, 1 neighbour | 19 400 B     |
+| `DatalinkBuffers<1, 16, 1, 16, 32>`: 16 nodes, 32 frames received, 16 outgoing, 16 in flight, 1 neighbour | 19 400 B     |
 | The 64 slots of the lines of its `GroundLogSink`, and its stream                                          | 13 896 B     |
 | `Usart1Link` and its port: the rings, the decoder                                                         | 7 680 B      |
 | The active object of `datalink`, with its 4 KB stack                                                      | 4 284 B      |
@@ -893,7 +901,7 @@ two `.iram0` sections, and the size of `gateway.bin`, which the build prints.
 They are those of the build of 2026-12-29. It logs the heap free
 at its start, once the Wi-Fi and `datalink` run: 56 320 bytes on the
 bench. Relaying a megabyte a second, it falls to 12.5 KB at the lowest: the
-frames the Wi-Fi driver holds are on it, 28 of 1.6 KB at the most, by
+Wi-Fi frames the driver holds are on it, 28 of 1.6 KB at the most, by
 [sdkconfig.defaults](../../../cpp/node/esp32c3/sdkconfig.defaults).
 
 The log of a line through `GroundLogSink` runs in several tasks: the
@@ -951,8 +959,8 @@ accelerated or paused simulation does not touch them.
 | `MAX_IN_FLIGHT_PER_NEIGHBOUR` | The default window of a link. Below the 64 ids a receiver tells apart.                                                                                        |
 | `MAX_WINDOW`                  | The largest window of a link, 63: below the 64 ids a receiver tells apart.                                                                                    |
 | `UDP_DATAGRAM_SIZE`           | Below the 1472 bytes of a UDP payload in one Wi-Fi frame, so a datagram is not cut.                                                                           |
-| `ONE_FRAME_DATAGRAM_SIZE`     | One block, `FRAME_SIZE` + 2: a datagram of one block per datagram, as before the packing.                                                                     |
-| `PAYLOAD_SIZE`                | A message, in an envelope, in a block, in the buffers of every node.                                                                                          |
+| `ONE_FRAME_DATAGRAM_SIZE`     | One frame, `FRAME_SIZE` + 2: a datagram of one frame per datagram, as before the packing.                                                                     |
+| `PAYLOAD_SIZE`                | A message, in an envelope, in a frame, in the buffers of every node.                                                                                          |
 | `RELIABLE_PAYLOAD_SIZE`       | A message, in a record, in the payload of an envelope.                                                                                                        |
 
 ## Links
@@ -969,62 +977,62 @@ data ([containers](../containers.md#links)), decided by their components:
 
 ### The transports
 
-A transport gives only whole, intact blocks, each with its neighbour
+A transport gives only whole, intact frames, each with its neighbour
 ([abs_link.hpp](../../../cpp/lib/datalink/include/datalink/services/abs_link.hpp)).
 How it checks them is its own, and what it drops it counts:
 
-- **On a byte stream**, a UART: a block is sent as
-  `COBS(block || CRC16) || 0x00`, the CRC over the block, big-endian,
+- **On a byte stream**, a UART: a frame is sent as
+  `COBS(frame || CRC16) || 0x00`, the CRC over the frame, big-endian,
   before COBS
   ([stream_frame.hpp](../../../cpp/lib/datalink/include/datalink/utilities/stream_frame.hpp),
   [crc16.hpp](../../../cpp/lib/datalink/include/datalink/utilities/crc16.hpp)).
-  The decoder takes the bytes in any chunks; any `0x00` ends a frame, so
-  a frame cut or garbage is dropped at the next delimiter. A frame that
-  fails COBS or the CRC, or is longer than a block, is dropped and
+  The decoder takes the bytes in any chunks; any `0x00` ends an encoded
+  frame, so one cut or garbage is dropped at the next delimiter. One that
+  fails COBS or the CRC, or is longer than a frame, is dropped and
   counted, with no answer: the link layer sends it again.
   A UART also counts the bytes it lost before its decoder, where the link
   can tell it (a FIFO or a ring full, an overrun) and the errors of its line (framing, noise,
   parity); a link that has none counts 0.
-- **Over UDP**: a datagram holds several blocks, checked by the checksum of
+- **Over UDP**: a datagram holds several frames, checked by the checksum of
   UDP: no CRC is added. The stack that receives a damaged one drops it,
   uncounted: that of the laptop, and lwIP on the module, by an option of
   [sdkconfig.defaults](../../../cpp/node/esp32c3/sdkconfig.defaults).
-  - A datagram is the format byte `0xB1`, then the blocks, each its length
-    on one byte, 1 to `FRAME_SIZE`, then its bytes. A block stays at most
+  - A datagram is the format byte `0xB1`, then the frames, each its length
+    on one byte, 1 to `FRAME_SIZE`, then its bytes. A frame stays at most
     `FRAME_SIZE`, so a message relayed to a UART still fits. Every datagram
     has the format byte, a broadcast included, and no old format is kept: a
     node of the old format and a node of the new one ignore each other,
     each counting the other's datagrams as malformed. A datagram whose
-    blocks do not cut, the last one cut or a length of 0 or past
+    frames do not cut, the last one cut or a length of 0 or past
     `FRAME_SIZE`, is dropped whole, counted once in `droppedMalformed`, and
-    gives no block. A datagram longer than `UDP_DATAGRAM_SIZE` is dropped,
+    gives no frame. A datagram longer than `UDP_DATAGRAM_SIZE` is dropped,
     counted in `droppedOversize`, and logged once per second at most,
     whatever arrives between.
-  - A link packs the blocks sent to one neighbour into one datagram it
-    holds. It sends that datagram when the next block does not fit, when
-    the next block is for another neighbour, and at `flush()`, which the
+  - A link packs the frames sent to one neighbour into one datagram it
+    holds. It sends that datagram when the next frame does not fit, when
+    the next frame is for another neighbour, and at `flush()`, which the
     manager calls at the end of each turn. A broadcast, the beacon, goes
-    alone in its datagram, at once. A link holds one datagram only: blocks
+    alone in its datagram, at once. A link holds one datagram only: frames
     to two neighbours in turn make a datagram each time the neighbour
     changes.
   - The size of a datagram is a parameter of each UDP link:
     `UDP_DATAGRAM_SIZE`, 1400 bytes by default, below the 1472 bytes of a
     UDP payload in one Wi-Fi frame. A link of exactly
-    `ONE_FRAME_DATAGRAM_SIZE`, `FRAME_SIZE` + 2, holds one block per
+    `ONE_FRAME_DATAGRAM_SIZE`, `FRAME_SIZE` + 2, holds one frame per
     datagram, small ones included: the behaviour before the packing, the
     baseline of the bench. A receiver takes up to 1400 bytes, whatever its
     sender packs to.
-  - `stop()` drops the datagram held, and counts its blocks as refused at
+  - `stop()` drops the datagram held, and counts its frames as refused at
     the next `flush()`.
   - Each link has two sockets. The socket of the **discovery** is bound to
     the port of the discovery, `QUADRILLE_DATALINK_PORT` of
     [default.cmake](../../../cpp/config/default.cmake), on every address,
     shared by every link of a machine (`SO_REUSEADDR`); it only receives,
     and each link of the machine gets every broadcast. The socket of the
-    **data** is bound to a port the system picks; it sends every block and
-    every broadcast, and receives the blocks sent to its link. A beacon
+    **data** is bound to a port the system picks; it sends every frame and
+    every broadcast, and receives the frames sent to its link. A beacon
     leaves from the port of the data, so the address it comes from is the
-    neighbour, where the blocks go. No block is sent to the port of the
+    neighbour, where the frames go. No frame is sent to the port of the
     discovery: in unicast, one socket of the machine only would get it.
   - On the laptop, a broadcast goes to the broadcast address of each IPv4
     interface up that has one, read from the system at each broadcast, and
@@ -1044,9 +1052,9 @@ How it checks them is its own, and what it drops it counts:
   - On the Wi-Fi module, a broadcast goes to `255.255.255.255`: the module
     has one interface, the Wi-Fi.
 
-### The blocks of the link layer
+### The frames of the link layer
 
-A block starts with its kind, a byte
+A frame starts with its kind, a byte
 ([link_kind.hpp](../../../cpp/lib/datalink/include/datalink/types/link_kind.hpp)).
 The start number is big-endian.
 
@@ -1063,7 +1071,7 @@ The start number is big-endian.
 
 The version is the byte after the kind of a greeting and of a beacon in
 every version of the protocol, so that a node of another version is told
-apart, and refused. The current one is `PROTOCOL_VERSION`. A block of an unknown
+apart, and refused. The current one is `PROTOCOL_VERSION`. A frame of an unknown
 kind or of a wrong size is dropped and counted.
 
 ### The blocks of the bulk lane
@@ -1072,13 +1080,13 @@ The kinds `BULK` and `BULK_ACK` are not for the link layer: a link gives
 them to the lane. Their headers, all numbers little-endian, are in
 [bulk_codec.hpp](../../../cpp/lib/datalink/include/datalink/utilities/bulk_codec.hpp).
 
-- On a UART, the header of a block is a frame as the others, with its COBS
-  and its CRC-16; the payload follows it raw, its size being in the header.
-  A payload cut or damaged costs the frames up to the next delimiter that
-  passes its CRC.
+- On a UART, the header of a block is encoded as a frame is, with COBS and
+  a CRC-16; the payload follows it raw, its size being in the header.
+  A payload cut or damaged costs the encoded frames up to the next
+  delimiter that passes its CRC.
 - Over UDP, a block is alone in its datagram, the header then the payload,
   with no format byte: its kind tells it apart. The checksum of UDP covers
-  both; `EspUdpLink`, which makes the frame of a block itself, writes it too.
+  both; `EspUdpLink`, which makes the Wi-Fi frame of a block itself, writes it too.
 
 ### The envelope and the ids
 
@@ -1114,13 +1122,13 @@ with the UART at 921600 baud, before the bulk lane, and were not made again.
 `WIFI`, from the module to the ground, with the mean round trip of the link
 layer of the module:
 
-| Window | One block per datagram     | 1400 bytes                        |
+| Window | One frame per datagram     | 1400 bytes                        |
 | -----: | -------------------------- | --------------------------------- |
 |     16 | 51 KB/s, round trip 49 ms  | 186 to 198 KB/s, round trip 14 ms |
 |     32 | 44 KB/s, round trip 96 ms  | 194 KB/s, round trip 23 ms        |
 |     63 | 20 KB/s, round trip 114 ms | 219 to 228 KB/s, round trip 39 ms |
 
-- With one block per datagram, the packets per second cap: a bigger window
+- With one frame per datagram, the packets per second cap: a bigger window
   fills the queues, and its sends again take the bandwidth; at 63, 1079
   `DATA` failed after their retries.
 - With 1400 bytes, the throughput is four times higher at 16, and barely
@@ -1133,7 +1141,7 @@ layer of the module:
   module at 94 to 98 KB/s only. TBD: why the module sends half as fast
   while it receives; no run measured it apart.
 - A window of 63 on the module: its free heap at the start of the test
-  falls from 152 KB to 112 KB, and to 52 KB at its lowest with one block
+  falls from 152 KB to 112 KB, and to 52 KB at its lowest with one frame
   per datagram.
 
 `CHAIN`, a window of 16 on each hop:
@@ -1171,7 +1179,7 @@ channels at 1000 Hz, 994 KB/s of counts, a KB being 1000 bytes:
 - The processor of the module comes next, 15 to 30 % free at this load. Most
   of its time goes to the code its 16 KB of cache do not hold, not to a
   computation. So the whole of datalink is optimised on it, a block goes to
-  the Wi-Fi driver in a frame made by `EspUdpLink`, past lwIP, the UART is
+  the Wi-Fi driver in a Wi-Fi frame made by `EspUdpLink`, past lwIP, the UART is
   read once for several blocks while it is busy, and
   [sdkconfig.defaults](../../../cpp/node/esp32c3/sdkconfig.defaults) says the
   rest.
@@ -1220,9 +1228,9 @@ channels at 1000 Hz, 994 KB/s of counts, a KB being 1000 bytes:
 - A node of the old format of UDP and a node of the new one ignore each
   other, counted in `droppedMalformed`: every node of a network is built
   again.
-- A block held in a datagram waits until the end of its turn, and is lost
+- A frame held in a datagram waits until the end of its turn, and is lost
   with it if the link stops first: `stop()` drops the datagram and counts
-  its blocks as refused.
+  its frames as refused.
 - With two `backend` on the same network, a `OneOfTypeSender` of a drone
   sends to the first heard, and moves to the other only once it is lost:
   the records of the drone are split between the two. The system has one
@@ -1237,13 +1245,13 @@ channels at 1000 Hz, 994 KB/s of counts, a KB being 1000 bytes:
   The reliable delivery sends its records again, at the cost of a
   `RELIABLE_RETRY` each: in the unit tests, the drain after a hop down 3 s
   takes 1.35 s, or 11 s when the `gateway` runs its turn after the
-  `backend`, its window full of blocks it then drops. The way from the
+  `backend`, its window full of frames it then drops. The way from the
   ground of the speed test on `CHAIN` meets it at each window of records:
   in its unit test, where the UART is the narrower hop, it takes about
   four times as long as the other way; on the bench too, where the UART is
   the narrower hop, it carries 11 to 13 KB/s against 26 to 31
   ([Limitations](#limitations)).
-  TBD: whether the relay holds a block until its next hop has room, or
+  TBD: whether the relay holds a frame until its next hop has room, or
   takes the acknowledgements before the frames in a turn; blocked by the
   owner's choice, and by the timing of the real `gateway`.
 - An `ACKED` message sent while the window of its first hop is full, as
@@ -1318,7 +1326,7 @@ channels at 1000 Hz, 994 KB/s of counts, a KB being 1000 bytes:
   when the thread of `datalink` is too late, a turn longer than half the
   ring, 1 ms at 10.5 Mbaud. The port counts such a lap, in `lostBytes`
   of `Usart1Link`, but for a lap by less than half the ring, which only
-  the CRC of the frames cut shows ([uart](uart.md#risks)).
+  the CRC of the encoded frames cut shows ([uart](uart.md#risks)).
 - On the Wi-Fi module, the interrupt of the UART runs from flash, not from
   IRAM: while the flash cache is off, a flash write of the future
   `gateway` can overflow the 128-byte FIFO.
