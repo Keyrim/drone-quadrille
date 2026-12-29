@@ -206,10 +206,10 @@ Why the radio or the IMU is lost is in the logs of [rc](rc.md#the-logs) and of
 ## Debt
 
 The real drone is not fit to fly. Its first flight is blocked by the motor cut on a crash and the
-reset of a [stuck processor](esc.md#risks), the arming with no gesture as the link comes back
-([risks](#risks)), the disarming by itself, the battery as a condition of the arming, `estop`,
-and, measured or tuned on the real drone, its thrust curve and the lowest command of its motors
-on its battery ([motor](motor.md#debt)) and its gains ([attitude](attitude.md#debt)).
+reset of a [stuck processor](esc.md#risks), the disarming by itself, the battery as a condition of
+the arming, `estop`, a try of the radio that comes back in range ([risks](#risks)), and, measured
+or tuned on the real drone, its thrust curve and the lowest command of its motors on its battery
+([motor](motor.md#debt)) and its gains ([attitude](attitude.md#debt)).
 
 What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
 
@@ -243,14 +243,15 @@ None.
   10 ms while the IMU is silent. A release comes a frame after the cut at least, 7 ms later, so
   the case needs a silent IMU, or two frames taken at once after a thread was late. A
   [paused](sim.md#the-step) Gazebo makes it too: the frames go on, and the loop makes no turn.
-- **A link that comes back may arm with no gesture.** The receiver first gives frames of its
-  own, the sticks at the center, the throttle at 0.5 and the two switches off, before the true
-  ones, as seen on the [bench](../../process/tests.md#manual-tests). With the arm switch left on
-  and the throttle down, `flight` reads off, then on: a gesture, and it arms with nobody moving
-  the switch, against the [arming](../../specs/scenarios/arming.md#what-the-pilot-does). The
-  arming itself was not seen: the radio used asks for its switch off when it starts, and a link
-  lost with the radio left on was not tried. TBD: how such a frame is told from a true one; it
-  blocks the first flight.
+- **A radio that comes back in range may arm with no gesture.** As a radio starts, the receiver
+  first gives frames of its own, the sticks at the center, the throttle at 0.5 and the two
+  switches off, before the true ones. The radio used asks for its arm switch off as it starts, so
+  these frames arm nothing. The receiver unplugged, then plugged back, gives none: its first
+  frame is a true one, and nothing arms, the arm switch on
+  ([bench](../../process/tests.md#manual-tests)). Out of range, then back, was not tried: with
+  such frames, `flight` would read off, then on, and arm with nobody moving the switch, against
+  the [arming](../../specs/scenarios/arming.md#what-the-pilot-does). TBD: what the receiver gives
+  then; blocked by a try, before the first flight.
 - **One frame is enough**, to arm as to cut. A wrong frame that passes the
   [checksum](rc.md#risks) may flip the switch once: in flight, it cuts, and the drone falls; on
   the ground with the switch off, it arms until the next frame.
