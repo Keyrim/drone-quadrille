@@ -408,15 +408,23 @@ the [mode switch](../architecture/components/rc.md#the-scaling), acro or angle: 
 `flight.state` says which one it asks for while the drone is disarmed. Each arming below is a new
 gesture of the arm switch, off then on.
 
+At each step, the LED of the board shows the state, as
+[hmi](../architecture/components/hmi.md#what-the-led-says) says: fast flashes while the drone is
+armed, one flash when it is ready to arm, and otherwise the flashes of what is missing. Look at
+it before each arming, which it announces: after one flash, the gesture arms; after two, three or
+four, it does not.
+
 1. With the throttle down and the drone level, put switch B on acro, arm, then disarm; put it on
    angle, then arm: the log shows `armed in acro`, then `armed in angle`, and `flight.state`
    says the same.
 2. Disarm, then arm with the throttle up, above 5 %, then, the throttle down, with the drone
    tilted by more than 25 degrees: each is refused, and the log shows `not armed`, with the
-   reason.
+   reason. The LED gives four flashes before the gesture, and after it, until the arm switch is
+   off and the throttle and the drone are right.
 3. The throttle down and the drone level: arm, then disarm by the arm switch; arm, then switch
    the radio off; arm, then unplug the GY-86. Each time the log shows `disarmed`, with the
-   reason. After each, put the radio or the GY-86 back: nothing arms before a new gesture of the
+   reason, and the LED one flash after the arm switch, two after the radio, three after the
+   GY-86. After each, put the radio or the GY-86 back: nothing arms before a new gesture of the
    arm switch, off then on. Put the arm switch off before the radio is switched on again.
 4. **The link back.** The radio on, arm, keep the throttle down, and leave the arm switch on.
    Unplug the RC receiver, plug it back, wait for `rc: receiving again`, then 10 s more, as the
@@ -425,7 +433,8 @@ gesture of the arm switch, off then on.
    for `rc: receiving`, then 10 s more, and look for `armed in` again. None comes before a new
    gesture, and no `not armed` either: it tells a gesture that nobody made too. **If one of them
    appears, put the arm switch off, and do not power the ESC**: the drone may arm with no
-   gesture, and its motors turn as the link comes back. Stop the test.
+   gesture, and its motors turn as the link comes back. Stop the test. Meanwhile, the LED gives
+   four flashes, for the arm switch left on, and never the fast ones.
 
 If one point of this first part fails, do not power the ESC.
 

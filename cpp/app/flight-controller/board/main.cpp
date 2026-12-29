@@ -5,7 +5,8 @@
 // in the telemetry of the ESC, on USART2; each publishes to telemetry. At each sample, attitude
 // gives four thrusts to motor, which esc sends by DShot. flight takes the commands of rc: THE ARM
 // SWITCH OF THE RADIO TURNS THE MOTORS, as it arms the drone. Disarmed, motor keeps them cut, and
-// esc sends only stops.
+// esc sends only stops. hmi shows the state of flight on the LED of the board, by the sequences of
+// led.
 
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/services/complementary_filter.hpp"
@@ -35,8 +36,10 @@
 #include "esc/services/esc_manager.hpp"
 #include "esc/services/esc_report_line.hpp"
 #include "esc/stm32f405/tim3_dshot_backend.hpp"
+#include "flight/services/abs_flight_listener.hpp"
 #include "flight/services/flight_manager.hpp"
 #include "flight/services/null_flight_listener.hpp"
+#include "hmi/services/hmi_manager.hpp"
 #include "i2c/services/i2c_bus_port.hpp"
 #include "i2c/services/shared_i2c_bus.hpp"
 #include "i2c/stm32f405/i2c1_bus.hpp"
@@ -45,6 +48,10 @@
 #include "imu/stm32f405/drone_imu_config.hpp"
 #include "imu/stm32f405/pa15_data_ready.hpp"
 #include "imu/types/imu_event.hpp"
+#include "led/services/led_manager.hpp"
+#include "led/stm32f405/gpio_led_backend.hpp"
+#include "led/stm32f405/led_pin.hpp"
+#include "led/types/led_event.hpp"
 #include "motor/services/motor_manager.hpp"
 #include "motor/stm32f405/drone_motor_config.hpp"
 #include "power/services/power_manager.hpp"
@@ -157,6 +164,16 @@ constexpr UBaseType_t POWER_PRIORITY = configMAX_PRIORITIES - 5U;
 /** @brief The size of the stack of the object of power, in bytes */
 constexpr std::size_t POWER_STACK_BYTES = 4096;
 
+/** @brief The pin of the LED of the state of the drone */
+constexpr quadrille::led::LedPin LED_PIN = quadrille::led::LedPin::PC13;
+
+/** @brief The priority of the object of led: the lowest. On a processor that has no time left, the
+ *         LED is the first to stop, and shows it */
+constexpr UBaseType_t LED_PRIORITY = configMAX_PRIORITIES - 6U;
+
+/** @brief The size of the stack of the object of led, in bytes */
+constexpr std::size_t LED_STACK_BYTES = 1024;
+
 /** @brief The priority of the object of telemetry: below datalink, which its passes send
  *         through */
 constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 5U;
@@ -166,8 +183,8 @@ constexpr UBaseType_t TELEMETRY_PRIORITY = configMAX_PRIORITIES - 5U;
 constexpr std::size_t TELEMETRY_STACK_BYTES = 3072;
 
 /** @brief The depth of the stack of the start-up task, in words: 4 KB. It starts datalink,
- *         telemetry, esc, motor, imu, baro, flight, rc, attitude and power. What it leaves free on
- *         the board is in docs/architecture/components/telemetry.md */
+ *         telemetry, esc, motor, imu, baro, led, hmi, flight, rc, attitude and power. What it
+ * leaves free on the board is in docs/architecture/components/telemetry.md */
 constexpr std::size_t START_STACK_DEPTH = 1024;
 
 /** @brief The priority of the start-up task: below the object of datalink, which may run its first
@@ -262,6 +279,13 @@ act::ao::ActiveObject<quadrille::baro::BaroEvent, quadrille::baro::BaroManager::
     baroThread;
 act::os::ThreadStack<BARO_STACK_BYTES> baroStack;
 std::optional<quadrille::baro::BaroManager> baroManager;
+quadrille::led::GpioLedBackend ledBackend{LED_PIN};
+act::ao::ActiveObject<quadrille::led::LedEvent, quadrille::led::LedManager::QUEUE_CAPACITY>
+    ledThread;
+act::os::ThreadStack<LED_STACK_BYTES> ledStack;
+quadrille::led::LedManager ledManager{clocks, ledThread, ledBackend};
+quadrille::hmi::HmiManager hmiManager{ledManager};
+/** @brief The listener of flight when the LED cannot show its state */
 quadrille::flight::NullFlightListener nullFlightListener;
 std::optional<quadrille::flight::FlightManager> flightManager;
 /** @brief The listeners of rc, flight alone, set once it is started */
@@ -295,10 +319,11 @@ const std::array<quadrille::datalink::LinkConfig, 1> links{
 /** @brief What startComponents() answers */
 enum class StartComponentsResult : std::uint8_t
 {
-    OK,          ///< The bus is set up, and the eight managers and the five objects are started
-    NO_ESC,      ///< esc did not start, nor did motor, attitude, imu, baro, flight, rc and power
-    NO_MOTOR,    ///< motor did not start, nor did attitude, imu, baro, flight, rc and power
-    NO_I2C_BUS,  ///< The I2C1 bus is not set up: no attitude, imu, baro, flight, rc and power
+    OK,         ///< The bus is set up, and the eight managers and the five objects are started; led
+                ///< and hmi too, or their failure is logged
+    NO_ESC,     ///< esc did not start, nor did motor, attitude, imu, baro, flight, rc and power
+    NO_MOTOR,   ///< motor did not start, nor did attitude, imu, baro, flight, rc and power
+    NO_I2C_BUS, ///< The I2C1 bus is not set up: no attitude, imu, baro, flight, rc and power
     NO_ATTITUDE, ///< attitude did not start, nor did imu, baro, flight, rc and power
     NO_IMU,      ///< imu did not start, nor did baro, flight, rc and power
     NO_BARO,     ///< baro did not start, nor did flight, rc and power
@@ -308,9 +333,33 @@ enum class StartComponentsResult : std::uint8_t
 };
 
 /**
+ * @brief Start led, then its object, then hmi, which has none, each once the one before succeeded
+ *        (CPP-21)
+ * @return What takes the state of flight: hmi, or, when one of them did not start, its reason
+ *         logged, a listener that does nothing: without its LED, the drone flies
+ */
+[[nodiscard]] quadrille::flight::AbsFlightListener &startHmi()
+{
+    const quadrille::diag::Logger &logger = diagManager.rootLogger();
+    if (!ledManager.init())
+    {
+        logger.error() << "led did not start: the LED does not show the state of the drone";
+        return nullFlightListener;
+    }
+    ledThread.start(ledManager, {.name = "led", .priority = LED_PRIORITY, .stack = ledStack});
+    if (!hmiManager.init())
+    {
+        logger.error() << "hmi did not start: the LED does not show the state of the drone";
+        return nullFlightListener;
+    }
+    return hmiManager;
+}
+
+/**
  * @brief Start esc, then motor, which have no object, set the I2C1 bus up, then start attitude,
- *        then its object, then imu and baro the same way, then flight, which has no object, then
- *        rc and its object, then power the same way, each once the one before succeeded (CPP-21)
+ *        then its object, then imu and baro the same way, then led and hmi (startHmi()), then
+ *        flight, which has no object, then rc and its object, then power the same way, each once
+ *        the one before succeeded (CPP-21), but flight, which starts without led and hmi too
  * @note A sensor, a radio or an ESC that does not answer is no failure: its component watches it
  *       from its thread.
  * @param parent The node of telemetry that attitude, imu, baro, flight, rc and power make their
@@ -386,9 +435,9 @@ enum class StartComponentsResult : std::uint8_t
     }
     baroThread.start(baro, {.name = "baro", .priority = BARO_PRIORITY, .stack = baroStack});
 
-    // flight before rc, whose listener it is.
+    // hmi before flight, and flight before rc, each the listener of the next.
     quadrille::flight::FlightManager &flight =
-        flightManager.emplace(diagManager, parent, attitude, motor, nullFlightListener);
+        flightManager.emplace(diagManager, parent, attitude, motor, startHmi());
     if (!flight.init())
     {
         logger.error() << "flight did not start: no flight, no rc";
