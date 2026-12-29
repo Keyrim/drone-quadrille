@@ -7,7 +7,6 @@
 #include "datalink/models/bulk_buffers.hpp"
 #include "datalink/services/bulk_lane.hpp"
 
-#include <array>
 #include <cstddef>
 
 namespace quadrille::telemetry

@@ -1,7 +1,6 @@
 // gateway: carries the drone data between the flight controller board and the Wi-Fi network. Its
 // logs go to the USB serial port, and to the backend by the reliable delivery.
 
-#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/esp32c3/esp_uart_link.hpp"
@@ -12,7 +11,6 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
-#include "datalink/services/abs_bulk_link.hpp"
 #include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
