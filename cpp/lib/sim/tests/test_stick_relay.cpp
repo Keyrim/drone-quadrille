@@ -1,6 +1,7 @@
 #include "drone_link_player.hpp"
-#include "rc/models/rc_commands.hpp"
-#include "rc/models/rc_data.hpp"
+#include "rc/models/rc_sticks_data.hpp"
+#include "rc/models/rc_switches.hpp"
+#include "rc/models/rc_switches_data.hpp"
 #include "rc/services/abs_rc_listener.hpp"
 #include "rc/types/rc_state.hpp"
 #include "sim/models/step_answer.hpp"
@@ -17,6 +18,7 @@
 #include <chrono>
 #include <cstddef>
 #include <optional>
+#include <variant>
 
 namespace quadrille
 {
@@ -30,17 +32,22 @@ namespace
     /** @brief What the queue of these tests holds */
     constexpr std::size_t CAPACITY = 8;
 
-    /** @brief A frame of the radio, the arm switch on */
-    const rc::RcData FRAME{
-        .state = rc::RcState::RECEIVING,
+    /** @brief What rc tells by one call: the sticks, or the switches */
+    using Told = std::variant<rc::RcSticksData, rc::RcSwitchesData>;
+
+    /** @brief The two halves of a frame of the radio, the arm switch on */
+    constexpr rc::RcSticksData FRAME_STICKS{
         .time = {},
-        .commands =
-            rc::RcCommands{
-                .roll = 0.4F, .pitch = 0.32F, .yaw = -0.12F, .throttle = 0.14F, .armed = true},
+        .sticks = {.roll = 0.4F, .pitch = 0.32F, .yaw = -0.12F, .throttle = 0.14F},
         .channels = {},
     };
+    constexpr rc::RcSwitchesData FRAME_SWITCHES{
+        .state = rc::RcState::RECEIVING,
+        .time = {},
+        .switches = rc::RcSwitches{.armed = true},
+    };
 
-    /** @brief The sticks of FRAME */
+    /** @brief The sticks of the frame */
     constexpr Sticks STICKS{.state = SticksState::RECEIVING,
                             .roll = 0.4F,
                             .pitch = 0.32F,
@@ -48,7 +55,7 @@ namespace
                             .throttle = 0.14F};
 
     /** @brief In the place of rc: it tells the relay what the test posts, in a step */
-    class Teller final : public act::ao::AbsActiveObjectHandler<rc::RcData>
+    class Teller final : public act::ao::AbsActiveObjectHandler<Told>
     {
       public:
         explicit Teller(rc::AbsRcListener &listener)
@@ -56,9 +63,17 @@ namespace
         {
         }
 
-        void handle(const rc::RcData &data) override
+        void handle(const Told &told) override
         {
-            m_listener.onRcData(data);
+            if (const auto *const sticks = std::get_if<rc::RcSticksData>(&told); sticks != nullptr)
+            {
+                m_listener.onRcSticks(*sticks);
+            }
+            else if (const auto *const switches = std::get_if<rc::RcSwitchesData>(&told);
+                     switches != nullptr)
+            {
+                m_listener.onRcSwitches(*switches);
+            }
         }
 
       private:
@@ -82,9 +97,16 @@ namespace
         }
 
         /** @brief Have rc tell something in the next step, or before it */
-        void tell(const rc::RcData &data)
+        void tell(const Told &told)
         {
-            ASSERT_TRUE(m_events.postEvent(data));
+            ASSERT_TRUE(m_events.postEvent(told));
+        }
+
+        /** @brief Have rc tell a frame, in its order, in the next step or before it */
+        void tellFrame()
+        {
+            tell(FRAME_STICKS);
+            tell(FRAME_SWITCHES);
         }
 
         /** @brief Make a step, and get the sticks of its answer */
@@ -99,7 +121,7 @@ namespace
         sim::SimManager m_sim{m_gazebo.config()};
         StickRelay m_relay{m_sim};
         Teller m_teller{m_relay};
-        sim::StepActiveObject<rc::RcData, CAPACITY> m_events;
+        sim::StepActiveObject<Told, CAPACITY> m_events;
         std::chrono::milliseconds m_time{0};
     };
 
@@ -110,14 +132,14 @@ namespace
 
     TEST_F(StickRelayTest, AFrameGivesItsSticks)
     {
-        tell(FRAME);
+        tellFrame();
 
         EXPECT_EQ(step(), STICKS);
     }
 
     TEST_F(StickRelayTest, TheSticksStayInEachAnswer)
     {
-        tell(FRAME);
+        tellFrame();
         ASSERT_EQ(step(), STICKS);
 
         EXPECT_EQ(step(), STICKS);
@@ -126,17 +148,17 @@ namespace
 
     TEST_F(StickRelayTest, TheChangeAloneGivesNoStick)
     {
-        tell({.state = rc::RcState::RECEIVING, .time = {}, .commands = {}, .channels = {}});
+        tell(rc::RcSwitchesData{.state = rc::RcState::RECEIVING, .time = {}, .switches = {}});
 
         EXPECT_EQ(step(), (Sticks{.state = SticksState::NO_RADIO}));
     }
 
     TEST_F(StickRelayTest, ALossTakesTheSticksAway)
     {
-        tell(FRAME);
+        tellFrame();
         ASSERT_EQ(step(), STICKS);
 
-        tell({.state = rc::RcState::LOST, .time = {}, .commands = {}, .channels = {}});
+        tell(rc::RcSwitchesData{.state = rc::RcState::LOST, .time = {}, .switches = {}});
 
         EXPECT_EQ(step(), (Sticks{.state = SticksState::LOST}));
     }

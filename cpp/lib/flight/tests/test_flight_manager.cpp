@@ -26,6 +26,7 @@
 #include "motor/services/motor_manager.hpp"
 #include "rc/models/rc_commands.hpp"
 #include "rc/types/rc_state.hpp"
+#include "rc/utilities/rc_scaling.hpp"
 #include "recording_flight_listener.hpp"
 #include "recording_telemetry.hpp"
 #include "telemetry/models/channel_spec.hpp"
@@ -201,17 +202,18 @@ namespace
         void linkIs(RcState state)
         {
             m_time += FRAME_PERIOD;
-            m_flight.onRcData({.state = state, .time = m_time, .commands = {}, .channels = {}});
+            m_flight.onRcSwitches({.state = state, .time = m_time, .switches = {}});
         }
 
-        /** @brief rc tells a frame */
+        /** @brief rc tells a frame: its sticks, then its switches */
         void frame(const rc::RcCommands &commands)
         {
             m_time += FRAME_PERIOD;
-            m_flight.onRcData({.state = RcState::RECEIVING,
-                               .time = m_time,
-                               .commands = commands,
-                               .channels = {}});
+            m_flight.onRcSticks(
+                {.time = m_time, .sticks = rc::scaling::sticksOf(commands), .channels = {}});
+            m_flight.onRcSwitches({.state = RcState::RECEIVING,
+                                   .time = m_time,
+                                   .switches = rc::scaling::switchesOf(commands)});
         }
 
         /** @brief The fresh gesture: a frame with the switch off, then one with it on */
@@ -438,15 +440,15 @@ namespace
         expectRefused(0.0F, "the attitude is lost");
 
         readyAt(0.0F);
-        expectRefused(0.05F, "the throttle is 0.050, not under 0.050");
-        expectRefused(0.5F, "the throttle is 0.500, not under 0.050");
-        expectRefused(std::numeric_limits<float>::quiet_NaN(), "the throttle is nan");
+        expectRefused(0.05F, "the throttle is not low");
+        expectRefused(0.5F, "the throttle is not low");
+        expectRefused(std::numeric_limits<float>::quiet_NaN(), "the throttle is not low");
 
         // On the limit itself: attitude does not round it to under it.
         readyAt(25.0F);
         ASSERT_GE(tilt(), 25.0F);
         expectRefused(0.0F, "the tilt is 25.000 degrees, not under 25.000");
-        expectRefused(0.5F, "the throttle is 0.500");
+        expectRefused(0.5F, "the throttle is not low");
         readyAt(90.0F);
         expectRefused(0.0F, "the tilt is 90.000 degrees");
         readyAt(180.0F);
@@ -679,7 +681,7 @@ namespace
         const std::vector<telemetry::PublishedSample> taken =
             m_telemetry.samplesOf("attitude.setpoint");
         ASSERT_EQ(taken.size(), 1U);
-        const attitude::RateSetpoint expected = setpointOf(STICKS);
+        const attitude::RateSetpoint expected = setpointOf(rc::scaling::sticksOf(STICKS));
         EXPECT_NEAR(taken.back().values.at(0), expected.rate.x, RATE_SCALE);
         EXPECT_NEAR(taken.back().values.at(1), expected.rate.y, RATE_SCALE);
         EXPECT_NEAR(taken.back().values.at(2), expected.rate.z, RATE_SCALE);

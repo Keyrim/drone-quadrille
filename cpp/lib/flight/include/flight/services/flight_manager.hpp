@@ -4,8 +4,7 @@
 #include "attitude/types/attitude_state.hpp"
 #include "diag/services/logger.hpp"
 #include "flight/models/flight_data.hpp"
-#include "rc/models/rc_commands.hpp"
-#include "rc/models/rc_data.hpp"
+#include "rc/models/rc_sticks.hpp"
 #include "rc/services/abs_rc_listener.hpp"
 #include "rc/types/rc_state.hpp"
 #include "telemetry/services/telemetry_group.hpp"
@@ -31,6 +30,13 @@ namespace quadrille::motor
 class MotorManager;
 } // namespace quadrille::motor
 
+namespace quadrille::rc
+{
+struct RcSticksData;
+struct RcSwitches;
+struct RcSwitchesData;
+} // namespace quadrille::rc
+
 namespace quadrille::flight
 {
 
@@ -41,18 +47,18 @@ class AbsFlightListener;
  *        while armed, the sticks given to attitude, as rates in acro and as angles in angle
  *
  * The drone starts disarmed. It arms at a frame of the radio with the arm switch on that follows,
- * in the same link, a frame with it off, if at that frame the attitude is READY, the throttle under
- * ARMING_THROTTLE_LIMIT and the tilt under ARMING_TILT_LIMIT; otherwise the switch must go off,
- * then on, again. It disarms on four things only: the arm switch off, a radio that is not
- * RECEIVING, motors cut by something else, an attitude that is not READY.
+ * in the same link, a frame with it off, if at that frame the attitude is READY, the throttle low
+ * and the tilt under ARMING_TILT_LIMIT; otherwise the switch must go off, then on, again. It
+ * disarms on four things only: the arm switch off, a radio that is not RECEIVING, motors cut by
+ * something else, an attitude that is not READY.
  *
  * The mode, acro or angle, is that of the mode switch at the frame that arms, and stays until the
  * drone is disarmed, wherever the switch goes.
  *
- * @note The listener of rc. It has no thread, no queue and no timer: everything is done in
- *       onRcData(), in the thread of rc, which is the only one that uses the manager once started.
- *       What it calls there may be called from any thread: setSetpoint() and lastAttitude() of
- *       attitude, cut(), release() and isCut() of motor. None of them waits for the loop.
+ * @note The listener of rc. It has no thread, no queue and no timer: everything is done in the two
+ *       calls of rc, in its thread, which is the only one that uses the manager once started. What
+ *       it calls there may be called from any thread: setSetpoint() and lastAttitude() of attitude,
+ *       cut(), release() and isCut() of motor. None of them waits for the loop.
  * @note The listener is told the state of the flight at each change: armed, ready to arm, or the
  *       first condition missing. What it is told is what arms: READY after a frame means that the
  *       same frame, with the arm switch on, would arm the drone.
@@ -93,14 +99,21 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     bool init() override;
 
     /**
-     * @brief Take a frame of the radio, or a change of the state of its link: arm, disarm, or give
-     *        the sticks to attitude
+     * @brief Keep the sticks of a frame, for its switches, which come next
+     * @note In the thread of rc.
+     * @param data The sticks
+     */
+    void onRcSticks(const rc::RcSticksData &data) override;
+
+    /**
+     * @brief Take the switches of a frame, or a change of the state of the link: arm, disarm, or
+     *        give the sticks of the frame to attitude
      * @note In the thread of rc. A call never both cuts the motors and releases them. Each call
      *       that leaves the drone disarmed, but for a link that comes up, cuts them, again if they
      *       are cut already. Before init(), it does nothing.
-     * @param data The data of rc
+     * @param data The switches, or the new state of the link with none
      */
-    void onRcData(const rc::RcData &data) override;
+    void onRcSwitches(const rc::RcSwitchesData &data) override;
 
   private:
     /**
@@ -111,28 +124,28 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     void takeState(rc::RcState state);
 
     /**
-     * @brief Take the commands of a frame: arm on a fresh gesture, go on flying, or stay cut
-     * @param commands The commands
+     * @brief Take a frame, its sticks kept: arm on a fresh gesture, go on flying, or stay cut
+     * @param switches The switches of the frame
      */
-    void takeFrame(const rc::RcCommands &commands);
+    void takeFrame(const rc::RcSwitches &switches);
 
     /**
      * @brief Whether the drone may arm now; the first condition missing is logged
-     * @param commands The commands of the frame that ends the gesture
+     * @param switches The switches of the frame that ends the gesture
      * @param attitude The attitude at that frame
      * @return true if every condition holds
      */
-    [[nodiscard]] bool canArm(const rc::RcCommands &commands,
+    [[nodiscard]] bool canArm(const rc::RcSwitches &switches,
                               const attitude::AttitudeData &attitude) const;
 
     /**
      * @brief What to tell once a frame is taken
-     * @param commands The commands of the frame
+     * @param switches The switches of the frame
      * @param attitude The attitude at that frame
      * @return ARMED; or the first condition missing for the next frame to arm, a switch still on
      *         among them; or READY
      */
-    [[nodiscard]] FlightData dataAfter(const rc::RcCommands &commands,
+    [[nodiscard]] FlightData dataAfter(const rc::RcSwitches &switches,
                                        const attitude::AttitudeData &attitude) const;
 
     /**
@@ -141,18 +154,15 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
      */
     void tell(const FlightData &data);
 
-    /**
-     * @brief Let the motors turn, with the sticks of the frame
-     * @param commands The commands of the frame that ends the gesture
-     */
-    void arm(const rc::RcCommands &commands);
+    /** @brief Let the motors turn, with the sticks of the frame that ends the gesture */
+    void arm();
 
     /**
      * @brief While armed: disarm if there is a reason to, else give the sticks to attitude
-     * @param commands The commands of the frame
+     * @param switches The switches of the frame
      * @param attitude The state of the attitude at that frame
      */
-    void fly(const rc::RcCommands &commands, attitude::AttitudeState attitude);
+    void fly(const rc::RcSwitches &switches, attitude::AttitudeState attitude);
 
     /**
      * @brief Cut the motors, and log why if the drone was armed
@@ -162,11 +172,10 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     void disarm(std::string_view what, std::string_view state);
 
     /**
-     * @brief Get what the sticks ask for, in the mode of the flight
-     * @param commands The commands of the frame
+     * @brief Get what the last sticks ask for, in the mode of the flight
      * @return Rates in acro, angles in angle
      */
-    [[nodiscard]] attitude::Setpoint setpointInMode(const rc::RcCommands &commands) const;
+    [[nodiscard]] attitude::Setpoint setpointInMode() const;
 
   private:
     diag::Logger m_logger;
@@ -177,6 +186,7 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     telemetry::TelemetryNode m_node;        ///< `flight`, above the group
     telemetry::TelemetryGroup m_stateGroup; ///< Whether the drone is armed, and its mode
 
+    rc::RcSticks m_sticks; ///< Those of the last frame
     bool m_isReady{false}; ///< init() was called
     bool m_isArmed{false}; ///< The motors are released
     /** @brief The mode is angle, else acro: that of the last frame until the drone arms, then the

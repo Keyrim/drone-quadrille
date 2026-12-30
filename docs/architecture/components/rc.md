@@ -41,28 +41,42 @@ through a listener, `AbsRcListener`
 The manager is given its listeners when it is made, a fixed list, and calls
 each in the order of the list: the components that take from `rc`
 ([logical components](../logical-components.md#diagram)) do not depend on
-each other. Each listener receives one model, `RcData`
-([rc_data.hpp](../../../cpp/lib/rc/include/rc/models/rc_data.hpp)):
+each other.
+
+The radio tells two things, by two functions of the listener. The sticks are a
+measure, of which only the last value counts. The switches and the state of the
+link are a state, of which each change counts.
+
+`onRcSticks()` gives the sticks, `RcSticksData`
+([rc_sticks_data.hpp](../../../cpp/lib/rc/include/rc/models/rc_sticks_data.hpp)):
+
+- the logical time of the frame: the one when the thread of `rc` takes it;
+- the sticks, `RcSticks`
+  ([rc_sticks.hpp](../../../cpp/lib/rc/include/rc/models/rc_sticks.hpp)):
+  - roll, pitch and yaw, from -1 to 1, 0 in the center, positive with the
+    stick to the right, forward, to the right;
+  - throttle, from 0, stick down, to 1, stick up;
+- the 14 channels as received, in µs, channel 1 first.
+
+`onRcSwitches()` gives the switches, `RcSwitchesData`
+([rc_switches_data.hpp](../../../cpp/lib/rc/include/rc/models/rc_switches_data.hpp)):
 
 - the state of the link, `RcState`
   ([rc_state.hpp](../../../cpp/lib/rc/include/rc/types/rc_state.hpp)), as
   [The link and its loss](#the-link-and-its-loss) says;
-- the logical time of the frame: the one when the thread of `rc` takes it;
-- the commands, `RcCommands`
-  ([rc_commands.hpp](../../../cpp/lib/rc/include/rc/models/rc_commands.hpp)),
+- the logical time of the frame, or of the change of state;
+- the switches, `RcSwitches`
+  ([rc_switches.hpp](../../../cpp/lib/rc/include/rc/models/rc_switches.hpp)),
   empty for a change of state:
-  - roll, pitch and yaw, from -1 to 1, 0 in the center, positive with the
-    stick to the right, forward, to the right;
-  - throttle, from 0, stick down, to 1, stick up;
   - the arm switch: armed or not;
   - the mode switch: angle or acro;
-- the 14 channels as received, in µs, channel 1 first, empty with the
-  commands.
+  - whether the throttle is [low](#the-scaling).
 
-A change of state is told to the listeners first, with no commands, then
-the frame that made it. When a listener is called, and why a call is
-short, is the contract of `AbsRcListener`, in
-[abs_rc_listener.hpp](../../../cpp/lib/rc/include/rc/services/abs_rc_listener.hpp).
+For each frame, the sticks are told to every listener, then the switches to
+every listener, even when nothing moved since the frame before. A change of
+state is told before the frame that made it, by `onRcSwitches()` alone, with no
+switches. When a listener is called, and why a call is short, is the contract
+of `AbsRcListener`.
 
 `RcManager::init()` returns `true` once its line is started, whatever the
 receiver sends. It returns `false` only on what a retry cannot mend: a port
@@ -71,8 +85,9 @@ that does not start. The program starts the
 
 ### The scaling
 
-The commands are made from the channels of a frame by
-`rc::scaling::commandsOf()`
+The commands, `RcCommands`
+([rc_commands.hpp](../../../cpp/lib/rc/include/rc/models/rc_commands.hpp)), are
+made from the channels of a frame by `rc::scaling::commandsOf()`
 ([rc_scaling.hpp](../../../cpp/lib/rc/include/rc/utilities/rc_scaling.hpp)):
 
 - roll, pitch and yaw: (µs − 1500) / 500;
@@ -82,6 +97,10 @@ The commands are made from the channels of a frame by
   not armed;
 - the mode switch in angle strictly above 1750 µs, else in acro: an input
   that is missing reads 1000 µs, so acro, the mode that needs no attitude.
+
+What the [listeners](#what-it-gives) are told is made from these commands, by
+`sticksOf()` and `switchesOf()`, beside it. The throttle is low strictly under
+its limit.
 
 The two thresholds are halfway between the center and the high end, and not at
 the center: a radio does not give it at 1500 µs exactly. The middle of switch B
@@ -103,6 +122,7 @@ until `params` exists ([debt](#debt)):
 | `CHANNEL_MIN_US`, `CHANNEL_CENTER_US`, `CHANNEL_MAX_US`            | 1000, 1500, 2000 µs           | The ends of the sticks of the radio, as set.                                             |
 | `ARM_THRESHOLD_US`                                                 | 1750 µs, armed strictly above | Over the center: a switch in the center is not armed.                                    |
 | `MODE_THRESHOLD_US`                                                | 1750 µs, angle strictly above | Over the center: a switch in the center asks for acro.                                   |
+| `THROTTLE_LOW_LIMIT`                                               | 0.05, low strictly under      | The stick down, near its end: a radio may not bring it back to it exactly.               |
 | `LOSS_TIMEOUT`                                                     | 200 ms, on the system clock   | The loss timeout of the [failsafe](../../specs/scenarios/failsafe.md#prerequisite-lost). |
 
 The order of the sticks, their signs and the channels of the switches are
@@ -243,7 +263,7 @@ writes over them.
 The loss timeout is an `act::timer::Timer` on the system clock, as a
 timeout on a communication ([concepts](../concepts.md#time)), started again
 at each valid frame. When it ends while `RECEIVING`, `rc` is `LOST`:
-the listeners are told once, with no commands. The first valid frame after
+the listeners are told once, with no switches. The first valid frame after
 it makes `rc` `RECEIVING` again. A frame dropped does not start the
 timer again: a line that brings only wrong frames is lost too.
 `STARTING` is never told: the listeners hear of `rc` at its first frame.

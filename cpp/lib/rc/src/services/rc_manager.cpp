@@ -4,7 +4,8 @@
 #include "rc/constants/rc_constants.hpp"
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
-#include "rc/models/rc_data.hpp"
+#include "rc/models/rc_sticks_data.hpp"
+#include "rc/models/rc_switches_data.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_listener.hpp"
 #include "rc/types/rc_event.hpp"
@@ -148,7 +149,11 @@ void RcManager::onFrame(const RcChannels &channels)
     }
     const RcCommands commands = scaling::commandsOf(channels);
     const act::os::Clock::time_point time = m_clocks.logical.now();
-    tell({.state = RcState::RECEIVING, .time = time, .commands = commands, .channels = channels});
+    // The sticks to every listener first: whoever acts on a switch has those of the same frame.
+    tell(RcSticksData{.time = time, .sticks = scaling::sticksOf(commands), .channels = channels});
+    tell(RcSwitchesData{.state = RcState::RECEIVING,
+                        .time = time,
+                        .switches = scaling::switchesOf(commands)});
     m_commands.publish(time,
                        {commands.roll,
                         commands.pitch,
@@ -189,14 +194,22 @@ void RcManager::onSourceChanged()
 void RcManager::change(RcState state)
 {
     m_state = state;
-    tell({.state = state, .time = m_clocks.logical.now(), .commands = {}, .channels = {}});
+    tell(RcSwitchesData{.state = state, .time = m_clocks.logical.now(), .switches = {}});
 }
 
-void RcManager::tell(const RcData &data)
+void RcManager::tell(const RcSticksData &data)
 {
     for (AbsRcListener *const listener : m_listeners)
     {
-        listener->onRcData(data);
+        listener->onRcSticks(data);
+    }
+}
+
+void RcManager::tell(const RcSwitchesData &data)
+{
+    for (AbsRcListener *const listener : m_listeners)
+    {
+        listener->onRcSwitches(data);
     }
 }
 

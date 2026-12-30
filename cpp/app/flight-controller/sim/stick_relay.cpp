@@ -1,6 +1,7 @@
 #include "stick_relay.hpp"
 
-#include "rc/models/rc_data.hpp"
+#include "rc/models/rc_sticks_data.hpp"
+#include "rc/models/rc_switches_data.hpp"
 #include "rc/types/rc_state.hpp"
 #include "sim/services/sim_manager.hpp"
 #include "sim/types/sticks_state.hpp"
@@ -13,21 +14,22 @@ StickRelay::StickRelay(sim::SimManager &sim)
 {
 }
 
-void StickRelay::onRcData(const rc::RcData &data)
+void StickRelay::onRcSticks(const rc::RcSticksData &data)
 {
+    m_sim.setSticks({.state = sim::SticksState::RECEIVING,
+                     .roll = data.sticks.roll,
+                     .pitch = data.sticks.pitch,
+                     .yaw = data.sticks.yaw,
+                     .throttle = data.sticks.throttle});
+}
+
+void StickRelay::onRcSwitches(const rc::RcSwitchesData &data)
+{
+    // The other states need nothing: the frame that made the change comes next, with its sticks.
     if (data.state == rc::RcState::LOST)
     {
         m_sim.setSticks({.state = sim::SticksState::LOST});
     }
-    else if (data.commands.has_value())
-    {
-        m_sim.setSticks({.state = sim::SticksState::RECEIVING,
-                         .roll = data.commands->roll,
-                         .pitch = data.commands->pitch,
-                         .yaw = data.commands->yaw,
-                         .throttle = data.commands->throttle});
-    }
-    // Else the state changed, and the frame that made it change comes next, with the sticks.
 }
 
 } // namespace quadrille

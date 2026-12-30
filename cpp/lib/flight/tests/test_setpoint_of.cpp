@@ -2,7 +2,7 @@
 #include "attitude/models/rate_setpoint.hpp"
 #include "flight/constants/stick_rates.hpp"
 #include "flight/utilities/setpoint_of.hpp"
-#include "rc/models/rc_commands.hpp"
+#include "rc/models/rc_sticks.hpp"
 
 #include <gtest/gtest.h>
 
@@ -85,7 +85,7 @@ namespace
     /** @brief Where the sticks are, and the angles expected of them, in degrees */
     struct ExpectedAngles
     {
-        rc::RcCommands sticks;
+        rc::RcSticks sticks;
         float aroundX{0};
         float aroundY{0};
     };

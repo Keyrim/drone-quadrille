@@ -1,10 +1,13 @@
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
+#include "rc/models/rc_sticks.hpp"
+#include "rc/models/rc_switches.hpp"
 #include "rc/utilities/rc_scaling.hpp"
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 
 namespace quadrille::rc
 {
@@ -135,6 +138,33 @@ TEST(RcScaling, EachCommandTakesItsChannel)
     EXPECT_FLOAT_EQ(commands.throttle, 0.25F);
     EXPECT_FLOAT_EQ(commands.yaw, 0.6F);
     EXPECT_TRUE(commands.armed);
+}
+
+TEST(RcScaling, TheSticksOfTheCommands)
+{
+    const RcSticks sticks =
+        scaling::sticksOf({.roll = 0.1F, .pitch = -0.2F, .yaw = 0.3F, .throttle = 0.4F});
+    EXPECT_FLOAT_EQ(sticks.roll, 0.1F);
+    EXPECT_FLOAT_EQ(sticks.pitch, -0.2F);
+    EXPECT_FLOAT_EQ(sticks.yaw, 0.3F);
+    EXPECT_FLOAT_EQ(sticks.throttle, 0.4F);
+}
+
+TEST(RcScaling, TheThrottleIsLowUnderItsLimit)
+{
+    EXPECT_TRUE(scaling::switchesOf({.throttle = 0.0F}).isThrottleLow);
+    EXPECT_TRUE(scaling::switchesOf({.throttle = 0.049F}).isThrottleLow);
+    EXPECT_FALSE(scaling::switchesOf({.throttle = 0.05F}).isThrottleLow);
+    EXPECT_FALSE(scaling::switchesOf({.throttle = 1.0F}).isThrottleLow);
+    EXPECT_FALSE(
+        scaling::switchesOf({.throttle = std::numeric_limits<float>::quiet_NaN()}).isThrottleLow);
+
+    // The two switches stay as they are.
+    const RcSwitches switches = scaling::switchesOf({.armed = true, .angle = true});
+    EXPECT_TRUE(switches.armed);
+    EXPECT_TRUE(switches.angle);
+    EXPECT_FALSE(scaling::switchesOf({.armed = true}).angle);
+    EXPECT_FALSE(scaling::switchesOf({.angle = true}).armed);
 }
 
 // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

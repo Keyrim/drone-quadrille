@@ -35,8 +35,9 @@ through `FlightManager`
 ### What goes in, what goes out
 
 `FlightManager` is a listener of [rc](rc.md#what-it-gives). It has no thread, no queue and no
-timer: everything is decided in the call of `rc`, in its thread, at each frame of the radio and at
-each change of the state of its link.
+timer: everything is decided in the thread of `rc`, at each frame of the radio and at each change
+of the state of its link. The sticks of a frame are kept, then used by the call that gives its
+switches.
 
 | State    | What it does at each frame                                                                      |
 | -------- | ----------------------------------------------------------------------------------------------- |
@@ -101,13 +102,13 @@ before a loss does not count: the switch may have moved while no frame came.
 
 At the frame that ends the gesture, three conditions hold, looked at in this order:
 
-| Condition                | Limit                         | Why                                                              |
-| ------------------------ | ----------------------------- | ---------------------------------------------------------------- |
-| The attitude is `READY`  |                               | With no angular rate, `attitude` cannot control the drone.       |
-| The throttle is low      | Under `ARMING_THROTTLE_LIMIT` | The drone must not jump as it arms.                              |
-| The drone is about level | Under `ARMING_TILT_LIMIT`     | On its side or on its back, its propellers would hit the ground. |
+| Condition                | Limit                              | Why                                                              |
+| ------------------------ | ---------------------------------- | ---------------------------------------------------------------- |
+| The attitude is `READY`  |                                    | With no angular rate, `attitude` cannot control the drone.       |
+| The throttle is low      | The one of [rc](rc.md#the-scaling) | The drone must not jump as it arms.                              |
+| The drone is about level | Under `ARMING_TILT_LIMIT`          | On its side or on its back, its propellers would hit the ground. |
 
-The two limits are strict, and in
+The limit of the tilt is strict, and in
 [arming_limits.hpp](../../../cpp/lib/flight/include/flight/constants/arming_limits.hpp). When a
 condition is missing, nothing changes, and the first one missing is [logged](#the-logs). The
 gesture is used up: a condition met later does not arm, the switch still on.
@@ -218,12 +219,12 @@ As built, in
 [flight_manager.cpp](../../../cpp/lib/flight/src/services/flight_manager.cpp), one line at each
 change and none at each frame:
 
-| What                                    | Logged                                                                          |
-| --------------------------------------- | ------------------------------------------------------------------------------- |
-| The drone arms                          | One info: `armed in acro` or `armed in angle`.                                  |
-| A fresh gesture is refused              | One warning: `not armed`, the first condition missing, its value and its limit. |
-| The drone disarms                       | One info: `disarmed`, and why.                                                  |
-| The switch is on, with no fresh gesture | Nothing.                                                                        |
+| What                                    | Logged                                                                                                   |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| The drone arms                          | One info: `armed in acro` or `armed in angle`.                                                           |
+| A fresh gesture is refused              | One warning: `not armed`, and the first condition missing; when it is the tilt, its value and its limit. |
+| The drone disarms                       | One info: `disarmed`, and why.                                                                           |
+| The switch is on, with no fresh gesture | Nothing.                                                                                                 |
 
 Why the radio or the IMU is lost is in the logs of [rc](rc.md#the-logs) and of
 [imu](imu.md#the-logs).

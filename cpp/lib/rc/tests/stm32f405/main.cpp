@@ -18,8 +18,10 @@
 #include "diag/services/logger.hpp"
 #include "diag/stm32f405/rtt_log_sink.hpp"
 #include "rc/models/rc_backend_counters.hpp"
-#include "rc/models/rc_commands.hpp"
-#include "rc/models/rc_data.hpp"
+#include "rc/models/rc_sticks.hpp"
+#include "rc/models/rc_sticks_data.hpp"
+#include "rc/models/rc_switches.hpp"
+#include "rc/models/rc_switches_data.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_listener.hpp"
 #include "rc/services/ibus_backend.hpp"
@@ -55,7 +57,6 @@
 namespace
 {
 
-using quadrille::rc::RcData;
 using quadrille::rc::RcState;
 
 /** @brief The priority of the thread of the timers: the highest, as their calls only post */
@@ -91,10 +92,11 @@ constexpr std::uint32_t COUNTS_PERIOD_MS = 1000;
 /**
  * @brief The listener of rc, and its counts lines
  *
- * In the thread of the object of rc, onRcData() logs the changes of state and, every VALUES_EVERY
- * valid frames counted from the last RECEIVING, the values; it counts the valid frames and the
- * longest gap between two of them, and keeps the stack left free in that thread. In the task of the
- * counts lines, logCounts() logs them. The two share the counts of the span through atomics only.
+ * In the thread of the object of rc, onRcSwitches() logs the changes of state and, every
+ * VALUES_EVERY valid frames counted from the last RECEIVING, the values; it counts the valid frames
+ * and the longest gap between two of them, and keeps the stack left free in that thread. In the
+ * task of the counts lines, logCounts() logs them. The two share the counts of the span through
+ * atomics only.
  */
 class RcCheckListener final : public quadrille::rc::AbsRcListener
 {
@@ -114,7 +116,12 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
     {
     }
 
-    void onRcData(const RcData &data) override
+    void onRcSticks(const quadrille::rc::RcSticksData &data) override
+    {
+        m_sticks = data;
+    }
+
+    void onRcSwitches(const quadrille::rc::RcSwitchesData &data) override
     {
         m_stackFree.store(static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr)));
         if (!m_state.has_value() || *m_state != data.state)
@@ -129,7 +136,7 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
                 m_lastFrame.reset();
             }
         }
-        if (data.state != RcState::RECEIVING || !data.commands.has_value())
+        if (data.state != RcState::RECEIVING || !data.switches.has_value())
         {
             return;
         }
@@ -146,13 +153,13 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
         ++m_framesInSpan;
         if (m_frames % VALUES_EVERY == 0)
         {
-            logValues(data, *data.commands);
+            logValues(*data.switches);
         }
     }
 
     /**
      * @brief Log the two counts lines, over the span since the last call, and start the next span
-     * @note In the task of the counts lines, while the object of rc runs onRcData().
+     * @note In the task of the counts lines, while the object of rc tells its frames.
      * @param span The time since the last call, or since rc started, on the system clock
      */
     void logCounts(std::chrono::duration<float> span)
@@ -191,28 +198,22 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
     }
 
     /** @brief Log the 14 channels of a frame, then, on a line of their own, its sticks and its
-     *         two switches (its commands): together they are over diag::LINE_SIZE */
-    void logValues(const RcData &data, const quadrille::rc::RcCommands &commands)
+     *         two switches: together they are over diag::LINE_SIZE */
+    void logValues(const quadrille::rc::RcSwitches &switches)
     {
         {
             auto line = m_logger.info();
             line << "rc: channels";
-            if (data.channels.has_value())
+            for (const std::uint16_t channel : m_sticks.channels)
             {
-                for (const std::uint16_t channel : *data.channels)
-                {
-                    line << " " << channel;
-                }
-            }
-            else
-            {
-                line << " none"; // not expected: a frame gives its channels with its commands
+                line << " " << channel;
             }
         } // the line is written here
-        m_logger.info() << "rc: roll " << commands.roll << " pitch " << commands.pitch << " yaw "
-                        << commands.yaw << " throttle " << commands.throttle << ", "
-                        << (commands.armed ? "armed" : "disarmed") << ", "
-                        << (commands.angle ? "angle" : "acro");
+        const quadrille::rc::RcSticks &sticks = m_sticks.sticks;
+        m_logger.info() << "rc: roll " << sticks.roll << " pitch " << sticks.pitch << " yaw "
+                        << sticks.yaw << " throttle " << sticks.throttle << ", "
+                        << (switches.armed ? "armed" : "disarmed") << ", "
+                        << (switches.angle ? "angle" : "acro");
     }
 
     const act::timer::AbsTimerManager &m_clock;
@@ -220,6 +221,7 @@ class RcCheckListener final : public quadrille::rc::AbsRcListener
     const quadrille::rc::AbsRcBackend &m_backend;
 
     // In the thread of rc only.
+    quadrille::rc::RcSticksData m_sticks; ///< Those of the frame whose switches come next
     std::optional<RcState> m_state;
     std::uint32_t m_frames{0}; ///< The valid frames since RECEIVING
     /** @brief The time of the last valid frame since RECEIVING */

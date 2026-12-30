@@ -45,6 +45,9 @@ inline constexpr std::uint16_t ARM_THRESHOLD_US{1750};
  *         center, it asks for acro */
 inline constexpr std::uint16_t MODE_THRESHOLD_US{1750};
 
+/** @brief The throttle under which its stick is low, from 0 to 1; not at the limit itself */
+inline constexpr float THROTTLE_LOW_LIMIT = 0.05F;
+
 /**
  * @brief The time without a valid frame after which the radio is lost: a few frames of the
  *        receiver (one every 7 ms), long enough not to lose it on one lost frame; on the system
