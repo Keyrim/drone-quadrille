@@ -4,6 +4,7 @@
 # quadrille-flight is the same on every node.
 
 add_library(quadrille-flight STATIC
+    src/services/flight_actions.cpp
     src/services/flight_manager.cpp
     src/services/pilot_reference.cpp
     src/utilities/setpoint_of.cpp
@@ -11,6 +12,7 @@ add_library(quadrille-flight STATIC
 target_include_directories(quadrille-flight PUBLIC include)
 target_link_libraries(quadrille-flight
     PUBLIC quadrille-attitude quadrille-motor quadrille-rc quadrille-diag quadrille-telemetry act_os
+        boost-sml
     PRIVATE quadrille-warnings
 )
 

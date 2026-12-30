@@ -8,10 +8,10 @@
 #include "flight/constants/arming_limits.hpp"
 #include "flight/models/flight_data.hpp"
 #include "flight/services/abs_flight_listener.hpp"
+#include "flight/services/flight_transitions.hpp"
 #include "flight/types/arming_condition.hpp"
 #include "flight/types/flight_mode.hpp"
 #include "flight/types/flight_state.hpp"
-#include "motor/services/motor_manager.hpp"
 #include "rc/models/rc_sticks_data.hpp"
 #include "rc/models/rc_switches.hpp"
 #include "rc/models/rc_switches_data.hpp"
@@ -20,11 +20,11 @@
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 
+#include <boost/sml.hpp>
+
 #include <array>
 #include <cstdint>
 #include <optional>
-#include <string_view>
-#include <utility>
 
 namespace quadrille::flight
 {
@@ -76,17 +76,18 @@ FlightManager::FlightManager(diag::DiagManager &diag,
                              AbsFlightListener &listener)
     : m_logger(diag.createLogger("flight")),
       m_attitude(attitude),
-      m_motor(motor),
       m_listener(listener),
       m_node(parent.createNode("flight")),
       m_stateGroup(m_node.createGroup("state", FRAME_HZ, STATE_CHANNELS)),
-      m_reference(attitude)
+      m_reference(attitude),
+      m_actions(m_logger, m_reference, motor),
+      m_machine(m_actions)
 {
 }
 
 bool FlightManager::init()
 {
-    m_motor.cut();
+    m_actions.cut();
     if (!m_reference.init())
     {
         return false;
@@ -117,81 +118,40 @@ void FlightManager::onRcSwitches(const rc::RcSwitchesData &data)
         takeFrame(*data.switches);
     }
     // At a change of the link too: no frame comes to tell the ground that a loss has cut.
-    m_stateGroup.publish(data.time,
-                         {m_isArmed ? 1.0F : 0.0F, m_mode == FlightMode::ANGLE ? 1.0F : 0.0F});
+    m_stateGroup.publish(
+        data.time,
+        {isArmed() ? 1.0F : 0.0F, m_actions.mode() == FlightMode::ANGLE ? 1.0F : 0.0F});
 }
 
 void FlightManager::takeState(rc::RcState state)
 {
-    // The switch may have moved while no frame came: the gesture starts again.
-    m_wasSwitchOff = false;
-    if (state != rc::RcState::RECEIVING)
+    if (state == rc::RcState::RECEIVING)
     {
-        disarm("the radio", rc::rcStateName(state));
-        tell({.state = FlightState::NOT_READY, .missing = ArmingCondition::RADIO});
+        m_machine.process_event(FlightTransitions::LinkUp{});
+        return;
     }
+    m_machine.process_event(FlightTransitions::LinkDown{.state = state});
+    tell({.state = FlightState::NOT_READY, .missing = ArmingCondition::RADIO});
 }
 
 void FlightManager::takeFrame(const rc::RcSwitches &switches)
 {
-    const bool wasSwitchOff = std::exchange(m_wasSwitchOff, !switches.armed);
     // Read once: what arms the drone, and what the listener is told, are of the same attitude.
     const attitude::AttitudeData attitude = m_attitude.lastAttitude();
-    if (m_isArmed)
-    {
-        fly(switches, attitude.state);
-    }
-    else
-    {
-        // The mode follows its switch up to the frame that arms, and no further.
-        m_mode = switches.angle ? FlightMode::ANGLE : FlightMode::ACRO;
-        const bool isGesture = switches.armed && wasSwitchOff;
-        if (isGesture && canArm(switches, attitude))
-        {
-            arm();
-        }
-        else
-        {
-            // Again at each frame: whatever released them, the motors turn only once armed here.
-            m_motor.cut();
-        }
-    }
-    tell(dataAfter(switches, attitude));
-}
-
-bool FlightManager::canArm(const rc::RcSwitches &switches,
-                           const attitude::AttitudeData &attitude) const
-{
     const std::optional<ArmingCondition> missing = firstMissing(switches, attitude);
-    if (!missing.has_value())
-    {
-        return true;
-    }
-    if (*missing == ArmingCondition::THROTTLE)
-    {
-        m_logger.warning() << "not armed: the throttle is not low";
-    }
-    else if (*missing == ArmingCondition::TILT && attitude.orientation.has_value())
-    {
-        m_logger.warning() << "not armed: the tilt is " << attitude::tiltOf(*attitude.orientation)
-                           << " degrees, not under " << ARMING_TILT_LIMIT;
-    }
-    else
-    {
-        m_logger.warning() << "not armed: the attitude is "
-                           << attitude::attitudeStateName(attitude.state);
-    }
-    return false;
+    m_machine.process_event(FlightTransitions::SwitchesTaken{.switches = switches,
+                                                             .attitude = attitude,
+                                                             .missing = missing});
+    tell(dataAfter(switches, missing));
 }
 
 FlightData FlightManager::dataAfter(const rc::RcSwitches &switches,
-                                    const attitude::AttitudeData &attitude) const
+                                    std::optional<ArmingCondition> missing) const
 {
-    if (m_isArmed)
+    if (isArmed())
     {
         return {.state = FlightState::ARMED, .missing = {}};
     }
-    std::optional<ArmingCondition> missing = firstMissing(switches, attitude);
     if (switches.armed && missing != ArmingCondition::ATTITUDE)
     {
         // The next frame cannot arm, whatever its throttle and the tilt.
@@ -210,43 +170,9 @@ void FlightManager::tell(const FlightData &data)
     }
 }
 
-void FlightManager::arm()
+bool FlightManager::isArmed() const
 {
-    // The setpoint first: the loop of attitude, in its own thread, reads the cut before the
-    // setpoint, so that the first thrusts are never those of the flight before.
-    m_reference.start(m_mode);
-    m_motor.release();
-    m_isArmed = true;
-    m_logger.info() << "armed in " << (m_mode == FlightMode::ANGLE ? "angle" : "acro");
-}
-
-void FlightManager::fly(const rc::RcSwitches &switches, attitude::AttitudeState attitude)
-{
-    if (!switches.armed)
-    {
-        disarm("the arm switch", "off");
-        return;
-    }
-    if (m_motor.isCut())
-    {
-        disarm("motor", "cut by something else");
-        return;
-    }
-    if (attitude != attitude::AttitudeState::READY)
-    {
-        disarm("the attitude", attitude::attitudeStateName(attitude));
-    }
-}
-
-void FlightManager::disarm(std::string_view what, std::string_view state)
-{
-    // Before the rest, which would delay it.
-    m_motor.cut();
-    if (std::exchange(m_isArmed, false))
-    {
-        m_reference.stop();
-        m_logger.info() << "disarmed: " << what << " is " << state;
-    }
+    return m_machine.is(boost::sml::state<FlightTransitions::Armed>);
 }
 
 } // namespace quadrille::flight

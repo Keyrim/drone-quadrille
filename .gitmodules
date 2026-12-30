@@ -28,3 +28,6 @@
 [submodule "libs/yaml-cpp"]
 	path = libs/yaml-cpp
 	url = https://github.com/jbeder/yaml-cpp.git
+[submodule "libs/sml"]
+	path = libs/sml
+	url = https://github.com/boost-ext/sml.git

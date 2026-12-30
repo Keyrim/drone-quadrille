@@ -288,6 +288,13 @@ installed with `protoc` by its
 [Dockerfile](../../.devcontainer/image/Dockerfile): the Python of ESP-IDF,
 first on the path in the `esp32c3` preset, has not.
 
+Boost.SML, the state machine of
+[flight](../architecture/components/flight.md#the-states), is one of those
+submodules: one header, included as a header of the system by the target
+`boost-sml` of [CMakeLists.txt](../../cpp/CMakeLists.txt), and nothing to
+build. It brings a `.clang-tidy` of its own, with a key that clang-tidy 21 does
+not know: the lint says so for each file that includes it, and does not fail.
+
 ## Artefacts
 
 Each preset builds in `cpp/build/<preset>/`, ignored by git. A program of

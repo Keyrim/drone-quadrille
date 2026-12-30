@@ -13,6 +13,7 @@ approval.
 - [Variants](#variants)
 - [Inside](#inside)
   - [The arming](#the-arming)
+  - [The states](#the-states)
   - [The mode](#the-mode)
   - [The cuts](#the-cuts)
   - [The sticks](#the-sticks)
@@ -116,6 +117,43 @@ gesture is used up: a condition met later does not arm, the switch still on.
 To arm, `flight` gives the setpoint of the frame first, then releases the motors. In this order,
 the first thrusts are those of this frame, and never those of the flight before
 ([attitude](attitude.md#the-setpoint-and-the-last-attitude)).
+
+### The states
+
+The arming is a table of transitions, `FlightTransitions`
+([flight_transitions.hpp](../../../cpp/lib/flight/include/flight/services/flight_transitions.hpp)),
+which Boost.SML runs ([ADR-0013](../../decisions/0013-the-state-machine-of-flight-in-boost-sml.md)).
+`FlightManager` gives it the events, and `FlightActions`
+([flight_actions.hpp](../../../cpp/lib/flight/include/flight/services/flight_actions.hpp)) does what
+the transitions ask. The three states:
+
+| State              | Meaning                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------- |
+| `SwitchNotSeenOff` | Disarmed. The arm switch must go off first. It is the state at the start.             |
+| `SwitchSeenOff`    | Disarmed. The arm switch was off at the last frame: put on, it makes a fresh gesture. |
+| `Armed`            | The motors are released.                                                              |
+
+The three events are the switches of a frame, the link up, which is `RECEIVING`, and the link down,
+any other state. For a state and an event, the first line whose condition holds is taken:
+
+| From               | Event     | Condition            | What is done             | To                 |
+| ------------------ | --------- | -------------------- | ------------------------ | ------------------ |
+| `SwitchNotSeenOff` | Switches  | Switch off           | Cut                      | `SwitchSeenOff`    |
+| `SwitchNotSeenOff` | Switches  |                      | Cut                      | The same           |
+| `SwitchNotSeenOff` | Link down |                      | Cut                      | The same           |
+| `SwitchSeenOff`    | Switches  | Switch off           | Cut                      | The same           |
+| `SwitchSeenOff`    | Switches  | No condition missing | Setpoint, release, log   | `Armed`            |
+| `SwitchSeenOff`    | Switches  |                      | Log what is missing, cut | `SwitchNotSeenOff` |
+| `SwitchSeenOff`    | Link up   |                      |                          | `SwitchNotSeenOff` |
+| `SwitchSeenOff`    | Link down |                      | Cut                      | `SwitchNotSeenOff` |
+| `Armed`            | Switches  | Switch off           | Cut, log                 | `SwitchSeenOff`    |
+| `Armed`            | Switches  | Motors cut elsewhere | Cut, log                 | `SwitchNotSeenOff` |
+| `Armed`            | Switches  | Attitude not `READY` | Cut, log                 | `SwitchNotSeenOff` |
+| `Armed`            | Link down |                      | Cut, log                 | `SwitchNotSeenOff` |
+
+An event with no line changes nothing: a link up while armed, for instance. Each line that leaves
+`Armed` stops [the sticks](#the-sticks) too, between the cut and the log. While the drone is
+disarmed, the switches of a frame also give [the mode](#the-mode).
 
 ### The mode
 
@@ -235,7 +273,7 @@ sample comes 200 ms after the last frame, and `telemetry` keeps one a period.
 ### The logs
 
 As built, in
-[flight_manager.cpp](../../../cpp/lib/flight/src/services/flight_manager.cpp), one line at each
+[flight_actions.cpp](../../../cpp/lib/flight/src/services/flight_actions.cpp), one line at each
 change and none at each frame:
 
 | What                                    | Logged                                                                                                   |
