@@ -181,8 +181,8 @@ jobs:
     needs: [image, changes]
     if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
-    # Without its cache, clang-tidy alone takes more than 15 minutes.
-    timeout-minutes: 40
+    # More than the lint and its set-up may take: the step below is cut first, the job never.
+    timeout-minutes: 95
     permissions:
       contents: read
       packages: read
@@ -201,14 +201,18 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: python3 -m unittest discover -s scripts/tests
       # The cache of clang-tidy (scripts/clang_tidy_cache.py): the last one saved, from this
-      # branch, or else from main. Each run saves its own, even when the lint fails: its entries
-      # are only the clean files.
+      # branch, or else from main. Each run saves its own, even when the lint fails or is cut by
+      # its own limit: its entries are only the clean files, and the next run goes on from there.
+      # A limit of the job would cancel it, and the cache with it.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: cpp/build/clang-tidy-cache
           key: clang-tidy-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: clang-tidy-
+      # A change to a header has every file that includes it read again: for those of datalink and
+      # telemetry, 235 files, which 37 minutes were not enough for.
       - run: scripts/lint-cpp.sh
+        timeout-minutes: 80
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !cancelled() }}
         with:
