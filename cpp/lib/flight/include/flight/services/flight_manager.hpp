@@ -1,10 +1,10 @@
 #pragma once
 
-#include "attitude/models/setpoint.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "diag/services/logger.hpp"
 #include "flight/models/flight_data.hpp"
-#include "rc/models/rc_sticks.hpp"
+#include "flight/services/pilot_reference.hpp"
+#include "flight/types/flight_mode.hpp"
 #include "rc/services/abs_rc_listener.hpp"
 #include "rc/types/rc_state.hpp"
 #include "telemetry/services/telemetry_group.hpp"
@@ -44,7 +44,7 @@ class AbsFlightListener;
 
 /**
  * @brief The arming: what lets the motors turn, on a fresh gesture of the pilot, and cuts them; and
- *        while armed, the sticks given to attitude, as rates in acro and as angles in angle
+ *        while armed, the sticks given to attitude, by its service, PilotReference
  *
  * The drone starts disarmed. It arms at a frame of the radio with the arm switch on that follows,
  * in the same link, a frame with it off, if at that frame the attitude is READY, the throttle low
@@ -99,7 +99,8 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     bool init() override;
 
     /**
-     * @brief Keep the sticks of a frame, for its switches, which come next
+     * @brief Take the sticks of a frame: given to attitude if the drone is armed, else kept, as the
+     *        switches of the same frame, which come next, may arm it
      * @note In the thread of rc.
      * @param data The sticks
      */
@@ -107,7 +108,7 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
 
     /**
      * @brief Take the switches of a frame, or a change of the state of the link: arm, disarm, or
-     *        give the sticks of the frame to attitude
+     *        change nothing
      * @note In the thread of rc. A call never both cuts the motors and releases them. Each call
      *       that leaves the drone disarmed, but for a link that comes up, cuts them, again if they
      *       are cut already. Before init(), it does nothing.
@@ -124,8 +125,8 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     void takeState(rc::RcState state);
 
     /**
-     * @brief Take a frame, its sticks kept: arm on a fresh gesture, go on flying, or stay cut
-     * @param switches The switches of the frame
+     * @brief Take the switches of a frame: arm on a fresh gesture, go on flying, or stay cut
+     * @param switches The switches
      */
     void takeFrame(const rc::RcSwitches &switches);
 
@@ -158,7 +159,7 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     void arm();
 
     /**
-     * @brief While armed: disarm if there is a reason to, else give the sticks to attitude
+     * @brief While armed: disarm if there is a reason to
      * @param switches The switches of the frame
      * @param attitude The state of the attitude at that frame
      */
@@ -171,12 +172,6 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
      */
     void disarm(std::string_view what, std::string_view state);
 
-    /**
-     * @brief Get what the last sticks ask for, in the mode of the flight
-     * @return Rates in acro, angles in angle
-     */
-    [[nodiscard]] attitude::Setpoint setpointInMode() const;
-
   private:
     diag::Logger m_logger;
     attitude::AttitudeManager &m_attitude;
@@ -186,12 +181,12 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     telemetry::TelemetryNode m_node;        ///< `flight`, above the group
     telemetry::TelemetryGroup m_stateGroup; ///< Whether the drone is armed, and its mode
 
-    rc::RcSticks m_sticks; ///< Those of the last frame
+    PilotReference m_reference; ///< The sticks, to attitude; started while the drone is armed
+
     bool m_isReady{false}; ///< init() was called
     bool m_isArmed{false}; ///< The motors are released
-    /** @brief The mode is angle, else acro: that of the last frame until the drone arms, then the
-     *         one it armed in */
-    bool m_isAngle{false};
+    /** @brief The mode of the last frame until the drone arms, then the one it armed in */
+    FlightMode m_mode{FlightMode::ACRO};
     /** @brief Whether the last frame had the arm switch off, with no change of the link since */
     bool m_wasSwitchOff{false};
     FlightData m_told; ///< What the listener was told last, or is told first

@@ -36,8 +36,8 @@ through `FlightManager`
 
 `FlightManager` is a listener of [rc](rc.md#what-it-gives). It has no thread, no queue and no
 timer: everything is decided in the thread of `rc`, at each frame of the radio and at each change
-of the state of its link. The sticks of a frame are kept, then used by the call that gives its
-switches.
+of the state of its link. The sticks of a frame go to [a service of its own](#the-sticks), before
+its switches are looked at.
 
 | State    | What it does at each frame                                                                      |
 | -------- | ----------------------------------------------------------------------------------------------- |
@@ -142,6 +142,9 @@ Once armed, four things disarm the drone, and nothing else does:
 | The motors are cut           | At the next frame. Something else cut them, as `motor` does [after a silence](motor.md#the-motor-cut). |
 | The attitude is not `READY`  | At the next frame. `attitude` stops the motors by itself [before](attitude.md#the-loop).               |
 
+To disarm, `flight` cuts the motors first, then stops giving the sticks, then logs it: nothing
+delays the cut.
+
 The radio and the attitude make the
 [motor cut](../../specs/scenarios/failsafe.md#prerequisite-lost) of acro and of angle. Neither the
 tilt nor the throttle cuts: upside down with the throttle at 0 is a normal move of acro. In angle,
@@ -155,6 +158,22 @@ logs nothing, and ends within a frame a release that `flight` did not make. A ca
 both cuts the motors and releases them ([risks](#risks)).
 
 ### The sticks
+
+`PilotReference`
+([pilot_reference.hpp](../../../cpp/lib/flight/include/flight/services/pilot_reference.hpp)), a
+service of `FlightManager`, keeps the sticks of the last frame, and gives `attitude` their setpoint
+while it is started. It decides nothing:
+
+| Call      | When                       | What it does                                                             |
+| --------- | -------------------------- | ------------------------------------------------------------------------ |
+| `take()`  | At each frame              | Keeps the sticks and, once started, gives their setpoint.                |
+| `start()` | At the arming, in its mode | Gives the setpoint of the last sticks, then lets `take()` give the next. |
+| `stop()`  | At the disarming           | Gives nothing more: `attitude` keeps the last setpoint, the motors cut.  |
+
+Its calls may come from several threads. A mutex holds the mode, the last sticks and the setpoint
+given, `setSetpoint()` included. Given outside it, a setpoint made in acro could reach `attitude`
+after the start of a flight in angle, and stay until the next frame. The motors are not under it: a
+cut waits for nothing.
 
 **In acro**, `setpointOf()`
 ([setpoint_of.hpp](../../../cpp/lib/flight/include/flight/utilities/setpoint_of.hpp)) makes the

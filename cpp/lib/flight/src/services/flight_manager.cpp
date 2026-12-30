@@ -1,7 +1,6 @@
 #include "flight/services/flight_manager.hpp"
 
 #include "attitude/models/attitude_data.hpp"
-#include "attitude/models/setpoint.hpp"
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
@@ -10,8 +9,8 @@
 #include "flight/models/flight_data.hpp"
 #include "flight/services/abs_flight_listener.hpp"
 #include "flight/types/arming_condition.hpp"
+#include "flight/types/flight_mode.hpp"
 #include "flight/types/flight_state.hpp"
-#include "flight/utilities/setpoint_of.hpp"
 #include "motor/services/motor_manager.hpp"
 #include "rc/models/rc_sticks_data.hpp"
 #include "rc/models/rc_switches.hpp"
@@ -80,13 +79,18 @@ FlightManager::FlightManager(diag::DiagManager &diag,
       m_motor(motor),
       m_listener(listener),
       m_node(parent.createNode("flight")),
-      m_stateGroup(m_node.createGroup("state", FRAME_HZ, STATE_CHANNELS))
+      m_stateGroup(m_node.createGroup("state", FRAME_HZ, STATE_CHANNELS)),
+      m_reference(attitude)
 {
 }
 
 bool FlightManager::init()
 {
     m_motor.cut();
+    if (!m_reference.init())
+    {
+        return false;
+    }
     m_isReady = true;
     // Told whatever it is, as nothing was told before; then at each change only.
     m_listener.onFlightData(m_told);
@@ -95,7 +99,7 @@ bool FlightManager::init()
 
 void FlightManager::onRcSticks(const rc::RcSticksData &data)
 {
-    m_sticks = data.sticks;
+    m_reference.take(data.sticks);
 }
 
 void FlightManager::onRcSwitches(const rc::RcSwitchesData &data)
@@ -113,7 +117,8 @@ void FlightManager::onRcSwitches(const rc::RcSwitchesData &data)
         takeFrame(*data.switches);
     }
     // At a change of the link too: no frame comes to tell the ground that a loss has cut.
-    m_stateGroup.publish(data.time, {m_isArmed ? 1.0F : 0.0F, m_isAngle ? 1.0F : 0.0F});
+    m_stateGroup.publish(data.time,
+                         {m_isArmed ? 1.0F : 0.0F, m_mode == FlightMode::ANGLE ? 1.0F : 0.0F});
 }
 
 void FlightManager::takeState(rc::RcState state)
@@ -139,7 +144,7 @@ void FlightManager::takeFrame(const rc::RcSwitches &switches)
     else
     {
         // The mode follows its switch up to the frame that arms, and no further.
-        m_isAngle = switches.angle;
+        m_mode = switches.angle ? FlightMode::ANGLE : FlightMode::ACRO;
         const bool isGesture = switches.armed && wasSwitchOff;
         if (isGesture && canArm(switches, attitude))
         {
@@ -209,10 +214,10 @@ void FlightManager::arm()
 {
     // The setpoint first: the loop of attitude, in its own thread, reads the cut before the
     // setpoint, so that the first thrusts are never those of the flight before.
-    m_attitude.setSetpoint(setpointInMode());
+    m_reference.start(m_mode);
     m_motor.release();
     m_isArmed = true;
-    m_logger.info() << "armed in " << (m_isAngle ? "angle" : "acro");
+    m_logger.info() << "armed in " << (m_mode == FlightMode::ANGLE ? "angle" : "acro");
 }
 
 void FlightManager::fly(const rc::RcSwitches &switches, attitude::AttitudeState attitude)
@@ -230,28 +235,18 @@ void FlightManager::fly(const rc::RcSwitches &switches, attitude::AttitudeState 
     if (attitude != attitude::AttitudeState::READY)
     {
         disarm("the attitude", attitude::attitudeStateName(attitude));
-        return;
     }
-    m_attitude.setSetpoint(setpointInMode());
 }
 
 void FlightManager::disarm(std::string_view what, std::string_view state)
 {
-    // Before the log, which would delay it.
+    // Before the rest, which would delay it.
     m_motor.cut();
     if (std::exchange(m_isArmed, false))
     {
+        m_reference.stop();
         m_logger.info() << "disarmed: " << what << " is " << state;
     }
-}
-
-attitude::Setpoint FlightManager::setpointInMode() const
-{
-    if (m_isAngle)
-    {
-        return angleSetpointOf(m_sticks);
-    }
-    return setpointOf(m_sticks);
 }
 
 } // namespace quadrille::flight
