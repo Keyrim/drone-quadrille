@@ -199,9 +199,11 @@ start is the failure of the program: on the laptop, its `start()` throws
 `std::system_error`, which the program catches in its own file. A component
 whose `init()` fails ends the program in simulation; on the board, it stops
 the start-up there: what started runs on, but the receiver is not made, so no
-telemetry is sent. At the end, the program stops the manager, which stops the
-timer, then the object, which handles the events it accepted, drops a pass
-due of the timer stopped, and returns once its thread ended. Both stop before
+telemetry is sent. There, [power](power.md) is the exception: when it does not
+start, the receiver is made, and the telemetry of the others is sent. At the
+end, the program stops the manager, which stops the timer, then the object,
+which handles the events it accepted, drops a pass due of the timer stopped,
+and returns once its thread ended. Both stop before
 `datalink`, which the passes send through, and before the groups are
 destroyed. A configuration whole taken after the object stopped is refused,
 and never applied.
@@ -210,10 +212,10 @@ With no identity, or when `datalink`, the sink of the ground or `telemetry` does
 not start at power-up, the program of the flight controller board starts no
 component (`startProgram()` of
 [main.cpp](../../../cpp/app/flight-controller/board/main.cpp)): not `imu`,
-`baro`, `rc`, `attitude` and `flight`, which take a node of the tree, and not
-`esc` and `motor`, which take none. The ESC gets no frame, and the drone does
-not arm: the fault shows on the ground, with nothing turning. A link lost later
-changes nothing.
+`baro`, `rc`, `attitude`, `flight` and `power`, which take a node of the tree,
+and not `esc` and `motor`, which take none. The ESC gets no frame, and the drone
+does not arm: the fault shows on the ground, with nothing turning. A link lost
+later changes nothing.
 
 ### The thread and its pass
 
@@ -348,8 +350,8 @@ other: a switch in between moves a few microseconds from a task to another.
 
 ### The memory on the board
 
-`flight-controller-board` takes 106 728 bytes of the 128 KB of RAM, 15 544 of
-`.data` and 91 184 of `.bss`, as `arm-none-eabi-size` prints them:
+`flight-controller-board` takes 112 444 bytes of the 128 KB of RAM, 15 568 of
+`.data` and 96 876 of `.bss`, as `arm-none-eabi-size` prints them:
 
 - about 54 900 without telemetry, the components that publish to it, `esc` and `motor`
   ([datalink](datalink.md#the-memory));
@@ -358,8 +360,11 @@ other: a switch in between moves a few microseconds from a task to another.
   each, 2 504 for their managers and 1 096 for their active objects; what is
   left holds the I2C bus, their backends, the filter of `attitude` and the
   receive ring of `rc`;
-- 588 for `esc` and `motor`, which publish nothing: 460 for the backend of the
-  ESC, its frames included, the rest for the two managers mostly;
+- 4 568 for `power`: 4 096 for its stack, 256 for its manager and 216 for its
+  active object;
+- 1 520 for `esc` and `motor`, which publish nothing: 480 for the backend of the
+  ESC, its frames included, 512 for the receive ring of its telemetry line, the
+  rest for that line, its port and the two managers mostly;
 - 136 for `flight`, which has no thread: 128 for its manager, the rest for the
   list of the listeners of `rc`.
 
@@ -393,11 +398,11 @@ The figures of the board, measured by `telemetry-board-check`, run as
   lowest, and that of the task of the check that publishes, 2 KB too,
   266 words.
 
-In `flight-controller-board`, with every component started, the radio off and
-every group at its highest rate, 77 KB/s of counts, no sample is lost over 25 s,
-the processor is used at 35 %, and the thread of `telemetry` keeps 325 words of
-its 768 free, that of `datalink` 431 of its 1 024, and the start-up task 633 of
-its 1 024.
+In `flight-controller-board`, with every component started, the radio off, the
+ESC not answering and every group at its highest rate, 77 KB/s of counts, no
+sample is lost over 26 s, the processor is used at 35 %, and the thread of
+`telemetry` keeps 331 words of its 768 free, that of `datalink` 454 of its
+1 024, that of `power` 677 of its 1 024, and the start-up task 630 of its 1 024.
 
 ## The ground
 

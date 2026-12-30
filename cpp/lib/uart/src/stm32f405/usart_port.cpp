@@ -566,6 +566,27 @@ extern "C" void DMA2_Stream7_IRQHandler()
                               &quadrille::uart::UsartPort::onSendDmaInterrupt);
 }
 
+/** @brief The interrupt of USART2 */
+extern "C" void USART2_IRQHandler()
+{
+    quadrille::uart::dispatch(quadrille::uart::UsartId::USART_2,
+                              &quadrille::uart::UsartPort::onUsartInterrupt);
+}
+
+/** @brief The interrupt of DMA 1 stream 5, which receives for USART2 */
+extern "C" void DMA1_Stream5_IRQHandler()
+{
+    quadrille::uart::dispatch(quadrille::uart::UsartId::USART_2,
+                              &quadrille::uart::UsartPort::onReceiveDmaInterrupt);
+}
+
+/** @brief The interrupt of DMA 1 stream 6, which sends for USART2 */
+extern "C" void DMA1_Stream6_IRQHandler()
+{
+    quadrille::uart::dispatch(quadrille::uart::UsartId::USART_2,
+                              &quadrille::uart::UsartPort::onSendDmaInterrupt);
+}
+
 /** @brief The interrupt of UART4 */
 extern "C" void UART4_IRQHandler()
 {

@@ -263,7 +263,7 @@ each connector are in the description of its schematic.
 | Hardware           | Connector                                                |
 | ------------------ | -------------------------------------------------------- |
 | ESC, motor signals | `esc`, the four [outputs](#esc) of TIM3                  |
-| ESC, telemetry     | `esc`, the UART input                                    |
+| ESC, telemetry     | `esc`, USART2, the telemetry line of the ESC on PA3      |
 | GY-86 board        | `sensor_board`, its I2C pins                             |
 | GY-86 board, INTA  | `sensor_board`, pin 2, `MPU_CS`, PA15                    |
 | Barometer          | `sensor_board`, its I2C pins                             |

@@ -120,13 +120,13 @@ flowchart LR
 | Compass       | I2C                                                    | Datasheet of the part                                                                                                                                                                                                                                                                            |
 | Barometer     | I2C                                                    | Datasheet of the part                                                                                                                                                                                                                                                                            |
 | GPS           | UART                                                   | Interface description of the part                                                                                                                                                                                                                                                                |
-| ESC           | DShot, and the telemetry line of the ESC               | The references below for DShot; TBD for the telemetry line                                                                                                                                                                                                                                       |
+| ESC           | DShot, and the telemetry line of the ESC               | The references below                                                                                                                                                                                                                                                                             |
 | Wi-Fi network | Wi-Fi                                                  | None: it carries what the drone and the ground exchange, both in the system                                                                                                                                                                                                                      |
 | Browser       | The web page                                           | Web standards                                                                                                                                                                                                                                                                                    |
 | Gazebo        | Unix socket and gz-transport, simulation platform only | The messages of [the link of the simulated drone](../architecture/components/sim.md#the-link-with-gazebo) for the socket; the message definitions of Gazebo for gz-transport                                                                                                                     |
 
-DShot has no official specification. The contract of the ESC is that of these
-references:
+Neither DShot nor the telemetry line of the ESC has an official specification.
+The contract of the ESC is that of these references:
 
 - the code of Betaflight 4.3.0,
   [dshot.c](https://github.com/betaflight/betaflight/blob/4.3.0/src/main/drivers/dshot.c)
@@ -138,10 +138,12 @@ references:
 - the
   [manual](https://github.com/bitdump/BLHeli/blob/master/BLHeli_32%20ARM/BLHeli_32%20manual%20ARM%20Rev32.x.pdf)
   of BLHeli_32, the firmware of the ESC: how it arms, the lowest rate of the
-  frames, and how long it waits for one.
-
-TBD: the contract of the telemetry line; blocked by the choice of a reference to
-follow: the manual says what the line holds, not its bytes.
+  frames, and how long it waits for one;
+- for the telemetry line, the code of Betaflight 4.3.0,
+  [esc_sensor.c](https://github.com/betaflight/betaflight/blob/4.3.0/src/main/sensors/esc_sensor.c),
+  and of ArduPilot,
+  [AP_BLHeli.cpp](https://github.com/ArduPilot/ardupilot/blob/Copter-4.5.7/libraries/AP_BLHeli/AP_BLHeli.cpp):
+  its baud rate, the bytes of an answer and their checksum.
 
 ## Quality goals
 

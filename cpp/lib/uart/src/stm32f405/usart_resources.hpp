@@ -12,7 +12,7 @@ namespace quadrille::uart
 {
 
 /** @brief The USARTs that UsartId names: the size of a table indexed by it */
-inline constexpr std::size_t USART_COUNT = 2;
+inline constexpr std::size_t USART_COUNT = 3;
 
 /**
  * @brief What differs between two USARTs of the board: the registers, the clock bus, the pins and
