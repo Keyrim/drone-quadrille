@@ -35,8 +35,8 @@ The code of a board allocates nothing once started, throws nothing and has no RT
   transitions stay spread over the cases, with their conditions and what they do in between.
 - **Boost.SML.** Pro: the transitions are one table, a line each, which is the code. One header, with
   no dependency, no allocation, no exception and no RTTI. Con: a library of templates to know, and
-  its messages when a line does not compile. It costs the program of the board 896 bytes of flash
-  and 48 bytes of RAM over the two booleans, measured on a first version.
+  its messages when a line does not compile. It costs the program of the board 1 048 bytes of flash
+  and 32 bytes of RAM over the two booleans.
 - **Boost.MSM.** Pro: a table too. Con: it needs Boost, and RTTI.
 
 ## Decision
