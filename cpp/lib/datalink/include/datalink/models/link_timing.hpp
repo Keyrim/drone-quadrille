@@ -8,8 +8,8 @@ namespace quadrille::datalink
 {
 
 /**
- * @brief The times of a link layer, on the system clock; they depend on the transport, and are
- *        given to each link layer by its program
+ * @brief The times of a link, on the system clock; they depend on the transport, and are given
+ *        with each link by its program
  */
 struct LinkTiming
 {
@@ -21,6 +21,8 @@ struct LinkTiming
         neighbourLostAfter; ///< The silence from a neighbour up before it is down
     act::os::Clock::duration
         beaconPeriod; ///< The period of the beacon, whether the neighbours are up or not
+    act::os::Clock::duration
+        bulkRetry; ///< The wait before a bulk block with no acknowledgement goes again
 
     /**
      * @brief Tell whether the times hold together

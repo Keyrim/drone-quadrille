@@ -1,6 +1,8 @@
 #pragma once
 
+#include "datalink/models/bulk_block.hpp"
 #include "datalink/models/reliable_receive_state.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/node_watch.hpp"
 #include "datalink/services/reliable_receiver.hpp"
 #include "datalink/types/node_id.hpp"
@@ -33,8 +35,8 @@ namespace quadrille::telemetry
 {
 
 /**
- * @brief Receives the descriptions and the records of samples of the drones, through the reliable
- *        delivery, and writes their rows, one writer per start of each drone
+ * @brief Receives the descriptions of the drones through the reliable delivery, and their blocks of
+ *        samples through the bulk lane, and writes their rows, one writer per start of each drone
  * @note A record of a start never seen, for a drone, flushes the stream kept, which closes its
  *       writer, and makes a new one. The last CLOSED_STARTS_KEPT starts closed of a drone are
  *       remembered: a record of one of them is dropped, counted, and logged once per start. A drone
@@ -48,18 +50,19 @@ class TelemetryReceiver
   public:
     /**
      * @brief Constructor: receives the records, and watches the drones
-     * @param datalink Where the records come from; must outlive the receiver
+     * @param datalink Where the descriptions come from; must outlive the receiver
+     * @param samples The bulk lane of the ground, where the blocks of samples come from; the
+     * receiver is given all its blocks. Must outlive the receiver
      * @param diag The logs, which gives the logger `telemetry`; must outlive the receiver
      * @param factory Makes the writer of each start; must outlive the receiver
      * @param descriptionStreams The places of the streams of the descriptions, one per drone
      *                           (see ReliableReceiverBuffers); must outlive the receiver
-     * @param sampleStreams The same, for the records of samples
      */
     TelemetryReceiver(datalink::DatalinkManager &datalink,
+                      datalink::BulkLane &samples,
                       diag::DiagManager &diag,
                       AbsTelemetryWriterFactory &factory,
-                      std::span<datalink::ReliableReceiveState> descriptionStreams,
-                      std::span<datalink::ReliableReceiveState> sampleStreams);
+                      std::span<datalink::ReliableReceiveState> descriptionStreams);
 
     /** @brief Write what is held, and close every writer */
     ~TelemetryReceiver();
@@ -82,6 +85,13 @@ class TelemetryReceiver
      * @return The records, from any thread
      */
     [[nodiscard]] std::uint32_t recordsOfClosedStartsDropped() const;
+
+    /**
+     * @brief Count the blocks of samples that never came: a node of the path let go of them, or
+     *        restarted with them
+     * @return The blocks, from any thread
+     */
+    [[nodiscard]] std::uint32_t blocksMissing() const;
 
   private:
     /** @brief The starts of a drone remembered as closed */
@@ -107,8 +117,8 @@ class TelemetryReceiver
     datalink::TakeResult onDescription(datalink::NodeId source,
                                        const telemetry_Description &description);
 
-    /** @brief Take a record of samples, in the thread of datalink; always taken */
-    datalink::TakeResult onSamples(datalink::NodeId source, const telemetry_Samples &samples);
+    /** @brief Take a block of samples, in the thread of datalink */
+    void onSamples(const datalink::BulkBlock &block);
 
     /** @brief A drone appeared: nothing, a start comes with its records */
     void onDroneAppeared(datalink::NodeId node);
@@ -127,8 +137,8 @@ class TelemetryReceiver
     mutable std::mutex m_mutex; ///< Guards the drones
     std::map<datalink::NodeId, Drone> m_drones;
     std::uint32_t m_closedDropped{0}; ///< The records dropped for a start closed
+    std::uint32_t m_blocksMissing{0}; ///< The blocks of samples that never came
     datalink::ReliableReceiver m_descriptions;
-    datalink::ReliableReceiver m_samples;
     datalink::NodeWatch m_watch; ///< Last: it calls the methods above
 };
 

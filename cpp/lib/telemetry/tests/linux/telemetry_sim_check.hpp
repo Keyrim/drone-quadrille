@@ -16,7 +16,7 @@ enum class SimCheckResult : std::uint8_t
 /**
  * @brief Run the drone of the checks of telemetry on the laptop: a node of datalink of type
  *        FLIGHT_CONTROLLER over a UdpLink on the port of the discovery, with the telemetry of the
- *        flight controller over TELEMETRY_SLOTS records, and a thread that publishes CheckGroups
+ *        flight controller over a few blocks of samples, and a thread that publishes CheckGroups
  *        each millisecond, under clocks of the laptop and a diag of its own, its logs on the
  *        standard output
  * @param discoveryPort The UDP port of the discovery, that every node of the network binds and

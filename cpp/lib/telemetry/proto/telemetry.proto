@@ -51,16 +51,3 @@ message Description {
   // The index in the group of the first of channels.
   uint32 first_channel = 10;
 }
-
-// Drone to backend: rows of samples.
-message Samples {
-  uint32 start = 1;
-  uint32 config = 2;
-  // The samples lost just before this record.
-  uint32 lost = 3;
-  // The logical time of the first row, in microseconds.
-  sint64 first_time_us = 4;
-  // The rows, one after the other: the time since the row before, as a zigzag varint, the mask
-  // of the groups as a varint, then the counts of each group of the mask, lowest first.
-  bytes rows = 5;
-}

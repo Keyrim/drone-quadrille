@@ -52,8 +52,8 @@ namespace
     constexpr std::uint32_t TEST_NO_ACK_ID = FIRST_TEST_MESSAGE_ID;
     constexpr std::uint32_t TEST_ACKED_ID = FIRST_TEST_MESSAGE_ID + 1;
     constexpr SysTime T0 = LayerRig::T0;
-    /** @brief More blocks than a test ever sends: a drop of them all */
-    constexpr std::size_t EVERY_BLOCK = 1000;
+    /** @brief More frames than a test ever sends: a drop of them all */
+    constexpr std::size_t EVERY_FRAME = 1000;
     /** @brief Long enough for a link up again to be seen, on any timing */
     constexpr std::chrono::seconds LONG_ENOUGH{2};
     const std::vector<std::uint8_t> PAYLOAD{1, 2, 3};
@@ -81,14 +81,14 @@ namespace
     std::size_t announcementsFrom(const Link &link, NodeId node)
     {
         return static_cast<std::size_t>(
-            std::ranges::count_if(link.received, [node](const std::vector<std::uint8_t> &block) {
-                if (block.empty() ||
-                    block.front() != static_cast<std::uint8_t>(LinkKind::DATA_NO_ACK))
+            std::ranges::count_if(link.received, [node](const std::vector<std::uint8_t> &frame) {
+                if (frame.empty() ||
+                    frame.front() != static_cast<std::uint8_t>(LinkKind::DATA_NO_ACK))
                 {
                     return false;
                 }
                 const std::optional<Envelope> envelope =
-                    codec::decodeEnvelope(std::span(block).subspan(1));
+                    codec::decodeEnvelope(std::span(frame).subspan(1));
                 return envelope.has_value() && envelope->messageId == ANNOUNCEMENT_ID &&
                        envelope->source == node;
             }));
@@ -164,7 +164,7 @@ namespace
     {
         TwoNodes nodes;
         ASSERT_EQ(nodes.b.listener.about(Kind::APPEARED, A_ID).size(), 1U); // heard at T0
-        nodes.a.link(0).memory.dropNext(EVERY_BLOCK, LinkKind::DATA_NO_ACK);
+        nodes.a.link(0).memory.dropNext(EVERY_FRAME, LinkKind::DATA_NO_ACK);
 
         nodes.rig.advance(LOST_AFTER - TICK_PERIOD);
         EXPECT_TRUE(nodes.b.listener.about(Kind::LOST, A_ID).empty());
@@ -336,7 +336,7 @@ namespace
     TEST(NodeLayer, AMessageToANodeUnknownOrLostIsDroppedAndCounted)
     {
         TwoNodes nodes;
-        nodes.a.link(0).memory.dropNext(EVERY_BLOCK, LinkKind::DATA_NO_ACK);
+        nodes.a.link(0).memory.dropNext(EVERY_FRAME, LinkKind::DATA_NO_ACK);
         nodes.rig.advance(LOST_AFTER);
         ASSERT_NE(nodes.b.layer().nodes().find(A_ID), nullptr);
         ASSERT_TRUE(nodes.b.layer().nodes().find(A_ID)->lost);
@@ -588,12 +588,12 @@ namespace
         EXPECT_EQ(event.version, OTHER_VERSION);
     }
 
-    TEST(NodeLayer, ABlockTheLinkLayerRefusesIsCountedAndHasRoomTowardsSaysSo)
+    TEST(NodeLayer, AFrameTheLinkLayerRefusesIsCountedAndHasRoomTowardsSaysSo)
     {
         TwoNodes nodes;
         nodes.rig.advance(ANNOUNCE_PERIOD);
         EXPECT_TRUE(nodes.a.layer().hasRoomTowards(B_ID));
-        nodes.b.link(0).memory.dropNext(EVERY_BLOCK, LinkKind::ACK);
+        nodes.b.link(0).memory.dropNext(EVERY_FRAME, LinkKind::ACK);
 
         for (std::size_t sent = 0; sent < MAX_IN_FLIGHT_PER_NEIGHBOUR; ++sent)
         {
@@ -627,7 +627,7 @@ namespace
     TEST(NodeLayer, HasNoRoomTowardsANodeUnknownOrLost)
     {
         TwoNodes nodes;
-        nodes.b.link(0).memory.dropNext(EVERY_BLOCK, LinkKind::DATA_NO_ACK); // B heard at T0 only
+        nodes.b.link(0).memory.dropNext(EVERY_FRAME, LinkKind::DATA_NO_ACK); // B heard at T0 only
         ASSERT_TRUE(nodes.a.layer().hasRoomTowards(B_ID));
         EXPECT_FALSE(nodes.a.layer().hasRoomTowards(STRANGER_ID));
 
@@ -641,7 +641,7 @@ namespace
     {
         TwoNodes nodes;
         nodes.rig.advance(ANNOUNCE_PERIOD);
-        nodes.b.link(0).memory.dropNext(EVERY_BLOCK, LinkKind::ACK);
+        nodes.b.link(0).memory.dropNext(EVERY_FRAME, LinkKind::ACK);
 
         for (std::size_t sent = 0; sent < MAX_IN_FLIGHT_PER_NEIGHBOUR; ++sent)
         {
@@ -660,7 +660,7 @@ namespace
     TEST(NodeLayer, ProcessReturnsTheNextAnnouncementOrTheNextLoss)
     {
         TwoNodes nodes;
-        nodes.a.link(0).memory.dropNext(EVERY_BLOCK, LinkKind::DATA_NO_ACK); // A heard at T0 only
+        nodes.a.link(0).memory.dropNext(EVERY_FRAME, LinkKind::DATA_NO_ACK); // A heard at T0 only
         // B announces at its first turn, T0 + TICK_PERIOD, then every ANNOUNCE_PERIOD.
         const SysTime firstAnnounce = T0 + TICK_PERIOD;
 

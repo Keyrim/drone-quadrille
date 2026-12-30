@@ -10,7 +10,8 @@ namespace quadrille::telemetry
 /** @brief The time between two passes of the thread of telemetry; on the system clock */
 inline constexpr act::os::Clock::duration TELEMETRY_PERIOD{std::chrono::milliseconds{10}};
 
-/** @brief The longest time a record waits before it is sent; on the system clock */
+/** @brief The longest time a block of samples waits to be full before it is sent, while the uplink
+ *         is not behind; on the system clock */
 inline constexpr act::os::Clock::duration FLUSH_PERIOD{std::chrono::milliseconds{100}};
 
 /** @brief The time between two warnings of the samples lost; on the system clock */

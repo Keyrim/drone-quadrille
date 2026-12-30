@@ -14,7 +14,7 @@ namespace quadrille::datalink::codec
  * @brief Encodes an envelope
  * @param envelope The envelope; its payloadSize is at most PAYLOAD_SIZE
  * @param out Where the encoded bytes go
- * @return The number of bytes written (at most BLOCK_SIZE - 2 for an envelope that fits), 0 when
+ * @return The number of bytes written (at most FRAME_SIZE - 2 for an envelope that fits), 0 when
  *         the payload size is too large or `out` too small
  */
 [[nodiscard]] std::size_t encodeEnvelope(const Envelope &envelope, std::span<std::uint8_t> out);

@@ -1,6 +1,7 @@
 #include "attitude/services/rate_controller.hpp"
 
 #include "attitude/constants/control_settings.hpp"
+#include "attitude/models/control_terms.hpp"
 #include "attitude/models/rate_setpoint.hpp"
 #include "attitude/utilities/mix.hpp"
 #include "attitude/utilities/rotations.hpp"
@@ -78,6 +79,11 @@ bool RateController::hasTakenOff() const
     return m_memory.hasTakenOff;
 }
 
+const ControlTerms &RateController::terms() const
+{
+    return m_memory.terms;
+}
+
 motor::MotorThrusts RateController::update(const RateSetpoint &setpoint,
                                            const imu::Vector3 &rate,
                                            act::os::Clock::time_point time,
@@ -129,10 +135,12 @@ motor::MotorThrusts RateController::update(const RateSetpoint &setpoint,
     m_memory.time = time;
     m_memory.rate = rate;
 
-    const imu::Vector3 pushed =
-        addScaled(m_memory.integral, 1.0F, amplified(PROPORTIONAL_GAINS, error));
-    const imu::Vector3 damped =
-        addScaled(pushed, -1.0F, amplified(DERIVATIVE_GAINS, m_memory.derivative));
+    ControlTerms &terms = m_memory.terms;
+    terms.proportional = amplified(PROPORTIONAL_GAINS, error);
+    terms.integral = m_memory.integral;
+    terms.derivative = addScaled({}, -1.0F, amplified(DERIVATIVE_GAINS, m_memory.derivative));
+    const imu::Vector3 pushed = addScaled(terms.integral, 1.0F, terms.proportional);
+    const imu::Vector3 damped = addScaled(pushed, 1.0F, terms.derivative);
     const imu::Vector3 spin{.x = rate.y * rate.z, .y = rate.z * rate.x, .z = rate.x * rate.y};
     const MixResult result =
         mix(wanted.throttle, addScaled(damped, 1.0F, amplified(SPIN_GAINS, spin)), m_motorSpin);

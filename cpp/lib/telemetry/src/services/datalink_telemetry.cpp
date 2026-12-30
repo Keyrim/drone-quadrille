@@ -1,6 +1,7 @@
 #include "telemetry/services/datalink_telemetry.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/bulk_counters.hpp"
 #include "datalink/models/datalink_counters.hpp"
 #include "datalink/models/link_layer_counters.hpp"
 #include "datalink/models/reliable_counters.hpp"
@@ -52,9 +53,11 @@ namespace
          {.name = "tblfull", .unit = "count", .scale = 1.0F},
          {.name = "notaken", .unit = "count", .scale = 1.0F}}};
 
-    constexpr std::array<ChannelSpec, 2> RELIABLE{
-        {{.name = "logfull", .unit = "count", .scale = 1.0F},
-         {.name = "tlmfull", .unit = "count", .scale = 1.0F}}};
+    constexpr std::array<ChannelSpec, 1> RELIABLE{
+        {{.name = "logfull", .unit = "count", .scale = 1.0F}}};
+
+    constexpr std::array<ChannelSpec, 2> BULK{{{.name = "sent", .unit = "count", .scale = 1.0F},
+                                               {.name = "resent", .unit = "count", .scale = 1.0F}}};
 
     /** @brief The events between two readings of a counter, saturated; a counter that went back
      *         counts as a jump, saturated too */
@@ -89,14 +92,15 @@ DatalinkTelemetry::DatalinkTelemetry(TelemetryNode &root, std::size_t links)
     }
     m_nodeGroup.emplace(m_node, "node", NODE);
     m_reliable.emplace(m_node, "reliable", RELIABLE);
+    m_bulk.emplace(m_node, "bulk", BULK);
 }
 
 void DatalinkTelemetry::publish(act::os::Clock::time_point time,
                                 const datalink::DatalinkCounters &counters,
                                 const datalink::ReliableCounters &logs,
-                                const datalink::ReliableCounters &samples)
+                                const datalink::BulkCounters &samples)
 {
-    if (!m_nodeGroup.has_value() || !m_reliable.has_value())
+    if (!m_nodeGroup.has_value() || !m_reliable.has_value() || !m_bulk.has_value())
     {
         return;
     }
@@ -148,11 +152,14 @@ void DatalinkTelemetry::publish(act::os::Clock::time_point time,
         m_previous.node = counters.node;
         m_previous.notTaken = counters.notTaken;
     }
-    if (m_reliable->group.publish(time,
-                                  {delta(logs.refusedFull, m_previousLogs.refusedFull),
-                                   delta(samples.refusedFull, m_previousSamples.refusedFull)}))
+    if (m_reliable->group.publish(time, {delta(logs.refusedFull, m_previousLogs.refusedFull)}))
     {
         m_previousLogs = logs;
+    }
+    if (m_bulk->group.publish(time,
+                              {delta(samples.sent, m_previousSamples.sent),
+                               delta(samples.resent, m_previousSamples.resent)}))
+    {
         m_previousSamples = samples;
     }
 }

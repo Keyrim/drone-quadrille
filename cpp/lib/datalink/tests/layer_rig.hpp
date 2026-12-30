@@ -1,6 +1,6 @@
 #pragma once
 
-#include "block_inbox.hpp"
+#include "frame_inbox.hpp"
 #include "memory_link.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
@@ -42,7 +42,7 @@ namespace quadrille::datalink
  * @brief Nodes made of link layers and a node layer, joined by MemoryLink, for the tests
  *
  * The test adds the nodes, joins them by connect() or join(), then calls start(). Each link
- * queues the blocks it receives in a BlockInbox; pump() gives them to their link layer, in turn,
+ * queues the frames it receives in a FrameInbox; pump() gives them to their link layer, in turn,
  * until none is left: a layer is so never called from inside its own calls. The time is manual:
  * advance() steps it by TICK_PERIOD, and at each step runs process() of every layer, then pumps,
  * as the thread of datalink does. What each node layer tells is kept by the Listener of its node.
@@ -61,7 +61,7 @@ class LayerRig
     static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR;
     /** @brief The places of the table of the nodes of a node, unless made with fewer */
     static constexpr std::size_t NODES = 8;
-    /** @brief The most blocks pump() gives before it reports a loop */
+    /** @brief The most frames pump() gives before it reports a loop */
     static constexpr std::size_t PUMP_LIMIT = 10000;
 
     /** @brief What a node layer told its listener */
@@ -241,11 +241,11 @@ class LayerRig
 
         Neighbour address;                                   ///< The address of this end
         MemoryLink memory;                                   ///< The link
-        BlockInbox inbox;                                    ///< The blocks it received
+        FrameInbox inbox;                                    ///< The frames it received
         std::array<NeighbourEntry, NEIGHBOURS> neighbours{}; ///< The neighbour table
         std::array<InFlightFrame, IN_FLIGHT> inFlight{};     ///< The window
         std::optional<LinkLayer> made;                       ///< The link layer, through layer()
-        std::vector<std::vector<std::uint8_t>> received;     ///< Each block given to the layer
+        std::vector<std::vector<std::uint8_t>> received;     ///< Each frame given to the layer
     };
 
     /** @brief One node: its links, its node layer, its table and its listener */
@@ -408,7 +408,7 @@ class LayerRig
         }
     }
 
-    /** @brief Gives the blocks queued to their link layers, in turn, until none is left */
+    /** @brief Gives the frames queued to their link layers, in turn, until none is left */
     void pump()
     {
         for (std::size_t given = 0; given < PUMP_LIMIT; ++given)
@@ -484,13 +484,13 @@ class LayerRig
         }
     }
 
-    /** @brief Gives the oldest block queued for a link to its layer, and keeps it */
+    /** @brief Gives the oldest frame queued for a link to its layer, and keeps it */
     bool deliverOne(Link &link)
     {
         return link.inbox.deliverOne(
-            [this, &link](Neighbour from, std::span<const std::uint8_t> block) {
-                link.received.emplace_back(block.begin(), block.end());
-                link.layer().onBlock(from, block, m_now);
+            [this, &link](Neighbour from, std::span<const std::uint8_t> frame) {
+                link.received.emplace_back(frame.begin(), frame.end());
+                link.layer().onFrame(from, frame, m_now);
             });
     }
 

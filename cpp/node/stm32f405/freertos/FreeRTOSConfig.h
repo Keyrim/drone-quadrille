@@ -29,6 +29,21 @@
 #define configUSE_CO_ROUTINES 0
 #define configUSE_IDLE_HOOK 0
 #define configUSE_TICK_HOOK 0
+/* The idle task, under a name that a channel of telemetry may have. */
+#define configIDLE_TASK_NAME "idle"
+
+/* How long each task has run, in cycles of the processor: the kernel reads the cycle counter of the
+ * DWT at each switch, and adds an interrupt to the task that it stops. The counter wraps every 25 s
+ * at 168 MHz. By addresses, those of the DEMCR, of the DWT_CTRL and of the DWT_CYCCNT of the
+ * Cortex-M4: the header of the chip is not for every file that includes FreeRTOS.h. */
+#define configGENERATE_RUN_TIME_STATS 1
+#define portCONFIGURE_TIMER_FOR_RUN_TIME_STATS()                                                   \
+    do                                                                                             \
+    {                                                                                              \
+        *(volatile uint32_t *)0xE000EDFCUL |= 1UL << 24;                                           \
+        *(volatile uint32_t *)0xE0001000UL |= 1UL;                                                 \
+    } while (0)
+#define portGET_RUN_TIME_COUNTER_VALUE() (*(volatile uint32_t *)0xE0001004UL)
 
 /* Memory: no allocation by the kernel (rules/coding-rules/cpp.md, CPP-7). Every object of the
  * kernel is given its memory; the kernel gives that of its idle task itself. */
@@ -73,5 +88,6 @@
 #define INCLUDE_xTaskGetSchedulerState 1
 #define INCLUDE_xTaskGetCurrentTaskHandle 1
 #define INCLUDE_uxTaskGetStackHighWaterMark 1
+#define INCLUDE_xTaskGetHandle 1
 
 #endif /* FREERTOS_CONFIG_H */

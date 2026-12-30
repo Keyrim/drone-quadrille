@@ -9,6 +9,7 @@
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_entry.hpp"
 #include "datalink/models/node_identity.hpp"
+#include "datalink/models/route.hpp"
 #include "datalink/models/service_link.hpp"
 #include "datalink/models/transport_counters.hpp"
 #include "datalink/services/abs_link.hpp"
@@ -52,7 +53,7 @@ namespace
     /** @brief The byte before the envelope of a message queued: its delivery */
     constexpr std::size_t DELIVERY_SIZE = 1;
 
-    static_assert(DELIVERY_SIZE + LinkLayer::MAX_ENVELOPE_SIZE <= BLOCK_SIZE,
+    static_assert(DELIVERY_SIZE + LinkLayer::MAX_ENVELOPE_SIZE <= FRAME_SIZE,
                   "a message queued is its delivery and its envelope, in a frame");
 
     /** @brief Releases a lock, held around it, for its scope, and takes it back at its end */
@@ -126,19 +127,19 @@ void DatalinkManager::LinkPort::receivePending()
 }
 
 AbsLink::SendResult DatalinkManager::LinkPort::send(Neighbour to,
-                                                    std::span<const std::uint8_t> block)
+                                                    std::span<const std::uint8_t> frame)
 {
-    // Called by a link layer, in the thread, the lock held: a link may give a block to a listener
+    // Called by a link layer, in the thread, the lock held: a link may give a frame to a listener
     // that takes a lock, or wait for its transport.
     const Release released{m_manager->m_mutex};
-    return m_link->send(to, block);
+    return m_link->send(to, frame);
 }
 
-AbsLink::SendResult DatalinkManager::LinkPort::broadcast(std::span<const std::uint8_t> block)
+AbsLink::SendResult DatalinkManager::LinkPort::broadcast(std::span<const std::uint8_t> frame)
 {
     // As send(): called by a link layer, in the thread, the lock held.
     const Release released{m_manager->m_mutex};
-    return m_link->broadcast(block);
+    return m_link->broadcast(frame);
 }
 
 std::size_t DatalinkManager::LinkPort::flush()
@@ -194,6 +195,7 @@ DatalinkManager::DatalinkManager(time::Clocks clocks,
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         const auto index = static_cast<std::uint8_t>(i);
+        m_configs.at(i) = links[i];
         m_ports.at(i).bind(*this, *links[i].link, index);
         m_layerPointers.at(i) = &m_linkLayers.at(i).emplace(index,
                                                             m_ports.at(i),
@@ -224,7 +226,7 @@ bool DatalinkManager::init()
             m_ports.at(i).link().stop();
         }
     };
-    // The object starts once init() returns: a block a link gives before is queued for it.
+    // The object starts once init() returns: a frame a link gives before is queued for it.
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         const AbsLink::StartResult linkStarted = m_ports.at(i).link().start(m_ports.at(i));
@@ -246,7 +248,7 @@ bool DatalinkManager::init()
 void DatalinkManager::stop()
 {
     m_tick.stop();
-    // The object is stopped by the program afterwards: a turn asked before then gives its blocks
+    // The object is stopped by the program afterwards: a turn asked before then gives its frames
     // to links stopped, which refuse them.
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
@@ -298,7 +300,7 @@ void DatalinkManager::handle(const DatalinkWakeUp & /*wakeUp*/)
 {
     // Cleared first: a wake-up from now on is posted, and makes one more turn.
     m_wakeUpWaits.exchange(false, std::memory_order_acq_rel);
-    // The lock released: a link gives its blocks to its port, which takes it to queue them.
+    // The lock released: a link gives its frames to its port, which takes it to queue them.
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         m_ports.at(i).link().receivePending();
@@ -311,22 +313,28 @@ void DatalinkManager::handle(const DatalinkWakeUp & /*wakeUp*/)
     {
         startLayers(now);
     }
-    const bool blocksLeft = receiveBlocks(now);
+    const bool hasFrames = !m_received.isEmpty() || !m_outgoing.isEmpty();
+    const bool framesLeft = receiveFrames(now);
     const bool messagesLeft = sendMessages(now);
     m_services.process(now);
-    // After the blocks and the messages of the turn: they may bring a deadline earlier. The
-    // times returned are not used: the tick wakes the thread at least every TICK_PERIOD.
-    static_cast<void>(m_nodeLayer.process(now, m_time.displayOffset()));
-    for (std::size_t i = 0; i < m_linkCount; ++i)
+    // After the frames and the messages of the turn: they may bring a deadline earlier. The
+    // times returned are not used: the tick wakes the thread at least every TICK_PERIOD. A turn
+    // for a service alone leaves them to the tick: the bulk lane makes hundreds a second.
+    if (hasFrames || now - m_layersProcessedAt >= TICK_PERIOD / 2)
     {
-        static_cast<void>(m_layerPointers.at(i)->process(now));
+        m_layersProcessedAt = now;
+        static_cast<void>(m_nodeLayer.process(now, m_time.displayOffset()));
+        for (std::size_t i = 0; i < m_linkCount; ++i)
+        {
+            static_cast<void>(m_layerPointers.at(i)->process(now));
+        }
     }
-    // After every send of the turn: a link that holds blocks sends them now.
+    // After every send of the turn: a link that holds frames sends them now.
     for (std::size_t i = 0; i < m_linkCount; ++i)
     {
         m_layerPointers.at(i)->flush();
     }
-    if (blocksLeft || messagesLeft)
+    if (framesLeft || messagesLeft)
     {
         wakeUp();
     }
@@ -335,7 +343,7 @@ void DatalinkManager::handle(const DatalinkWakeUp & /*wakeUp*/)
 DatalinkManager::SendResult DatalinkManager::queueMessage(const Envelope &envelope,
                                                           Delivery delivery)
 {
-    std::array<std::uint8_t, BLOCK_SIZE> bytes{};
+    std::array<std::uint8_t, FRAME_SIZE> bytes{};
     bytes.front() = static_cast<std::uint8_t>(delivery);
     const std::size_t size =
         codec::encodeEnvelope(envelope, std::span(bytes).subspan(DELIVERY_SIZE));
@@ -362,12 +370,12 @@ DatalinkManager::SendResult DatalinkManager::queueMessage(const Envelope &envelo
 
 void DatalinkManager::receive(std::uint8_t link,
                               Neighbour from,
-                              std::span<const std::uint8_t> block)
+                              std::span<const std::uint8_t> frame)
 {
     FrameQueue::PushResult pushed = FrameQueue::PushResult::OK;
     {
         const std::lock_guard lock{m_mutex};
-        pushed = m_received.push(from, block, link);
+        pushed = m_received.push(from, frame, link);
         if (pushed == FrameQueue::PushResult::FULL)
         {
             ++m_receivedQueueFull.at(link);
@@ -529,9 +537,9 @@ void DatalinkManager::startLayers(SysTime now)
     }
 }
 
-bool DatalinkManager::receiveBlocks(SysTime now)
+bool DatalinkManager::receiveFrames(SysTime now)
 {
-    // At most RECEIVED_FRAMES per turn, so that blocks that keep coming leave room for the rest
+    // At most RECEIVED_FRAMES per turn, so that frames that keep coming leave room for the rest
     // of the work; the next turn takes those left.
     for (std::size_t i = 0; i < RECEIVED_FRAMES; ++i)
     {
@@ -543,7 +551,7 @@ bool DatalinkManager::receiveBlocks(SysTime now)
         if (frame->link < m_linkCount)
         {
             m_layerPointers.at(frame->link)
-                ->onBlock(frame->from, std::span(frame->bytes).first(frame->size), now);
+                ->onFrame(frame->from, std::span(frame->bytes).first(frame->size), now);
         }
     }
     return true;
@@ -596,6 +604,18 @@ bool DatalinkManager::isHeard(NodeId node) const
     return entry != nullptr && !entry->lost;
 }
 
+std::optional<Route> DatalinkManager::routeTowards(NodeType type) const
+{
+    std::optional<Route> route;
+    m_nodeLayer.nodes().forEachHeard(type, [&route](const NodeEntry &entry) {
+        if (!route.has_value())
+        {
+            route = entry.route;
+        }
+    });
+    return route;
+}
+
 void DatalinkManager::callUnlocked(void *context, CallOut call)
 {
     const Release released{m_mutex};
@@ -637,6 +657,16 @@ void DatalinkManager::runLocked(void *context, CallOut call)
         const std::lock_guard lock{m_mutex};
         call(context);
     }
+    wakeUp();
+}
+
+std::span<const LinkConfig> DatalinkManager::links() const
+{
+    return std::span{m_configs}.first(m_linkCount);
+}
+
+void DatalinkManager::wake()
+{
     wakeUp();
 }
 

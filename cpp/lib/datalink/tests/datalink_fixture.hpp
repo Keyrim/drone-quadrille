@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bulk_memory_link.hpp"
 #include "capture_log_sink.hpp"
 #include "memory_link.hpp"
 
@@ -39,7 +40,8 @@ namespace quadrille::datalink
  *        gateway, on clocks that move only when the test says
  *
  * The drone and the ground are joined by a link; the gateway has a link towards each, joined by
- * connectThroughGateway() in place of the link between them. The managers are started by SetUp(),
+ * connectThroughGateway() in place of the link between them. Each link has a side for the bulk
+ * frames, which a test joins itself. The managers are started by SetUp(),
  * and nothing runs until the test settles them or moves the time: a test makes its watches
  * first, then lets the nodes greet and announce each other.
  *
@@ -59,7 +61,7 @@ class DatalinkFixture : public ::testing::Test
     static constexpr Neighbour GROUND_ADDRESS = 2;
     /** @brief The address of the link of the gateway towards the ground */
     static constexpr Neighbour GATEWAY_GROUND_SIDE = 3;
-    /** @brief The start number of the drone, and of the blocks a test makes for a node */
+    /** @brief The start number of the drone, and of the frames a test makes for a node */
     static constexpr std::uint32_t FIRST_START = 1;
     /** @brief The start number of the ground: each node meets the others with a start of its own */
     static constexpr std::uint32_t GROUND_START = 0x100;
@@ -70,7 +72,7 @@ class DatalinkFixture : public ::testing::Test
     static constexpr std::size_t NEIGHBOURS = 4; ///< The neighbours of each link layer
     /** @brief The DATA in flight on each link layer */
     static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR;
-    /** @brief The blocks a node that relays queues: the windows of both its links at once */
+    /** @brief The frames a node that relays queues: the windows of both its links at once */
     static constexpr std::size_t RELAY_RECEIVED = 4 * MAX_IN_FLIGHT_PER_NEIGHBOUR;
     static constexpr int MAX_SETTLE_ROUNDS = 1000; ///< Beyond, the nodes never settle
     /** @brief The times of every link layer: those of a UART, the quickest */
@@ -81,13 +83,16 @@ class DatalinkFixture : public ::testing::Test
     struct LinkEnd
     {
         Neighbour address{}; ///< Its address
+        /** @brief The retry time of its bulk blocks */
+        act::os::Clock::duration bulkRetry{TIMING.bulkRetry};
+        bool hasBulk{true}; ///< Whether the manager is given its bulk side
     };
 
     /**
      * @brief One node: its logs, its thread, its links and its manager
      * @tparam LINKS Its links
      * @tparam NODE_PLACES The nodes its table holds
-     * @tparam RECEIVED The blocks it queues for its thread
+     * @tparam RECEIVED The frames it queues for its thread
      */
     template <std::size_t LINKS,
               std::size_t NODE_PLACES = NODES,
@@ -110,7 +115,8 @@ class DatalinkFixture : public ::testing::Test
             : diag(clocks, sink),
               thread(capacity),
               links(MakeLinks(ends)),
-              configs(MakeConfigs(links)),
+              bulkLinks(MakeBulkLinks(ends)),
+              configs(MakeConfigs(ends, links, bulkLinks)),
               manager(clocks, time, diag, thread, configs, self, buffers.storage())
         {
         }
@@ -139,12 +145,23 @@ class DatalinkFixture : public ::testing::Test
             return *links.at(index);
         }
 
+        /**
+         * @brief Get the bulk side of a link
+         * @param index The index of the link
+         * @return Its bulk side, whether the manager has it or not
+         */
+        BulkMemoryLink &bulkLink(std::size_t index = 0)
+        {
+            return *bulkLinks.at(index);
+        }
+
         diag::CaptureLogSink sink; ///< The logs of the node
         diag::DiagManager diag;    ///< The diag of the node
         /** @brief The thread, run by the test; before the manager, which posts to it */
         act::ao::ManualActiveObject<DatalinkWakeUp> thread;
-        std::array<std::unique_ptr<MemoryLink>, LINKS> links; ///< Its links
-        std::array<LinkConfig, LINKS> configs;                ///< Its links, for the manager
+        std::array<std::unique_ptr<MemoryLink>, LINKS> links;         ///< Its links
+        std::array<std::unique_ptr<BulkMemoryLink>, LINKS> bulkLinks; ///< Their bulk sides
+        std::array<LinkConfig, LINKS> configs; ///< Its links, for the manager
         /** @brief The memory of datalink */
         DatalinkBuffers<LINKS, NODE_PLACES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
         DatalinkManager manager; ///< The datalink of the node
@@ -162,14 +179,33 @@ class DatalinkFixture : public ::testing::Test
             return made;
         }
 
-        /** @brief Gives each link to the manager, with TIMING */
+        /** @brief Makes a bulk side per end, of the same address */
+        static std::array<std::unique_ptr<BulkMemoryLink>, LINKS> MakeBulkLinks(
+            const std::array<LinkEnd, LINKS> &ends)
+        {
+            std::array<std::unique_ptr<BulkMemoryLink>, LINKS> made;
+            for (std::size_t i = 0; i < LINKS; ++i)
+            {
+                made.at(i) = std::make_unique<BulkMemoryLink>(ends.at(i).address);
+            }
+            return made;
+        }
+
+        /** @brief Gives each link to the manager, with TIMING and the retry time of its end */
         static std::array<LinkConfig, LINKS> MakeConfigs(
-            const std::array<std::unique_ptr<MemoryLink>, LINKS> &links)
+            const std::array<LinkEnd, LINKS> &ends,
+            const std::array<std::unique_ptr<MemoryLink>, LINKS> &links,
+            const std::array<std::unique_ptr<BulkMemoryLink>, LINKS> &bulkLinks)
         {
             std::array<LinkConfig, LINKS> made{};
             for (std::size_t i = 0; i < LINKS; ++i)
             {
-                made.at(i) = LinkConfig{.link = links.at(i).get(), .timing = TIMING};
+                LinkTiming timing = TIMING;
+                timing.bulkRetry = ends.at(i).bulkRetry;
+                made.at(i) =
+                    LinkConfig{.link = links.at(i).get(),
+                               .bulk = ends.at(i).hasBulk ? bulkLinks.at(i).get() : nullptr,
+                               .timing = timing};
             }
             return made;
         }
@@ -275,7 +311,7 @@ class DatalinkFixture : public ::testing::Test
                           {.id = GATEWAY_ID, .type = NodeType::GATEWAY, .start = GATEWAY_START},
                           {{{.address = GROUND_ADDRESS}, {.address = GATEWAY_GROUND_SIDE}}}};
     /**
-     * @brief The threads settle() runs, in turn, in the order the blocks go to the ground: the
+     * @brief The threads settle() runs, in turn, in the order the frames go to the ground: the
      *        gateway takes the ACKs of the ground before the next DATA of the drone, as a gateway
      *        whose hop to the ground is the quicker. In the other order, every other window the
      *        drone sends finds the window of the gateway to the ground full, and is dropped there

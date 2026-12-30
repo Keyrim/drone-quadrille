@@ -4,13 +4,16 @@
 //
 // Usage: backend [<folder of the logs> [<YAML file of telemetry>]]
 
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
 #include "datalink/linux/udp_link.hpp"
+#include "datalink/models/bulk_buffers.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id_text.hpp"
@@ -54,7 +57,7 @@ constexpr std::size_t NODES = 128; ///< The nodes heard at once
 /** @brief The places of its link: one per drone it serves, each found by its beacon */
 constexpr std::size_t NEIGHBOURS = 128;
 constexpr std::size_t IN_FLIGHT = 256; ///< The DATA in flight, all its neighbours together
-constexpr std::size_t RECEIVED = 64;   ///< The blocks queued, for the backlog of the drones
+constexpr std::size_t RECEIVED = 64;   ///< The frames queued, for the backlog of the drones
 constexpr const char *DEFAULT_LOG_FOLDER = "logs";
 constexpr const char *DEFAULT_TELEMETRY_FILE = "telemetry.yaml";
 /** @brief The places of the sender of the configuration, per drone: 8 parts for a configuration
@@ -148,7 +151,7 @@ int main(int argc, char **argv)
         thread;
     quadrille::datalink::UdpLink link{diag, QUADRILLE_DATALINK_PORT};
     const std::array<quadrille::datalink::LinkConfig, 1> links{
-        {{.link = &link, .timing = quadrille::datalink::UDP_TIMING}}};
+        {{.link = &link, .bulk = &link, .timing = quadrille::datalink::UDP_TIMING}}};
     quadrille::datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     quadrille::datalink::DatalinkManager datalink{
         clocks,
@@ -180,13 +183,14 @@ int main(int argc, char **argv)
     quadrille::datalink::ReliableReceiverBuffers<NODES> lineStreams;
     const quadrille::diag::LogReceiver receiver{datalink, writer, lineStreams.streams()};
 
-    // The telemetry of the drones: the descriptions and the records of samples come through two
-    // receivers, one stream per node each; the configuration goes out through a sender with
+    // The telemetry of the drones: the descriptions come through a receiver, one stream per node,
+    // and the blocks of samples by the bulk lane; the configuration goes out through a sender with
     // CONFIG_SLOTS places per drone. datalink is stopped before any of them goes, and the file
     // and the store first, each with its thread, since they send. Each thread is made before its
     // handler, which posts to it.
     quadrille::datalink::ReliableReceiverBuffers<NODES> descriptionStreams;
-    quadrille::datalink::ReliableReceiverBuffers<NODES> sampleStreams;
+    quadrille::datalink::BulkBuffers<quadrille::datalink::MAX_BULK_SLOTS, NODES> sampleBlocks;
+    quadrille::datalink::BulkLane samples{datalink, sampleBlocks.storage()};
     quadrille::datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> configSlots;
     act::ao::ActiveObject<quadrille::telemetry::ConfigStoreEvent,
                           quadrille::telemetry::TelemetryConfigStore::QUEUE_CAPACITY>
@@ -209,10 +213,10 @@ int main(int argc, char **argv)
     }
     quadrille::telemetry::CsvWriterFactory csvFactory{diag, folder};
     quadrille::telemetry::TelemetryReceiver telemetry{datalink,
+                                                      samples,
                                                       diag,
                                                       csvFactory,
-                                                      descriptionStreams.streams(),
-                                                      sampleStreams.streams()};
+                                                      descriptionStreams.streams()};
     act::ao::ActiveObject<quadrille::telemetry::ConfigFileEvent,
                           quadrille::telemetry::TelemetryConfigFile::QUEUE_CAPACITY>
         fileThread;

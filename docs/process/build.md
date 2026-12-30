@@ -58,9 +58,11 @@ values of the `sdkconfig` it generated there.
 
 Every preset builds in Debug, at `-Og`: the binaries keep their debug
 information, and are optimised only as far as debugging stays easy.
-Neither the size nor the speed of the code needs more today. Debt: a
-preset moves to a more optimised build when a container misses its timing
-or its flash.
+The Wi-Fi module is the exception, as its processor bounds the throughput of
+[datalink](../architecture/components/datalink.md#limitations): there,
+ESP-IDF is built for speed, by `sdkconfig.defaults`, and `datalink` at `-O2`,
+by its `CMakeLists.txt`. Debt: another preset moves to a more optimised build
+when a container misses its timing or its flash.
 
 ## Configuration
 
@@ -140,6 +142,8 @@ nine, of the `linux` preset, built with every target, run by hand as
   which publishes planned data;
 - `telemetry-ground-check`, the ground of those checks, against
   `telemetry-sim-check` or the board's `telemetry-board-check`;
+- `telemetry-load-check`, the ground that measures the throughput of the
+  telemetry of either;
 - `attitude-sim-check` and `motor-sim-check`, the checks of
   [attitude](../architecture/components/attitude.md) and of
   [motor](../architecture/components/motor.md) on the drone of Gazebo;
@@ -204,7 +208,8 @@ of that code on the board, `<library>-board-check`, built by the
   together on the shared I2C1 bus; `rc` alone, on UART4; `esc` alone, then
   `motor` over `esc`, on the ESC, whose motors both turn,
   [propellers removed](tests.md#motors-on-the-bench); `led` alone, on the LEDs
-  of the board; `telemetry` with a Wi-Fi module and `telemetry-ground-check`, as
+  of the board; `telemetry` with a Wi-Fi module and `telemetry-ground-check` or
+  `telemetry-load-check`, as
   [telemetry](../architecture/components/telemetry.md#the-test-programs)
   says.
 

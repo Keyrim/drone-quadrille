@@ -274,7 +274,7 @@ class LinkRelayNode
     static constexpr std::size_t NEIGHBOURS = 1; ///< Each link has one other end
     /** @brief The DATA in flight on each link layer: the window of its one neighbour */
     static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_IN_FLIGHT_PER_NEIGHBOUR;
-    /** @brief The blocks queued for the thread: on the link of each end, a window of DATA of the
+    /** @brief The frames queued for the thread: on the link of each end, a window of DATA of the
      *         end and the ACK of a window of its own */
     static constexpr std::size_t RECEIVED = ENDS.size() * 2 * MAX_IN_FLIGHT_PER_NEIGHBOUR;
     static constexpr std::uint32_t POLL_MS = 10; ///< The period of the waits for a condition

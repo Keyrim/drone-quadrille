@@ -15,28 +15,28 @@ namespace quadrille::datalink
 {
 
 /**
- * @brief The listener of a link in the tests: it queues the blocks the link gives, and gives them
+ * @brief The listener of a link in the tests: it queues the frames the link gives, and gives them
  *        to a layer later, one at a time, as the thread of datalink does with its FrameQueue
  *
- * A layer is not reentrant: a block a link gives from inside a send() of a layer must not reach
- * a layer in the same call. The tests give the queued blocks with deliverOne(), between the calls
+ * A layer is not reentrant: a frame a link gives from inside a send() of a layer must not reach
+ * a layer in the same call. The tests give the queued frames with deliverOne(), between the calls
  * of the layers.
  * @note No GoogleTest and no allocation: the checks on the boards may use it.
  */
-class BlockInbox final : public AbsLinkListener
+class FrameInbox final : public AbsLinkListener
 {
   public:
-    /** @brief The most blocks queued at once; a block over it is dropped and counted */
+    /** @brief The most frames queued at once; a frame over it is dropped and counted */
     static constexpr std::size_t CAPACITY = 64;
 
-    BlockInbox() = default;
-    ~BlockInbox() = default;
-    BlockInbox(const BlockInbox &) = delete;
-    BlockInbox(BlockInbox &&) = delete;
-    BlockInbox &operator=(const BlockInbox &) = delete;
-    BlockInbox &operator=(BlockInbox &&) = delete;
+    FrameInbox() = default;
+    ~FrameInbox() = default;
+    FrameInbox(const FrameInbox &) = delete;
+    FrameInbox(FrameInbox &&) = delete;
+    FrameInbox &operator=(const FrameInbox &) = delete;
+    FrameInbox &operator=(FrameInbox &&) = delete;
 
-    /** @brief Queues the block */
+    /** @brief Queues the frame */
     void onFrame(Neighbour from, std::span<const std::uint8_t> frame) override
     {
         if (m_queue.push(from, frame) != FrameQueue::PushResult::OK)
@@ -45,17 +45,17 @@ class BlockInbox final : public AbsLinkListener
         }
     }
 
-    /** @brief Nothing: the links of the tests give their blocks from inside a send */
+    /** @brief Nothing: the links of the tests give their frames from inside a send */
     void onReceiveDue() override
     {
     }
 
     /**
-     * @brief Gives the oldest block queued, if any
+     * @brief Gives the oldest frame queued, if any
      * @tparam TDeliver A callable taking a Neighbour and a std::span<const std::uint8_t>
-     * @param deliver Called with the block and the neighbour it came from; it may send, and the
-     *        blocks it sends are queued in the inboxes
-     * @return True when a block was given, false when none was queued
+     * @param deliver Called with the frame and the neighbour it came from; it may send, and the
+     *        frames it sends are queued in the inboxes
+     * @return True when a frame was given, false when none was queued
      */
     template <class TDeliver>
     bool deliverOne(TDeliver deliver)
@@ -71,7 +71,7 @@ class BlockInbox final : public AbsLinkListener
         return true;
     }
 
-    /** @brief Drops every block queued */
+    /** @brief Drops every frame queued */
     void clear()
     {
         while (m_queue.pop().has_value())
@@ -80,7 +80,7 @@ class BlockInbox final : public AbsLinkListener
     }
 
     /**
-     * @brief Get the blocks dropped because the queue was full
+     * @brief Get the frames dropped because the queue was full
      * @return The count since the inbox was made
      */
     [[nodiscard]] std::size_t dropped() const
@@ -91,7 +91,7 @@ class BlockInbox final : public AbsLinkListener
   private:
     std::array<Frame, CAPACITY> m_frames{};
     FrameQueue m_queue{m_frames};
-    Frame m_current{}; ///< The block being given, kept while deliver() runs
+    Frame m_current{}; ///< The frame being given, kept while deliver() runs
     std::size_t m_dropped{0};
 };
 

@@ -41,17 +41,17 @@ constexpr std::size_t SPEED_TEST_UDP_WINDOW = MAX_IN_FLIGHT_PER_NEIGHBOUR;
 static_assert(SPEED_TEST_UDP_WINDOW >= 1 && SPEED_TEST_UDP_WINDOW <= MAX_WINDOW,
               "the window of a link is 1 to MAX_WINDOW");
 
-/** @brief The most bytes of a datagram of a UDP link of the speed test: ONE_BLOCK_DATAGRAM_SIZE
- *         sends one block per datagram, UDP_DATAGRAM_SIZE packs several */
+/** @brief The most bytes of a datagram of a UDP link of the speed test: ONE_FRAME_DATAGRAM_SIZE
+ *         sends one frame per datagram, UDP_DATAGRAM_SIZE packs several */
 constexpr std::size_t SPEED_TEST_DATAGRAM_SIZE = UDP_DATAGRAM_SIZE;
 
-static_assert(SPEED_TEST_DATAGRAM_SIZE >= ONE_BLOCK_DATAGRAM_SIZE &&
+static_assert(SPEED_TEST_DATAGRAM_SIZE >= ONE_FRAME_DATAGRAM_SIZE &&
                   SPEED_TEST_DATAGRAM_SIZE <= UDP_DATAGRAM_SIZE,
-              "a datagram holds one block at least, and no more than UDP_DATAGRAM_SIZE");
+              "a datagram holds one frame at least, and no more than UDP_DATAGRAM_SIZE");
 
 /** @brief The baud rate of the UART between the boards, on the paths UART and CHAIN: each
  *         program gives it to its link */
-constexpr std::uint32_t SPEED_TEST_BAUD = 921'600;
+constexpr std::uint32_t SPEED_TEST_BAUD = 10'500'000;
 
 /** @brief The flight controller board sends its records, when an end of the path */
 constexpr bool FLIGHT_CONTROLLER_SENDS = true;

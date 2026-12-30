@@ -25,7 +25,7 @@ namespace quadrille::datalink
  *       A sink of the logs may send to another node through a service, with runLocked(), which
  *       would wait forever on the lock, not recursive, held by the thread.
  * @note The lock is released, and taken back, in two calls of the port: callUnlocked(), around
- *       its call, and sendFromService(), while a block goes to a link. Across either, other
+ *       its call, and sendFromService(), while a frame goes to a link. Across either, other
  *       threads may have changed what they write under the lock: the own state of the service
  *       through runLocked(), and the services linked.
  */

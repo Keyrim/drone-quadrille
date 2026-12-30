@@ -1,6 +1,8 @@
 #include "telemetry/linux/telemetry_receiver.hpp"
 
+#include "datalink/models/bulk_block.hpp"
 #include "datalink/models/reliable_receive_state.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_type.hpp"
@@ -9,6 +11,7 @@
 #include "telemetry.pb.h"
 #include "telemetry/linux/abs_telemetry_writer_factory.hpp"
 #include "telemetry/linux/start_stream.hpp"
+#include "telemetry/services/samples_reader.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -21,21 +24,20 @@ namespace quadrille::telemetry
 {
 
 TelemetryReceiver::TelemetryReceiver(datalink::DatalinkManager &datalink,
+                                     datalink::BulkLane &samples,
                                      diag::DiagManager &diag,
                                      AbsTelemetryWriterFactory &factory,
-                                     std::span<datalink::ReliableReceiveState> descriptionStreams,
-                                     std::span<datalink::ReliableReceiveState> sampleStreams)
+                                     std::span<datalink::ReliableReceiveState> descriptionStreams)
     : m_logger(diag.createLogger("telemetry")),
       m_factory(factory),
       m_descriptions(
           datalink.receiveReliable<telemetry_Description, &TelemetryReceiver::onDescription>(
               *this, descriptionStreams)),
-      m_samples(datalink.receiveReliable<telemetry_Samples, &TelemetryReceiver::onSamples>(
-          *this, sampleStreams)),
       m_watch(
           datalink.watchNodes<&TelemetryReceiver::onDroneAppeared, &TelemetryReceiver::onDroneLost>(
               *this, datalink::NodeType::FLIGHT_CONTROLLER))
 {
+    samples.deliverTo<&TelemetryReceiver::onSamples>(*this);
 }
 
 TelemetryReceiver::~TelemetryReceiver()
@@ -69,15 +71,33 @@ datalink::TakeResult TelemetryReceiver::onDescription(datalink::NodeId source,
     return datalink::TakeResult::OK;
 }
 
-datalink::TakeResult TelemetryReceiver::onSamples(datalink::NodeId source,
-                                                  const telemetry_Samples &samples)
+std::uint32_t TelemetryReceiver::blocksMissing() const
 {
     const std::scoped_lock guard{m_mutex};
-    if (StartStream *stream = streamOf(source, samples.start); stream != nullptr)
+    return m_blocksMissing;
+}
+
+void TelemetryReceiver::onSamples(const datalink::BulkBlock &block)
+{
+    const std::scoped_lock guard{m_mutex};
+    if (block.missing != 0)
     {
-        stream->takeSamples(samples);
+        m_blocksMissing += block.missing;
+        m_logger.warning() << "node " << block.origin << ": " << block.missing
+                           << " blocks of samples never came: a node of the path let go of them, "
+                              "or restarted";
     }
-    return datalink::TakeResult::OK;
+    const SamplesReader reader{block.payload, {}};
+    if (!reader.isValid())
+    {
+        m_logger.warning() << "node " << block.origin
+                           << ": a block that is not of samples, or of another format, dropped";
+        return;
+    }
+    if (StartStream *stream = streamOf(block.origin, reader.header().start); stream != nullptr)
+    {
+        stream->takeSamples(block.payload);
+    }
 }
 
 void TelemetryReceiver::onDroneAppeared(datalink::NodeId /*node*/)

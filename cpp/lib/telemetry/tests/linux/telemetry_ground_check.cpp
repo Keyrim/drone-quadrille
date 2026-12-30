@@ -8,16 +8,19 @@
 #include "check_verdict.hpp"
 #include "check_writer_factory.hpp"
 #include "cut_link.hpp"
+#include "drone_watch.hpp"
 
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
 #include "datalink/linux/random_number.hpp"
 #include "datalink/linux/udp_link.hpp"
+#include "datalink/models/bulk_buffers.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
-#include "datalink/services/node_watch.hpp"
 #include "datalink/types/datalink_wake_up.hpp"
 #include "datalink/types/node_id.hpp"
 #include "datalink/types/node_id_text.hpp"
@@ -40,7 +43,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -76,51 +78,6 @@ namespace
     constexpr const char *CSV_FOLDER = "logs";
     /** @brief The prefix of the lines of the check */
     constexpr std::string_view PREFIX = "telemetry-ground-check: ";
-
-    /** @brief Tells the first flight controller that appears */
-    class DroneWatch
-    {
-      public:
-        /**
-         * @brief Constructor: watches the flight controllers
-         * @param datalink The datalink, started; must outlive the watch
-         */
-        explicit DroneWatch(datalink::DatalinkManager &datalink)
-            : m_watch(datalink.watchNodes<&DroneWatch::onAppeared, &DroneWatch::onLost>(
-                  *this, datalink::NodeType::FLIGHT_CONTROLLER))
-        {
-        }
-
-        /** @brief Get the first flight controller that appeared @return It; none yet */
-        [[nodiscard]] std::optional<datalink::NodeId> drone() const
-        {
-            if (!m_appeared.load())
-            {
-                return std::nullopt;
-            }
-            return m_drone.load();
-        }
-
-      private:
-        /** @brief Keep the first flight controller, in the thread of datalink */
-        void onAppeared(datalink::NodeId node)
-        {
-            if (!m_appeared.load())
-            {
-                m_drone.store(node);
-                m_appeared.store(true);
-            }
-        }
-
-        /** @brief Nothing: the phases see a lost drone in their rows */
-        void onLost(datalink::NodeId /*node*/)
-        {
-        }
-
-        std::atomic<datalink::NodeId> m_drone{0};
-        std::atomic<bool> m_appeared{false};
-        datalink::NodeWatch m_watch; ///< Last: it calls the methods above
-    };
 
     /** @brief The time since a start, in milliseconds, for the logs */
     long long msSince(SteadyClock::time_point start)
@@ -237,18 +194,12 @@ namespace
     {
         logger.info() << PREFIX << "waiting for a flight controller, at most " << DRONE_WAIT.count()
                       << " s";
-        const SteadyClock::time_point waitStart = SteadyClock::now();
-        std::optional<datalink::NodeId> drone = drones.drone();
-        while (!drone.has_value())
+        const std::optional<datalink::NodeId> drone = drones.waitDrone(DRONE_WAIT);
+        if (!drone.has_value())
         {
-            if (SteadyClock::now() - waitStart >= DRONE_WAIT)
-            {
-                logger.error() << PREFIX << "no flight controller within " << DRONE_WAIT.count()
-                               << " s  FAILED";
-                return false;
-            }
-            std::this_thread::sleep_for(POLL_PERIOD);
-            drone = drones.drone();
+            logger.error() << PREFIX << "no flight controller within " << DRONE_WAIT.count()
+                           << " s  FAILED";
+            return false;
         }
         logger.info() << PREFIX << "flight controller " << datalink::NodeIdText{*drone}.text();
 
@@ -316,9 +267,9 @@ bool runTelemetryGroundCheck(std::uint16_t discoveryPort)
     act::ao::ActiveObject<datalink::DatalinkWakeUp, datalink::DatalinkManager::QUEUE_CAPACITY>
         thread;
     datalink::UdpLink udp{diag, discoveryPort};
-    CutLink link{udp};
+    CutLink link{udp, udp};
     const std::array<datalink::LinkConfig, 1> links{
-        {{.link = &link, .timing = datalink::UDP_TIMING}}};
+        {{.link = &link, .bulk = &link, .timing = datalink::UDP_TIMING}}};
     datalink::DatalinkBuffers<1, NODES, NEIGHBOURS, IN_FLIGHT, RECEIVED> buffers;
     datalink::DatalinkManager datalink{
         clocks,
@@ -350,7 +301,8 @@ bool runTelemetryGroundCheck(std::uint16_t discoveryPort)
     // thread are stopped before any of them goes, and the store and its thread first, since it
     // sends. The thread of the store is made before it, which posts to it.
     datalink::ReliableReceiverBuffers<NODES> descriptionStreams;
-    datalink::ReliableReceiverBuffers<NODES> sampleStreams;
+    datalink::BulkBuffers<datalink::MAX_BULK_SLOTS, NODES> sampleBlocks;
+    datalink::BulkLane samples{datalink, sampleBlocks.storage()};
     datalink::ReliableSenderBuffers<NODES, CONFIG_SLOTS> configSlots;
     act::ao::ActiveObject<ConfigStoreEvent, TelemetryConfigStore::QUEUE_CAPACITY> storeThread;
     TelemetryConfigStore store{clocks, datalink, diag, storeThread, configSlots.storage()};
@@ -367,11 +319,7 @@ bool runTelemetryGroundCheck(std::uint16_t discoveryPort)
     }
     CheckVerdict verdict;
     CheckWriterFactory writers{verdict, diag, std::filesystem::path{CSV_FOLDER}};
-    TelemetryReceiver receiver{datalink,
-                               diag,
-                               writers,
-                               descriptionStreams.streams(),
-                               sampleStreams.streams()};
+    TelemetryReceiver receiver{datalink, samples, diag, writers, descriptionStreams.streams()};
     const DroneWatch drones{datalink};
 
     const bool phasesPassed = playCheck(store, verdict, link, drones, logger);

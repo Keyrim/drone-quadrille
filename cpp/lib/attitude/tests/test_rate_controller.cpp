@@ -1,4 +1,5 @@
 #include "attitude/constants/control_settings.hpp"
+#include "attitude/models/control_terms.hpp"
 #include "attitude/models/rate_setpoint.hpp"
 #include "attitude/services/rate_controller.hpp"
 #include "imu/models/vector3.hpp"
@@ -391,6 +392,37 @@ namespace
         static_cast<void>(samples(500, still, aroundX(rate)));
         const float next = samples(100, still, aroundX(rate)).x;
         EXPECT_NEAR(samples(100, still, aroundX(rate)).x - next, 0.0141F, NEAR_SUM);
+    }
+
+    TEST_F(RateControllerTest, TellsTheTermsOfItsDemand)
+    {
+        // A roll that speeds up, behind the rate wanted: the three terms are there, and no torque
+        // of a turn around several axes.
+        Vector3 demand;
+        float rate = 0.0F;
+        for (int k = 0; k < 100; ++k)
+        {
+            rate = 0.01F * static_cast<float>(k);
+            demand = sample({.rate = aroundX(1.5F), .throttle = HALF}, aroundX(rate));
+        }
+
+        const ControlTerms &terms = m_controller.terms();
+        EXPECT_NEAR(terms.proportional.x, 0.0236F * (1.5F - rate), NEAR);
+        EXPECT_GT(terms.integral.x, 0.005F);
+        // Against the 10 rad/s^2 of the roll.
+        EXPECT_NEAR(terms.derivative.x, -0.0033F, NEAR_SUM);
+        EXPECT_NEAR(terms.proportional.x + terms.integral.x + terms.derivative.x, demand.x, NEAR);
+    }
+
+    TEST_F(RateControllerTest, ResetForgetsTheTerms)
+    {
+        static_cast<void>(samples(10, {.rate = aroundX(1.0F), .throttle = HALF}, aroundX(0.5F)));
+
+        m_controller.reset();
+
+        expectNear(m_controller.terms().proportional, {}, 0.0F);
+        expectNear(m_controller.terms().integral, {}, 0.0F);
+        expectNear(m_controller.terms().derivative, {}, 0.0F);
     }
 
     TEST_F(RateControllerTest, ResetForgets)

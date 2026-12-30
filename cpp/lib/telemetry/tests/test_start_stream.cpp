@@ -1,5 +1,4 @@
 #include "capture_log_sink.hpp"
-#include "owned_sample.hpp"
 #include "recording_writer.hpp"
 
 #include "datalink/types/node_id.hpp"
@@ -15,10 +14,10 @@
 
 #include <act_os/clock.hpp>
 #include <act_timer/manual_timer_manager.hpp>
-#include <pb.h>
-#include <pb_decode.h>
 
 #include <gtest/gtest.h>
+#include <pb.h>
+#include <pb_decode.h>
 
 #include <algorithm>
 #include <array>
@@ -124,22 +123,26 @@ namespace
         return names;
     }
 
-    /** @brief A record of samples, made by the packer as the drone makes it */
-    telemetry_Samples record(std::uint32_t config,
-                             std::uint32_t lost,
-                             std::initializer_list<Sample> samples)
+    /** @brief A block of samples, made by the packer as the drone makes it */
+    std::vector<std::uint8_t> block(std::uint32_t config,
+                                    std::uint32_t lost,
+                                    std::initializer_list<Sample> samples)
     {
+        std::vector<std::uint8_t> bytes(SAMPLE_BLOCK_SIZE);
         SamplesPacker packer;
-        packer.begin(START, config);
+        packer.open(bytes, {.start = START, .config = config, .lost = lost});
         for (const Sample &sample : samples)
         {
             const auto counts = std::span{sample.counts}.first(sample.channels);
-            const OwnedSample owned{.time = act::os::Clock::time_point{microseconds{sample.timeUs}},
-                                    .group = sample.group,
-                                    .counts = {counts.begin(), counts.end()}};
-            EXPECT_EQ(packer.add(owned.view()), SamplesPacker::AddResult::OK);
+            const std::span<std::byte> out =
+                packer.add(act::os::Clock::time_point{microseconds{sample.timeUs}},
+                           sample.group,
+                           sample.channels);
+            EXPECT_EQ(out.size(), counts.size_bytes());
+            std::ranges::copy(std::as_bytes(counts), out.begin());
         }
-        return packer.finish(lost);
+        bytes.resize(packer.close());
+        return bytes;
     }
 
     /** @brief A sample of group 0, which has two channels */
@@ -198,9 +201,9 @@ namespace
 
     TEST_F(StartStreamTest, SamplesBeforeTheDescriptionAreHeld)
     {
-        m_stream.takeSamples(record(1, 0, {gyro(1000, 10, -4)}));
+        m_stream.takeSamples(block(1, 0, {gyro(1000, 10, -4)}));
         m_stream.takeDescription(description(1, 0, 2, "imu.gyro", 250, 2));
-        m_stream.takeSamples(record(1, 0, {gyro(2000, 20)}));
+        m_stream.takeSamples(block(1, 0, {gyro(2000, 20)}));
 
         // One group of two is still missing: nothing is open, nothing is written
         EXPECT_TRUE(m_writer.opened.empty());
@@ -239,7 +242,7 @@ namespace
         part.channels[0].offset = 101325.0F;
 
         m_stream.takeDescription(part);
-        m_stream.takeSamples(record(1, 0, {gyro(1000, 1)}));
+        m_stream.takeSamples(block(1, 0, {gyro(1000, 1)}));
         m_stream.flush();
 
         ASSERT_EQ(m_writer.opened.size(), 1U);
@@ -284,10 +287,10 @@ namespace
     {
         describeConfig(1, 250, 50);
 
-        m_stream.takeSamples(record(1, 0, {gyro(0, 1), gyro(SECOND_US, 2)}));
+        m_stream.takeSamples(block(1, 0, {gyro(0, 1), gyro(SECOND_US, 2)}));
         EXPECT_TRUE(m_writer.rows.empty());
 
-        m_stream.takeSamples(record(1, 0, {gyro(3 * SECOND_US, 3)}));
+        m_stream.takeSamples(block(1, 0, {gyro(3 * SECOND_US, 3)}));
 
         // 0 and 1 s are more than 2 s older than 3 s: the row of 1 s is out, at exactly 2 s too
         ASSERT_EQ(m_writer.rows.size(), 2U);
@@ -303,7 +306,7 @@ namespace
     {
         describeConfig(1, 250, 50);
 
-        m_stream.takeSamples(record(1, 5, {gyro(1000, 1), gyro(2000, 2), gyro(3000, 3)}));
+        m_stream.takeSamples(block(1, 5, {gyro(1000, 1), gyro(2000, 2), gyro(3000, 3)}));
         m_stream.flush();
 
         ASSERT_EQ(m_writer.rows.size(), 3U);
@@ -318,8 +321,8 @@ namespace
         const Sample baro{.timeUs = 1000, .group = 1, .counts = {7}, .channels = 1};
 
         // The drone closed a row that would not fit, and opened one of the same time
-        m_stream.takeSamples(record(1, 2, {gyro(1000, 1)}));
-        m_stream.takeSamples(record(1, 3, {baro}));
+        m_stream.takeSamples(block(1, 2, {gyro(1000, 1)}));
+        m_stream.takeSamples(block(1, 3, {baro}));
         m_stream.flush();
 
         ASSERT_EQ(m_writer.rows.size(), 1U);
@@ -332,14 +335,15 @@ namespace
     TEST_F(StartStreamTest, ARecordThatDoesNotDecodeIsTaken)
     {
         describeConfig(1, 250, 50);
-        telemetry_Samples cut = record(1, 0, {gyro(1000, 1)});
-        cut.rows.size = 2; // the counts of the group are cut off
-        telemetry_Samples unknown = record(1, 0, {gyro(1000, 1)});
-        unknown.rows.bytes[1] = 0x08; // group 3, which no description gave
+        std::vector<std::uint8_t> cut = block(1, 0, {gyro(1000, 1)});
+        cut.pop_back(); // the last count of the group is cut
+        // Group 3, which no description gave
+        const Sample stranger{.timeUs = 1000, .group = 3, .counts = {1}, .channels = 1};
+        const std::vector<std::uint8_t> unknown = block(1, 0, {stranger});
 
         m_stream.takeSamples(cut);
         m_stream.takeSamples(unknown);
-        m_stream.takeSamples(record(1, 0, {gyro(2000, 2)}));
+        m_stream.takeSamples(block(1, 0, {gyro(2000, 2)}));
         m_stream.flush();
 
         // Logged once for the start, the good record written
@@ -355,8 +359,8 @@ namespace
         const Sample wide{.timeUs = 1000, .group = 0, .counts = {7}, .channels = MAX_CHANNELS};
         const Sample five{.timeUs = 1000, .group = 1, .counts = {9}, .channels = 5};
 
-        m_stream.takeSamples(record(1, 0, {wide}));
-        m_stream.takeSamples(record(1, 0, {five}));
+        m_stream.takeSamples(block(1, 0, {wide}));
+        m_stream.takeSamples(block(1, 0, {five}));
         m_stream.flush();
 
         ASSERT_EQ(m_writer.rows.size(), 1U);
@@ -398,22 +402,23 @@ namespace
         EXPECT_EQ(m_writer.configs.front().second, (std::vector<std::uint16_t>{100, 0}));
     }
 
-    TEST_F(StartStreamTest, PastTheCapRecordsAreDropped)
+    TEST_F(StartStreamTest, PastTheCapBlocksAreDropped)
     {
-        for (std::int64_t i = 0; i < 1030; ++i)
+        constexpr auto CAP = static_cast<std::int64_t>(StartStream::MAX_HELD_BLOCKS);
+        for (std::int64_t i = 0; i < CAP + 6; ++i)
         {
-            m_stream.takeSamples(record(1, 0, {gyro(i * 1000, 1)}));
+            m_stream.takeSamples(block(1, 0, {gyro(i * 1000, 1)}));
         }
-        EXPECT_EQ(m_stream.recordsDropped(), 6U);
+        EXPECT_EQ(m_stream.blocksDropped(), 6U);
         EXPECT_EQ(logged("dropped"), 1U);
 
         describeConfig(1, 250, 50);
         m_stream.flush();
 
-        // The first 1024 records are kept, in order
-        ASSERT_EQ(m_writer.rows.size(), 1024U);
+        // The first blocks are kept, in order
+        ASSERT_EQ(m_writer.rows.size(), StartStream::MAX_HELD_BLOCKS);
         EXPECT_EQ(m_writer.rows.front().timeUs, 0);
-        EXPECT_EQ(m_writer.rows.back().timeUs, 1023 * 1000);
+        EXPECT_EQ(m_writer.rows.back().timeUs, (CAP - 1) * 1000);
     }
 
     TEST_F(StartStreamTest, ABrokenDescriptionIsDropped)
@@ -433,8 +438,8 @@ namespace
         m_writer.openResult = WriteResult::FAILED;
         describeConfig(1, 250, 50);
 
-        m_stream.takeSamples(record(1, 0, {gyro(1000, 1)}));
-        m_stream.takeSamples(record(1, 0, {gyro(2000, 2)}));
+        m_stream.takeSamples(block(1, 0, {gyro(1000, 1)}));
+        m_stream.takeSamples(block(1, 0, {gyro(2000, 2)}));
         m_stream.flush();
 
         EXPECT_TRUE(m_writer.rows.empty());
@@ -446,7 +451,7 @@ namespace
         describeConfig(1, 250, 50);
         m_writer.writeResult = WriteResult::FAILED;
 
-        m_stream.takeSamples(record(1, 0, {gyro(1000, 1), gyro(2000, 2)}));
+        m_stream.takeSamples(block(1, 0, {gyro(1000, 1), gyro(2000, 2)}));
         m_stream.flush();
 
         EXPECT_EQ(m_writer.rows.size(), 2U);
@@ -456,7 +461,7 @@ namespace
     TEST_F(StartStreamTest, WriteHeldWritesTheRowsAndLeavesTheFileOpen)
     {
         describeConfig(1, 250, 50);
-        m_stream.takeSamples(record(1, 0, {gyro(1000, 1)}));
+        m_stream.takeSamples(block(1, 0, {gyro(1000, 1)}));
 
         m_stream.writeHeld();
 
@@ -464,7 +469,7 @@ namespace
         EXPECT_EQ(m_writer.closes, 0);
 
         // Heard again: it goes on in the same file
-        m_stream.takeSamples(record(1, 0, {gyro(2000, 2)}));
+        m_stream.takeSamples(block(1, 0, {gyro(2000, 2)}));
         m_stream.flush();
         EXPECT_EQ(m_writer.rows.size(), 2U);
         EXPECT_EQ(m_writer.opened.size(), 1U);
@@ -476,7 +481,7 @@ namespace
         describeConfig(1, 250, 50);
         m_stream.flush();
 
-        m_stream.takeSamples(record(1, 0, {gyro(1000, 1)}));
+        m_stream.takeSamples(block(1, 0, {gyro(1000, 1)}));
         m_stream.flush();
 
         EXPECT_TRUE(m_writer.rows.empty());

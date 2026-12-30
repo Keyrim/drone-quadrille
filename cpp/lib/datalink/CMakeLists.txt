@@ -6,8 +6,17 @@
 # links with it (rules/coding-rules/cpp.md, CPP-10). The messages are Protocol Buffers, made by nanopb
 # (docs/process/build.md).
 
+# The tables of the CRC of the bulk blocks: in the RAM of the module, whose cache they would fill.
+if(QUADRILLE_NODE STREQUAL "esp32c3")
+    set(QUADRILLE_CRC32_SOURCE src/esp32c3/crc32.cpp)
+else()
+    set(QUADRILLE_CRC32_SOURCE src/utilities/crc32.cpp)
+endif()
+
 add_library(quadrille-datalink STATIC
     src/models/destination.cpp
+    src/services/bulk_lane.cpp
+    src/services/bulk_receive_stream.cpp
     src/services/datalink_manager.cpp
     src/services/datagram_packer.cpp
     src/services/frame_queue.cpp
@@ -21,12 +30,26 @@ add_library(quadrille-datalink STATIC
     src/services/reliable_receiver.cpp
     src/services/reliable_sender_base.cpp
     src/services/reliable_stream.cpp
+    src/services/sequence_window.cpp
     src/services/service_list.cpp
     src/types/node_type.cpp
+    src/utilities/bulk_codec.cpp
     src/utilities/crc16.cpp
+    ${QUADRILLE_CRC32_SOURCE}
     src/utilities/envelope_codec.cpp
     src/utilities/hardware_identity.cpp
     src/utilities/stream_frame.cpp
+    src/utilities/udp_frame.cpp
+)
+# The bulk lane carries a megabyte a second on the boards: what runs per byte or per block of it is
+# optimised in the Debug build too, the one that flies.
+set_source_files_properties(
+    src/services/bulk_lane.cpp
+    src/services/bulk_receive_stream.cpp
+    src/services/sequence_window.cpp
+    src/utilities/bulk_codec.cpp
+    ${QUADRILLE_CRC32_SOURCE}
+    PROPERTIES COMPILE_OPTIONS "-O2"
 )
 quadrille_nanopb(quadrille-datalink PROTOS proto/datalink.proto)
 target_include_directories(quadrille-datalink PUBLIC include)
@@ -61,6 +84,9 @@ if(QUADRILLE_NODE STREQUAL "linux")
     quadrille_unit_test(datalink-tests
         SOURCES
             tests/test_board_scenario.cpp
+            tests/test_bulk_codec.cpp
+            tests/test_bulk_lane.cpp
+            tests/test_bulk_receive_stream.cpp
             tests/test_crc16.cpp
             tests/test_datagram_frame.cpp
             tests/test_datalink_manager.cpp
@@ -81,8 +107,10 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_reliable_receiver.cpp
             tests/test_reliable_sender.cpp
             tests/test_reliable_stream.cpp
+            tests/test_sequence_window.cpp
             tests/test_service_list.cpp
             tests/test_type_senders.cpp
+            tests/test_udp_frame.cpp
             tests/test_udp_link.cpp
         LIBS datalink-test-support quadrille-datalink-linux quadrille-diag-linux
     )
@@ -152,6 +180,11 @@ if(QUADRILLE_NODE STREQUAL "esp32c3")
         PUBLIC quadrille-datalink idf::freertos idf::esp_driver_uart idf::lwip
         PRIVATE idf::esp_hw_support quadrille-warnings
     )
+
+    # The module relays the bulk lane, a megabyte a second, with 16 KB of cache for all its code:
+    # the whole of datalink is optimised on it.
+    target_compile_options(quadrille-datalink PRIVATE -O2)
+    target_compile_options(quadrille-datalink-esp32c3 PRIVATE -O2)
 
     # The checks of datalink on the module, run by the board check of the module, under one time
     # and one diag: the scenario in memory, and, by the path of the speed test, the speed test over

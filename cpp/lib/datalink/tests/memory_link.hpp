@@ -20,29 +20,29 @@ namespace quadrille::datalink
 {
 
 /**
- * @brief A link in memory between nodes, for the tests and the checks on the boards: a block sent
- *        is given at once to the listener of the end it is sent to, a block broadcast to the
+ * @brief A link in memory between nodes, for the tests and the checks on the boards: a frame sent
+ *        is given at once to the listener of the end it is sent to, a frame broadcast to the
  *        listener of every end joined, in the thread of the sender
  *
  * Two ends are joined by Connect(). An end shared by several, as the link of a ground with several
- * drones, is joined to each of them by Join(). An end set framed sends each block as a byte stream
- * does, through encodeStreamFrame(), and the end that receives it cuts it with its
+ * drones, is joined to each of them by Join(). An end set framed sends each frame as a byte stream
+ * does, encoded by encodeStreamFrame(), and the end that receives it cuts it with its
  * FramingDecoder: a bit flipped on the way, by flipBitEvery(), is caught there, and counted in
  * its counters().
  * @note No GoogleTest and no allocation: the checks on the boards use it. Connected and framed at
  *       start-up; start(), stop(), setDown(), setRefusing() and dropNext() may be called from any
- *       thread: a block sent to an end not started is lost, as the beacon of a node that starts
+ *       thread: a frame sent to an end not started is lost, as the beacon of a node that starts
  *       before its neighbour. loseAtRandom() is for the tests that run every node in one thread:
  *       its generator is not shared safely.
- * @note The listener is called from inside send(): it queues the block, and the caller gives it to
- *       its layer later, as the thread of datalink does (BlockInbox).
+ * @note The listener is called from inside send(): it queues the frame, and the caller gives it to
+ *       its layer later, as the thread of datalink does (FrameInbox).
  */
 class MemoryLink : public AbsLink
 {
   public:
     /**
      * @brief Constructor
-     * @param self The address of this end, which the other end hears the blocks from
+     * @param self The address of this end, which the other end hears the frames from
      */
     explicit MemoryLink(Neighbour self)
         : m_self(self)
@@ -99,18 +99,18 @@ class MemoryLink : public AbsLink
         m_listener.store(nullptr);
     }
 
-    /** @brief Does nothing: an end gives its blocks in the thread that sends to it */
+    /** @brief Does nothing: an end gives its frames in the thread that sends to it */
     void receivePending() override
     {
     }
 
     /**
-     * @brief Give the block to the end joined to this one that has the address `to`, if it listens
+     * @brief Give the frame to the end joined to this one that has the address `to`, if it listens
      * @note Counted by countSent() even when it is lost or refused.
      */
-    [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
+    [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override
     {
-        const std::uint8_t kind = count(block);
+        const std::uint8_t kind = count(frame);
         if (m_refusing.load())
         {
             return SendResult::FAILED;
@@ -123,7 +123,7 @@ class MemoryLink : public AbsLink
         {
             if (peer != nullptr && peer->m_self == to)
             {
-                give(*peer, block);
+                give(*peer, frame);
                 break;
             }
         }
@@ -131,13 +131,13 @@ class MemoryLink : public AbsLink
     }
 
     /**
-     * @brief Give the block to every end joined to this one that listens, each copy lost as send()
-     *        loses a block
+     * @brief Give the frame to every end joined to this one that listens, each copy lost as send()
+     *        loses a frame
      * @note Counted once by countSent(), whatever the ends joined; refused as send() refuses.
      */
-    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
+    [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override
     {
-        const std::uint8_t kind = count(block);
+        const std::uint8_t kind = count(frame);
         if (m_refusing.load())
         {
             return SendResult::FAILED;
@@ -146,21 +146,21 @@ class MemoryLink : public AbsLink
         {
             if (peer != nullptr && !isLost(kind))
             {
-                give(*peer, block);
+                give(*peer, frame);
             }
         }
         return SendResult::OK;
     }
 
-    /** @brief Does nothing: each block is given at once; always returns 0 */
+    /** @brief Does nothing: each frame is given at once; always returns 0 */
     [[nodiscard]] std::size_t flush() override
     {
         return 0;
     }
 
     /**
-     * @brief Get what the decoder of this end dropped of the framed blocks it received
-     * @return All zeros when no framed block came: a block in memory is never dropped
+     * @brief Get what the decoder of this end dropped of the encoded frames it received
+     * @return All zeros when no encoded frame came: a frame in memory is never dropped
      */
     [[nodiscard]] TransportCounters counters() const override
     {
@@ -168,8 +168,8 @@ class MemoryLink : public AbsLink
     }
 
     /**
-     * @brief Send each block framed, as on a byte stream, from now on
-     * @param framed True to frame them, false to give them as they are
+     * @brief Send each frame encoded, as on a byte stream, from now on
+     * @param framed True to encode them, false to give them as they are
      */
     void setFramed(bool framed)
     {
@@ -177,7 +177,7 @@ class MemoryLink : public AbsLink
     }
 
     /**
-     * @brief Flip one bit of every n-th frame sent framed, in its middle, never into a delimiter
+     * @brief Flip one bit of every n-th frame sent encoded, in its middle, never into a delimiter
      * @param every n; 0 flips nothing
      * @note A frame is not damaged again while it is among the last DAMAGED_MEMORY damaged: a
      *       DATA sent again, with the same bytes, always comes through at its next send, whatever
@@ -193,7 +193,7 @@ class MemoryLink : public AbsLink
     }
 
     /**
-     * @brief Lose every block sent while down
+     * @brief Lose every frame sent while down
      * @param down True to lose them, false to send them again
      */
     void setDown(bool down)
@@ -202,7 +202,7 @@ class MemoryLink : public AbsLink
     }
 
     /**
-     * @brief Refuse every block sent or broadcast: send() and broadcast() answer FAILED, as a
+     * @brief Refuse every frame sent or broadcast: send() and broadcast() answer FAILED, as a
      *        transport with no room left
      * @param refusing True to refuse them, false to take them again
      */
@@ -212,9 +212,9 @@ class MemoryLink : public AbsLink
     }
 
     /**
-     * @brief Lose the next blocks sent of one kind; the blocks of the other kinds go through
+     * @brief Lose the next frames sent of one kind; the frames of the other kinds go through
      * @param count How many
-     * @param kind Their kind, the first byte of the block
+     * @param kind Their kind, the first byte of the frame
      */
     void dropNext(std::size_t count, LinkKind kind)
     {
@@ -224,12 +224,12 @@ class MemoryLink : public AbsLink
     }
 
     /**
-     * @brief Lose at random the blocks sent of some kinds, from now on; the blocks of the other
+     * @brief Lose at random the frames sent of some kinds, from now on; the frames of the other
      *        kinds go through
-     * @note Drawn by a generator of a fixed seed: a test that sends the same blocks loses the
+     * @note Drawn by a generator of a fixed seed: a test that sends the same frames loses the
      *       same ones.
      * @param kinds The kinds lost at random; the earlier ones are forgotten
-     * @param oneIn A block of these kinds is lost one time in this many, on average; 0 loses none
+     * @param oneIn A frame of these kinds is lost one time in this many, on average; 0 loses none
      * @param seed The seed of the generator; 0 is taken as 1
      */
     void loseAtRandom(std::span<const LinkKind> kinds, std::uint32_t oneIn, std::uint32_t seed)
@@ -244,22 +244,22 @@ class MemoryLink : public AbsLink
     }
 
     /**
-     * @brief Give a block to the listener of this end, as if a neighbour sent it
+     * @brief Give a frame to the listener of this end, as if a neighbour sent it
      * @param from The neighbour it comes from
-     * @param block Any bytes
+     * @param frame Any bytes
      */
-    void inject(Neighbour from, std::span<const std::uint8_t> block)
+    void inject(Neighbour from, std::span<const std::uint8_t> frame)
     {
         AbsLinkListener *const listener = m_listener.load();
         if (listener != nullptr)
         {
-            listener->onFrame(from, block);
+            listener->onFrame(from, frame);
         }
     }
 
     /**
-     * @brief Count the blocks sent of a kind, lost or not
-     * @param kind The kind, the first byte of the block
+     * @brief Count the frames sent of a kind, lost or not
+     * @param kind The kind, the first byte of the frame
      * @return The count since the link was made
      */
     [[nodiscard]] std::size_t countSent(LinkKind kind) const
@@ -272,21 +272,21 @@ class MemoryLink : public AbsLink
 
   private:
     /**
-     * @brief Counts a block sent
-     * @return Its kind, its first byte; 0 for an empty block
+     * @brief Counts a frame sent
+     * @return Its kind, its first byte; 0 for an empty frame
      */
-    std::uint8_t count(std::span<const std::uint8_t> block)
+    std::uint8_t count(std::span<const std::uint8_t> frame)
     {
-        const std::uint8_t kind = block.empty() ? 0 : block.front();
+        const std::uint8_t kind = frame.empty() ? 0 : frame.front();
         ++m_sent.at(kind);
         return kind;
     }
 
     /**
-     * @brief Tell whether a block sent is lost: the link down, lost at random, or one of the next
+     * @brief Tell whether a frame sent is lost: the link down, lost at random, or one of the next
      *        to drop
-     * @param kind Its kind, the first byte of the block
-     * @return True when it is lost; a block to drop is then dropped
+     * @param kind Its kind, the first byte of the frame
+     * @return True when it is lost; a frame to drop is then dropped
      */
     bool isLost(std::uint8_t kind)
     {
@@ -312,8 +312,8 @@ class MemoryLink : public AbsLink
         return false;
     }
 
-    /** @brief Gives a block to an end joined to this one, framed or not, if it listens */
-    void give(MemoryLink &peer, std::span<const std::uint8_t> block)
+    /** @brief Gives a frame to an end joined to this one, encoded or not, if it listens */
+    void give(MemoryLink &peer, std::span<const std::uint8_t> frame)
     {
         AbsLinkListener *const listener = peer.m_listener.load();
         if (listener == nullptr)
@@ -322,31 +322,31 @@ class MemoryLink : public AbsLink
         }
         if (m_framed)
         {
-            sendFramed(peer, *listener, block);
+            sendFramed(peer, *listener, frame);
         }
         else
         {
-            listener->onFrame(m_self, block);
+            listener->onFrame(m_self, frame);
         }
     }
 
-    /** @brief Frames a block, flips a bit of it when its turn comes, and gives the bytes to the
-     *         decoder of the end it is sent to, which gives the blocks it cuts to its listener */
+    /** @brief Encodes a frame, flips a bit of it when its turn comes, and gives the bytes to the
+     *         decoder of the end it is sent to, which gives the frames it cuts to its listener */
     void sendFramed(MemoryLink &peer,
                     AbsLinkListener &listener,
-                    std::span<const std::uint8_t> block)
+                    std::span<const std::uint8_t> frame)
     {
-        std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> frame{};
-        const std::size_t size = framing::encodeStreamFrame(block, frame);
+        std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> encoded{};
+        const std::size_t size = framing::encodeStreamFrame(frame, encoded);
         ++m_framesSent;
         if (m_flipEvery != 0 && m_framesSent % m_flipEvery == 0 && size > 1 &&
-            !rememberDamaged(block))
+            !rememberDamaged(frame))
         {
             // In the middle, before the delimiter; a bit that would make a 0x00 is the next one.
-            std::uint8_t &byte = frame.at((size - 1) / 2);
+            std::uint8_t &byte = encoded.at((size - 1) / 2);
             byte ^= byte == 1 ? 2 : 1;
         }
-        peer.m_decoder.feed(std::span<const std::uint8_t>(frame).first(size),
+        peer.m_decoder.feed(std::span<const std::uint8_t>(encoded).first(size),
                             [this, &listener](std::span<const std::uint8_t> decoded) {
                                 listener.onFrame(m_self, decoded);
                             });
@@ -355,12 +355,12 @@ class MemoryLink : public AbsLink
     /** @brief Remember a frame about to be damaged, by its hash
      * @return True when it is one of the last DAMAGED_MEMORY damaged: it is not damaged again
      */
-    bool rememberDamaged(std::span<const std::uint8_t> block)
+    bool rememberDamaged(std::span<const std::uint8_t> frame)
     {
         constexpr std::uint32_t FNV_OFFSET = 2166136261U;
         constexpr std::uint32_t FNV_PRIME = 16777619U;
         std::uint32_t hash = FNV_OFFSET;
-        for (const std::uint8_t byte : block)
+        for (const std::uint8_t byte : frame)
         {
             hash = (hash ^ byte) * FNV_PRIME;
         }
@@ -410,7 +410,7 @@ class MemoryLink : public AbsLink
         *free = &peer;
     }
 
-    /** @brief One count per value of the first byte of a block; an empty block counts as 0 */
+    /** @brief One count per value of the first byte of a frame; an empty frame counts as 0 */
     static constexpr std::size_t KINDS = 256;
 
     Neighbour m_self;
@@ -423,7 +423,7 @@ class MemoryLink : public AbsLink
     std::atomic<std::uint8_t> m_dropKind{0};
     std::array<std::size_t, KINDS> m_sent{};
     std::array<bool, KINDS> m_loseKinds{}; ///< The kinds loseAtRandom() loses
-    std::uint32_t m_loseOneIn{0};          ///< One block of those kinds lost in this many
+    std::uint32_t m_loseOneIn{0};          ///< One frame of those kinds lost in this many
     std::uint32_t m_random{1};             ///< The state of the generator of loseAtRandom()
     bool m_framed{false};
     std::size_t m_flipEvery{0};
@@ -432,7 +432,7 @@ class MemoryLink : public AbsLink
     std::array<std::uint32_t, DAMAGED_MEMORY> m_damaged{}; ///< Their hashes
     std::size_t m_nextDamaged{0};
     std::array<std::uint8_t, FramingDecoder::DECODER_BUFFER_SIZE> m_decoderBuffer{};
-    FramingDecoder m_decoder{m_decoderBuffer}; ///< Cuts the framed blocks sent to this end
+    FramingDecoder m_decoder{m_decoderBuffer}; ///< Cuts the encoded frames sent to this end
 };
 
 } // namespace quadrille::datalink

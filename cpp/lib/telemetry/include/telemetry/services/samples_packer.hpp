@@ -1,76 +1,73 @@
 #pragma once
 
-#include "telemetry.pb.h"
 #include "telemetry/constants/telemetry_constants.hpp"
-#include "telemetry/models/queued_sample.hpp"
 
-#include <array>
+#include <act_os/clock.hpp>
+
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace quadrille::telemetry
 {
 
 /**
- * @brief Packs samples in the rows of a record of telemetry.Samples
- * @note A row is the samples added one after the other with the same time and no group twice; a
- *       sample of another time, or of a group already in the row, closes it. A row may be split
- *       between two records.
+ * @brief Writes samples in a block of samples, in the place given, each by one call
+ *
+ * A block is, with every number of several bytes little-endian:
+ * - its header: the format (SAMPLE_BLOCK_FORMAT) on a byte, the start of the drone on four, then
+ *   the number of the configuration and the samples lost just before the block, as varints, then
+ *   the time of its first sample, in microseconds, as a zigzag varint;
+ * - its samples, one after the other: a byte, the index of the group in its low bits, with
+ *   SAMPLE_TIME_FOLLOWS when the sample has not the time of the one before; then, with that bit
+ *   only, the time since the one before, as a zigzag varint; then the counts of the channels of the
+ *   group, on two bytes each.
+ *
+ * SamplesReader reads it.
+ * @note Pure logic, with no lock and no copy: the counts are written by the caller, in their place.
  */
 class SamplesPacker
 {
   public:
-    /** @brief The result of add() */
-    enum class AddResult : std::uint8_t
+    /** @brief What a block says of all its samples */
+    struct Header
     {
-        OK,  ///< The sample is in the record
-        FULL ///< The sample would not fit: it is not in the record, which is complete as it is
+        std::uint32_t start{};  ///< The start of the drone
+        std::uint32_t config{}; ///< The number of the configuration applied
+        std::uint32_t lost{};   ///< The samples lost just before the block
     };
 
+  public:
     /**
-     * @brief Empty the record, and set its start and its configuration
-     * @param start The start of the drone
-     * @param config The number of the configuration applied
+     * @brief Open a block
+     * @param place Where it is written, of SAMPLE_BLOCK_SIZE bytes; must outlive the block
+     * @param header What it says of its samples
      */
-    void begin(std::uint32_t start, std::uint32_t config);
-
-    /**
-     * @brief Add a sample
-     * @param sample The sample; its group is below MAX_GROUPS and its counts at most MAX_CHANNELS
-     * @return OK, or FULL: the row being made is then closed in the record, which the caller sends
-     *         with finish(), then begins another and adds the sample again
-     */
-    [[nodiscard]] AddResult add(const QueuedSample &sample);
-
-    /** @brief Whether no sample is in the record @return True when there is none */
-    [[nodiscard]] bool empty() const;
-
-    /** @brief The samples in the record @return Their count */
-    [[nodiscard]] std::uint32_t samples() const;
+    void open(std::span<std::uint8_t> place, const Header &header);
 
     /**
-     * @brief Close the row being made, set the samples lost, and give the record to send
-     * @param lost The samples lost just before this record
-     * @return The record, valid until the next begin()
+     * @brief Add a sample to the block open
+     * @param time The time of the sample
+     * @param group The index of its group, below MAX_GROUPS
+     * @param channels The channels of its group, 1 to MAX_CHANNELS
+     * @return The place of its counts, two bytes per channel, for the caller to fill; empty when
+     *         the block has no room for the sample, which is not in it: never so for the first
      */
-    [[nodiscard]] const telemetry_Samples &finish(std::uint32_t lost);
+    [[nodiscard]] std::span<std::byte> add(act::os::Clock::time_point time,
+                                           std::uint8_t group,
+                                           std::size_t channels);
+
+    /** @brief Tell whether a block is open @return true from open() to close() */
+    [[nodiscard]] bool isOpen() const;
+
+    /** @brief Close the block @return Its size, in bytes; 0 when it has no sample */
+    [[nodiscard]] std::size_t close();
 
   private:
-    /** @brief Write the row being made in the record */
-    void closeRow();
-
-    telemetry_Samples m_record = telemetry_Samples_init_zero; ///< The record, its closed rows
-    std::uint32_t m_samples{};                                ///< The samples in the record
-    bool m_hasRow{};                                          ///< A row was opened since begin()
-    bool m_rowOpen{};                                         ///< A row is being made
-    std::int64_t m_rowTimeUs{};                               ///< The time of the open row
-    std::int64_t m_previousTimeUs{};                          ///< The time of the row before
-    std::uint32_t m_mask{};                                   ///< The groups of the open row
-    std::array<std::uint8_t, MAX_GROUPS> m_channels{};        ///< The channels of each group
-    std::array<std::uint8_t, MAX_GROUPS> m_first{}; ///< Where the counts of each group start
-    /** @brief The counts of the open row, in the order its samples were added */
-    std::array<std::int16_t, ROWS_SIZE / 2> m_counts{};
-    std::size_t m_countsUsed{}; ///< The counts of the open row
+    std::span<std::uint8_t> m_place; ///< Of the block open; empty when none is
+    std::size_t m_size{};            ///< The bytes written
+    bool m_hasSample{};              ///< A sample is in the block
+    std::int64_t m_timeUs{};         ///< The time of the last sample
 };
 
 } // namespace quadrille::telemetry

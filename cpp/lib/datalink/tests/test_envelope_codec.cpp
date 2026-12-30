@@ -65,7 +65,7 @@ namespace
     TEST(EnvelopeCodec, RoundTripsToANode)
     {
         const Envelope envelope = makeEnvelope(Destination::ToNode(OTHER_NODE), SOME_PAYLOAD);
-        std::array<std::uint8_t, BLOCK_SIZE> bytes{};
+        std::array<std::uint8_t, FRAME_SIZE> bytes{};
 
         const std::size_t size = codec::encodeEnvelope(envelope, bytes);
         ASSERT_GT(size, 0U);
@@ -77,7 +77,7 @@ namespace
     TEST(EnvelopeCodec, RoundTripsToAType)
     {
         const Envelope envelope = makeEnvelope(Destination::EveryNodeOf(NodeType::BACKEND), 0);
-        std::array<std::uint8_t, BLOCK_SIZE> bytes{};
+        std::array<std::uint8_t, FRAME_SIZE> bytes{};
 
         const std::size_t size = codec::encodeEnvelope(envelope, bytes);
         ASSERT_GT(size, 0U);
@@ -86,17 +86,17 @@ namespace
         expectSame(envelope, decoded);
     }
 
-    TEST(EnvelopeCodec, AFullPayloadFitsABlock)
+    TEST(EnvelopeCodec, AFullPayloadFitsAFrame)
     {
         Envelope envelope = makeEnvelope(Destination::ToNode(UINT64_MAX), PAYLOAD_SIZE);
         envelope.source = UINT64_MAX;
         envelope.messageId = UINT32_MAX;
-        std::array<std::uint8_t, BLOCK_SIZE> bytes{};
+        std::array<std::uint8_t, FRAME_SIZE> bytes{};
 
         const std::size_t size = codec::encodeEnvelope(envelope, bytes);
 
         ASSERT_GT(size, 0U);
-        EXPECT_LE(size + 2, BLOCK_SIZE);
+        EXPECT_LE(size + 2, FRAME_SIZE);
         const auto decoded = codec::decodeEnvelope(std::span(bytes).first(size));
         expectSame(envelope, decoded);
     }
@@ -105,7 +105,7 @@ namespace
     {
         // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a fixed seed, so that a run is reproducible
         std::mt19937 generator(FIXED_SEED);
-        std::array<std::uint8_t, BLOCK_SIZE> bytes{};
+        std::array<std::uint8_t, FRAME_SIZE> bytes{};
 
         for (int round = 0; round < RANDOM_BUFFERS; ++round)
         {

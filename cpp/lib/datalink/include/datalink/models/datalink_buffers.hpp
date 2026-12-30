@@ -22,7 +22,7 @@ namespace quadrille::datalink
  * @tparam NEIGHBOURS The neighbours each link layer knows at once, at least 1
  * @tparam IN_FLIGHT The DATA in flight on each link layer, all its neighbours together; up to
  *                   the window of its link per neighbour are used
- * @tparam RECEIVED The blocks from the links that wait for the thread of datalink,
+ * @tparam RECEIVED The frames from the links that wait for the thread of datalink,
  *                  RECEIVED_FRAMES by default; a node that relays receives the window of each
  *                  of its links at once
  */
@@ -35,7 +35,7 @@ class DatalinkBuffers
 {
     static_assert(LINKS >= 1 && LINKS <= MAX_LINKS, "a node has 1 to MAX_LINKS links");
     static_assert(NEIGHBOURS >= 1, "a link layer knows at least one neighbour");
-    static_assert(RECEIVED >= 1, "the thread takes the blocks through a queue");
+    static_assert(RECEIVED >= 1, "the thread takes the frames through a queue");
 
   public:
     /**

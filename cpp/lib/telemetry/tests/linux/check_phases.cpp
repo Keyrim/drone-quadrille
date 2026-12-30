@@ -23,13 +23,11 @@ std::vector<CheckPhase> checkPhases(bool shortened)
     const auto pick = [shortened](act::os::Clock::duration program, act::os::Clock::duration test) {
         return shortened ? test : program;
     };
-    // The drone holds about 6 s of rows of check.fast at 100 Hz in TELEMETRY_SLOTS records, and
-    // the unit test about 0.8 s in its 8
+    // In a cut, the drone holds about 6 s of check.fast at 100 Hz in the 8 blocks of
+    // telemetry-sim-check, 9 s in the 12 of the board, and 3 s in the 3 of the unit test
+    // (estimateSecondsHeld())
     const GroundConfig fastAt100{.entries = {{.path = "check.fast", .hz = 100}}};
-    // In the programs, the first two phases make about as many records at the most, in the second
-    // that a record dropped takes to come again (RELIABLE_RETRY), as the drone has slots (49.8 and
-    // 64.8): the drone holds the records made meanwhile. In the first, check.fast and check.slow
-    // share a rate, and the wide sample between them splits their row over two records
+    // In the first phase, check.fast and check.slow share a rate: their samples are in one row
     return {
         {.name = "all of the rates",
          .config = {.entries = {{.path = "check", .hz = 50}, {.path = "check.wide", .hz = 25}}},

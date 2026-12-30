@@ -139,14 +139,14 @@ namespace
             m_link.receivePending();
         }
 
-        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
+        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override
         {
-            return m_link.send(to, block);
+            return m_link.send(to, frame);
         }
 
-        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override
         {
-            return m_link.broadcast(block);
+            return m_link.broadcast(frame);
         }
 
         [[nodiscard]] std::size_t flush() override
@@ -505,7 +505,7 @@ namespace
             }
         }
 
-        /** @brief Give each block as over UDP, a datagram: neither framed nor damaged */
+        /** @brief Give each frame as over UDP, a datagram: neither framed nor damaged */
         void setAsOverUdp()
         {
             for (MemoryLink *end : {&m_flightControllerEnd, &m_gatewayEnd})

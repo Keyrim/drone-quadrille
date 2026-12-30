@@ -18,11 +18,13 @@
 #include "baro/types/baro_event.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/constants/link_timings.hpp"
+#include "datalink/models/bulk_buffers.hpp"
 #include "datalink/models/datalink_buffers.hpp"
 #include "datalink/models/link_config.hpp"
 #include "datalink/models/node_identity.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
+#include "datalink/services/bulk_lane.hpp"
 #include "datalink/services/datalink_manager.hpp"
 #include "datalink/stm32f405/hardware_identity.hpp"
 #include "datalink/stm32f405/usart1_link.hpp"
@@ -60,9 +62,9 @@
 #include "rc/services/ibus_backend.hpp"
 #include "rc/services/rc_manager.hpp"
 #include "rc/types/rc_event.hpp"
-#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/datalink_telemetry.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
+#include "telemetry/services/processor_telemetry.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_manager.hpp"
 #include "telemetry/services/telemetry_node.hpp"
@@ -84,6 +86,7 @@
 #include <act_os/critical_section.hpp>
 #include <act_os/thread.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -98,24 +101,36 @@ constexpr std::size_t NODES = 16;
 constexpr std::size_t NEIGHBOURS = 1; ///< The UART has one other end: the gateway
 /** @brief The DATA in flight on the link layer: the window of its one neighbour */
 constexpr std::size_t IN_FLIGHT = quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBOUR;
-/** @brief The blocks queued for the thread: a window of DATA of the gateway, and the ACK of a
+/** @brief The frames queued for the thread: a window of DATA of the gateway, and the ACK of a
  *         window of its own */
 constexpr std::size_t RECEIVED = 2 * quadrille::datalink::MAX_IN_FLIGHT_PER_NEIGHBOUR;
 /** @brief The lines kept while the backend is not heard, or has not acknowledged them */
 constexpr std::size_t KEPT_LINES = 64;
-/** @brief The places of the records of samples kept while the backend is not heard, or has not
- *         acknowledged them */
-constexpr std::size_t TELEMETRY_SLOTS = 64;
-/** @brief The bytes of each of the two queues of the samples waiting to be packed */
-constexpr std::size_t TELEMETRY_QUEUE_SIZE = 1152;
+/** @brief The blocks of samples kept while the backend is not heard, or has not acknowledged them:
+ *         18 KB, 17 ms at a megabyte a second */
+constexpr std::size_t TELEMETRY_BLOCKS = 12;
 /** @brief The places of the records of descriptions kept the same way */
 constexpr std::size_t DESCRIPTION_SLOTS = 4;
-/** @brief The time between two publications of the counters of datalink */
+/** @brief The time between two publications of the counters of datalink and of the processor */
 constexpr TickType_t COUNTERS_PERIOD = pdMS_TO_TICKS(100);
 /** @brief The publications of the counters between two looks at the frames of the ESC lost, those
  * of a second: a warning at each one, in a fault that lasts, would fill the lines kept */
 constexpr std::uint32_t BEATS_PER_LOOK = pdMS_TO_TICKS(1000) / COUNTERS_PERIOD;
 static_assert(BEATS_PER_LOOK > 0);
+
+/** @brief The tasks whose share of the processor is published: every one that runs, by the name it
+ *         is started with; the idle one, by that of FreeRTOSConfig.h */
+constexpr std::array<const char *, 11> TASKS{"timers",
+                                             "imu",
+                                             "attitude",
+                                             "datalink",
+                                             "rc",
+                                             "baro",
+                                             "power",
+                                             "telemetry",
+                                             "start",
+                                             "led",
+                                             "idle"};
 
 /** @brief The priority of the thread of the timers: the highest, as their calls only post */
 constexpr UBaseType_t TIMERS_PRIORITY = configMAX_PRIORITIES - 1U;
@@ -220,8 +235,7 @@ std::optional<quadrille::datalink::DatalinkManager> datalinkManager;
 quadrille::datalink::ReliableSenderBuffers<1, KEPT_LINES> lines;
 /** @brief Made by the start-up task, once datalink is started */
 std::optional<quadrille::diag::GroundLogSink> groundSink;
-quadrille::datalink::ReliableSenderBuffers<1, TELEMETRY_SLOTS> sampleSlots;
-quadrille::telemetry::SampleQueueBuffers<TELEMETRY_QUEUE_SIZE> sampleQueues;
+quadrille::datalink::BulkBuffers<TELEMETRY_BLOCKS, 0> sampleBlocks;
 quadrille::datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> descriptionSlots;
 act::ao::ActiveObject<quadrille::telemetry::TelemetryEvent,
                       quadrille::telemetry::TelemetryManager::QUEUE_CAPACITY>
@@ -229,9 +243,13 @@ act::ao::ActiveObject<quadrille::telemetry::TelemetryEvent,
 act::os::ThreadStack<TELEMETRY_STACK_BYTES> telemetryStack;
 quadrille::datalink::ReliableReceiverBuffers<NODES> configStreams;
 /** @brief Made by the start-up task, once the sink of the ground is added */
+std::optional<quadrille::datalink::BulkLane> samples;
 std::optional<quadrille::telemetry::DatalinkTelemetryUplink> uplink;
 std::optional<quadrille::telemetry::TelemetryManager> telemetryManager;
 std::optional<quadrille::telemetry::DatalinkTelemetry> datalinkTelemetry;
+std::optional<quadrille::telemetry::ProcessorTelemetry> processorTelemetry;
+/** @brief The tasks of TASKS, found once they are started; null, one that is not */
+std::array<TaskHandle_t, TASKS.size()> taskHandles{};
 std::optional<quadrille::telemetry::TelemetryConfigReceiver> configReceiver;
 quadrille::esc::Tim3DshotBackend escBackend;
 static_assert(0 < quadrille::esc::EscReportLine::RECEIVE_RING_SIZE &&
@@ -314,7 +332,7 @@ StaticTask_t startTaskBuffer{};
 
 /** @brief The one link of the board: the UART towards the gateway of the Wi-Fi module */
 const std::array<quadrille::datalink::LinkConfig, 1> links{
-    {{.link = &uartLink, .timing = quadrille::datalink::UART_TIMING}}};
+    {{.link = &uartLink, .bulk = &uartLink, .timing = quadrille::datalink::UART_TIMING}}};
 
 /** @brief What startComponents() answers */
 enum class StartComponentsResult : std::uint8_t
@@ -514,18 +532,18 @@ void startProgram()
         return;
     }
 
-    // The telemetry: its records go to the backend through two senders, and its configuration
-    // comes back through a receiver.
+    // The telemetry: its samples go to the backend by the bulk lane, its descriptions through a
+    // sender, and its configuration comes back through a receiver.
     quadrille::telemetry::DatalinkTelemetryUplink &telemetryUplink =
-        uplink.emplace(datalink, sampleSlots.storage(), descriptionSlots.storage());
-    quadrille::telemetry::TelemetryManager &telemetry =
-        telemetryManager.emplace(clocks,
-                                 diagManager,
-                                 telemetryThread,
-                                 telemetryUplink,
-                                 sampleQueues.storage(),
-                                 self.start,
-                                 TELEMETRY_SLOTS);
+        uplink.emplace(datalink,
+                       samples.emplace(datalink, sampleBlocks.storage()),
+                       descriptionSlots.storage());
+    quadrille::telemetry::TelemetryManager &telemetry = telemetryManager.emplace(clocks,
+                                                                                 diagManager,
+                                                                                 telemetryThread,
+                                                                                 telemetryUplink,
+                                                                                 self.start,
+                                                                                 TELEMETRY_BLOCKS);
     if (!telemetry.init())
     {
         datalink.stop();
@@ -538,6 +556,7 @@ void startProgram()
         {.name = "telemetry", .priority = TELEMETRY_PRIORITY, .stack = telemetryStack});
     // The groups are made before the configuration can come, which refuses a group made after.
     datalinkTelemetry.emplace(telemetry.root(), links.size());
+    processorTelemetry.emplace(telemetry.root(), TASKS);
     const StartComponentsResult started = startComponents(telemetry.root());
     // Without power, only the voltage is missing: the rest is sent.
     if (started != StartComponentsResult::OK && started != StartComponentsResult::NO_POWER)
@@ -546,6 +565,7 @@ void startProgram()
         logger.error() << "the configuration of telemetry is not received: no telemetry is sent";
         return;
     }
+    std::ranges::transform(TASKS, taskHandles.begin(), &xTaskGetHandle);
     configReceiver.emplace(datalink, telemetry, diagManager, configStreams.streams());
     logger.info() << "flight-controller-board started, identity "
                   << quadrille::datalink::NodeIdText{self.id}.text();
@@ -555,14 +575,30 @@ void startProgram()
 void publishCounters()
 {
     if (!datalinkTelemetry.has_value() || !datalinkManager.has_value() || !groundSink.has_value() ||
-        !uplink.has_value())
+        !samples.has_value())
     {
         return;
     }
     datalinkTelemetry->publish(clocks.logical.now(),
                                datalinkManager->counters(),
                                groundSink->counters(),
-                               uplink->samplesCounters());
+                               samples->counters());
+}
+
+/** @brief Publish what each task took of the processor, once telemetry is started */
+void publishProcessor()
+{
+    if (!processorTelemetry.has_value())
+    {
+        return;
+    }
+    // Read one after the other, not at one instant: a switch in between moves a few microseconds
+    // from a task to another.
+    std::array<std::uint32_t, TASKS.size()> runTimes{};
+    std::ranges::transform(taskHandles, runTimes.begin(), [](TaskHandle_t task) {
+        return task == nullptr ? 0U : ulTaskGetRunTimeCounter(task);
+    });
+    processorTelemetry->publish(clocks.logical.now(), portGET_RUN_TIME_COUNTER_VALUE(), runTimes);
 }
 
 /** @brief Log how many frames of the ESC were lost since the start, late ones and errors of the
@@ -588,8 +624,8 @@ void followLostFrames()
 }
 
 /** @brief The start-up task: starts the program (startProgram()), then, for ever, publishes the
- *         counters of datalink and, once a second, follows the frames of the ESC lost, while the
- *         threads of the objects and of the timers run */
+ *         counters of datalink and of the processor and, once a second, follows the frames of the
+ * ESC lost, while the threads of the objects and of the timers run */
 void startTask(void * /*unused*/)
 {
     startProgram();
@@ -598,6 +634,7 @@ void startTask(void * /*unused*/)
     {
         vTaskDelay(COUNTERS_PERIOD);
         publishCounters();
+        publishProcessor();
         ++beats;
         if (beats % BEATS_PER_LOOK == 0)
         {

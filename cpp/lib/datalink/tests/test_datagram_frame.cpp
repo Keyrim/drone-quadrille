@@ -20,16 +20,16 @@ namespace
     constexpr Neighbour NEIGHBOUR_B = 0xB;
     constexpr std::uint8_t FORMAT = framing::DATAGRAM_FORMAT;
     constexpr std::uint8_t OLD_FORMAT = 0x08;
-    constexpr std::size_t FIVE_BLOCKS = 5;
-    constexpr std::size_t ABOVE_FIVE_BLOCKS_SIZE = 1400;
+    constexpr std::size_t FIVE_FRAMES = 5;
+    constexpr std::size_t ABOVE_FIVE_FRAMES_SIZE = 1400;
 
     using Bytes = std::vector<std::uint8_t>;
 
-    // Cuts a datagram; returns the verdict and gives the blocks it called with.
-    framing::CutResult cut(const Bytes &datagram, std::vector<Bytes> &blocks)
+    // Cuts a datagram; returns the verdict and gives the frames it called with.
+    framing::CutResult cut(const Bytes &datagram, std::vector<Bytes> &frames)
     {
-        return framing::cutDatagram(datagram, [&blocks](std::span<const std::uint8_t> block) {
-            blocks.emplace_back(block.begin(), block.end());
+        return framing::cutDatagram(datagram, [&frames](std::span<const std::uint8_t> frame) {
+            frames.emplace_back(frame.begin(), frame.end());
         });
     }
 
@@ -37,12 +37,12 @@ namespace
     void expectRefused(const Bytes &datagram,
                        framing::CutResult reason = framing::CutResult::MALFORMED)
     {
-        std::vector<Bytes> blocks;
-        EXPECT_EQ(cut(datagram, blocks), reason);
-        EXPECT_TRUE(blocks.empty());
+        std::vector<Bytes> frames;
+        EXPECT_EQ(cut(datagram, frames), reason);
+        EXPECT_TRUE(frames.empty());
     }
 
-    TEST(DatagramFrame, TwoBlocksPackedAreCutInOrder)
+    TEST(DatagramFrame, TwoFramesPackedAreCutInOrder)
     {
         DatagramPacker packer(UDP_DATAGRAM_SIZE);
         const Bytes first{1, 2, 3};
@@ -50,42 +50,42 @@ namespace
         packer.append(NEIGHBOUR_A, first);
         packer.append(NEIGHBOUR_A, second);
 
-        EXPECT_EQ(packer.blocks(), 2U);
+        EXPECT_EQ(packer.frames(), 2U);
         EXPECT_EQ(packer.destination(), NEIGHBOUR_A);
         const auto bytes = packer.bytes();
         EXPECT_EQ(Bytes(bytes.begin(), bytes.end()), (Bytes{FORMAT, 3, 1, 2, 3, 1, 4}));
 
-        std::vector<Bytes> blocks;
-        EXPECT_EQ(cut(Bytes(bytes.begin(), bytes.end()), blocks), framing::CutResult::OK);
-        ASSERT_EQ(blocks.size(), 2U);
-        EXPECT_EQ(blocks[0], first);
-        EXPECT_EQ(blocks[1], second);
+        std::vector<Bytes> frames;
+        EXPECT_EQ(cut(Bytes(bytes.begin(), bytes.end()), frames), framing::CutResult::OK);
+        ASSERT_EQ(frames.size(), 2U);
+        EXPECT_EQ(frames[0], first);
+        EXPECT_EQ(frames[1], second);
     }
 
-    TEST(DatagramFrame, ABlockOfTheLargestSizeFitsInOneBlockDatagram)
+    TEST(DatagramFrame, AFrameOfTheLargestSizeFitsInOneFrameDatagram)
     {
-        DatagramPacker packer(ONE_BLOCK_DATAGRAM_SIZE);
-        const Bytes block(BLOCK_SIZE, 0x55);
-        ASSERT_TRUE(packer.fits(NEIGHBOUR_A, BLOCK_SIZE));
-        packer.append(NEIGHBOUR_A, block);
+        DatagramPacker packer(ONE_FRAME_DATAGRAM_SIZE);
+        const Bytes frame(FRAME_SIZE, 0x55);
+        ASSERT_TRUE(packer.fits(NEIGHBOUR_A, FRAME_SIZE));
+        packer.append(NEIGHBOUR_A, frame);
 
         EXPECT_FALSE(packer.fits(NEIGHBOUR_A, 1));
-        EXPECT_EQ(packer.bytes().size(), ONE_BLOCK_DATAGRAM_SIZE);
+        EXPECT_EQ(packer.bytes().size(), ONE_FRAME_DATAGRAM_SIZE);
     }
 
-    TEST(DatagramFrame, TwoSmallBlocksDoNotShareAOneBlockDatagram)
+    TEST(DatagramFrame, TwoSmallFramesDoNotShareAOneFrameDatagram)
     {
-        DatagramPacker packer(ONE_BLOCK_DATAGRAM_SIZE);
+        DatagramPacker packer(ONE_FRAME_DATAGRAM_SIZE);
         ASSERT_TRUE(packer.fits(NEIGHBOUR_A, 1));
         packer.append(NEIGHBOUR_A, Bytes{1});
 
-        // One block per datagram, whatever its size, though the bytes would have room.
+        // One frame per datagram, whatever its size, though the bytes would have room.
         EXPECT_FALSE(packer.fits(NEIGHBOUR_A, 1));
     }
 
-    TEST(DatagramFrame, TwoSmallBlocksShareADatagramOfOneByteMore)
+    TEST(DatagramFrame, TwoSmallFramesShareADatagramOfOneByteMore)
     {
-        DatagramPacker packer(ONE_BLOCK_DATAGRAM_SIZE + 1);
+        DatagramPacker packer(ONE_FRAME_DATAGRAM_SIZE + 1);
         packer.append(NEIGHBOUR_A, Bytes{1});
 
         // Any other size packs by bytes.
@@ -104,16 +104,16 @@ namespace
     TEST(DatagramFrame, TheDatagramIsFullAtItsSize)
     {
         DatagramPacker packer(UDP_DATAGRAM_SIZE);
-        const Bytes block(BLOCK_SIZE, 0x11);
-        for (std::size_t i = 0; i < FIVE_BLOCKS; ++i)
+        const Bytes frame(FRAME_SIZE, 0x11);
+        for (std::size_t i = 0; i < FIVE_FRAMES; ++i)
         {
-            ASSERT_TRUE(packer.fits(NEIGHBOUR_A, BLOCK_SIZE));
-            packer.append(NEIGHBOUR_A, block);
+            ASSERT_TRUE(packer.fits(NEIGHBOUR_A, FRAME_SIZE));
+            packer.append(NEIGHBOUR_A, frame);
         }
 
-        EXPECT_EQ(packer.bytes().size(), 1 + (FIVE_BLOCKS * (BLOCK_SIZE + 1)));
-        EXPECT_FALSE(packer.fits(NEIGHBOUR_A, BLOCK_SIZE));
-        EXPECT_LE(packer.bytes().size(), ABOVE_FIVE_BLOCKS_SIZE);
+        EXPECT_EQ(packer.bytes().size(), 1 + (FIVE_FRAMES * (FRAME_SIZE + 1)));
+        EXPECT_FALSE(packer.fits(NEIGHBOUR_A, FRAME_SIZE));
+        EXPECT_LE(packer.bytes().size(), ABOVE_FIVE_FRAMES_SIZE);
     }
 
     TEST(DatagramFrame, ClearEmptiesThePacker)
@@ -139,14 +139,14 @@ namespace
         expectRefused({FORMAT, 1, 1, 0});
     }
 
-    TEST(DatagramFrame, ALengthPastABlockIsRefused)
+    TEST(DatagramFrame, ALengthPastAFrameIsRefused)
     {
-        Bytes datagram{FORMAT, static_cast<std::uint8_t>(BLOCK_SIZE + 1)};
-        datagram.resize(datagram.size() + BLOCK_SIZE + 1, 0);
+        Bytes datagram{FORMAT, static_cast<std::uint8_t>(FRAME_SIZE + 1)};
+        datagram.resize(datagram.size() + FRAME_SIZE + 1, 0);
         expectRefused(datagram);
     }
 
-    TEST(DatagramFrame, ACutBlockIsRefused)
+    TEST(DatagramFrame, ACutFrameIsRefused)
     {
         expectRefused({FORMAT, 3, 1, 2, 3, 2, 4});
     }
@@ -156,21 +156,21 @@ namespace
         expectRefused({FORMAT});
     }
 
-    TEST(DatagramFrame, ADatagramOfOneBlockIsWrittenAndCut)
+    TEST(DatagramFrame, ADatagramOfOneFrameIsWrittenAndCut)
     {
-        std::array<std::uint8_t, ONE_BLOCK_DATAGRAM_SIZE> storage{};
-        const Bytes block{9, 8, 7};
-        const auto datagram = framing::datagramOfOne(block, storage);
+        std::array<std::uint8_t, ONE_FRAME_DATAGRAM_SIZE> storage{};
+        const Bytes frame{9, 8, 7};
+        const auto datagram = framing::datagramOfOne(frame, storage);
 
         EXPECT_EQ(Bytes(datagram.begin(), datagram.end()), (Bytes{FORMAT, 3, 9, 8, 7}));
 
-        const Bytes largest(BLOCK_SIZE, 0x66);
+        const Bytes largest(FRAME_SIZE, 0x66);
         const auto full = framing::datagramOfOne(largest, storage);
-        EXPECT_EQ(full.size(), ONE_BLOCK_DATAGRAM_SIZE);
-        std::vector<Bytes> blocks;
-        EXPECT_EQ(cut(Bytes(full.begin(), full.end()), blocks), framing::CutResult::OK);
-        ASSERT_EQ(blocks.size(), 1U);
-        EXPECT_EQ(blocks[0], largest);
+        EXPECT_EQ(full.size(), ONE_FRAME_DATAGRAM_SIZE);
+        std::vector<Bytes> frames;
+        EXPECT_EQ(cut(Bytes(full.begin(), full.end()), frames), framing::CutResult::OK);
+        ASSERT_EQ(frames.size(), 1U);
+        EXPECT_EQ(frames[0], largest);
     }
 
 #ifdef NDEBUG
@@ -180,19 +180,19 @@ namespace
     {
         // Past UDP_DATAGRAM_SIZE the buffer would overflow: the size is brought back to it.
         DatagramPacker large(UDP_DATAGRAM_SIZE + 1000);
-        const Bytes block(BLOCK_SIZE, 0x22);
+        const Bytes frame(FRAME_SIZE, 0x22);
         std::size_t appended = 0;
-        while (large.fits(NEIGHBOUR_A, BLOCK_SIZE))
+        while (large.fits(NEIGHBOUR_A, FRAME_SIZE))
         {
-            large.append(NEIGHBOUR_A, block);
+            large.append(NEIGHBOUR_A, frame);
             ++appended;
         }
         EXPECT_LE(large.bytes().size(), UDP_DATAGRAM_SIZE);
-        EXPECT_EQ(appended, FIVE_BLOCKS);
+        EXPECT_EQ(appended, FIVE_FRAMES);
 
-        // Under one block, a block would not fit: the size is brought up to it.
+        // Under one frame, a frame would not fit: the size is brought up to it.
         DatagramPacker small(1);
-        EXPECT_TRUE(small.fits(NEIGHBOUR_A, BLOCK_SIZE));
+        EXPECT_TRUE(small.fits(NEIGHBOUR_A, FRAME_SIZE));
     }
 #endif
 

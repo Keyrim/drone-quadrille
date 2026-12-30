@@ -21,7 +21,9 @@
 #include <act_ao/abs_active_object.hpp>
 #include <act_ao/abs_active_object_handler.hpp>
 #include <act_foundation/services/abs_manager.hpp>
+#include <act_os/clock.hpp>
 #include <act_os/critical_section.hpp>
+#include <act_timer/abs_timer_manager.hpp>
 #include <act_timer/timer.hpp>
 
 #include <atomic>
@@ -259,6 +261,13 @@ class AttitudeManager : public act::foundation::AbsManager,
      */
     void publish(const AttitudeData &data, const Asked &asked);
 
+    /**
+     * @brief Publish what is inside the loop at an attitude READY: the orientation, the offset
+     *        learnt, the terms of the control, and the times of the turn
+     * @param data The attitude, which has its orientation
+     */
+    void publishInside(const AttitudeData &data);
+
     /** @return The deposits since the last call, which are not given again */
     [[nodiscard]] Deposits takeDeposits();
 
@@ -266,6 +275,7 @@ class AttitudeManager : public act::foundation::AbsManager,
     [[nodiscard]] Setpoint lastSetpoint() const;
 
   private:
+    act::timer::AbsTimerManager &m_logical; ///< Read for the latency of a turn only
     motor::MotorManager &m_motor;
     act::ao::AbsActiveObject<AttitudeEvent> &m_events;
     AbsAttitudeListener &m_listener;
@@ -274,6 +284,10 @@ class AttitudeManager : public act::foundation::AbsManager,
     /** @brief What the estimator told in the turn that runs, if anything */
     std::optional<AttitudeData> m_told;
     motor::MotorThrusts m_thrusts; ///< Those of the last turn; stops before the first
+    /** @brief The time of the last attitude published; none unless it was READY */
+    std::optional<act::os::Clock::time_point> m_lastPublished;
+    /** @brief From the sample of the turn to its thrusts, when the group of the times is on */
+    act::os::Clock::duration m_latency{};
 
     telemetry::TelemetryNode m_node;           ///< `attitude`, above the groups
     telemetry::TelemetryGroup m_angles;        ///< The orientation, as angles
@@ -282,6 +296,10 @@ class AttitudeManager : public act::foundation::AbsManager,
     telemetry::TelemetryGroup m_thrustsGroup;  ///< What motor is given
     telemetry::TelemetryNode m_wanted;         ///< `wanted`, above the group
     telemetry::TelemetryGroup m_wantedAngles;  ///< The angles asked, in angle only
+    telemetry::TelemetryGroup m_orientation;   ///< The orientation, as the quaternion
+    telemetry::TelemetryGroup m_offset;        ///< The offset of the gyroscope learnt
+    telemetry::TelemetryGroup m_control;       ///< The terms of the control
+    telemetry::TelemetryGroup m_loop;          ///< The times of the turns
     std::optional<ObservedAngles> m_observed;  ///< With an observed filter only
 
     /** @brief Held to write or take the deposits, the setpoint and the last attitude, for a copy

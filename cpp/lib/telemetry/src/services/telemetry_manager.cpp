@@ -5,13 +5,10 @@
 #include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/constants/telemetry_timings.hpp"
 #include "telemetry/models/channel_spec.hpp"
-#include "telemetry/models/queued_sample.hpp"
 #include "telemetry/models/rate_entry.hpp"
-#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/models/telemetry_stats.hpp"
 #include "telemetry/services/abs_telemetry_uplink.hpp"
 #include "telemetry/services/config_assembler.hpp"
-#include "telemetry/services/sample_queue.hpp"
 #include "telemetry/services/telemetry_group.hpp"
 #include "telemetry/services/telemetry_node.hpp"
 #include "telemetry/types/telemetry_event.hpp"
@@ -66,20 +63,17 @@ TelemetryManager::TelemetryManager(time::Clocks clocks,
                                    diag::DiagManager &diag,
                                    act::ao::AbsActiveObject<TelemetryEvent> &events,
                                    AbsTelemetryUplink &uplink,
-                                   SampleQueueStorage queues,
                                    std::uint32_t start,
-                                   std::size_t sampleSlots)
+                                   std::size_t sampleBlocks)
     : m_clocks(clocks),
       m_events(events),
       m_uplink(uplink),
       m_logger(diag.createLogger("telemetry")),
       m_start(start),
-      m_sampleSlots(sampleSlots),
+      m_sampleBlocks(sampleBlocks),
       m_tree(m_logger, *this, m_mutex),
-      m_queues{SampleQueue{queues.first}, SampleQueue{queues.second}},
       m_tick(clocks.system, [this](act::timer::Timer::StartId start) { postPassDue(start); })
 {
-    m_packer.begin(m_start, 0);
 }
 
 bool TelemetryManager::init()
@@ -140,7 +134,7 @@ TelemetryStats TelemetryManager::stats() const
 
 void TelemetryManager::postPassDue(act::timer::Timer::StartId start)
 {
-    // A wake-up: one at most waits, and the pass packs whatever came meanwhile.
+    // A wake-up: one at most waits, and the pass sends whatever is due when it runs.
     if (m_passDueWaits.exchange(true, std::memory_order_acq_rel))
     {
         return;
@@ -175,7 +169,7 @@ void TelemetryManager::take(const TelemetryStart & /*start*/)
 
 void TelemetryManager::take(const TelemetryPassDue &passDue)
 {
-    // Cleared first: a pass due from now on is posted, and packs what comes after this one.
+    // Cleared first: a pass due from now on is posted, and sends what comes due after this one.
     m_passDueWaits.exchange(false, std::memory_order_acq_rel);
     // A call that a pass of the timers had taken when the timer was stopped or started again.
     if (!m_tick.isCurrent(passDue.start))
@@ -193,24 +187,42 @@ void TelemetryManager::take(const TelemetryConfigWhole & /*whole*/)
     pass();
 }
 
-std::span<std::int16_t> TelemetryManager::reserve(act::os::Clock::time_point time,
-                                                  std::uint8_t group,
-                                                  std::uint8_t channels)
+std::span<std::byte> TelemetryManager::reserve(act::os::Clock::time_point time,
+                                               std::uint8_t group,
+                                               std::uint8_t channels)
 {
-    const std::span<std::int16_t> counts = m_queues.at(m_filling).add(time, group, channels);
-    if (counts.empty())
+    if (m_packer.isOpen())
     {
-        ++m_stats.queueDropped;
-        ++m_stats.samplesLost;
-        ++m_pendingLost;
+        const std::span<std::byte> counts = m_packer.add(time, group, channels);
+        if (!counts.empty())
+        {
+            return counts;
+        }
+        sealBlock();
     }
-    return counts;
+    const std::span<std::uint8_t> place = m_uplink.openBlock();
+    if (place.empty())
+    {
+        countLost(1);
+        return {};
+    }
+    m_packer.open(place, {.start = m_start, .config = m_config, .lost = m_pendingLost});
+    m_pendingLost = 0;
+    m_blockOpenedAt = m_clocks.system.now();
+    return m_packer.add(time, group, channels);
 }
 
 void TelemetryManager::countLost(std::uint32_t samples)
 {
     m_stats.samplesLost += samples;
     m_pendingLost += samples;
+    m_lostUnreported += samples;
+}
+
+void TelemetryManager::sealBlock()
+{
+    m_uplink.sealBlock(m_packer.close());
+    ++m_stats.blocksSent;
 }
 
 bool TelemetryManager::takeWholeConfig()
@@ -241,35 +253,25 @@ void TelemetryManager::pass()
     {
         m_tree.planRates({m_applying.entries.data(), m_applying.count}, m_plan);
     }
-    // The new rates and the swap of the queues are one hold of the lock: each sample queued is
-    // in the queue of the configuration whose rates kept it.
-    std::size_t packing = 0;
     {
+        // The new rates and the end of the block are one hold of the lock: a block never mixes two
+        // configurations, and has the number of the one whose rates kept its samples.
         const std::lock_guard lock{m_mutex};
+        const bool isDue =
+            !m_uplink.isBehind() && m_clocks.system.now() - m_blockOpenedAt >= FLUSH_PERIOD;
+        if (m_packer.isOpen() && (hasConfig || isDue))
+        {
+            sealBlock();
+        }
         if (hasConfig)
         {
             m_tree.commitRates(m_plan);
+            numberConfig();
         }
-        packing = m_filling;
-        m_filling = 1 - m_filling;
-        m_lostCarry += m_pendingLost;
-        m_lostUnreported += m_pendingLost;
-        m_pendingLost = 0;
     }
-    packQueue(packing);
     if (hasConfig)
     {
-        // A record never mixes two configurations: the rows of the old one go first
-        if (!m_packer.empty())
-        {
-            sendRecord();
-        }
         startConfig();
-    }
-    else if (!m_packer.empty() && m_firstSampleAt.has_value() &&
-             m_clocks.system.now() - *m_firstSampleAt >= FLUSH_PERIOD)
-    {
-        sendRecord();
     }
     if (m_configured)
     {
@@ -278,7 +280,7 @@ void TelemetryManager::pass()
     reportLost();
 }
 
-void TelemetryManager::startConfig()
+void TelemetryManager::numberConfig()
 {
     // The first configuration is number 1, whatever it turns on; then one more for each that
     // changes a rate
@@ -291,11 +293,11 @@ void TelemetryManager::startConfig()
         ++m_config;
     }
     m_configured = true;
-    {
-        const std::lock_guard lock{m_mutex};
-        m_stats.config = m_config;
-    }
-    m_packer.begin(m_start, m_config);
+    m_stats.config = m_config;
+}
+
+void TelemetryManager::startConfig()
+{
     m_describeNext = 0;
     m_describeFirst = 0;
     logConfig();
@@ -328,7 +330,7 @@ void TelemetryManager::logConfig()
                                  .index = static_cast<std::uint8_t>(index)};
         ++on;
     }
-    const std::optional<float> held = estimateSecondsHeld({loads.data(), on}, m_sampleSlots);
+    const std::optional<float> held = estimateSecondsHeld({loads.data(), on}, m_sampleBlocks);
     if (held.has_value())
     {
         m_logger.info() << "config " << m_config << " holds about " << *held << " s of a cut";
@@ -337,65 +339,6 @@ void TelemetryManager::logConfig()
     {
         m_logger.info() << "config " << m_config << ": no group on";
     }
-}
-
-void TelemetryManager::packQueue(std::size_t queue)
-{
-    SampleQueue &packing = m_queues.at(queue);
-    std::size_t position = 0;
-    while (const std::optional<QueuedSample> sample = packing.next(position))
-    {
-        pack(*sample);
-    }
-    packing.clear();
-}
-
-void TelemetryManager::pack(const QueuedSample &sample)
-{
-    const bool wasEmpty = m_packer.empty();
-    if (m_packer.add(sample) == SamplesPacker::AddResult::FULL)
-    {
-        sendRecord();
-        const SamplesPacker::AddResult again = m_packer.add(sample);
-        static_cast<void>(again); // an empty record always takes a sample
-        m_firstSampleAt = m_clocks.system.now();
-    }
-    else if (wasEmpty)
-    {
-        m_firstSampleAt = m_clocks.system.now();
-    }
-}
-
-void TelemetryManager::sendRecord()
-{
-    const std::uint32_t samples = m_packer.samples();
-    const telemetry_Samples &record = m_packer.finish(m_lostCarry);
-    const act::os::Clock::time_point before = m_clocks.system.now();
-    const AbsTelemetryUplink::SendResult result = m_uplink.sendSamples(record);
-    const act::os::Clock::duration took = m_clocks.system.now() - before;
-    {
-        const std::lock_guard lock{m_mutex};
-        m_stats.longestSend = std::max(m_stats.longestSend, took);
-        if (result == AbsTelemetryUplink::SendResult::OK)
-        {
-            ++m_stats.recordsSent;
-        }
-        else
-        {
-            m_stats.samplesLost += samples;
-        }
-    }
-    if (result == AbsTelemetryUplink::SendResult::OK)
-    {
-        m_lostCarry = 0;
-    }
-    else
-    {
-        m_lostCarry += samples;
-        m_lostUnreported += samples;
-    }
-    m_firstSampleAt.reset();
-    m_packer.begin(m_start, m_config);
 }
 
 void TelemetryManager::sendDescriptions()
@@ -456,18 +399,22 @@ bool TelemetryManager::describe(std::size_t index, std::size_t first, telemetry_
 
 void TelemetryManager::reportLost()
 {
-    if (m_lostUnreported == 0)
-    {
-        return;
-    }
     const act::os::Clock::time_point now = m_clocks.system.now();
     if (m_lastLostWarning.has_value() && now - *m_lastLostWarning < LOST_WARNING_PERIOD)
     {
         return;
     }
-    m_logger.warning() << m_lostUnreported << " samples lost";
-    m_lostUnreported = 0;
-    m_lastLostWarning = now;
+    std::uint32_t lost = 0;
+    {
+        const std::lock_guard lock{m_mutex};
+        lost = m_lostUnreported;
+        m_lostUnreported = 0;
+    }
+    if (lost != 0)
+    {
+        m_logger.warning() << lost << " samples lost";
+        m_lastLostWarning = now;
+    }
 }
 
 } // namespace quadrille::telemetry

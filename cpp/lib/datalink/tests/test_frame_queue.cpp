@@ -56,11 +56,11 @@ namespace
         EXPECT_EQ(queue.push(FROM, bytes), FrameQueue::PushResult::OK);
     }
 
-    TEST(FrameQueue, RefusesAFrameLongerThanABlock)
+    TEST(FrameQueue, RefusesMoreBytesThanFrameSize)
     {
         std::array<Frame, 1> frames{};
         FrameQueue queue{frames};
-        const std::vector<std::uint8_t> tooLong(BLOCK_SIZE + 1, 0);
+        const std::vector<std::uint8_t> tooLong(FRAME_SIZE + 1, 0);
 
         EXPECT_EQ(queue.push(FROM, tooLong), FrameQueue::PushResult::TOO_LARGE);
         EXPECT_FALSE(queue.pop().has_value());

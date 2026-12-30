@@ -55,6 +55,16 @@ class AbsUartPort
      */
     [[nodiscard]] virtual SendResult send(std::span<const std::uint8_t> bytes) = 0;
 
+    /**
+     * @brief Queues bytes to send, all or none, without copying the long part of them
+     * @param head The bytes that go first, copied; may be empty
+     * @param run The bytes that follow, left in place, not empty: they must stay where they are
+     *            until they are sent. Written meanwhile, they are sent as they then are.
+     * @return OK if they are all queued, FAILED otherwise
+     */
+    [[nodiscard]] virtual SendResult sendInPlace(std::span<const std::uint8_t> head,
+                                                 std::span<const std::uint8_t> run) = 0;
+
     /** @brief Tells what the line counted since the start */
     [[nodiscard]] virtual UartCounters counters() const = 0;
 };

@@ -23,8 +23,9 @@
 #include <optional>
 #include <span>
 
-// What the speed test of a link computes: its records, their frames on the line, the throughput
-// and its share of the theoretical, in integers only, so that a board prints them with no float.
+// What the speed test of a link computes: its records, their encoded frames on the line, the
+// throughput and its share of the theoretical, in integers only, so that a board prints them with
+// no float.
 
 namespace quadrille::datalink::speed
 {
@@ -81,11 +82,11 @@ static_assert(datalink_test_TestSpeed_size == RELIABLE_PAYLOAD_SIZE,
 
 /**
  * @brief Get the theoretical throughput of a line: the bytes of the records it carries back to
- *        back, RELIABLE_PAYLOAD_SIZE in each frame
+ *        back, RELIABLE_PAYLOAD_SIZE in each encoded frame
  * @param baud The baud rate of the line, in 8N1
- * @param frameBytes The bytes of the frame of a record on the line (recordFrameBytes())
+ * @param frameBytes The bytes of the encoded frame of a record on the line (recordFrameBytes())
  * @return `baud / 10 x RELIABLE_PAYLOAD_SIZE / frameBytes`, in bytes per second, rounded down; 0
- *         for a frame of 0 bytes
+ *         for an encoded frame of 0 bytes
  */
 [[nodiscard]] inline std::uint32_t theoretical(std::uint32_t baud, std::size_t frameBytes)
 {
@@ -119,14 +120,14 @@ static_assert(datalink_test_TestSpeed_size == RELIABLE_PAYLOAD_SIZE,
 /**
  * @brief Get the bytes on the line of the DATA that carries the last record of a run: the full
  *        message numbered RECORDS - 1, in the record numbered RECORDS, in the envelope to a node,
- *        behind the header of a DATA, framed as on a byte stream
+ *        behind the header of a DATA, encoded as on a byte stream
  * @note Encoded through the codecs of datalink, as a sender does: the size follows any change of
  *       the encodings. The identities and the start number are those of the run: the start number
  *       is a varint, whose size depends on its value.
  * @param source The node that sends the record
  * @param start The start number of that node
  * @param destination The node the record goes to
- * @return The bytes of the frame, its delimiter included; 0 when an encoding fails
+ * @return The bytes of the encoded frame, its delimiter included; 0 when an encoding fails
  */
 [[nodiscard]] inline std::size_t recordFrameBytes(NodeId source,
                                                   std::uint32_t start,
@@ -163,19 +164,20 @@ static_assert(datalink_test_TestSpeed_size == RELIABLE_PAYLOAD_SIZE,
     envelope.payloadSize = stream.bytes_written;
 
     // The DATA: its kind, its id in the window of its neighbour, then the envelope.
-    constexpr std::size_t dataHeaderSize = BLOCK_SIZE - LinkLayer::MAX_ENVELOPE_SIZE;
-    std::array<std::uint8_t, BLOCK_SIZE> block{};
-    block.at(0) = static_cast<std::uint8_t>(LinkKind::DATA);
-    block.at(1) = 0; // the id of the DATA in the window of its neighbour: one byte
+    constexpr std::size_t dataHeaderSize = FRAME_SIZE - LinkLayer::MAX_ENVELOPE_SIZE;
+    std::array<std::uint8_t, FRAME_SIZE> frame{};
+    frame.at(0) = static_cast<std::uint8_t>(LinkKind::DATA);
+    frame.at(1) = 0; // the id of the DATA in the window of its neighbour: one byte
     const std::size_t envelopeSize =
-        codec::encodeEnvelope(envelope, std::span(block).subspan(dataHeaderSize));
+        codec::encodeEnvelope(envelope, std::span(frame).subspan(dataHeaderSize));
     if (envelopeSize == 0)
     {
         return 0;
     }
 
-    std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> frame{};
-    return framing::encodeStreamFrame(std::span(block).first(dataHeaderSize + envelopeSize), frame);
+    std::array<std::uint8_t, framing::STREAM_FRAME_SIZE> encoded{};
+    return framing::encodeStreamFrame(std::span(frame).first(dataHeaderSize + envelopeSize),
+                                      encoded);
 }
 
 } // namespace quadrille::datalink::speed

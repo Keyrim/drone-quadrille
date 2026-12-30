@@ -27,9 +27,10 @@ class AbsI2cListener;
  * the interrupt that sees it, once its STOP is on the bus, which the interrupt waits for, about
  * 2.5 us; a transfer that does not end OK leaves I2C1 reset, so that nothing of it reaches the
  * next.
- * @note I2C1, DMA 1 stream 0, their interrupts and the cycle counter of the DWT belong to this
- *       class: one object, made at start-up, never destroyed, used once init() returned OK. Its
- *       interrupts have the priority of the most urgent that may call FreeRTOS.
+ * @note I2C1, DMA 1 stream 0 and their interrupts belong to this class: one object, made at
+ *       start-up, never destroyed, used once init() returned OK. Its interrupts have the priority
+ *       of the most urgent that may call FreeRTOS. It starts the cycle counter of the DWT and
+ *       reads it, but never writes it: others read it too.
  * @note The state of a transfer is shared by start(), abort(), recover() and the interrupts.
  *       start(), abort() and recover() change it in a critical section of its own, which masks
  *       the interrupts up to the priority of FreeRTOS (BASEPRI): it holds off the interrupts of

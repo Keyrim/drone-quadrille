@@ -76,14 +76,14 @@ namespace
     constexpr std::uint32_t VALUE = 7;
     constexpr std::size_t MESSAGES = 100;
     constexpr std::size_t FLIP_EVERY = 5;
-    constexpr std::size_t GARBAGE_BLOCKS = 200;
+    constexpr std::size_t GARBAGE_FRAMES = 200;
     constexpr std::uint32_t GARBAGE_SEED = 12345;
     constexpr std::uint8_t KIND_UNKNOWN = 0xFF;
     constexpr std::uint8_t NOT_AN_ENVELOPE = 0xFF;
     constexpr std::size_t STRANGER_TRIES = 10;
     constexpr std::size_t LINK_DOWN_SLOTS = 512;
     // From the hop to the ground back up to the last record received. When the gateway runs last,
-    // it drops about every other block it relays (its window to the ground is full), and those come
+    // it drops about every other frame it relays (its window to the ground is full), and those come
     // again after RELIABLE_RETRY: about RELIABLE_WINDOW / 2 records get through per RELIABLE_RETRY,
     // so the 400 records sent in the 4 s from the cut take about 13 s. 15 s holds in both orders;
     // measured: 1.35 s with the gateway before the ground, 11.05 s with it last.
@@ -92,7 +92,7 @@ namespace
     constexpr unsigned BYTE_BITS = 8;
     // The hops flapping: each goes down or up after 1 to FLAP_MAX_TICKS ticks, drawn from
     // FLAP_SEED, for FLAP_TICKS ticks, a record sent every RECORD_EVERY_TICKS; each end loses one
-    // block in LOSE_ONE_IN of the kinds lost.
+    // frame in LOSE_ONE_IN of the kinds lost.
     constexpr std::uint32_t FLAP_SEED = 2026;
     constexpr int FLAP_MAX_TICKS = 60;
     constexpr int FLAP_TICKS = 1000;
@@ -147,12 +147,12 @@ namespace
     /** @brief A HELLO of a version, as a neighbour that starts sends it */
     std::vector<std::uint8_t> helloOf(std::uint8_t version, std::uint32_t start)
     {
-        std::vector<std::uint8_t> block{static_cast<std::uint8_t>(LinkKind::HELLO), version};
+        std::vector<std::uint8_t> frame{static_cast<std::uint8_t>(LinkKind::HELLO), version};
         for (std::size_t i = START_BYTES; i > 0; --i)
         {
-            block.push_back(static_cast<std::uint8_t>(start >> ((i - 1) * BYTE_BITS)));
+            frame.push_back(static_cast<std::uint8_t>(start >> ((i - 1) * BYTE_BITS)));
         }
-        return block;
+        return frame;
     }
 
     /** @brief The DATA_NO_ACK of an envelope of a node to the node `to`, its payload given */
@@ -168,12 +168,12 @@ namespace
         std::ranges::copy(payload, envelope.payload.begin());
         envelope.payloadSize = payload.size();
 
-        std::vector<std::uint8_t> block(BLOCK_SIZE);
-        block.front() = static_cast<std::uint8_t>(LinkKind::DATA_NO_ACK);
-        const std::size_t size = codec::encodeEnvelope(envelope, std::span(block).subspan(1));
+        std::vector<std::uint8_t> frame(FRAME_SIZE);
+        frame.front() = static_cast<std::uint8_t>(LinkKind::DATA_NO_ACK);
+        const std::size_t size = codec::encodeEnvelope(envelope, std::span(frame).subspan(1));
         EXPECT_GT(size, 0U);
-        block.resize(1 + size);
-        return block;
+        frame.resize(1 + size);
+        return frame;
     }
 
     /** @brief The DATA_NO_ACK of the announcement of a node, of start FIRST_START */
@@ -221,20 +221,20 @@ namespace
             }));
     }
 
-    /** @brief GARBAGE_BLOCKS blocks of random bytes, of random sizes up to BLOCK_SIZE */
-    std::vector<std::vector<std::uint8_t>> garbageBlocks()
+    /** @brief GARBAGE_FRAMES frames of random bytes, of random sizes up to FRAME_SIZE */
+    std::vector<std::vector<std::uint8_t>> garbageFrames()
     {
         // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a fixed seed, so that a failure comes again
         std::mt19937 random{GARBAGE_SEED};
-        std::uniform_int_distribution<std::size_t> size{1, BLOCK_SIZE};
+        std::uniform_int_distribution<std::size_t> size{1, FRAME_SIZE};
         std::uniform_int_distribution<unsigned> byte{0, UINT8_MAX};
-        std::vector<std::vector<std::uint8_t>> blocks(GARBAGE_BLOCKS);
-        for (std::vector<std::uint8_t> &block : blocks)
+        std::vector<std::vector<std::uint8_t>> frames(GARBAGE_FRAMES);
+        for (std::vector<std::uint8_t> &frame : frames)
         {
-            block.resize(size(random));
-            std::ranges::generate(block, [&] { return static_cast<std::uint8_t>(byte(random)); });
+            frame.resize(size(random));
+            std::ranges::generate(frame, [&] { return static_cast<std::uint8_t>(byte(random)); });
         }
-        return blocks;
+        return frames;
     }
 
     /** @brief Writes down the messages of a type a watch gets */
@@ -392,7 +392,7 @@ namespace
         std::vector<std::string> lines;          ///< The lines written
     };
 
-    /** @brief A link that takes the lock of a manager at each block sent or broadcast, then sends
+    /** @brief A link that takes the lock of a manager at each frame sent or broadcast, then sends
      *         it, at each flush, and when its counts are read */
     class LockCheckingLink : public AbsLink
     {
@@ -417,16 +417,16 @@ namespace
             m_link.receivePending();
         }
 
-        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
+        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override
         {
             takeTheLock(manager);
-            return m_link.send(to, block);
+            return m_link.send(to, frame);
         }
 
-        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override
         {
             takeTheLock(manager);
-            return m_link.broadcast(block);
+            return m_link.broadcast(frame);
         }
 
         [[nodiscard]] std::size_t flush() override
@@ -455,7 +455,7 @@ namespace
         std::size_t m_flushes{0};
     };
 
-    /** @brief A link with no thread of its own, as Usart1Link: it keeps the blocks its MemoryLink
+    /** @brief A link with no thread of its own, as Usart1Link: it keeps the frames its MemoryLink
      *         receives, tells its listener that they wait (onReceiveDue()), and gives them only in
      *         receivePending(), which takes the lock of a manager first */
     class PollingLink final : public AbsLink, private AbsLinkListener
@@ -484,20 +484,20 @@ namespace
             ++m_receives;
             while (!m_waiting.empty() && m_listener != nullptr)
             {
-                const auto [from, block] = m_waiting.front();
+                const auto [from, frame] = m_waiting.front();
                 m_waiting.pop_front();
-                m_listener->onFrame(from, block);
+                m_listener->onFrame(from, frame);
             }
         }
 
-        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
+        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override
         {
-            return m_link.send(to, block);
+            return m_link.send(to, frame);
         }
 
-        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override
         {
-            return m_link.broadcast(block);
+            return m_link.broadcast(frame);
         }
 
         [[nodiscard]] std::size_t flush() override
@@ -510,7 +510,7 @@ namespace
             return m_link.counters();
         }
 
-        /** @brief Tell the listener that blocks wait, as the interrupt of a port does */
+        /** @brief Tell the listener that frames wait, as the interrupt of a port does */
         void signal()
         {
             if (m_listener != nullptr)
@@ -525,7 +525,7 @@ namespace
             return m_receives;
         }
 
-        /** @return The blocks received and not given yet */
+        /** @return The frames received and not given yet */
         [[nodiscard]] std::size_t waiting() const
         {
             return m_waiting.size();
@@ -534,14 +534,14 @@ namespace
         const DatalinkManager *manager{nullptr}; ///< The manager whose lock is taken, once made
 
       private:
-        /** @brief Keeps the block, then tells the listener */
+        /** @brief Keeps the frame, then tells the listener */
         void onFrame(Neighbour from, std::span<const std::uint8_t> frame) override
         {
             m_waiting.emplace_back(from, std::vector<std::uint8_t>(frame.begin(), frame.end()));
             signal();
         }
 
-        /** @brief Never called: a MemoryLink gives its blocks from inside a send */
+        /** @brief Never called: a MemoryLink gives its frames from inside a send */
         void onReceiveDue() override
         {
         }
@@ -552,7 +552,7 @@ namespace
         std::size_t m_receives{0};
     };
 
-    /** @brief A link that records, in order, each block it sends or broadcasts and each flush, as
+    /** @brief A link that records, in order, each frame it sends or broadcasts and each flush, as
      *         "send", "broadcast" or "flush", then sends as a MemoryLink */
     class FlushRecordingLink : public AbsLink
     {
@@ -577,16 +577,16 @@ namespace
             m_link.receivePending();
         }
 
-        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> block) override
+        [[nodiscard]] SendResult send(Neighbour to, std::span<const std::uint8_t> frame) override
         {
             m_calls.emplace_back("send");
-            return m_link.send(to, block);
+            return m_link.send(to, frame);
         }
 
-        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> block) override
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> frame) override
         {
             m_calls.emplace_back("broadcast");
-            return m_link.broadcast(block);
+            return m_link.broadcast(frame);
         }
 
         [[nodiscard]] std::size_t flush() override
@@ -617,7 +617,7 @@ namespace
         std::vector<std::string> m_calls;
     };
 
-    /** @brief What a node did, in order: each start and stop of its links, and each block a link
+    /** @brief What a node did, in order: each start and stop of its links, and each frame a link
      *         broadcast, as "start 0" or "broadcast 0" */
     using StartEvents = std::vector<std::string>;
 
@@ -654,12 +654,12 @@ namespace
         }
 
         [[nodiscard]] SendResult send(Neighbour /*to*/,
-                                      std::span<const std::uint8_t> /*block*/) override
+                                      std::span<const std::uint8_t> /*frame*/) override
         {
             return SendResult::OK;
         }
 
-        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> /*block*/) override
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> /*frame*/) override
         {
             m_events.push_back(std::format("broadcast {}", m_index));
             return SendResult::OK;
@@ -809,7 +809,7 @@ namespace
     /** @brief The two ends of a hop */
     using Hop = std::array<MemoryLink *, 2>;
 
-    /** @brief Set both ends of a hop down, losing every block, or up */
+    /** @brief Set both ends of a hop down, losing every frame, or up */
     void setHopDown(const Hop &hop, bool down)
     {
         for (MemoryLink *end : hop)
@@ -818,7 +818,7 @@ namespace
         }
     }
 
-    /** @brief Make each end of the hops lose at random one block in LOSE_ONE_IN of KINDS_LOST,
+    /** @brief Make each end of the hops lose at random one frame in LOSE_ONE_IN of KINDS_LOST,
      *         each end from its own seed; or lose none */
     void loseOnHops(std::span<const Hop> hops, bool lose)
     {
@@ -1076,7 +1076,7 @@ namespace
         newDrone.manager.stop();
     }
 
-    TEST_F(DatalinkFixture, AGarbageBlockIsDroppedAndCounted)
+    TEST_F(DatalinkFixture, AGarbageFrameIsDroppedAndCounted)
     {
         const MessageRecorder<datalink_test_TestNoAck> received{m_ground.manager};
         const MessageRecorder<datalink_test_TestAcked> receivedAcked{m_ground.manager};
@@ -1084,9 +1084,9 @@ namespace
         advance(ANNOUNCE_PERIOD);
         const DatalinkCounters before = m_ground.manager.counters();
 
-        for (const std::vector<std::uint8_t> &block : garbageBlocks())
+        for (const std::vector<std::uint8_t> &frame : garbageFrames())
         {
-            m_ground.link().inject(STRANGER_ADDRESS, block);
+            m_ground.link().inject(STRANGER_ADDRESS, frame);
             advance(TICK_PERIOD);
         }
 
@@ -1101,15 +1101,16 @@ namespace
         EXPECT_EQ(received.values, (std::vector<std::uint32_t>{VALUE}));
     }
 
-    TEST_F(DatalinkFixture, EachBadBlockIsCountedByTheLayerThatCatchesIt)
+    TEST_F(DatalinkFixture, EachBadFrameIsCountedByTheLayerThatCatchesIt)
     {
         const MessageRecorder<datalink_test_TestNoAck> received{m_ground.manager};
         advance(ANNOUNCE_PERIOD);
         const DatalinkCounters before = m_ground.manager.counters();
 
-        // A kind no version knows, a block longer than a block, an envelope that does not decode.
+        // A kind no version knows, a frame longer than FRAME_SIZE, an envelope that does not
+        // decode.
         m_ground.link().inject(STRANGER_ADDRESS, std::vector<std::uint8_t>{KIND_UNKNOWN, 1, 2});
-        m_ground.link().inject(STRANGER_ADDRESS, std::vector<std::uint8_t>(BLOCK_SIZE + 1, 0));
+        m_ground.link().inject(STRANGER_ADDRESS, std::vector<std::uint8_t>(FRAME_SIZE + 1, 0));
         m_ground.link().inject(
             DRONE_ADDRESS,
             std::vector<std::uint8_t>{static_cast<std::uint8_t>(LinkKind::DATA_NO_ACK),
@@ -1521,7 +1522,7 @@ namespace
     TEST_F(DatalinkFixture, TheLogsAndTheLinksAreCalledWithTheLockReleased)
     {
         // A ground whose logs and link take its lock, in place of the one of the fixture: a log or
-        // a block sent with the lock held fails the test.
+        // a frame sent with the lock held fails the test.
         m_ground.manager.stop();
         LockCheckingSink sink;
         diag::DiagManager diag{m_clocks, sink};
@@ -1642,10 +1643,10 @@ namespace
         lockedGround.stop();
     }
 
-    TEST_F(DatalinkFixture, ALinkWithNoThreadGivesItsBlocksInTheTurnsOfTheThread)
+    TEST_F(DatalinkFixture, ALinkWithNoThreadGivesItsFramesInTheTurnsOfTheThread)
     {
-        // A ground whose link gives its blocks only when the thread has it receive, with the lock
-        // released: a block given with the lock held fails the test.
+        // A ground whose link gives its frames only when the thread has it receive, with the lock
+        // released: a frame given with the lock held fails the test.
         m_ground.manager.stop();
         diag::CaptureLogSink sink;
         diag::DiagManager diag{m_clocks, sink};
@@ -1682,7 +1683,7 @@ namespace
         pollingGround.stop();
     }
 
-    TEST_F(DatalinkFixture, BlocksDueAskOneTurnWhichHasEachLinkReceive)
+    TEST_F(DatalinkFixture, FramesDueAskOneTurnWhichHasEachLinkReceive)
     {
         m_ground.manager.stop();
         diag::CaptureLogSink sink;

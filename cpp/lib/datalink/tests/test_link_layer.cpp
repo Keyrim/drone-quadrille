@@ -1,4 +1,4 @@
-#include "block_inbox.hpp"
+#include "frame_inbox.hpp"
 #include "link_layer_pair.hpp"
 #include "memory_link.hpp"
 #include "recording_link_layer_listener.hpp"
@@ -130,7 +130,7 @@ namespace
     };
 
     /**
-     * @brief Gives one block at a time to each side of the pair, until none is left; each side
+     * @brief Gives one frame at a time to each side of the pair, until none is left; each side
      *        sends one envelope to the other as soon as it is up, so that a HELLO coming after it
      *        would fail it
      */
@@ -545,6 +545,20 @@ namespace
         EXPECT_FALSE(pair.b().isUp(A));
     }
 
+    TEST(LinkLayer, ANodeFromBeforeTheBulkLaneIsIncompatible)
+    {
+        // Version 2 knows no bulk block, and drops the bytes of one as malformed.
+        constexpr std::uint8_t BEFORE_THE_BULK_LANE = 2;
+        LinkLayerPair pair;
+        pair.b().start(pair.listenerB, T0);
+
+        pair.linkB.inject(A, beacon(BEFORE_THE_BULK_LANE, A_START));
+        pair.pump(T0);
+
+        EXPECT_EQ(pair.listenerB.kinds(), std::vector<Kind>{Kind::INCOMPATIBLE});
+        EXPECT_FALSE(pair.b().isUp(A));
+    }
+
     TEST(LinkLayer, AKeepaliveGoesOutAfterKeepaliveAfterWithNothingSent)
     {
         LinkLayerPair pair;
@@ -778,15 +792,15 @@ namespace
             MemoryLink::Connect(link, pair.linkB);
         }
 
-        /** @brief Gives the blocks queued for B and for this node, in turn, until none is left */
+        /** @brief Gives the frames queued for B and for this node, in turn, until none is left */
         void pump(LinkLayerPair &pair, SysTime now)
         {
             for (std::size_t given = 0; given < LinkLayerPair::PUMP_LIMIT; ++given)
             {
                 const bool toB = pair.deliverOneToB(now);
                 const bool toSecond = inbox.deliverOne(
-                    [this, now](Neighbour from, std::span<const std::uint8_t> block) {
-                        layer.onBlock(from, block, now);
+                    [this, now](Neighbour from, std::span<const std::uint8_t> frame) {
+                        layer.onFrame(from, frame, now);
                     });
                 if (!toB && !toSecond)
                 {
@@ -808,7 +822,7 @@ namespace
         }
 
         MemoryLink link{SECOND_ADDRESS};
-        BlockInbox inbox;
+        FrameInbox inbox;
         RecordingLinkLayerListener listener;
         std::array<NeighbourEntry, 1> neighbours{};
         std::array<InFlightFrame, 1> inFlight{};
@@ -925,7 +939,7 @@ namespace
         EXPECT_EQ(up.a().process(T0), T0 + TIMING.ackTimeout);
     }
 
-    TEST(LinkLayer, AMalformedBlockIsDroppedAndCounted)
+    TEST(LinkLayer, AMalformedFrameIsDroppedAndCounted)
     {
         LinkLayerPair pair;
         pair.b().start(pair.listenerB, T0);
@@ -951,7 +965,7 @@ namespace
         EXPECT_FALSE(pair.b().isUp(A));
     }
 
-    TEST(LinkLayer, BlocksGivenBeforeStartAreDropped)
+    TEST(LinkLayer, FramesGivenBeforeStartAreDropped)
     {
         LinkLayerPair pair;
 
@@ -1028,7 +1042,7 @@ namespace
 
     /**
      * @brief From A to B, sends the numbered DATA first to first + count - 1, one at a time, and
-     *        pumps after each: each is acknowledged before the next, unless a block is lost
+     *        pumps after each: each is acknowledged before the next, unless a frame is lost
      * @return How many send() took
      */
     std::size_t sendEachAndPump(LinkLayerPair &pair,
@@ -1316,7 +1330,7 @@ namespace
         EXPECT_EQ(delivered.size() + pair.a().counters().failedAfterRetries, COUNT);
     }
 
-    TEST(LinkLayer, ABlockTheTransportRefusesIsCountedAndCoveredByTheRetry)
+    TEST(LinkLayer, AFrameTheTransportRefusesIsCountedAndCoveredByTheRetry)
     {
         LinkLayerPair pair;
         pair.start(T0);
@@ -1342,7 +1356,7 @@ namespace
         EXPECT_EQ(pair.b().counters().failedAfterRetries, 0U);
     }
 
-    /** @brief A link that sends nothing and refuses a fixed count of blocks at each flush */
+    /** @brief A link that sends nothing and refuses a fixed count of frames at each flush */
     class RefusingAtFlushLink final : public AbsLink
     {
       public:
@@ -1365,12 +1379,12 @@ namespace
         }
 
         [[nodiscard]] SendResult send(Neighbour /*to*/,
-                                      std::span<const std::uint8_t> /*block*/) override
+                                      std::span<const std::uint8_t> /*frame*/) override
         {
             return SendResult::OK;
         }
 
-        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> /*block*/) override
+        [[nodiscard]] SendResult broadcast(std::span<const std::uint8_t> /*frame*/) override
         {
             return SendResult::OK;
         }
@@ -1389,7 +1403,7 @@ namespace
         std::size_t m_refused;
     };
 
-    TEST(LinkLayer, TheBlocksTheLinkRefusesAtTheFlushAreCounted)
+    TEST(LinkLayer, TheFramesTheLinkRefusesAtTheFlushAreCounted)
     {
         constexpr std::size_t REFUSED = 3;
         RefusingAtFlushLink link{REFUSED};
@@ -1589,38 +1603,38 @@ namespace
         EXPECT_EQ(pair.a().counters().failedAfterRetries, 1U);
     }
 
-    TEST(LinkLayer, RandomBlocksNeverCrash)
+    TEST(LinkLayer, RandomFramesNeverCrash)
     {
-        constexpr std::size_t BLOCKS = 10000;
+        constexpr std::size_t FRAMES = 10000;
         constexpr std::uint32_t SEED = 1234;
         constexpr int LAST_KIND = 9;        // one past the last kind known
-        constexpr std::size_t SHORT = 8;    // half of the blocks are at most this long
+        constexpr std::size_t SHORT = 8;    // half of the frames are at most this long
         constexpr std::size_t B_EVERY = 10; // B sends a DATA and both process at this period
-        constexpr milliseconds BLOCK_STEP{1};
+        constexpr milliseconds FRAME_STEP{1};
         // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a fixed seed, so that a failure comes again
         std::mt19937 random(SEED);
         std::uniform_int_distribution<int> kindOf(0, LAST_KIND);
         std::uniform_int_distribution<int> anyByte(0, std::numeric_limits<std::uint8_t>::max());
         std::uniform_int_distribution<std::size_t> shortSize(0, SHORT);
-        std::uniform_int_distribution<std::size_t> anySize(0, BLOCK_SIZE);
+        std::uniform_int_distribution<std::size_t> anySize(0, FRAME_SIZE);
         LinkLayerPair pair;
         pair.start(T0);
         SysTime now = T0;
-        std::vector<std::uint8_t> block;
+        std::vector<std::uint8_t> frame;
 
-        for (std::size_t i = 0; i < BLOCKS; ++i)
+        for (std::size_t i = 0; i < FRAMES; ++i)
         {
-            now += BLOCK_STEP;
-            block.resize(i % 2 == 0 ? shortSize(random) : anySize(random));
-            for (std::uint8_t &byte : block)
+            now += FRAME_STEP;
+            frame.resize(i % 2 == 0 ? shortSize(random) : anySize(random));
+            for (std::uint8_t &byte : frame)
             {
                 byte = static_cast<std::uint8_t>(anyByte(random));
             }
-            if (!block.empty())
+            if (!frame.empty())
             {
-                block.front() = static_cast<std::uint8_t>(kindOf(random));
+                frame.front() = static_cast<std::uint8_t>(kindOf(random));
             }
-            pair.linkB.inject(A, block);
+            pair.linkB.inject(A, frame);
             if (i % B_EVERY == 0)
             {
                 static_cast<void>(pair.b().send(A, Delivery::ACKED, numbered(i), now));
@@ -1652,7 +1666,7 @@ namespace
         // Both sides keep their window full, and a NACK of B left in transit reaches A while up.
         // A goes down once and greets B; B, greeted by nothing, never goes down.
         constexpr std::size_t STEPS = 4000;
-        constexpr std::size_t BLOCKS_PER_MS = 50;
+        constexpr std::size_t FRAMES_PER_MS = 50;
         LinkLayerPair pair;
         pair.start(T0);
         SysTime now = T0 + LATER;
@@ -1667,7 +1681,7 @@ namespace
             static_cast<void>(pair.deliverOneToB(now));
             fillWindow(pair.a(), B, now);
             fillWindow(pair.b(), A, now);
-            if (step % BLOCKS_PER_MS == BLOCKS_PER_MS - 1)
+            if (step % FRAMES_PER_MS == FRAMES_PER_MS - 1)
             {
                 now += milliseconds(1);
                 static_cast<void>(pair.a().process(now));

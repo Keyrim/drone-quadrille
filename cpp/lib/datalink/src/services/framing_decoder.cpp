@@ -3,9 +3,11 @@
 #include "datalink/utilities/crc16.hpp"
 #include "datalink/utilities/stream_frame.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <span>
 
@@ -39,6 +41,36 @@ void FramingDecoder::reset()
     m_oversize = false;
 }
 
+void FramingDecoder::takeRaw(std::size_t size, std::span<std::uint8_t> place)
+{
+    assert(place.empty() || place.size() == size);
+    m_rawLeft = size;
+    m_rawPlace = place;
+}
+
+bool FramingDecoder::isTakingRaw() const
+{
+    return m_rawLeft != 0;
+}
+
+void FramingDecoder::abandonRaw()
+{
+    m_rawLeft = 0;
+    m_rawPlace = {};
+}
+
+std::size_t FramingDecoder::copyRaw(std::span<const std::uint8_t> bytes)
+{
+    const std::size_t count = std::min(bytes.size(), m_rawLeft);
+    if (!m_rawPlace.empty())
+    {
+        std::memcpy(m_rawPlace.data(), bytes.data(), count);
+        m_rawPlace = m_rawPlace.subspan(count);
+    }
+    m_rawLeft -= count;
+    return count;
+}
+
 std::optional<std::span<const std::uint8_t>> FramingDecoder::push(std::uint8_t byte)
 {
     if (byte == DELIMITER)
@@ -58,7 +90,7 @@ std::optional<std::span<const std::uint8_t>> FramingDecoder::push(std::uint8_t b
         return std::nullopt;
     }
 
-    // A code byte opens a group. Between two groups of the frame there is a zero, unless the
+    // A code byte opens a group. Between two groups of an encoded frame there is a zero, unless the
     // first of them was full (code 0xFF), which carries none.
     const bool firstGroup = (m_lastCode == 0);
     const std::size_t needed = (!firstGroup && m_lastCode != FULL_GROUP ? 1U : 0U) + byte - 1U;
@@ -104,15 +136,15 @@ std::optional<std::span<const std::uint8_t>> FramingDecoder::endFrame()
         return std::nullopt;
     }
 
-    const std::span<const std::uint8_t> block(m_buffer.data(), length - framing::CRC_SIZE);
+    const std::span<const std::uint8_t> frame(m_buffer.data(), length - framing::CRC_SIZE);
     const auto received = static_cast<std::uint16_t>(
         (static_cast<unsigned>(m_buffer[length - 2]) << BYTE_SHIFT) | m_buffer[length - 1]);
-    if (checksum::crc16CcittFalse(block) != received)
+    if (checksum::crc16CcittFalse(frame) != received)
     {
         ++m_counters.droppedCrc;
         return std::nullopt;
     }
-    return block;
+    return frame;
 }
 
 } // namespace quadrille::datalink

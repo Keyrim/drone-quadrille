@@ -1,13 +1,12 @@
 #include "telemetry/services/samples_packer.hpp"
 
-#include "telemetry.pb.h"
 #include "telemetry/constants/telemetry_constants.hpp"
-#include "telemetry/models/queued_sample.hpp"
 #include "utilities/varint.hpp"
 
-#include <pb.h>
+#include <act_os/clock.hpp>
 
-#include <algorithm>
+#include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -18,11 +17,7 @@ namespace quadrille::telemetry
 namespace
 {
 
-    /** @brief The bits of a byte */
     constexpr unsigned BYTE_BITS = 8;
-
-    /** @brief The value of a byte */
-    constexpr std::uint16_t BYTE_MASK = 0xFF;
 
     /** @brief The difference of two times, in microseconds, modulo 2^64 */
     std::int64_t difference(std::int64_t later, std::int64_t earlier)
@@ -33,122 +28,68 @@ namespace
 
 } // namespace
 
-void SamplesPacker::begin(std::uint32_t start, std::uint32_t config)
+void SamplesPacker::open(std::span<std::uint8_t> place, const Header &header)
 {
-    m_record = telemetry_Samples_init_zero;
-    m_record.start = start;
-    m_record.config = config;
-    m_samples = 0;
-    m_hasRow = false;
-    m_rowOpen = false;
-    m_mask = 0;
+    assert(place.size() >= SAMPLE_BLOCK_SIZE);
+    m_place = place.first(SAMPLE_BLOCK_SIZE);
+    m_size = 0;
+    m_hasSample = false;
+    m_place[m_size++] = SAMPLE_BLOCK_FORMAT;
+    for (unsigned shift = 0; shift < BYTE_BITS * sizeof(header.start); shift += BYTE_BITS)
+    {
+        m_place[m_size++] = static_cast<std::uint8_t>(header.start >> shift);
+    }
+    detail::writeVarint(m_place, m_size, header.config);
+    detail::writeVarint(m_place, m_size, header.lost);
 }
 
-SamplesPacker::AddResult SamplesPacker::add(const QueuedSample &sample)
+std::span<std::byte> SamplesPacker::add(act::os::Clock::time_point time,
+                                        std::uint8_t group,
+                                        std::size_t channels)
 {
-    const std::int64_t timeUs = sample.time.time_since_epoch().count();
-    const std::uint32_t bit = 1U << sample.group;
-    const std::size_t channels = std::min(sample.counts.size(), MAX_CHANNELS);
-    const bool joins = m_rowOpen && m_rowTimeUs == timeUs && (m_mask & bit) == 0U;
-
-    // The bytes of the row the sample joins or opens, with the sample in it.
-    std::size_t rowSize = 0;
-    if (joins)
+    const std::int64_t timeUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count();
+    const std::size_t countsSize = channels * CHANNEL_COUNT_SIZE;
+    if (!m_hasSample)
     {
-        const std::size_t dataSize = (m_countsUsed + channels) * CHANNEL_COUNT_SIZE;
-        rowSize = detail::varintSize(detail::zigzag(difference(m_rowTimeUs, m_previousTimeUs))) +
-                  detail::varintSize(m_mask | bit) + dataSize;
+        // The largest header leaves room for the widest sample (SAMPLE_BLOCK_SIZE).
+        detail::writeVarint(m_place, m_size, detail::zigzag(timeUs));
+        m_place[m_size++] = group;
+        m_hasSample = true;
+    }
+    else if (timeUs == m_timeUs)
+    {
+        if (m_size + 1 + countsSize > m_place.size())
+        {
+            return {};
+        }
+        m_place[m_size++] = group;
     }
     else
     {
-        const std::int64_t previous = m_rowOpen ? m_rowTimeUs : m_previousTimeUs;
-        const std::int64_t delta = m_hasRow ? difference(timeUs, previous) : 0;
-        rowSize = detail::varintSize(detail::zigzag(delta)) + detail::varintSize(bit) +
-                  (channels * CHANNEL_COUNT_SIZE);
-    }
-
-    if (joins)
-    {
-        if (m_record.rows.size + rowSize > ROWS_SIZE)
+        const std::uint64_t delta = detail::zigzag(difference(timeUs, m_timeUs));
+        if (m_size + 1 + detail::varintSize(delta) + countsSize > m_place.size())
         {
-            closeRow();
-            return AddResult::FULL;
+            return {};
         }
+        m_place[m_size++] = static_cast<std::uint8_t>(group | SAMPLE_TIME_FOLLOWS);
+        detail::writeVarint(m_place, m_size, delta);
     }
-    else
-    {
-        closeRow();
-        if (m_record.rows.size + rowSize > ROWS_SIZE)
-        {
-            return AddResult::FULL;
-        }
-        if (!m_hasRow)
-        {
-            m_record.first_time_us = timeUs;
-            m_previousTimeUs = timeUs;
-            m_hasRow = true;
-        }
-        m_rowOpen = true;
-        m_rowTimeUs = timeUs;
-        m_mask = 0;
-        m_countsUsed = 0;
-    }
-
-    m_mask |= bit;
-    m_channels.at(sample.group) = static_cast<std::uint8_t>(channels);
-    m_first.at(sample.group) = static_cast<std::uint8_t>(m_countsUsed);
-    // The row with the sample fits the record: its counts fit m_counts
-    std::ranges::copy(sample.counts.first(channels),
-                      std::span{m_counts}.subspan(m_countsUsed).begin());
-    m_countsUsed += channels;
-    ++m_samples;
-    return AddResult::OK;
+    m_timeUs = timeUs;
+    const std::span<std::uint8_t> counts = m_place.subspan(m_size, countsSize);
+    m_size += countsSize;
+    return std::as_writable_bytes(counts);
 }
 
-bool SamplesPacker::empty() const
+bool SamplesPacker::isOpen() const
 {
-    return m_samples == 0;
+    return !m_place.empty();
 }
 
-std::uint32_t SamplesPacker::samples() const
+std::size_t SamplesPacker::close()
 {
-    return m_samples;
-}
-
-const telemetry_Samples &SamplesPacker::finish(std::uint32_t lost)
-{
-    closeRow();
-    m_record.lost = lost;
-    return m_record;
-}
-
-void SamplesPacker::closeRow()
-{
-    if (!m_rowOpen)
-    {
-        return;
-    }
-    const std::span<std::uint8_t> out{m_record.rows.bytes};
-    std::size_t size = m_record.rows.size;
-    detail::writeVarint(out, size, detail::zigzag(difference(m_rowTimeUs, m_previousTimeUs)));
-    detail::writeVarint(out, size, m_mask);
-    for (std::size_t group = 0; group < MAX_GROUPS; ++group)
-    {
-        if ((m_mask & (1U << group)) == 0U)
-        {
-            continue;
-        }
-        for (std::size_t channel = 0; channel < m_channels.at(group); ++channel)
-        {
-            const auto count = static_cast<std::uint16_t>(m_counts.at(m_first.at(group) + channel));
-            out[size++] = static_cast<std::uint8_t>(count & BYTE_MASK);
-            out[size++] = static_cast<std::uint8_t>(count >> BYTE_BITS);
-        }
-    }
-    m_record.rows.size = static_cast<pb_size_t>(size);
-    m_previousTimeUs = m_rowTimeUs;
-    m_rowOpen = false;
-    m_mask = 0;
+    m_place = {};
+    return m_hasSample ? m_size : 0;
 }
 
 } // namespace quadrille::telemetry

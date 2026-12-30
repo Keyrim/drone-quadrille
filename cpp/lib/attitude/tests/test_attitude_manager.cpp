@@ -72,6 +72,11 @@ namespace
     constexpr float ANGLE_SCALE = 0.01F;
     constexpr float RATE_SCALE = 0.0011F;
     constexpr float SHARE_SCALE = 0.0001F;
+    /** @brief The same, of what is inside the loop: a number of the quaternion, the offset learnt,
+     *         and the integral and the derivative */
+    constexpr float QUATERNION_SCALE = 0.00005F;
+    constexpr float OFFSET_SCALE = 0.00001F;
+    constexpr float FINE_SHARE_SCALE = 0.00002F;
 
     constexpr std::array<telemetry::ChannelSpec, 3> ANGLE_CHANNELS{
         {{.name = "roll", .unit = "deg", .scale = ANGLE_SCALE},
@@ -91,6 +96,28 @@ namespace
          {.name = "rear_left", .unit = "", .scale = SHARE_SCALE},
          {.name = "front_left", .unit = "", .scale = SHARE_SCALE},
          {.name = "rear_right", .unit = "", .scale = SHARE_SCALE}}};
+    constexpr std::array<telemetry::ChannelSpec, 4> ORIENTATION_CHANNELS{
+        {{.name = "w", .unit = "", .scale = QUATERNION_SCALE},
+         {.name = "x", .unit = "", .scale = QUATERNION_SCALE},
+         {.name = "y", .unit = "", .scale = QUATERNION_SCALE},
+         {.name = "z", .unit = "", .scale = QUATERNION_SCALE}}};
+    constexpr std::array<telemetry::ChannelSpec, 3> OFFSET_CHANNELS{
+        {{.name = "x", .unit = "rad/s", .scale = OFFSET_SCALE},
+         {.name = "y", .unit = "rad/s", .scale = OFFSET_SCALE},
+         {.name = "z", .unit = "rad/s", .scale = OFFSET_SCALE}}};
+    constexpr std::array<telemetry::ChannelSpec, 9> CONTROL_CHANNELS{
+        {{.name = "p_x", .unit = "", .scale = SHARE_SCALE},
+         {.name = "p_y", .unit = "", .scale = SHARE_SCALE},
+         {.name = "p_z", .unit = "", .scale = SHARE_SCALE},
+         {.name = "i_x", .unit = "", .scale = FINE_SHARE_SCALE},
+         {.name = "i_y", .unit = "", .scale = FINE_SHARE_SCALE},
+         {.name = "i_z", .unit = "", .scale = FINE_SHARE_SCALE},
+         {.name = "d_x", .unit = "", .scale = FINE_SHARE_SCALE},
+         {.name = "d_y", .unit = "", .scale = FINE_SHARE_SCALE},
+         {.name = "d_z", .unit = "", .scale = FINE_SHARE_SCALE}}};
+    constexpr std::array<telemetry::ChannelSpec, 2> LOOP_CHANNELS{
+        {{.name = "period", .unit = "us", .scale = 1.0F},
+         {.name = "latency", .unit = "us", .scale = 1.0F}}};
 
     /** @brief A group of attitude, as it is made */
     struct ExpectedGroup
@@ -103,7 +130,13 @@ namespace
     constexpr ExpectedGroup RATE{.path = "attitude.rate", .channels = RATE_CHANNELS};
     constexpr ExpectedGroup SETPOINT{.path = "attitude.setpoint", .channels = SETPOINT_CHANNELS};
     constexpr ExpectedGroup THRUSTS{.path = "attitude.thrusts", .channels = THRUST_CHANNELS};
-    constexpr std::array GROUPS{ANGLES, RATE, SETPOINT, THRUSTS};
+    constexpr ExpectedGroup ORIENTATION{.path = "attitude.orientation",
+                                        .channels = ORIENTATION_CHANNELS};
+    constexpr ExpectedGroup OFFSET{.path = "attitude.offset", .channels = OFFSET_CHANNELS};
+    constexpr ExpectedGroup CONTROL{.path = "attitude.control", .channels = CONTROL_CHANNELS};
+    constexpr std::array GROUPS{ANGLES, RATE, SETPOINT, THRUSTS, ORIENTATION, OFFSET, CONTROL};
+    /** @brief Apart from the others: its first sample is at the second attitude */
+    constexpr ExpectedGroup LOOP{.path = "attitude.loop", .channels = LOOP_CHANNELS};
     /** @brief Apart from the others: published in angle only */
     constexpr ExpectedGroup WANTED{.path = "attitude.wanted.angles",
                                    .channels = std::span{ANGLE_CHANNELS}.first(2)};
@@ -805,6 +838,11 @@ namespace
         }
     }
 
+    TEST_F(AttitudeManagerTest, MakesTheGroupOfTheTimes)
+    {
+        expectGroup(m_telemetry.group(LOOP.path), LOOP);
+    }
+
     TEST_F(AttitudeManagerTest, MakesTheWantedGroup)
     {
         expectGroup(m_telemetry.group(WANTED.path), WANTED);
@@ -1330,6 +1368,92 @@ namespace
         expectPublished(before + 1);
         expectSetpoint(lastPublished(SETPOINT), last(), EVERY_AXIS);
         expectThrusts(lastPublished(THRUSTS), last(), sent);
+    }
+
+    TEST_F(AttitudeManagerTest, PublishesTheOrientationAndTheOffset)
+    {
+        ready();
+        // Off level by a little, so that the filter learns an offset.
+        m_acceleration = {.x = 0.3F, .y = -0.2F, .z = LEVEL_UP.z};
+        still(1000);
+
+        const telemetry::PublishedSample orientation = lastPublished(ORIENTATION);
+        EXPECT_EQ(orientation.time, last().time);
+        const Quaternion told = last().orientation.value_or(Quaternion{});
+        ASSERT_EQ(orientation.values.size(), 4U);
+        EXPECT_NEAR(orientation.values[0], told.w, QUATERNION_SCALE);
+        EXPECT_NEAR(orientation.values[1], told.x, QUATERNION_SCALE);
+        EXPECT_NEAR(orientation.values[2], told.y, QUATERNION_SCALE);
+        EXPECT_NEAR(orientation.values[3], told.z, QUATERNION_SCALE);
+
+        const telemetry::PublishedSample offset = lastPublished(OFFSET);
+        EXPECT_EQ(offset.time, last().time);
+        const Vector3 learnt = m_manager.learntOffset();
+        ASSERT_GT(std::fabs(learnt.x), 10.0F * OFFSET_SCALE);
+        ASSERT_EQ(offset.values.size(), 3U);
+        EXPECT_NEAR(offset.values[0], learnt.x, OFFSET_SCALE);
+        EXPECT_NEAR(offset.values[1], learnt.y, OFFSET_SCALE);
+        EXPECT_NEAR(offset.values[2], learnt.z, OFFSET_SCALE);
+    }
+
+    TEST_F(AttitudeManagerTest, PublishesTheTermsOfTheControl)
+    {
+        ready();
+        m_manager.setSetpoint(TURN);
+
+        // Cut: the control is held at its start.
+        still(1);
+        const telemetry::PublishedSample cut = lastPublished(CONTROL);
+        EXPECT_EQ(cut.time, last().time);
+        EXPECT_EQ(cut.values, std::vector<float>(CONTROL_CHANNELS.size(), 0.0F));
+
+        // Released, still: its proportional, then the integral that grows.
+        m_motor.release();
+        still(1);
+        const telemetry::PublishedSample first = lastPublished(CONTROL);
+        ASSERT_EQ(first.values.size(), CONTROL_CHANNELS.size());
+        EXPECT_NEAR(first.values[0], PROPORTIONAL_GAINS.x, SHARE_SCALE);
+        EXPECT_EQ(first.values[3], 0.0F);
+        still(100);
+        EXPECT_NEAR(lastPublished(CONTROL).values.at(3), 0.1F * INTEGRAL_GAINS.x, 0.0005F);
+
+        // The roll that comes is damped.
+        sample({.x = 0.5F, .y = 0.0F, .z = 0.0F}, LEVEL_UP);
+        turn();
+        EXPECT_LT(lastPublished(CONTROL).values.at(6), -10.0F * FINE_SHARE_SCALE);
+    }
+
+    TEST_F(AttitudeManagerTest, PublishesThePeriodAndTheLatency)
+    {
+        using std::chrono::microseconds;
+        m_imu.time = m_logical.now();
+        ready();
+        const std::size_t ready = m_telemetry.samplesOf(ANGLES.path).size();
+        EXPECT_EQ(m_telemetry.samplesOf(LOOP.path).size(), ready - 1);
+
+        // The next sample, a period after the last one, is handled 250 us later.
+        m_logical.advance((m_imu.time - m_logical.now()) + MadeUpImu::PERIOD + microseconds{250});
+        turn();
+        still(1);
+
+        const telemetry::PublishedSample times = lastPublished(LOOP);
+        EXPECT_EQ(times.time, last().time);
+        EXPECT_EQ(times.values, (std::vector<float>{1000.0F, 250.0F}));
+    }
+
+    TEST_F(AttitudeManagerTest, ALossStartsThePeriodsAgain)
+    {
+        ready();
+        imuIs(ImuState::LOST);
+        turn();
+        const std::size_t before = m_telemetry.samplesOf(LOOP.path).size();
+        const std::size_t attitudes = m_telemetry.samplesOf(ANGLES.path).size();
+
+        measuring();
+
+        const std::size_t since = m_telemetry.samplesOf(ANGLES.path).size() - attitudes;
+        ASSERT_GT(since, 0U);
+        EXPECT_EQ(m_telemetry.samplesOf(LOOP.path).size(), before + since - 1);
     }
 
     TEST_F(AttitudeManagerTest, YawsByTheMotorsThatTurnClockwise)

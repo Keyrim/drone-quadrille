@@ -19,10 +19,10 @@ namespace quadrille::datalink
  *        acknowledges those taken, for every sender and one message type, that of its receiver
  *
  * A stream is one start of a sender and one message type. It keeps the number up to which every
- * record is taken, and a bitmap of the RELIABLE_WINDOW records above it; a record further ahead is
- * dropped, and comes again. A stream is never below the oldest record its sender holds: a new
- * one starts right below it, and an existing one moves up to it, never back. A record of another
- * start of the sender replaces the stream of its type.
+ * record is taken, and the window of the RELIABLE_WINDOW records that follow it (SequenceWindow); a
+ * record further ahead is dropped, and comes again. A stream is never below the oldest record its
+ * sender holds: a new one starts right below it, and an existing one moves up to it, never back. A
+ * record of another start of the sender replaces the stream of its type.
  *
  * Passive: it reads no clock and sends nothing itself; the time and the sending are given to
  * process(). Not reentrant. It allocates nothing: its places are given by the program.
@@ -79,8 +79,8 @@ class ReliableReceiveStreams
     /**
      * @brief Sends the acks due, at most one per stream every RELIABLE_ACK_PERIOD
      * @tparam TSendAck A callable taking the source, the sender start, the message id, upTo and
-     *         above of a stream: `(NodeId, std::uint32_t, std::uint32_t, std::uint32_t,
-     *         std::uint64_t)`
+     *         above of a stream, bit i of the last set when the record upTo + 1 + i is taken:
+     *         `(NodeId, std::uint32_t, std::uint32_t, std::uint32_t, std::uint64_t)`
      * @param now The time
      * @param sendAck Called once per stream whose ack is due and was not sent for
      *        RELIABLE_ACK_PERIOD; it must not call this receiver
@@ -95,7 +95,12 @@ class ReliableReceiveStreams
             {
                 continue;
             }
-            sendAck(state.source, state.senderStart, state.messageId, state.upTo, state.above);
+            // The window starts at the record upTo + 1, never taken, and above() after it.
+            sendAck(state.source,
+                    state.senderStart,
+                    state.messageId,
+                    state.upTo,
+                    state.window.above() << 1U);
             state.ackDue = false;
             state.lastAck = now;
         }

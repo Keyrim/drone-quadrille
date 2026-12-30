@@ -1,16 +1,27 @@
 #include "datalink/esp32c3/esp_udp_link.hpp"
 
+#include "datalink/constants/bulk_constants.hpp"
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/transport_counters.hpp"
+#include "datalink/services/abs_bulk_listener.hpp"
 #include "datalink/services/abs_link.hpp"
 #include "datalink/services/abs_link_listener.hpp"
 #include "datalink/types/neighbour.hpp"
+#include "datalink/utilities/bulk_codec.hpp"
+#include "datalink/utilities/bulk_datagram.hpp"
 #include "datalink/utilities/datagram_frame.hpp"
+#include "datalink/utilities/udp_frame.hpp"
 #include "diag/services/diag_manager.hpp"
 
+#include <esp_err.h>
+#include <esp_netif.h>
+#include <esp_private/wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <lwip/etharp.h>
+#include <lwip/ip4.h>
+#include <lwip/netif.h>
 #include <lwip/sockets.h>
 
 #include <algorithm>
@@ -48,6 +59,9 @@ namespace
 
     /** @brief The address a broadcast goes to: the one interface of the module */
     constexpr std::uint32_t BROADCAST_ADDRESS = 0xFFFFFFFF;
+
+    /** @brief How long the route of the bulk blocks is kept before it is read again */
+    constexpr TickType_t ROUTE_PERIOD = pdMS_TO_TICKS(1000);
 
     constexpr unsigned PORT_BITS = 16;
     constexpr std::uint64_t PORT_MASK = 0xFFFF;
@@ -167,6 +181,36 @@ namespace
         return sock;
     }
 
+    /**
+     * @brief Complete a route from the tables of lwIP, in its task
+     * @param context The udpframe::Route: its toIpv4 is given
+     * @return ESP_OK if the MAC address of the next hop is known
+     */
+    esp_err_t completeRoute(void *context)
+    {
+        udpframe::Route &route = *static_cast<udpframe::Route *>(context);
+        const ip4_addr_t to{.addr = networkAddress(route.toIpv4)};
+        netif *const interface = ip4_route(&to);
+        if (interface == nullptr)
+        {
+            return ESP_ERR_NOT_FOUND;
+        }
+        const ip4_addr_t own = *netif_ip4_addr(interface);
+        const std::uint32_t mask = netif_ip4_netmask(interface)->addr;
+        const bool isNear = (to.addr & mask) == (own.addr & mask);
+        const ip4_addr_t *const next = isNear ? &to : netif_ip4_gw(interface);
+        eth_addr *mac = nullptr;
+        const ip4_addr_t *found = nullptr;
+        if (etharp_find_addr(interface, next, &mac, &found) < 0)
+        {
+            return ESP_ERR_NOT_FOUND;
+        }
+        std::ranges::copy(mac->addr, route.toMac.begin());
+        std::ranges::copy(std::span{interface->hwaddr}.first<ETH_HWADDR_LEN>(),
+                          route.fromMac.begin());
+        route.fromIpv4 = hostAddress(own.addr);
+        return ESP_OK;
+    }
 } // namespace
 
 EspUdpLink::EspUdpLink(diag::DiagManager &diag,
@@ -251,6 +295,8 @@ EspUdpLink::StartResult EspUdpLink::start(AbsLinkListener &listener)
     m_discoverySocket = discovery;
     m_dataSocket = data;
     m_dataPort = port;
+    // The route kept holds the port of the socket before, where no acknowledgement comes any more.
+    m_hasRoute = false;
     m_started = true;
     xSemaphoreGive(m_socketsMutex);
 
@@ -267,7 +313,7 @@ void EspUdpLink::stop()
     const bool started = m_started;
     m_started = false;
     // Never sent: refused, as the next flush() tells. A start again sends nothing of it.
-    m_refused += m_held.blocks();
+    m_refused += m_held.frames();
     m_held.clear();
     xSemaphoreGive(m_socketsMutex);
     if (!started)
@@ -294,17 +340,17 @@ void EspUdpLink::receivePending()
 {
 }
 
-AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t> block)
+AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t> frame)
 {
-    if (block.empty())
+    if (frame.empty())
     {
         // Its length, 0, would make its whole datagram dropped where it arrives.
-        m_logger.error() << "an empty block is refused";
+        m_logger.error() << "an empty frame is refused";
         return SendResult::FAILED;
     }
-    if (block.size() > BLOCK_SIZE)
+    if (frame.size() > FRAME_SIZE)
     {
-        m_logger.error() << "a block of " << block.size() << " bytes is longer than a block";
+        m_logger.error() << "a frame of " << frame.size() << " bytes is longer than FRAME_SIZE";
         return SendResult::FAILED;
     }
     const auto port = static_cast<std::uint16_t>(to & PORT_MASK);
@@ -313,7 +359,7 @@ AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t>
         // In unicast, one socket of the machine only would get it, not each link of the machine.
         if (!m_discoveryRefusing.exchange(true))
         {
-            m_logger.warning() << "a block to the port of the discovery, " << port
+            m_logger.warning() << "a frame to the port of the discovery, " << port
                                << ", is refused";
         }
         return SendResult::FAILED;
@@ -324,13 +370,13 @@ AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t>
     const bool started = m_started;
     if (started)
     {
-        // The datagram held goes first when the block does not fit in it: no room left, or
+        // The datagram held goes first when the frame does not fit in it: no room left, or
         // another neighbour.
-        if (!m_held.fits(to, block.size()))
+        if (!m_held.fits(to, frame.size()))
         {
             held = sendHeld();
         }
-        m_held.append(to, block);
+        m_held.append(to, frame);
     }
     // Released before logging: a log may come back into the link.
     xSemaphoreGive(m_socketsMutex);
@@ -338,7 +384,7 @@ AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t>
     {
         if (!m_sendFailing.exchange(true))
         {
-            m_logger.warning() << "a block was not sent: " << std::strerror(ENOTCONN);
+            m_logger.warning() << "a frame was not sent: " << std::strerror(ENOTCONN);
         }
         return SendResult::FAILED;
     }
@@ -346,17 +392,17 @@ AbsLink::SendResult EspUdpLink::send(Neighbour to, std::span<const std::uint8_t>
     return SendResult::OK;
 }
 
-AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> block)
+AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> frame)
 {
-    if (block.empty())
+    if (frame.empty())
     {
         // Its length, 0, would make its datagram dropped where it arrives.
         m_logger.error() << "an empty broadcast is refused";
         return SendResult::FAILED;
     }
-    if (block.size() > BLOCK_SIZE)
+    if (frame.size() > FRAME_SIZE)
     {
-        m_logger.error() << "a broadcast of " << block.size() << " bytes is longer than a block";
+        m_logger.error() << "a broadcast of " << frame.size() << " bytes is longer than FRAME_SIZE";
         return SendResult::FAILED;
     }
     int reason = ENOTCONN;
@@ -365,7 +411,7 @@ AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> block)
     {
         // Alone and at once: the datagram held stays for its neighbour. One address: a broadcast
         // is taken or refused as a whole.
-        reason = sendTo(BROADCAST_ADDRESS, m_discoveryPort, framing::datagramOfOne(block, m_alone));
+        reason = sendTo(BROADCAST_ADDRESS, m_discoveryPort, framing::datagramOfOne(frame, m_alone));
     }
     // Released before logging: a log may come back into the link.
     xSemaphoreGive(m_socketsMutex);
@@ -379,6 +425,27 @@ AbsLink::SendResult EspUdpLink::broadcast(std::span<const std::uint8_t> block)
         m_logger.warning() << "a broadcast was not sent: " << std::strerror(reason);
     }
     return SendResult::FAILED;
+}
+
+void EspUdpLink::setBulkListener(AbsBulkListener *listener)
+{
+    m_bulkListener.store(listener, std::memory_order_release);
+}
+
+AbsLink::SendResult EspUdpLink::sendBulk(Neighbour to, std::span<const std::uint8_t> block)
+{
+    xSemaphoreTake(m_socketsMutex, portMAX_DELAY);
+    const auto ipv4 = static_cast<std::uint32_t>(to >> PORT_BITS);
+    const auto port = static_cast<std::uint16_t>(to & PORT_MASK);
+    const bool isSent =
+        m_started && (findRoute(ipv4, port) ? sendFrame(block) : sendTo(ipv4, port, block) == 0);
+    xSemaphoreGive(m_socketsMutex);
+    return isSent ? SendResult::OK : SendResult::FAILED;
+}
+
+AbsLink::SendResult EspUdpLink::sendBulkAck(Neighbour to, std::span<const std::uint8_t> ack)
+{
+    return sendBulk(to, ack);
 }
 
 std::size_t EspUdpLink::flush()
@@ -414,17 +481,46 @@ int EspUdpLink::sendTo(std::uint32_t ipv4,
     return 0;
 }
 
+bool EspUdpLink::findRoute(std::uint32_t ipv4, std::uint16_t port)
+{
+    const TickType_t now = xTaskGetTickCount();
+    if (m_hasRoute && m_route.toIpv4 == ipv4 && m_route.toPort == port &&
+        now - m_routeReadAt < ROUTE_PERIOD)
+    {
+        return true;
+    }
+    m_route = {.toIpv4 = ipv4, .toPort = port, .fromPort = m_dataPort};
+    // The tables are read in the task of lwIP, which writes them.
+    m_hasRoute = esp_netif_tcpip_exec(&completeRoute, &m_route) == ESP_OK;
+    m_routeReadAt = now;
+    return m_hasRoute;
+}
+
+bool EspUdpLink::sendFrame(std::span<const std::uint8_t> block)
+{
+    const std::span<std::uint8_t> frame =
+        std::span{m_frame}.subspan(FRAME_AT, udpframe::HEADER_SIZE + block.size());
+    const std::span<std::uint8_t> payload = frame.subspan(udpframe::HEADER_SIZE);
+    std::memcpy(payload.data(), block.data(), block.size());
+    // Its checksum is that of the copy, which is on a word: read four bytes at a time.
+    udpframe::encodeHeader(m_route, payload, frame.first<udpframe::HEADER_SIZE>());
+    // The driver copies the Wi-Fi frame before it returns.
+    return esp_wifi_internal_tx(WIFI_IF_STA,
+                                frame.data(),
+                                static_cast<std::uint16_t>(frame.size())) == ESP_OK;
+}
+
 EspUdpLink::Sent EspUdpLink::sendHeld()
 {
     const Neighbour to = m_held.destination();
-    const Sent sent{.blocks = m_held.blocks(),
+    const Sent sent{.frames = m_held.frames(),
                     .reason = sendTo(static_cast<std::uint32_t>(to >> PORT_BITS),
                                      static_cast<std::uint16_t>(to & PORT_MASK),
                                      m_held.bytes())};
     if (sent.reason != 0)
     {
         // Each was answered OK by send(): the next flush() tells they are lost.
-        m_refused += sent.blocks;
+        m_refused += sent.frames;
     }
     m_held.clear();
     return sent;
@@ -432,7 +528,7 @@ EspUdpLink::Sent EspUdpLink::sendHeld()
 
 void EspUdpLink::report(const Sent &sent)
 {
-    if (sent.blocks == 0)
+    if (sent.frames == 0)
     {
         return;
     }
@@ -558,15 +654,21 @@ void EspUdpLink::receive(int socket)
     }
     const Neighbour sender =
         NeighbourOf(hostAddress(from.sin_addr.s_addr), hostPort(from.sin_port));
-    // The whole datagram is checked before its first block is given: a damaged one gives none.
+    const std::span<const std::uint8_t> datagram =
+        std::span<const std::uint8_t>(m_receiveBuffer).first(size);
+    if (codec::isOfBulkLane(datagram))
+    {
+        framing::giveBulkDatagram(m_bulkListener.load(std::memory_order_acquire), sender, datagram);
+        return;
+    }
+    // The whole datagram is checked before its first frame is given: a damaged one gives none.
     const framing::CutResult cut =
-        framing::cutDatagram(std::span<const std::uint8_t>(m_receiveBuffer).first(size),
-                             [this, sender](std::span<const std::uint8_t> block) {
-                                 if (m_listener != nullptr)
-                                 {
-                                     m_listener->onFrame(sender, block);
-                                 }
-                             });
+        framing::cutDatagram(datagram, [this, sender](std::span<const std::uint8_t> frame) {
+            if (m_listener != nullptr)
+            {
+                m_listener->onFrame(sender, frame);
+            }
+        });
     if (cut != framing::CutResult::OK)
     {
         m_droppedMalformed.fetch_add(1);
@@ -582,7 +684,7 @@ void EspUdpLink::receive(int socket)
             else
             {
                 m_logger.warning()
-                    << "a datagram of " << size << " bytes is dropped: its blocks do not cut";
+                    << "a datagram of " << size << " bytes is dropped: its frames do not cut";
             }
         }
     }

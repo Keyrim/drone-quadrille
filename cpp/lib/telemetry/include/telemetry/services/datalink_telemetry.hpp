@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datalink/constants/datalink_constants.hpp"
+#include "datalink/models/bulk_counters.hpp"
 #include "datalink/models/datalink_counters.hpp"
 #include "datalink/models/reliable_counters.hpp"
 #include "telemetry/models/channel_spec.hpp"
@@ -23,7 +24,7 @@ namespace quadrille::telemetry
  *        channel a count of the events since the sample before
  *
  * The groups are under the node `datalink`: a node per link, `link0` and on, with the groups
- * `transport` and `layer`; then the groups `node` and `reliable`. Their channels are in
+ * `transport` and `layer`; then the groups `node`, `reliable` and `bulk`. Their channels are in
  * datalink_telemetry.cpp. Each has the unit `count` and the scale 1.
  * @note A member of its owner, made at start-up before the first configuration is applied, since
  *       a group made after is refused. Published from one task only.
@@ -58,12 +59,12 @@ class DatalinkTelemetry
      * @param time The time of the sample, on the logical clock
      * @param counters What datalink counts
      * @param logs What the sender of the logs refused
-     * @param samples What the sender of the samples refused
+     * @param samples What the bulk lane of the samples sent
      */
     void publish(act::os::Clock::time_point time,
                  const datalink::DatalinkCounters &counters,
                  const datalink::ReliableCounters &logs,
-                 const datalink::ReliableCounters &samples);
+                 const datalink::BulkCounters &samples);
 
   private:
     /** @brief A group made in place, since a group is neither copied nor moved */
@@ -92,9 +93,10 @@ class DatalinkTelemetry
     std::array<std::optional<Link>, datalink::MAX_LINKS> m_link;
     std::optional<Made> m_nodeGroup;
     std::optional<Made> m_reliable;
+    std::optional<Made> m_bulk;
     datalink::DatalinkCounters m_previous{};
     datalink::ReliableCounters m_previousLogs{};
-    datalink::ReliableCounters m_previousSamples{};
+    datalink::BulkCounters m_previousSamples{};
 };
 
 } // namespace quadrille::telemetry

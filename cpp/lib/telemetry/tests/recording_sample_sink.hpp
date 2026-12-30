@@ -6,6 +6,7 @@
 
 #include <act_os/clock.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -17,13 +18,13 @@ namespace quadrille::telemetry
 class RecordingSampleSink final : public AbsSampleSink
 {
   public:
-    std::span<std::int16_t> reserve(act::os::Clock::time_point time,
-                                    std::uint8_t group,
-                                    std::uint8_t channels) override
+    std::span<std::byte> reserve(act::os::Clock::time_point time,
+                                 std::uint8_t group,
+                                 std::uint8_t channels) override
     {
         samples.push_back(
             {.time = time, .group = group, .counts = std::vector<std::int16_t>(channels)});
-        return samples.back().counts;
+        return std::as_writable_bytes(std::span{samples.back().counts});
     }
 
     void countLost(std::uint32_t count) override

@@ -20,12 +20,12 @@ struct InFlightFrame
 {
     bool used{false};                             ///< The place holds a frame
     Neighbour to{};                               ///< The neighbour it is sent to
-    std::uint8_t id{};                            ///< Its id, the second byte of the block
+    std::uint8_t id{};                            ///< Its id, the second byte of the frame
     std::uint8_t sends{};                         ///< How many times it was sent
     act::os::Clock::time_point firstSent;         ///< When it was sent first
     act::os::Clock::time_point lastSent;          ///< When it was sent last
-    std::array<std::uint8_t, BLOCK_SIZE> block{}; ///< The block, as sent
-    std::size_t size{};                           ///< How many bytes of block are used
+    std::array<std::uint8_t, FRAME_SIZE> bytes{}; ///< Its bytes, as sent
+    std::size_t size{};                           ///< How many bytes of them are used
 };
 
 } // namespace quadrille::datalink

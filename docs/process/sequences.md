@@ -281,7 +281,7 @@ proportion. In angle, `attitude.setpoint` holds the rates that the
 - **The samples lost.** `lost` counts those that the drone dropped. Those that the `backend` dropped
   are only in its own lines `telemetry` of `backend.log`. None is missing when the columns at
   1000 Hz have a value at each ms from `ready` to `over`.
-- **Two warnings that mean nothing.** `udp: a block was not sent` and `udp: a broadcast was not
+- **Two warnings that mean nothing.** `udp: a frame was not sent` and `udp: a broadcast was not
   sent`, after `over`: the program closes its link as it ends.
 
 ### The gaps of the estimate

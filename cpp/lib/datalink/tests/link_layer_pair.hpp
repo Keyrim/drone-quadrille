@@ -1,6 +1,6 @@
 #pragma once
 
-#include "block_inbox.hpp"
+#include "frame_inbox.hpp"
 #include "memory_link.hpp"
 #include "recording_link_layer_listener.hpp"
 
@@ -31,7 +31,7 @@ namespace quadrille::datalink
  * @brief Two link layers over a pair of MemoryLink, for the tests: each beacons, and greets the
  *        other once it hears it, as two nodes on any link
  *
- * Each end queues the blocks its link receives in a BlockInbox; pump() gives them to the layer of
+ * Each end queues the frames its link receives in a FrameInbox; pump() gives them to the layer of
  * the end, in turn, until none is left. A layer is so never called from inside its own calls. The
  * time is given by the test. A layer is made again with makeA() or makeB(), as a node that
  * restarts, on the same link and the same listener, which is cleared.
@@ -54,7 +54,7 @@ struct LinkLayerPair
     static constexpr std::size_t NEIGHBOURS = 4;
     /** @brief The DATA in flight on each end at most */
     static constexpr std::size_t IN_FLIGHT = NEIGHBOURS * MAX_WINDOW;
-    /** @brief The most blocks pump() gives before it reports a loop */
+    /** @brief The most frames pump() gives before it reports a loop */
     static constexpr std::size_t PUMP_LIMIT = 10000;
 
     /**
@@ -150,31 +150,31 @@ struct LinkLayerPair
     }
 
     /**
-     * @brief Gives the oldest block queued for A to A
+     * @brief Gives the oldest frame queued for A to A
      * @param now The time
-     * @return True when a block was given
+     * @return True when a frame was given
      */
     bool deliverOneToA(act::os::Clock::time_point now)
     {
-        return inboxA.deliverOne([this, now](Neighbour from, std::span<const std::uint8_t> block) {
-            a().onBlock(from, block, now);
+        return inboxA.deliverOne([this, now](Neighbour from, std::span<const std::uint8_t> frame) {
+            a().onFrame(from, frame, now);
         });
     }
 
     /**
-     * @brief Gives the oldest block queued for B to B
+     * @brief Gives the oldest frame queued for B to B
      * @param now The time
-     * @return True when a block was given
+     * @return True when a frame was given
      */
     bool deliverOneToB(act::os::Clock::time_point now)
     {
-        return inboxB.deliverOne([this, now](Neighbour from, std::span<const std::uint8_t> block) {
-            b().onBlock(from, block, now);
+        return inboxB.deliverOne([this, now](Neighbour from, std::span<const std::uint8_t> frame) {
+            b().onFrame(from, frame, now);
         });
     }
 
     /**
-     * @brief Gives the blocks queued to their layers, in turn, until none is left
+     * @brief Gives the frames queued to their layers, in turn, until none is left
      * @param now The time
      */
     void pump(act::os::Clock::time_point now)
@@ -206,8 +206,8 @@ struct LinkLayerPair
     std::size_t window;                                   ///< The window of both layers
     MemoryLink linkA{A_ADDRESS};                          ///< The link of A
     MemoryLink linkB{B_ADDRESS};                          ///< The link of B
-    BlockInbox inboxA;                                    ///< The blocks for A
-    BlockInbox inboxB;                                    ///< The blocks for B
+    FrameInbox inboxA;                                    ///< The frames for A
+    FrameInbox inboxB;                                    ///< The frames for B
     RecordingLinkLayerListener listenerA;                 ///< What A told
     RecordingLinkLayerListener listenerB;                 ///< What B told
     std::array<NeighbourEntry, NEIGHBOURS> neighboursA{}; ///< The neighbour table of A

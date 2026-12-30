@@ -20,7 +20,7 @@ FrameQueue::PushResult FrameQueue::push(Neighbour from,
                                         std::span<const std::uint8_t> bytes,
                                         std::uint8_t link)
 {
-    if (bytes.size() > BLOCK_SIZE)
+    if (bytes.size() > FRAME_SIZE)
     {
         return PushResult::TOO_LARGE;
     }
@@ -47,6 +47,11 @@ std::optional<Frame> FrameQueue::pop()
     m_head = (m_head + 1) % m_frames.size();
     --m_count;
     return frame;
+}
+
+bool FrameQueue::isEmpty() const
+{
+    return m_count == 0;
 }
 
 } // namespace quadrille::datalink

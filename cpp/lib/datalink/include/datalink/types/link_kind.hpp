@@ -6,8 +6,8 @@ namespace quadrille::datalink
 {
 
 /**
- * @brief The kind of a block of the link layer: its first byte
- * @note The values are those of the protocol of the links, never changed: a block names its kind
+ * @brief The kind of a frame of the link layer: its first byte
+ * @note The values are those of the protocol of the links, never changed: a frame names its kind
  *       on the wire.
  */
 enum class LinkKind : std::uint8_t
@@ -23,7 +23,11 @@ enum class LinkKind : std::uint8_t
     DATA_NO_ACK = 7, ///< [kind][envelope]: an envelope that is not acknowledged
     /** @brief [kind][version][start]: broadcast at a period to the neighbours the link reaches, so
      *         that they greet the node; it refreshes nothing */
-    BEACON = 8
+    BEACON = 8,
+    /** @brief The header of a bulk block, then its payload: not of the link layer, which refuses
+     * it, but of the bulk lane (AbsBulkLink) */
+    BULK = 9,
+    BULK_ACK = 10 ///< The acknowledgement of bulk blocks, of the bulk lane too
 };
 
 } // namespace quadrille::datalink

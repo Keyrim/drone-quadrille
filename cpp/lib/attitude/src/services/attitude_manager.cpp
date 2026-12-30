@@ -6,6 +6,7 @@
 #include "attitude/models/angle_setpoint.hpp"
 #include "attitude/models/angles.hpp"
 #include "attitude/models/attitude_data.hpp"
+#include "attitude/models/control_terms.hpp"
 #include "attitude/models/quaternion.hpp"
 #include "attitude/models/rate_setpoint.hpp"
 #include "attitude/models/setpoint.hpp"
@@ -26,14 +27,17 @@
 
 #include <act_ao/abs_active_object.hpp>
 #include <act_os/assert.hpp>
+#include <act_os/clock.hpp>
 #include <act_timer/timer.hpp>
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <numbers>
 #include <optional>
+#include <ratio>
 #include <utility>
 #include <variant>
 
@@ -48,6 +52,17 @@ namespace
 
     /** @brief The value of a count of a throttle or of a thrust, a share of the most of a motor */
     constexpr float SHARE_SCALE = 0.0001F;
+
+    /** @brief The value of a count of a number of the quaternion, from -1 to 1 */
+    constexpr float QUATERNION_SCALE = 0.00005F;
+
+    /** @brief The value of a count of the offset learnt, in rad/s: it is a small one, MOST_OFFSET
+     * at the most */
+    constexpr float OFFSET_SCALE = 0.00001F;
+
+    /** @brief The value of a count of the integral and of the derivative, shares of the most of a
+     *         motor: smaller than the proportional, and read closer */
+    constexpr float FINE_SHARE_SCALE = 0.00002F;
 
     constexpr float DEGREES_PER_RADIAN = 180.0F / std::numbers::pi_v<float>;
 
@@ -66,12 +81,40 @@ namespace
          {.name = "rear_left", .unit = "", .scale = SHARE_SCALE},
          {.name = "front_left", .unit = "", .scale = SHARE_SCALE},
          {.name = "rear_right", .unit = "", .scale = SHARE_SCALE}}};
+    constexpr std::array<telemetry::ChannelSpec, 4> ORIENTATION_CHANNELS{
+        {{.name = "w", .unit = "", .scale = QUATERNION_SCALE},
+         {.name = "x", .unit = "", .scale = QUATERNION_SCALE},
+         {.name = "y", .unit = "", .scale = QUATERNION_SCALE},
+         {.name = "z", .unit = "", .scale = QUATERNION_SCALE}}};
+    constexpr std::array<telemetry::ChannelSpec, 3> OFFSET_CHANNELS{
+        {{.name = "x", .unit = "rad/s", .scale = OFFSET_SCALE},
+         {.name = "y", .unit = "rad/s", .scale = OFFSET_SCALE},
+         {.name = "z", .unit = "rad/s", .scale = OFFSET_SCALE}}};
+    constexpr std::array<telemetry::ChannelSpec, 9> CONTROL_CHANNELS{
+        {{.name = "p_x", .unit = "", .scale = SHARE_SCALE},
+         {.name = "p_y", .unit = "", .scale = SHARE_SCALE},
+         {.name = "p_z", .unit = "", .scale = SHARE_SCALE},
+         {.name = "i_x", .unit = "", .scale = FINE_SHARE_SCALE},
+         {.name = "i_y", .unit = "", .scale = FINE_SHARE_SCALE},
+         {.name = "i_z", .unit = "", .scale = FINE_SHARE_SCALE},
+         {.name = "d_x", .unit = "", .scale = FINE_SHARE_SCALE},
+         {.name = "d_y", .unit = "", .scale = FINE_SHARE_SCALE},
+         {.name = "d_z", .unit = "", .scale = FINE_SHARE_SCALE}}};
+    constexpr std::array<telemetry::ChannelSpec, 2> LOOP_CHANNELS{
+        {{.name = "period", .unit = "us", .scale = 1.0F},
+         {.name = "latency", .unit = "us", .scale = 1.0F}}};
 
     /** @brief Whether the estimation can use a sample: a change of state, and a sample whose read
      *         failed, have no values */
     bool hasValues(const imu::ImuData &data)
     {
         return data.measures.angularRate.has_value() && data.measures.acceleration.has_value();
+    }
+
+    /** @brief A span in microseconds, as a channel takes it */
+    float microsecondsOf(act::os::Clock::duration span)
+    {
+        return std::chrono::duration<float, std::micro>(span).count();
     }
 
 } // namespace
@@ -84,7 +127,8 @@ AttitudeManager::AttitudeManager(time::Clocks clocks,
                                  act::ao::AbsActiveObject<AttitudeEvent> &events,
                                  AbsAttitudeListener &listener,
                                  AbsAttitudeFilter *observed)
-    : m_motor(motor),
+    : m_logical(clocks.logical),
+      m_motor(motor),
       m_events(events),
       m_listener(listener),
       m_estimator(diag, filter, *this, observed),
@@ -96,6 +140,10 @@ AttitudeManager::AttitudeManager(time::Clocks clocks,
       m_thrustsGroup(m_node.createGroup("thrusts", SAMPLE_HZ, THRUST_CHANNELS)),
       m_wanted(m_node.createNode("wanted")),
       m_wantedAngles(m_wanted.createGroup("angles", SAMPLE_HZ, LEAN_CHANNELS)),
+      m_orientation(m_node.createGroup("orientation", SAMPLE_HZ, ORIENTATION_CHANNELS)),
+      m_offset(m_node.createGroup("offset", SAMPLE_HZ, OFFSET_CHANNELS)),
+      m_control(m_node.createGroup("control", SAMPLE_HZ, CONTROL_CHANNELS)),
+      m_loop(m_node.createGroup("loop", SAMPLE_HZ, LOOP_CHANNELS)),
       m_backup(clocks.logical, [this](act::timer::Timer::StartId start) {
           // Out of the assertion, whose condition a build without assertions does not
           // evaluate.
@@ -224,6 +272,12 @@ void AttitudeManager::turn(bool isBackup)
     const Asked asked = control();
     if (m_told.has_value())
     {
+        // Read just after the thrusts, and only for a group that is on: the loop runs at each
+        // sample. A measure, not a timeout.
+        if (m_loop.appliedHz() != 0)
+        {
+            m_latency = m_logical.now() - m_told->time;
+        }
         {
             const std::lock_guard lock(m_section);
             m_lastAttitude = *m_told;
@@ -315,6 +369,37 @@ void AttitudeManager::publish(const AttitudeData &data, const Asked &asked)
                 {angles->aroundX * DEGREES_PER_RADIAN, -angles->aroundY * DEGREES_PER_RADIAN});
         }
     }
+    publishInside(data);
+}
+
+void AttitudeManager::publishInside(const AttitudeData &data)
+{
+    if (data.state != AttitudeState::READY || !data.orientation.has_value())
+    {
+        m_lastPublished.reset();
+        return;
+    }
+    const Quaternion &orientation = *data.orientation;
+    m_orientation.publish(data.time, {orientation.w, orientation.x, orientation.y, orientation.z});
+    const imu::Vector3 offset = m_estimator.learntOffset();
+    m_offset.publish(data.time, {offset.x, offset.y, offset.z});
+    const ControlTerms &terms = m_controller.terms();
+    m_control.publish(data.time,
+                      {terms.proportional.x,
+                       terms.proportional.y,
+                       terms.proportional.z,
+                       terms.integral.x,
+                       terms.integral.y,
+                       terms.integral.z,
+                       terms.derivative.x,
+                       terms.derivative.y,
+                       terms.derivative.z});
+    if (m_lastPublished.has_value())
+    {
+        m_loop.publish(data.time,
+                       {microsecondsOf(data.time - *m_lastPublished), microsecondsOf(m_latency)});
+    }
+    m_lastPublished = data.time;
 }
 
 AttitudeManager::Deposits AttitudeManager::takeDeposits()

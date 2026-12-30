@@ -62,6 +62,12 @@ class FakeUartPort final : public AbsUartPort
         return SendResult::OK;
     }
 
+    [[nodiscard]] SendResult sendInPlace(std::span<const std::uint8_t> head,
+                                         std::span<const std::uint8_t> run) override
+    {
+        return send(head) == SendResult::OK ? send(run) : SendResult::FAILED;
+    }
+
     [[nodiscard]] UartCounters counters() const override
     {
         return counts;
@@ -88,7 +94,7 @@ class FakeUartPort final : public AbsUartPort
 
     StartResult startResult{StartResult::OK}; ///< What start() returns
     UartCounters counts{};                    ///< What counters() returns
-    std::vector<std::uint8_t> sent;           ///< The bytes send() took, in order
+    std::vector<std::uint8_t> sent;           ///< The bytes the sends took, in order
 
   private:
     std::span<std::uint8_t> m_ring;

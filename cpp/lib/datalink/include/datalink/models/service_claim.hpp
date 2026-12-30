@@ -8,8 +8,9 @@ namespace quadrille::datalink
 /** @brief What a service above the node layer is, as its claim says */
 enum class ServiceKind : std::uint8_t
 {
-    RELIABLE_SENDER,  ///< Keeps and sends the records of a message type until they are acknowledged
-    RELIABLE_RECEIVER ///< Delivers once each record of a message type, and acknowledges it
+    RELIABLE_SENDER, ///< Keeps and sends the records of a message type until they are acknowledged
+    RELIABLE_RECEIVER, ///< Delivers once each record of a message type, and acknowledges it
+    BULK_LANE          ///< Carries the bulk blocks; one per manager, its id is 0
 };
 
 /**

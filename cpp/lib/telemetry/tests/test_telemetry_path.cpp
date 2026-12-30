@@ -1,11 +1,11 @@
-#include "datalink_fixture.hpp"
-
+#include "lanes_fixture.hpp"
 #include "recording_writer.hpp"
 
 #include "datalink/constants/datalink_constants.hpp"
 #include "datalink/models/reliable_receiver_buffers.hpp"
 #include "datalink/models/reliable_sender_buffers.hpp"
 #include "telemetry.pb.h"
+#include "telemetry/constants/telemetry_constants.hpp"
 #include "telemetry/linux/config_store_event.hpp"
 #include "telemetry/linux/ground_config.hpp"
 #include "telemetry/linux/ground_row.hpp"
@@ -13,7 +13,6 @@
 #include "telemetry/linux/telemetry_config_store.hpp"
 #include "telemetry/linux/telemetry_receiver.hpp"
 #include "telemetry/models/channel_spec.hpp"
-#include "telemetry/models/sample_queue_buffers.hpp"
 #include "telemetry/services/datalink_telemetry_uplink.hpp"
 #include "telemetry/services/telemetry_config_receiver.hpp"
 #include "telemetry/services/telemetry_group.hpp"
@@ -35,6 +34,7 @@
 #include <cstdint>
 #include <memory>
 #include <numeric>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -51,7 +51,7 @@ namespace
     using std::chrono::seconds;
 
     constexpr std::size_t DESCRIPTION_SLOTS = 4;
-    constexpr std::size_t SAMPLE_SLOTS = 64;
+    constexpr std::size_t SAMPLE_BLOCKS = 8;
     constexpr std::int64_t MS = 1000;
 
     /** @brief The channels of the group of the tests: the time in ms, its opposite, and a pressure
@@ -64,9 +64,6 @@ namespace
     constexpr float PRESSURE = 101326.5F;      ///< The pressure, 3 counts over its offset
     constexpr std::int16_t PRESSURE_COUNT = 3; ///< Its count
 
-    /** @brief The bytes of each of the two queues of the drone, those of the queues of the board */
-    constexpr std::size_t QUEUE_SIZE = 1152;
-
     /** @brief A drone's telemetry with one group, `check.g`, of three channels */
     struct DroneTelemetry
     {
@@ -76,7 +73,7 @@ namespace
                        std::uint32_t start,
                        std::size_t slots)
             : events(TelemetryManager::QUEUE_CAPACITY),
-              manager(clocks, diag, events, uplink, queues.storage(), start, slots),
+              manager(clocks, diag, events, uplink, start, slots),
               node(manager.createNode("check")),
               group(node.createGroup("g", 1000, CHANNELS))
         {
@@ -98,7 +95,6 @@ namespace
         /** @brief The thread of telemetry, run by the test; before the manager, which posts to
          *         it */
         act::ao::ManualActiveObject<TelemetryEvent> events;
-        SampleQueueBuffers<QUEUE_SIZE> queues;
         TelemetryManager manager;
         TelemetryNode node;
         TelemetryGroup group;
@@ -137,15 +133,21 @@ namespace
             [](std::uint64_t sum, const GroundRow &row) { return sum + row.lost; });
     }
 
-    /** @brief The ground, the drone's datalink and the means to run the whole path in one thread */
-    class TelemetryPathBase : public datalink::DatalinkFixture
+    /**
+     * @brief The ground, the drone and the means to run the whole path in one thread, the lane of
+     * the drone holding `BLOCKS` blocks for a cut of the link
+     */
+    template <std::size_t BLOCKS>
+    class TelemetryPathFixture : public LanesFixture<BLOCKS>
     {
       protected:
+        using Base = LanesFixture<BLOCKS>;
+
         /** @brief Start the nodes, then the object of the store, as the backend does */
         void SetUp() override
         {
-            datalink::DatalinkFixture::SetUp();
-            if (HasFatalFailure())
+            Base::SetUp();
+            if (this->HasFatalFailure())
             {
                 return;
             }
@@ -157,10 +159,10 @@ namespace
          *         thread of telemetry of the drone and of the store, then the datalink again */
         void tick(DroneTelemetry &drone)
         {
-            advance(datalink::TICK_PERIOD);
+            this->advance(datalink::TICK_PERIOD);
             drone.events.runUntilIdle();
             m_storeEvents.runUntilIdle();
-            settle();
+            this->settle();
         }
 
         /** @brief Let time pass with nothing published */
@@ -197,62 +199,67 @@ namespace
             idle(drone, milliseconds{500});
         }
 
+        /** @brief Start the telemetry of the drone, over its configuration receiver, and let the
+         *         nodes appear */
+        void startDrone(std::uint32_t start)
+        {
+            m_first = std::make_unique<DroneTelemetry>(this->m_clocks,
+                                                       this->m_drone.diag,
+                                                       m_uplink,
+                                                       start,
+                                                       BLOCKS);
+            ASSERT_TRUE(m_first->start());
+            m_configReceiver = std::make_unique<TelemetryConfigReceiver>(this->m_drone.manager,
+                                                                         m_first->manager,
+                                                                         this->m_drone.diag,
+                                                                         m_configStreams.streams());
+            this->advance(datalink::ANNOUNCE_PERIOD);
+        }
+
+        /** @brief Send a block of samples of a start, with no sample, and let it reach the ground
+         */
+        void sendBlockOf(std::uint32_t start)
+        {
+            // The format, the start, then the configuration, the samples lost and the time at 0.
+            const std::array<std::uint8_t, 8> bytes{SAMPLE_BLOCK_FORMAT,
+                                                    static_cast<std::uint8_t>(start)};
+            const std::span<std::uint8_t> place = m_uplink.openBlock();
+            ASSERT_FALSE(place.empty());
+            std::ranges::copy(bytes, place.begin());
+            m_uplink.sealBlock(bytes.size());
+            idle(*m_first, milliseconds{100});
+        }
+
         std::int64_t m_ms{0}; ///< The logical time of the next sample, in ms
 
-        datalink::ReliableReceiverBuffers<NODES> m_descriptionStreams;
-        datalink::ReliableReceiverBuffers<NODES> m_sampleStreams;
+        // The ground
+        datalink::ReliableReceiverBuffers<Base::NODES> m_descriptionStreams;
         datalink::ReliableSenderBuffers<1, 4> m_configSlots;
         RecordingWriterFactory m_factory;
         /** @brief The thread of the store, run by the test; before the store, which posts to it */
         act::ao::ManualActiveObject<ConfigStoreEvent> m_storeEvents{
             TelemetryConfigStore::QUEUE_CAPACITY};
-        TelemetryConfigStore m_store{
-            m_clocks, m_ground.manager, m_ground.diag, m_storeEvents, m_configSlots.storage()};
-        TelemetryReceiver m_receiver{m_ground.manager,
-                                     m_ground.diag,
+        TelemetryConfigStore m_store{this->m_clocks,
+                                     this->m_ground.manager,
+                                     this->m_ground.diag,
+                                     m_storeEvents,
+                                     m_configSlots.storage()};
+        TelemetryReceiver m_receiver{this->m_ground.manager,
+                                     this->m_groundLane,
+                                     this->m_ground.diag,
                                      m_factory,
-                                     m_descriptionStreams.streams(),
-                                     m_sampleStreams.streams()};
-    };
+                                     m_descriptionStreams.streams()};
 
-    /** @brief The path with an uplink of `SLOTS` records held for a cut of the link */
-    template <std::size_t SLOTS>
-    class TelemetryPathFixture : public TelemetryPathBase
-    {
-      protected:
-        /** @brief Start the telemetry of the drone, over its configuration receiver, and let the
-         *         nodes appear */
-        void startDrone(std::uint32_t start)
-        {
-            m_first =
-                std::make_unique<DroneTelemetry>(m_clocks, m_drone.diag, m_uplink, start, SLOTS);
-            ASSERT_TRUE(m_first->start());
-            m_configReceiver = std::make_unique<TelemetryConfigReceiver>(m_drone.manager,
-                                                                         m_first->manager,
-                                                                         m_drone.diag,
-                                                                         m_configStreams.streams());
-            advance(datalink::ANNOUNCE_PERIOD);
-        }
-
-        /** @brief Send a record of samples of a start, with no row, and let it reach the ground */
-        void sendRecordOf(std::uint32_t start)
-        {
-            telemetry_Samples record = telemetry_Samples_init_zero;
-            record.start = start;
-            ASSERT_EQ(m_uplink.sendSamples(record), AbsTelemetryUplink::SendResult::OK);
-            idle(*m_first, milliseconds{100});
-        }
-
-        datalink::ReliableReceiverBuffers<NODES> m_configStreams;
-        datalink::ReliableSenderBuffers<1, SLOTS> m_sampleSlots;
+        // The drone
+        datalink::ReliableReceiverBuffers<Base::NODES> m_configStreams;
         datalink::ReliableSenderBuffers<1, DESCRIPTION_SLOTS> m_descriptionSlots;
         DatalinkTelemetryUplink m_uplink{
-            m_drone.manager, m_sampleSlots.storage(), m_descriptionSlots.storage()};
+            this->m_drone.manager, this->m_droneLane, m_descriptionSlots.storage()};
         std::unique_ptr<TelemetryConfigReceiver> m_configReceiver;
         std::unique_ptr<DroneTelemetry> m_first;
     };
 
-    using TelemetryPathTest = TelemetryPathFixture<SAMPLE_SLOTS>;
+    using TelemetryPathTest = TelemetryPathFixture<SAMPLE_BLOCKS>;
     using SmallUplinkPathTest = TelemetryPathFixture<4>;
 
     TEST_F(TelemetryPathTest, ConfigThenRowsReachTheWriter)
@@ -304,9 +311,9 @@ namespace
         configure(*m_first, 100);
 
         publish(*m_first, 1000);
-        m_drone.link().setDown(true);
+        setLinkDown(true);
         publish(*m_first, 2000);
-        m_drone.link().setDown(false);
+        setLinkDown(false);
         publish(*m_first, 1000);
         idle(*m_first, seconds{5});
         m_receiver.flush();
@@ -322,9 +329,9 @@ namespace
         configure(*m_first, 100);
 
         publish(*m_first, 1000);
-        m_drone.link().setDown(true);
+        setLinkDown(true);
         publish(*m_first, 10'000);
-        m_drone.link().setDown(false);
+        setLinkDown(false);
         publish(*m_first, 2000);
         idle(*m_first, seconds{10});
         m_receiver.flush();
@@ -347,7 +354,7 @@ namespace
 
         // The drone starts again: its logical time too
         m_ms = 0;
-        DroneTelemetry second{m_clocks, m_drone.diag, m_uplink, 2, SAMPLE_SLOTS};
+        DroneTelemetry second{m_clocks, m_drone.diag, m_uplink, 2, SAMPLE_BLOCKS};
         ASSERT_TRUE(second.start());
         telemetry_Config part = telemetry_Config_init_zero;
         part.number = 1;
@@ -377,13 +384,13 @@ namespace
     TEST_F(TelemetryPathTest, ARecordOfAClosedStartIsDropped)
     {
         startDrone(1);
-        sendRecordOf(1);
-        sendRecordOf(2);
+        sendBlockOf(1);
+        sendBlockOf(2);
         ASSERT_EQ(m_factory.writers.size(), 2U);
 
-        // Stray records of the start 1, which the start 2 closed
-        sendRecordOf(1);
-        sendRecordOf(1);
+        // Stray blocks of the start 1, which the start 2 closed
+        sendBlockOf(1);
+        sendBlockOf(1);
 
         EXPECT_EQ(m_factory.writers.size(), 2U);
         EXPECT_EQ(m_factory.writers.at(1).closes, 0);
@@ -403,15 +410,15 @@ namespace
         startDrone(1);
         for (std::uint32_t start = 1; start <= 6; ++start)
         {
-            sendRecordOf(start);
+            sendBlockOf(start);
         }
         ASSERT_EQ(m_factory.writers.size(), 6U);
 
         // The starts 2 to 5 are remembered as closed, the start 1 is not
-        sendRecordOf(2);
+        sendBlockOf(2);
         EXPECT_EQ(m_factory.writers.size(), 6U);
         EXPECT_EQ(m_receiver.recordsOfClosedStartsDropped(), 1U);
-        sendRecordOf(1);
+        sendBlockOf(1);
         EXPECT_EQ(m_factory.writers.size(), 7U);
         EXPECT_EQ(m_receiver.recordsOfClosedStartsDropped(), 1U);
     }
@@ -426,14 +433,14 @@ namespace
         // The last two seconds are held for the rows that may come before them
         EXPECT_LT(writer.rows.size(), 300U);
 
-        m_drone.link().setDown(true);
+        setLinkDown(true);
         idle(*m_first, seconds{3});
 
         // Lost: its rows are written, its file stays open
         EXPECT_EQ(writer.rows.size(), 300U);
         EXPECT_EQ(writer.closes, 0);
 
-        m_drone.link().setDown(false);
+        setLinkDown(false);
         publish(*m_first, 1000);
         idle(*m_first, seconds{1});
         m_receiver.flush();

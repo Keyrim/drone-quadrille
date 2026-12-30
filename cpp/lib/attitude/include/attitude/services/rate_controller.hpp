@@ -1,5 +1,6 @@
 #pragma once
 
+#include "attitude/models/control_terms.hpp"
 #include "attitude/models/rate_setpoint.hpp"
 #include "imu/models/vector3.hpp"
 #include "motor/models/motor_spin.hpp"
@@ -70,6 +71,9 @@ class RateController : public act::foundation::AbsService
      *          drone is on the ground, whatever the thrusts are */
     [[nodiscard]] bool hasTakenOff() const;
 
+    /** @return The terms of the demand of the last sample; all 0 after reset() */
+    [[nodiscard]] const ControlTerms &terms() const;
+
   private:
     /** @brief What is kept from a sample to the next; by default, on the ground, before the first
      */
@@ -79,6 +83,7 @@ class RateController : public act::foundation::AbsService
         imu::Vector3 derivative; ///< Of the rate measured, filtered, in rad/s^2
         imu::Vector3 rate;       ///< The rate of the sample before
         imu::Vector3 setpoint;   ///< The rate wanted, filtered; the first one whole
+        ControlTerms terms;      ///< Those of the demand made
         /** @brief The time of the sample before, none before the first */
         std::optional<act::os::Clock::time_point> time;
         bool hasTakenOff{false}; ///< The throttle was above TAKE_OFF_THROTTLE once

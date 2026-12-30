@@ -24,7 +24,7 @@ class FrameQueue
     {
         OK,       ///< The frame waits in the queue
         FULL,     ///< No free place: the frame is dropped
-        TOO_LARGE ///< The frame is longer than BLOCK_SIZE: dropped
+        TOO_LARGE ///< The frame is longer than FRAME_SIZE: dropped
     };
 
     /**
@@ -49,6 +49,9 @@ class FrameQueue
      * @return The frame, or none when the queue is empty
      */
     [[nodiscard]] std::optional<Frame> pop();
+
+    /** @brief Tell whether no frame waits @return true when pop() would take none */
+    [[nodiscard]] bool isEmpty() const;
 
   private:
     std::span<Frame> m_frames;
