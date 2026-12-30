@@ -567,7 +567,7 @@ second, checks every value, and passes when none is lost nor wrong.
 ## Risks
 
 - The throughput. From the board to the ground, about a megabyte of samples a
-  second at the most, with losses when the Wi-Fi slows down
+  second at the most, with losses when the laptop is busy
   ([datalink](datalink.md#limitations)). The whole loop at 250 Hz, 27 channels,
   the setpoint and the thrusts among them, takes under 2 % of it, and at
   1000 Hz under 7 %.

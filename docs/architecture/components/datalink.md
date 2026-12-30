@@ -1176,8 +1176,8 @@ The [bulk lane](#the-bulk-lane), from the board to the ground through the
 ([tests](../../process/tests.md#manual-tests)) on 2026-12-29, 7 groups of 71
 channels at 1000 Hz, 994 KB/s of counts, a KB being 1000 bytes:
 
-- On a laptop that does nothing else, 15 samples of 442 952 lost over 60 s, and
-  18 to 32 in four runs of 20 to 25 s; no block missing. With 4 groups,
+- On a laptop that does nothing else, 15 to 41 samples of 442 000 lost over 60 s,
+  in two runs, and 18 to 32 in four of 20 to 25 s; no block missing. With 4 groups,
   568 KB/s, none is lost over 30 s, the laptop busy or not.
 - The recording at 994 KB/s wants a quiet laptop: 327 blocks of 15 738 were
   missing in one run of two with all its cores busy, 167 and 12 in two runs

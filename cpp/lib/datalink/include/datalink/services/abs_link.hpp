@@ -96,7 +96,7 @@ class AbsLink
     [[nodiscard]] virtual std::size_t flush() = 0;
 
     /**
-     * @brief Get what the transport dropped before it gave a frame
+     * @brief Get what the link itself dropped before it gave a frame
      * @return The counts since start()
      */
     [[nodiscard]] virtual TransportCounters counters() const = 0;
