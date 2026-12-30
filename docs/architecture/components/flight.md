@@ -1,7 +1,7 @@
 # flight <!-- omit from toc -->
 
 Read by: anyone who changes what arms the drone, what cuts its motors or what the sticks ask
-for, or who gives `flight` to a program.
+for, who takes the state of the flight, or who gives `flight` to a program.
 Changed: when the realisation of `flight` changes, after the owner's
 approval.
 
@@ -9,6 +9,7 @@ approval.
 
 - [Code](#code)
   - [What goes in, what goes out](#what-goes-in-what-goes-out)
+  - [What the listener is told](#what-the-listener-is-told)
 - [Variants](#variants)
 - [Inside](#inside)
   - [The arming](#the-arming)
@@ -54,6 +55,29 @@ In a program that flies, nothing else calls `release()`: what `flight` refuses d
 The program calls it once `motor` and `attitude` are started, and before it starts the object
 of `rc`.
 
+### What the listener is told
+
+`FlightManager` is given a listener, `AbsFlightListener`
+([abs_flight_listener.hpp](../../../cpp/lib/flight/include/flight/services/abs_flight_listener.hpp)),
+which receives one model, `FlightData`
+([flight_data.hpp](../../../cpp/lib/flight/include/flight/models/flight_data.hpp)): whether the
+drone is armed, ready to arm, or not ready, and then the first condition missing, in this order:
+
+| Condition    | Missing while                                                                                       |
+| ------------ | --------------------------------------------------------------------------------------------------- |
+| `RADIO`      | The radio is not `RECEIVING`.                                                                       |
+| `ATTITUDE`   | The attitude is not `READY`.                                                                        |
+| `ARM_SWITCH` | The arm switch is on, and the drone disarmed: it must go off before a [fresh gesture](#the-arming). |
+| `THROTTLE`   | The throttle is not low.                                                                            |
+| `TILT`       | The drone is not about level.                                                                       |
+
+What is told and what arms are one check: the drone is told ready when the same frame, with the
+arm switch on, would arm it. A switch left on after a cut or a refusal is a condition missing for
+this reason: every other condition may hold, and nothing arms.
+
+It is told once by `init()`, the radio missing, then at each change only, in the thread of `rc`,
+once the motors are cut or released. So a loss of the attitude is told at the next frame.
+
 ## Variants
 
 None: the same code runs on every node, and is tested on the laptop, over the true `attitude`
@@ -63,7 +87,8 @@ The program `flight-controller` runs `flight` as the listener of `rc`, on the bo
 simulation. On the board, `rc` reads the [receiver](rc.md#variants), and `flight` runs in the
 thread of `rc`, below the control loop. In simulation, `rc` reads the
 [USB radio](rc.md#the-usb-radio) or a [script](rc.md#the-scripted-radio), in
-[the steps](sim.md#the-step).
+[the steps](sim.md#the-step), and its listener is a `NullFlightListener`: a simulated drone shows
+its state by its telemetry only.
 
 ## Inside
 
