@@ -33,7 +33,8 @@ Otherwise nothing changes: the drone stays in
 
 ## What the pilot sees
 
-Armed: the motors idle.
+Armed: the motors idle, and the LED of the drone says so
+([hmi](../../architecture/components/hmi.md#what-the-led-says)).
 
 ## What ends the phase
 

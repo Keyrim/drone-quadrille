@@ -25,6 +25,8 @@ Plugs the battery in.
 - On the ground, every drone that is powered up, with the version of its
   software.
 - For each drone, what its self-test is still waiting for.
+- On the drone, with no ground: its LED says what is missing to arm
+  ([hmi](../../architecture/components/hmi.md#what-the-led-says)).
 
 ## What ends the phase
 

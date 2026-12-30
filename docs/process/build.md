@@ -200,15 +200,16 @@ of that code on the board, `<library>-board-check`, built by the
 - `time-board-check` and `datalink-board-check`, read with the J-Link and
   a debugger: the `check.gdb` next to their sources says how;
 - `imu-board-check`, `attitude-board-check`, `baro-board-check`,
-  `rc-board-check`, `esc-board-check`, `motor-board-check` and
-  `telemetry-board-check`, test programs that log over RTT, read as the
+  `rc-board-check`, `esc-board-check`, `motor-board-check`,
+  `led-board-check` and `telemetry-board-check`, test programs that log over RTT, read as the
   [logs](setup.md#logs) of the board are, and run as their
   [manual tests](tests.md#manual-tests) say:
   `imu` on the GY-86; `attitude` over `imu`, on the GY-86; `imu` and `baro`
   together on the shared I2C1 bus; `rc` alone, on UART4; `esc` alone, then
   `motor` over `esc`, on the ESC, whose motors both turn,
-  [propellers removed](tests.md#motors-on-the-bench); `telemetry` with a
-  Wi-Fi module and `telemetry-ground-check` or `telemetry-load-check`, as
+  [propellers removed](tests.md#motors-on-the-bench); `led` alone, on the LEDs
+  of the board; `telemetry` with a Wi-Fi module and `telemetry-ground-check` or
+  `telemetry-load-check`, as
   [telemetry](../architecture/components/telemetry.md#the-test-programs)
   says.
 

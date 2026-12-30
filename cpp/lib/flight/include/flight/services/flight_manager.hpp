@@ -1,7 +1,9 @@
 #pragma once
 
 #include "attitude/models/setpoint.hpp"
+#include "attitude/types/attitude_state.hpp"
 #include "diag/services/logger.hpp"
+#include "flight/models/flight_data.hpp"
 #include "rc/models/rc_commands.hpp"
 #include "rc/models/rc_data.hpp"
 #include "rc/services/abs_rc_listener.hpp"
@@ -16,6 +18,7 @@
 namespace quadrille::attitude
 {
 class AttitudeManager;
+struct AttitudeData;
 } // namespace quadrille::attitude
 
 namespace quadrille::diag
@@ -30,6 +33,8 @@ class MotorManager;
 
 namespace quadrille::flight
 {
+
+class AbsFlightListener;
 
 /**
  * @brief The arming: what lets the motors turn, on a fresh gesture of the pilot, and cuts them; and
@@ -48,6 +53,9 @@ namespace quadrille::flight
  *       onRcData(), in the thread of rc, which is the only one that uses the manager once started.
  *       What it calls there may be called from any thread: setSetpoint() and lastAttitude() of
  *       attitude, cut(), release() and isCut() of motor. None of them waits for the loop.
+ * @note The listener is told the state of the flight at each change: armed, ready to arm, or the
+ *       first condition missing. What it is told is what arms: READY after a frame means that the
+ *       same frame, with the arm switch on, would arm the drone.
  * @note Under the node `flight` of telemetry, the group `state` (143 Hz), channels `armed` and
  *       `angle` (1 or 0), tells whether the drone is armed, and in which mode, at each frame and at
  *       each change of the state of the link, at its time, once it is taken. From the first frame
@@ -64,18 +72,21 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
      *        outlive the manager
      * @param attitude What takes the setpoint, and tells the attitude; must outlive the manager
      * @param motor What is cut and released; nothing else releases it. It must outlive the manager
+     * @param listener Told the state of the flight at each change; must outlive the manager
      */
     FlightManager(diag::DiagManager &diag,
                   telemetry::TelemetryNode &parent,
                   attitude::AttitudeManager &attitude,
-                  motor::MotorManager &motor);
+                  motor::MotorManager &motor,
+                  AbsFlightListener &listener);
 
     /** @brief Nothing special */
     ~FlightManager() override = default;
 
   public:
     /**
-     * @brief Cut the motors; from now on the drone may arm
+     * @brief Cut the motors, and tell the listener that the radio is missing; from now on the drone
+     *        may arm
      * @note Called once, before the object of rc starts.
      * @return true; nothing in it can fail
      */
@@ -108,9 +119,27 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     /**
      * @brief Whether the drone may arm now; the first condition missing is logged
      * @param commands The commands of the frame that ends the gesture
+     * @param attitude The attitude at that frame
      * @return true if every condition holds
      */
-    [[nodiscard]] bool canArm(const rc::RcCommands &commands) const;
+    [[nodiscard]] bool canArm(const rc::RcCommands &commands,
+                              const attitude::AttitudeData &attitude) const;
+
+    /**
+     * @brief What to tell once a frame is taken
+     * @param commands The commands of the frame
+     * @param attitude The attitude at that frame
+     * @return ARMED; or the first condition missing for the next frame to arm, a switch still on
+     *         among them; or READY
+     */
+    [[nodiscard]] FlightData dataAfter(const rc::RcCommands &commands,
+                                       const attitude::AttitudeData &attitude) const;
+
+    /**
+     * @brief Tell the listener, unless it was told the same last
+     * @param data The data
+     */
+    void tell(const FlightData &data);
 
     /**
      * @brief Let the motors turn, with the sticks of the frame
@@ -121,8 +150,9 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     /**
      * @brief While armed: disarm if there is a reason to, else give the sticks to attitude
      * @param commands The commands of the frame
+     * @param attitude The state of the attitude at that frame
      */
-    void fly(const rc::RcCommands &commands);
+    void fly(const rc::RcCommands &commands, attitude::AttitudeState attitude);
 
     /**
      * @brief Cut the motors, and log why if the drone was armed
@@ -142,6 +172,7 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     diag::Logger m_logger;
     attitude::AttitudeManager &m_attitude;
     motor::MotorManager &m_motor;
+    AbsFlightListener &m_listener;
 
     telemetry::TelemetryNode m_node;        ///< `flight`, above the group
     telemetry::TelemetryGroup m_stateGroup; ///< Whether the drone is armed, and its mode
@@ -153,6 +184,7 @@ class FlightManager : public act::foundation::AbsManager, public rc::AbsRcListen
     bool m_isAngle{false};
     /** @brief Whether the last frame had the arm switch off, with no change of the link since */
     bool m_wasSwitchOff{false};
+    FlightData m_told; ///< What the listener was told last, or is told first
 };
 
 } // namespace quadrille::flight

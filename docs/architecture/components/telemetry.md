@@ -350,8 +350,8 @@ other: a switch in between moves a few microseconds from a task to another.
 
 ### The memory on the board
 
-`flight-controller-board` takes 112 444 bytes of the 128 KB of RAM, 15 568 of
-`.data` and 96 876 of `.bss`, as `arm-none-eabi-size` prints them:
+`flight-controller-board` takes 113 836 bytes of the 128 KB of RAM, 15 568 of
+`.data` and 98 268 of `.bss`, as `arm-none-eabi-size` prints them:
 
 - about 54 900 without telemetry, the components that publish to it, `esc` and `motor`
   ([datalink](datalink.md#the-memory));
@@ -365,8 +365,11 @@ other: a switch in between moves a few microseconds from a task to another.
 - 1 520 for `esc` and `motor`, which publish nothing: 480 for the backend of the
   ESC, its frames included, 512 for the receive ring of its telemetry line, the
   rest for that line, its port and the two managers mostly;
-- 136 for `flight`, which has no thread: 128 for its manager, the rest for the
-  list of the listeners of `rc`.
+- 144 for `flight`, which has no thread: 136 for its manager, the rest for the
+  list of the listeners of `rc`;
+- 1 368 for `led` and `hmi`, which publish nothing: 1 024 for the stack of
+  `led`, 232 for its active object, 88 for its manager, the rest for that of
+  `hmi` and the LED.
 
 The streams of the configuration are as many as the nodes the table of the
 board holds, so that a drone still takes the configuration of a `backend`
@@ -380,7 +383,7 @@ that started again. The parts of telemetry, as measured with
 | `TelemetryManager`: what the thread holds                                      | 4 656 B  |
 | The active object of `telemetry`, with its 3 KB stack                          | 3 308 B  |
 | `DatalinkTelemetry`                                                            | 784 B    |
-| `ProcessorTelemetry`, and the handles of the tasks                             | 356 B    |
+| `ProcessorTelemetry`, and the handles of the tasks                             | 364 B    |
 | `DatalinkTelemetryUplink`, the streams of the configuration and their receiver | 1 212 B  |
 
 In the manager, the configuration is held three times, by the assembler, by
@@ -402,7 +405,8 @@ In `flight-controller-board`, with every component started, the radio off, the
 ESC not answering and every group at its highest rate, 77 KB/s of counts, no
 sample is lost over 26 s, the processor is used at 35 %, and the thread of
 `telemetry` keeps 331 words of its 768 free, that of `datalink` 454 of its
-1 024, that of `power` 677 of its 1 024, and the start-up task 630 of its 1 024.
+1 024, that of `power` 677 of its 1 024, that of `led` 167 of its 256, and the
+start-up task 630 of its 1 024.
 
 ## The ground
 

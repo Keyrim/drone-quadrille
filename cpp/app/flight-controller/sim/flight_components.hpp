@@ -7,6 +7,7 @@
 #include "baro/types/baro_event.hpp"
 #include "esc/services/esc_manager.hpp"
 #include "flight/services/flight_manager.hpp"
+#include "flight/services/null_flight_listener.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/types/imu_event.hpp"
 #include "motor/services/motor_manager.hpp"
@@ -143,6 +144,7 @@ class FlightComponents
         m_attitudeEvents;
 
     baro::NullBaroListener m_baroListener; ///< Nothing takes the pressure yet: it is published only
+    flight::NullFlightListener m_flightListener; ///< A simulated drone has no LED to show its state
 
     // Made by start(), each once what it is given started.
     std::optional<esc::EscManager> m_esc;

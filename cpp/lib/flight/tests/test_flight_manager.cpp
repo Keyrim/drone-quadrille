@@ -15,7 +15,10 @@
 #include "esc/services/esc_manager.hpp"
 #include "fake_esc_backend.hpp"
 #include "flight/constants/stick_rates.hpp"
+#include "flight/models/flight_data.hpp"
 #include "flight/services/flight_manager.hpp"
+#include "flight/types/arming_condition.hpp"
+#include "flight/types/flight_state.hpp"
 #include "flight/utilities/setpoint_of.hpp"
 #include "imu/models/vector3.hpp"
 #include "imu/types/imu_state.hpp"
@@ -23,6 +26,7 @@
 #include "motor/services/motor_manager.hpp"
 #include "rc/models/rc_commands.hpp"
 #include "rc/types/rc_state.hpp"
+#include "recording_flight_listener.hpp"
 #include "recording_telemetry.hpp"
 #include "telemetry/models/channel_spec.hpp"
 #include "telemetry/services/telemetry_group.hpp"
@@ -87,6 +91,16 @@ namespace
     /** @brief The groups of attitude: what it was asked in angle, and the rates it asked for */
     constexpr std::string_view WANTED = "attitude.wanted.angles";
     constexpr std::string_view RATES = "attitude.setpoint";
+
+    /** @brief What the listener is told of a drone that may arm, and of one that is armed */
+    constexpr FlightData READY{.state = FlightState::READY, .missing = {}};
+    constexpr FlightData ARMED{.state = FlightState::ARMED, .missing = {}};
+
+    /** @brief What the listener is told of a drone that may not arm, a condition missing */
+    constexpr FlightData without(ArmingCondition condition)
+    {
+        return {.state = FlightState::NOT_READY, .missing = condition};
+    }
 
     /** @brief The arm switch on, and a throttle */
     constexpr rc::RcCommands onAt(float throttle)
@@ -297,6 +311,40 @@ namespace
             return after.size() == before ? std::vector<float>{} : after.back().values;
         }
 
+        /** @return What the listener was told last */
+        [[nodiscard]] FlightData toldLast() const
+        {
+            return m_listenerOfFlight.told.empty() ? FlightData{} : m_listenerOfFlight.told.back();
+        }
+
+        /** @brief The switch stays on for a second, all else ready: check that the listener is told
+         *         that the switch must go off, then that the drone is ready once it is */
+        void expectTheSwitchIsMissing()
+        {
+            for (int k = 0; k < SECOND_OF_FRAMES; ++k)
+            {
+                frame(ON);
+                ASSERT_EQ(toldLast(), without(ArmingCondition::ARM_SWITCH)) << "frame " << k;
+            }
+            frame(OFF);
+            EXPECT_EQ(toldLast(), READY);
+        }
+
+        /** @brief The gesture at a throttle, then the switch off: check that it arms if and only if
+         *         the listener was told ready just before
+         *  @return Whether it armed */
+        bool armsOnlyIfToldReady(float throttle)
+        {
+            frame({.throttle = throttle, .armed = false});
+            const bool wasReady = toldLast() == READY;
+            frame(onAt(throttle));
+            const bool hasArmed = !m_motor.isCut();
+            EXPECT_EQ(wasReady, hasArmed);
+            EXPECT_EQ(toldLast() == ARMED, hasArmed);
+            frame(OFF);
+            return hasArmed;
+        }
+
         /** @brief The lines of flight, at every level */
         [[nodiscard]] std::size_t linesOfFlight() const
         {
@@ -331,7 +379,8 @@ namespace
                                              m_filter,
                                              m_events,
                                              m_listener};
-        FlightManager m_flight{m_diag, m_telemetry.root(), m_attitude, m_motor};
+        RecordingFlightListener m_listenerOfFlight;
+        FlightManager m_flight{m_diag, m_telemetry.root(), m_attitude, m_motor, m_listenerOfFlight};
         attitude::MadeUpImu m_imu;
         /** @brief The time of the last data of rc; far from zero, as the logical clock may be */
         act::os::Clock::time_point m_time{std::chrono::hours{3}};
@@ -849,6 +898,128 @@ namespace
         ASSERT_TRUE(m_flight.init());
 
         EXPECT_TRUE(m_motor.isCut());
+    }
+
+    TEST_F(FlightManagerNotStartedTest, InitTellsThatTheRadioIsMissing)
+    {
+        EXPECT_TRUE(m_listenerOfFlight.told.empty());
+
+        ASSERT_TRUE(m_flight.init());
+
+        EXPECT_EQ(m_listenerOfFlight.told, (std::vector{without(ArmingCondition::RADIO)}));
+    }
+
+    TEST_F(FlightManagerTest, TellsEachChangeOnce)
+    {
+        linkIs(RcState::RECEIVING);
+        for (int k = 0; k < SECOND_OF_FRAMES; ++k)
+        {
+            frame(OFF);
+        }
+        readyAt(0.0F);
+        frame(OFF);
+        frame(OFF);
+        frame(ON);
+        frame(ON);
+        frame(OFF);
+        linkIs(RcState::LOST);
+
+        EXPECT_EQ(m_listenerOfFlight.told,
+                  (std::vector{without(ArmingCondition::RADIO),
+                               without(ArmingCondition::ATTITUDE),
+                               READY,
+                               ARMED,
+                               READY,
+                               without(ArmingCondition::RADIO)}));
+    }
+
+    TEST_F(FlightManagerTest, TellsTheFirstConditionMissing)
+    {
+        readyAt(90.0F);
+        linkIs(RcState::RECEIVING);
+
+        frame(OFF);
+        EXPECT_EQ(toldLast(), without(ArmingCondition::TILT));
+        frame({.throttle = 0.5F, .armed = false});
+        EXPECT_EQ(toldLast(), without(ArmingCondition::THROTTLE));
+        frame(onAt(0.5F));
+        EXPECT_EQ(toldLast(), without(ArmingCondition::ARM_SWITCH));
+        imuIs(ImuState::LOST);
+        frame(onAt(0.5F));
+        EXPECT_EQ(toldLast(), without(ArmingCondition::ATTITUDE));
+        linkIs(RcState::LOST);
+        EXPECT_EQ(toldLast(), without(ArmingCondition::RADIO));
+    }
+
+    TEST_F(FlightManagerTest, ASwitchLeftOnIsNotReady)
+    {
+        readyAt(0.0F);
+        linkIs(RcState::RECEIVING);
+        {
+            SCOPED_TRACE("from the start");
+            expectTheSwitchIsMissing();
+        }
+        {
+            SCOPED_TRACE("after a refusal, the throttle down since");
+            gesture(0.5F);
+            expectTheSwitchIsMissing();
+        }
+        {
+            SCOPED_TRACE("after a loss of the radio");
+            gesture();
+            ASSERT_EQ(toldLast(), ARMED);
+            linkIs(RcState::LOST);
+            EXPECT_EQ(toldLast(), without(ArmingCondition::RADIO));
+            linkIs(RcState::RECEIVING);
+            expectTheSwitchIsMissing();
+        }
+        {
+            SCOPED_TRACE("after a cut made elsewhere");
+            gesture();
+            ASSERT_EQ(toldLast(), ARMED);
+            m_motor.cut();
+            expectTheSwitchIsMissing();
+        }
+    }
+
+    TEST_F(FlightManagerTest, ReadyIsWhatArms)
+    {
+        linkIs(RcState::RECEIVING);
+        int armings = 0;
+        for (const float degrees : {0.0F, 24.0F, 25.0F, 90.0F})
+        {
+            readyAt(degrees);
+            for (const float throttle :
+                 {0.0F, 0.049F, 0.05F, 0.5F, std::numeric_limits<float>::quiet_NaN()})
+            {
+                SCOPED_TRACE(testing::Message() << degrees << " degrees, throttle " << throttle);
+                armings += armsOnlyIfToldReady(throttle) ? 1 : 0;
+            }
+        }
+        // 0 and 24 degrees, each at 0 and 0.049.
+        EXPECT_EQ(armings, 4);
+    }
+
+    TEST_F(FlightManagerTest, TellsOnceTheMotorsAreCutOrReleased)
+    {
+        readyAt(0.0F);
+        linkIs(RcState::RECEIVING);
+        m_listenerOfFlight.whenTold = [this](const FlightData &data) {
+            EXPECT_EQ(m_motor.isCut(), data.state != FlightState::ARMED);
+        };
+
+        gesture();
+        frame(OFF);
+        gesture();
+        linkIs(RcState::LOST);
+
+        EXPECT_EQ(m_listenerOfFlight.told,
+                  (std::vector{without(ArmingCondition::RADIO),
+                               READY,
+                               ARMED,
+                               READY,
+                               ARMED,
+                               without(ArmingCondition::RADIO)}));
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

@@ -47,6 +47,9 @@ The state of the drone, live: its sensors, its errors, its battery, and
 whether it can be armed in the chosen mode. If not, the prerequisite that
 is missing.
 
+On the drone, with no ground, its LED says that it is ready to arm, or what is
+missing ([hmi](../../architecture/components/hmi.md#what-the-led-says)).
+
 Every flight is recorded on the ground, with the errors it raised, even
 those that have cleared since.
 
