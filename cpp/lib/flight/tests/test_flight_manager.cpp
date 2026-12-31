@@ -42,11 +42,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <stop_token>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace quadrille::flight
@@ -130,6 +132,52 @@ namespace
         EXPECT_FLOAT_EQ(channel.scale, 1.0F);
         EXPECT_FLOAT_EQ(channel.offset, 0.0F);
     }
+
+    /** @brief A thread that does the same thing again and again, and never gives its processor up:
+     *         the others would meet it too rarely */
+    class Beat
+    {
+      public:
+        /** @brief Start it
+         *  @param turn What it does */
+        explicit Beat(std::function<void()> turn)
+            : m_turn(std::move(turn)),
+              m_thread([this](const std::stop_token &stopToken) { run(stopToken); })
+        {
+        }
+
+        /** @brief Wait for a turn that begins after the call: the one that runs may have begun
+         *         before */
+        void waitForAWholeTurn() const
+        {
+            const std::uint32_t before = m_turns.load();
+            while (m_turns.load() - before < 2)
+            {
+                std::this_thread::yield();
+            }
+        }
+
+        /** @brief Stop it; what it did can then be read */
+        void stop()
+        {
+            m_thread.request_stop();
+            m_thread.join();
+        }
+
+      private:
+        void run(const std::stop_token &stopToken)
+        {
+            while (!stopToken.stop_requested())
+            {
+                m_turn();
+                m_turns.fetch_add(1);
+            }
+        }
+
+        std::function<void()> m_turn;
+        std::atomic<std::uint32_t> m_turns{0};
+        std::jthread m_thread; ///< Last: it uses the two above
+    };
 
     /** @brief flight over the true attitude and motor, those of a rig: the test plays rc, imu and
      *         the ESC, and its object is run until idle after each call of rc and each turn of the
@@ -230,6 +278,12 @@ namespace
             m_time += FRAME_PERIOD;
             m_flight.onRcSticks(
                 {.time = m_time, .sticks = rc::scaling::sticksOf(commands), .channels = {}});
+            switchesAre(commands);
+        }
+
+        /** @brief rc tells the switches of a frame, at the time of the last one */
+        void switchesAre(const rc::RcCommands &commands)
+        {
             m_flight.onRcSwitches({.state = RcState::RECEIVING,
                                    .time = m_time,
                                    .switches = rc::scaling::switchesOf(commands)});
@@ -845,11 +899,12 @@ namespace
 
     TEST_F(FlightManagerTest, GivesTheSetpointBeforeItReleases)
     {
-        // The loop turns without a pause in its thread, and the frames come in this one. A release
-        // made before the setpoint of its frame shows in some of the flights: the first thrusts
-        // are those of the flight before. So the frame that cuts has the throttle of the flight:
-        // its sticks may be given too, and at rest they would be those expected.
-        constexpr int FLIGHTS = 20'000;
+        // The loop turns without a pause in its thread, the sticks come without a pause in that of
+        // rc, and flight arms in this one. Its start often waits for the sticks, which hold the
+        // reference: a release made before it would leave the loop the time of a turn, whose
+        // thrusts are those of the flight before. So the throttle is high in flight, and goes down
+        // once the motors are cut: attitude keeps the high one, until the next start.
+        constexpr int FLIGHTS = 300;
         // The sink of the tests takes the lines of one thread only.
         m_diag.rootLogger().setLevel(act::foundation::LogsLevel::NONE);
         readyAt(0.0F);
@@ -859,36 +914,25 @@ namespace
         m_rig.tellAttitudeTo(nobody);
         m_rig.afterTurn = {};
         m_backend.sent.clear();
-        std::atomic<std::uint32_t> turns{0};
-        std::jthread loop([&](const std::stop_token &stop) {
-            while (!stop.stop_requested())
-            {
-                still(1);
-                turns.fetch_add(1);
-                // On one core, the frames would wait for the end of its time slice.
-                std::this_thread::yield();
-            }
-        });
-        const auto waitForAWholeTurn = [&] {
-            // The turn that runs may have begun before: the next one has not.
-            const std::uint32_t before = turns.load();
-            while (turns.load() - before < 2)
-            {
-                std::this_thread::yield();
-            }
-        };
+        std::atomic<float> throttle{0.0F};
+        Beat loop{[this] { still(1); }};
+        Beat radio{[this, &throttle] {
+            m_flight.onRcSticks({.time = {}, .sticks = {.throttle = throttle.load()}});
+        }};
 
         for (int k = 0; k < FLIGHTS; ++k)
         {
-            frame({.throttle = 0.8F, .armed = false});
-            waitForAWholeTurn();
-            frame(ON);
-            waitForAWholeTurn();
-            frame(onAt(0.8F));
-            waitForAWholeTurn();
+            switchesAre(OFF);
+            throttle.store(0.0F);
+            radio.waitForAWholeTurn();
+            loop.waitForAWholeTurn();
+            switchesAre(ON);
+            loop.waitForAWholeTurn();
+            throttle.store(0.8F);
+            radio.waitForAWholeTurn();
         }
-        loop.request_stop();
-        loop.join();
+        radio.stop();
+        loop.stop();
 
         int releases = 0;
         int notIdle = 0;
