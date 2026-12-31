@@ -338,8 +338,14 @@ published because a loss of the radio brings no frame: without them, `armed` wou
 the ground while the motors are cut. Asked at less than 5 Hz, the group may still miss a loss: its
 sample comes 200 ms after the last frame, and `telemetry` keeps one a period.
 
-A wake-up publishes nothing: the next frame shows what it changed. While `flight` is late by more than
-a frame, the frames after the one that waits are published before it, with the state before it.
+A wake-up publishes nothing: the next frame shows what it changed.
+
+The samples may come out of the order of their times. A frame that posted an event waits for
+`flight`, and those after it that post none are published before it, with the state before it. It
+happens in two cases: `flight` is late by more than a frame; or `rc`, late, takes several frames in
+one turn, up to 4 in a full [receive ring](rc.md#the-frames), and the first one changes something.
+Sorted by time, `armed` may then read 1, 0, 0, 1 at an arming: up to 3 frames, in the second case,
+that show a cut which was not made.
 
 ### The logs
 
@@ -415,6 +421,9 @@ What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
   such frames, `flight` would read off, then on, and arm with nobody moving the switch, against
   the [arming](../../specs/scenarios/arming.md#what-the-pilot-does). TBD: what the receiver gives
   then; blocked by a try, before the first flight.
+- **A gesture arms late when `flight` is late**: the switch on waits in the queue, and the conditions
+  are looked at once it is taken. It arms even if the attitude was lost and came back meanwhile, which
+  lasts 200 ms at least: the motors then turn on a gesture made before the loss.
 - **One frame is enough**, to arm as to cut. A wrong frame that passes the
   [checksum](rc.md#risks) may flip the switch once: in flight, it cuts, and the drone falls; on
   the ground with the switch off, it arms until the next frame.
