@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <string_view>
 #include <vector>
@@ -67,7 +68,7 @@ class AttitudeRig
     void imuIs(imu::ImuState state)
     {
         attitude.onImuData(m_imu.change(state));
-        m_events.runUntilIdle();
+        turn();
     }
 
     /** @brief Samples of the IMU, a millisecond and a turn of the loop each */
@@ -76,7 +77,7 @@ class AttitudeRig
         for (std::uint32_t k = 0; k < count; ++k)
         {
             attitude.onImuData(m_imu.sample(rate, acceleration));
-            m_events.runUntilIdle();
+            turn();
         }
     }
 
@@ -110,7 +111,19 @@ class AttitudeRig
         return after.size() == before ? std::vector<float>{} : after.back().values;
     }
 
+    std::function<void()> afterTurn; ///< Run once each turn of the loop is over, if set
+
   private:
+    /** @brief The loop takes what imu told */
+    void turn()
+    {
+        m_events.runUntilIdle();
+        if (afterTurn)
+        {
+            afterTurn();
+        }
+    }
+
     /** @brief The listener of attitude, made before the one that a test may give */
     struct Relay final : public attitude::AbsAttitudeListener
     {

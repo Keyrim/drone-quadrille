@@ -12,6 +12,8 @@ approval.
   - [What the listener is told](#what-the-listener-is-told)
 - [Variants](#variants)
 - [Inside](#inside)
+  - [The active object](#the-active-object)
+  - [The events](#the-events)
   - [The arming](#the-arming)
   - [The states](#the-states)
   - [The mode](#the-mode)
@@ -35,27 +37,42 @@ through `FlightManager`
 
 ### What goes in, what goes out
 
-`FlightManager` is a listener of [rc](rc.md#what-it-gives). It has no thread, no queue and no
-timer: everything is decided in the thread of `rc`, at each frame of the radio and at each change
-of the state of its link. The sticks of a frame go to [a service of its own](#the-sticks), before
-its switches are looked at.
+`FlightManager` is a listener of [rc](rc.md#what-it-gives), and has a thread, that of
+[its active object](#the-active-object). What comes from the radio takes two paths:
 
-| State    | What it does at each frame                                                                      |
-| -------- | ----------------------------------------------------------------------------------------------- |
-| Disarmed | Keeps the motors cut, or [arms](#the-arming).                                                   |
-| Armed    | Gives `attitude` the setpoint of [the sticks](#the-sticks), in the mode, or [cuts](#the-cuts).  |
+```text
+rc --+-- switches, link --> FlightInbox --> queue --> FlightManager --> release, cut --> motor
+     |                          ^                          |
+     |                          |                          | start in a mode, stop
+     |                      attitude                       v
+     +-- sticks --------------------------------------> PilotReference --> setpoint --> attitude
+```
 
-It takes the frames and the state of the link from `rc`, and reads the last attitude from
-[attitude](attitude.md#the-setpoint-and-the-last-attitude), for its state and its tilt. It
-gives `attitude` a setpoint, and calls `release()`, `cut()` and `isCut()` of
-[motor](motor.md#the-motor-cut). These five calls are made from the thread of `rc`: `attitude`
-and `motor` allow them from any thread, and none waits for the loop of `attitude`.
+- **The switches and the state of the link are events**: each change counts, in order. They go
+  through [a queue](#the-events), and everything is decided in the thread of the object, one event
+  after the other.
+- **The sticks are a signal**: only the last ones count. They go straight to `attitude`, in the
+  thread of `rc`, by [a service of their own](#the-sticks), and wake nothing.
+
+| State    | At each frame                                                                         | At an event                              |
+| -------- | ------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Disarmed | Keeps [the sticks](#the-sticks).                                                      | Cuts the motors, or [arms](#the-arming). |
+| Armed    | Gives `attitude` the setpoint of [the sticks](#the-sticks), in [the mode](#the-mode). | Changes nothing, or [cuts](#the-cuts).   |
+
+`FlightInbox`
+([flight_inbox.hpp](../../../cpp/lib/flight/include/flight/services/flight_inbox.hpp)), the listener
+of `attitude`, is what [posts the events](#the-events). `flight` then reads the last attitude from
+[attitude](attitude.md#the-setpoint-and-the-last-attitude), for its state and its tilt. It gives
+`attitude` a setpoint, and calls `release()`, `cut()` and `isCut()` of
+[motor](motor.md#the-motor-cut). `attitude` and `motor` allow these five calls from any thread, and
+none waits for the loop of `attitude`.
 
 In a program that flies, nothing else calls `release()`: what `flight` refuses does not turn.
 
 `init()` cuts the motors, and returns `true`: nothing in it can fail. Before it, nothing arms.
-The program calls it once `motor` and `attitude` are started, and before it starts the object
-of `rc`.
+The program makes the inbox once `motor` is started, and gives it to `attitude`, which needs its
+listener first. It calls `init()` once `attitude` is started, then starts the object of `flight`,
+then that of `rc`.
 
 ### What the listener is told
 
@@ -73,12 +90,12 @@ drone is armed, ready to arm, or not ready, and then the first condition missing
 | `THROTTLE`   | The throttle is not low.                                                                            |
 | `TILT`       | The drone is not about level.                                                                       |
 
-What is told and what arms are one check: the drone is told ready when the same frame, with the
+What is told and what arms are one check: the drone is told ready when the last frame, with the
 arm switch on, would arm it. A switch left on after a cut or a refusal is a condition missing for
 this reason: every other condition may hold, and nothing arms.
 
-It is told once by `init()`, the radio missing, then at each change only, in the thread of `rc`,
-once the motors are cut or released. So a loss of the attitude is told at the next frame.
+It is told once by `init()`, the radio missing, then at each change only, in the thread of the
+object of `flight`, once the motors are cut or released.
 
 ## Variants
 
@@ -86,13 +103,52 @@ None: the same code runs on every node, and is tested on the laptop, over the tr
 and `motor`. It does not know whether the drone is simulated.
 
 The program `flight-controller` runs `flight` as the listener of `rc`, on the board and in
-simulation. On the board, `rc` reads the [receiver](rc.md#variants), and `flight` runs in the
-thread of `rc`, below the control loop. In simulation, `rc` reads the
-[USB radio](rc.md#the-usb-radio) or a [script](rc.md#the-scripted-radio), in
-[the steps](sim.md#the-step), and its listener is a `NullFlightListener`: a simulated drone shows
-its state by its telemetry only.
+simulation. On the board, `rc` reads the [receiver](rc.md#variants), and the object of `flight` is
+[a thread](#the-active-object). In simulation, `rc` reads the [USB radio](rc.md#the-usb-radio) or a
+[script](rc.md#the-scripted-radio), and the object is run by [the steps](sim.md#the-step). The
+listener there is a `NullFlightListener`: a simulated drone shows its state by its telemetry only.
 
 ## Inside
+
+### The active object
+
+`FlightManager` is the handler of an active object that the program declares and gives to the inbox.
+At each event, in this order, it takes [the loss](#the-events) that the inbox keeps, reads the last
+attitude, once, gives both to [the table](#the-states), tells the inbox what is decided, then the
+listener, and [publishes](#the-telemetry). The loss is taken before the attitude is read: one that
+comes between the two is kept for the next event.
+
+The object holds `FlightManager::QUEUE_CAPACITY` events, 9, every one that can wait: the switches
+of the 4 frames of a full [receive ring](rc.md#the-frames) and of 1 more that came meanwhile, a
+link lost then up again, 1 wake-up, and the event being handled. **A post refused is an
+assertion**: a loss of the radio dropped in silence would leave the drone armed.
+
+On the flight controller board, the object is an
+`act::ao::ActiveObject<FlightEvent, FlightManager::QUEUE_CAPACITY>`, with a stack of 4 KB. Its
+priority is that of `rc`, below the control loop.
+
+### The events
+
+`FlightInbox` compares what it is told with what it was told before, and posts what may change the
+state of the flight. It decides nothing:
+
+| Event      | From the thread of | Posted when                                                                                                                   |
+| ---------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Switches   | `rc`               | The arm switch, the mode switch or the low throttle is not as in the frame before. The first frame of a link always posts it. |
+| Link       | `rc`               | The state of the link changes.                                                                                                |
+| Conditions | `attitude`         | The state of the attitude changes, the tilt crosses its limit, or the motors are not as `flight` decided.                     |
+
+`Conditions` is a wake-up, one at most waiting: it says nothing of what changed, and `flight` reads
+the attitude and the cut when it takes it. What it is posted for is looked at in the control loop, at
+each attitude told: nothing there waits nor logs.
+
+- **The motors are compared with what `flight` decided**: cut while the drone is armed, or released
+  while it is not. Compared with the turn before, a cut made in the very turn of the release would
+  not be seen. It is asked again at each turn, until the two agree. The loop may look just before
+  `flight` says what it did: the wake-up is then for nothing, and changes nothing.
+- **A loss of the attitude is kept until `flight` takes it**. `attitude` turns the motors again by
+  itself once it is `READY`: a loss over before `flight` looks, its thread late, still disarms.
+- **The tilt is not calculated while the drone is armed**: it cuts nothing then.
 
 ### The arming
 
@@ -101,7 +157,7 @@ off, with no change of the state of the link between the two. So a switch that i
 must go off first, at the start as after a cut, a refusal or a loss of the radio. An off seen
 before a loss does not count: the switch may have moved while no frame came.
 
-At the frame that ends the gesture, three conditions hold, looked at in this order:
+As the frame that ends the gesture is taken, three conditions hold, looked at in this order:
 
 | Condition                | Limit                              | Why                                                              |
 | ------------------------ | ---------------------------------- | ---------------------------------------------------------------- |
@@ -114,8 +170,9 @@ The limit of the tilt is strict, and in
 condition is missing, nothing changes, and the first one missing is [logged](#the-logs). The
 gesture is used up: a condition met later does not arm, the switch still on.
 
-To arm, `flight` gives the setpoint of the frame first, then releases the motors. In this order,
-the first thrusts are those of this frame, and never those of the flight before
+To arm, `flight` gives the setpoint of the last sticks first, those of the frame or of one that came
+just after, then releases the motors. In this order, the first thrusts are those of these sticks, and
+never those of the flight before
 ([attitude](attitude.md#the-setpoint-and-the-last-attitude)).
 
 ### The states
@@ -133,27 +190,32 @@ the transitions ask. The three states:
 | `SwitchSeenOff`    | Disarmed. The arm switch was off at the last frame: put on, it makes a fresh gesture. |
 | `Armed`            | The motors are released.                                                              |
 
-The three events are the switches of a frame, the link up, which is `RECEIVING`, and the link down,
+The events are [those of the queue](#the-events), the link being up, which is `RECEIVING`, or down,
 any other state. For a state and an event, the first line whose condition holds is taken:
 
-| From               | Event     | Condition            | What is done             | To                 |
-| ------------------ | --------- | -------------------- | ------------------------ | ------------------ |
-| `SwitchNotSeenOff` | Switches  | Switch off           | Cut                      | `SwitchSeenOff`    |
-| `SwitchNotSeenOff` | Switches  |                      | Cut                      | The same           |
-| `SwitchNotSeenOff` | Link down |                      | Cut                      | The same           |
-| `SwitchSeenOff`    | Switches  | Switch off           | Cut                      | The same           |
-| `SwitchSeenOff`    | Switches  | No condition missing | Setpoint, release, log   | `Armed`            |
-| `SwitchSeenOff`    | Switches  |                      | Log what is missing, cut | `SwitchNotSeenOff` |
-| `SwitchSeenOff`    | Link up   |                      |                          | `SwitchNotSeenOff` |
-| `SwitchSeenOff`    | Link down |                      | Cut                      | `SwitchNotSeenOff` |
-| `Armed`            | Switches  | Switch off           | Cut, log                 | `SwitchSeenOff`    |
-| `Armed`            | Switches  | Motors cut elsewhere | Cut, log                 | `SwitchNotSeenOff` |
-| `Armed`            | Switches  | Attitude not `READY` | Cut, log                 | `SwitchNotSeenOff` |
-| `Armed`            | Link down |                      | Cut, log                 | `SwitchNotSeenOff` |
+| From               | Event      | Condition            | What is done             | To                 |
+| ------------------ | ---------- | -------------------- | ------------------------ | ------------------ |
+| `SwitchNotSeenOff` | Switches   | Switch off           | Cut                      | `SwitchSeenOff`    |
+| `SwitchNotSeenOff` | Switches   |                      | Cut                      | The same           |
+| `SwitchNotSeenOff` | Conditions |                      | Cut                      | The same           |
+| `SwitchNotSeenOff` | Link down  |                      | Cut                      | The same           |
+| `SwitchSeenOff`    | Switches   | Switch off           | Cut                      | The same           |
+| `SwitchSeenOff`    | Switches   | No condition missing | Setpoint, release, log   | `Armed`            |
+| `SwitchSeenOff`    | Switches   |                      | Log what is missing, cut | `SwitchNotSeenOff` |
+| `SwitchSeenOff`    | Conditions |                      | Cut                      | The same           |
+| `SwitchSeenOff`    | Link up    |                      |                          | `SwitchNotSeenOff` |
+| `SwitchSeenOff`    | Link down  |                      | Cut                      | `SwitchNotSeenOff` |
+| `Armed`            | Switches   | Switch off           | Cut, log                 | `SwitchSeenOff`    |
+| `Armed`            | Switches   | Motors cut elsewhere | Cut, log                 | `SwitchNotSeenOff` |
+| `Armed`            | Switches   | Attitude not `READY` | Cut, log                 | `SwitchNotSeenOff` |
+| `Armed`            | Conditions | Motors cut elsewhere | Cut, log                 | `SwitchNotSeenOff` |
+| `Armed`            | Conditions | Attitude not `READY` | Cut, log                 | `SwitchNotSeenOff` |
+| `Armed`            | Link down  |                      | Cut, log                 | `SwitchNotSeenOff` |
 
-An event with no line changes nothing: a link up while armed, for instance. Each line that leaves
-`Armed` stops [the sticks](#the-sticks) too, between the cut and the log. While the drone is
-disarmed, the switches of a frame also give [the mode](#the-mode).
+The attitude is not `READY` for the table when it was lost since the event before, even if it is
+`READY` again. An event with no line changes nothing: a link up while armed, for instance. Each line
+that leaves `Armed` stops [the sticks](#the-sticks) too, between the cut and the log. While the drone
+is disarmed, the switches of a frame also give [the mode](#the-mode).
 
 ### The mode
 
@@ -173,12 +235,12 @@ landed.
 
 Once armed, four things disarm the drone, and nothing else does:
 
-| What                         | Seen                                                                                                   |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------ |
-| The arm switch is off        | At the first frame that says so.                                                                       |
-| The radio is not `RECEIVING` | When `rc` tells it, after its [loss timeout](rc.md#the-link-and-its-loss).                             |
-| The motors are cut           | At the next frame. Something else cut them, as `motor` does [after a silence](motor.md#the-motor-cut). |
-| The attitude is not `READY`  | At the next frame. `attitude` stops the motors by itself [before](attitude.md#the-loop).               |
+| What                         | Seen                                                                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| The arm switch is off        | At the first frame that says so.                                                                                                  |
+| The radio is not `RECEIVING` | When `rc` tells it, after its [loss timeout](rc.md#the-link-and-its-loss).                                                        |
+| The motors are cut           | At the turn of the control loop that sees it. Something else cut them, as `motor` does [after a silence](motor.md#the-motor-cut). |
+| The attitude is not `READY`  | At the turn of the control loop that loses it, which [stops the motors](attitude.md#the-loop) by itself.                          |
 
 To disarm, `flight` cuts the motors first, then stops giving the sticks, then logs it: nothing
 delays the cut.
@@ -191,9 +253,10 @@ the tilt will ([debt](#debt)).
 `flight` is the one that cuts when the pilot is lost: a setpoint holds in `attitude` until the
 next one, however old it is.
 
-While the drone is disarmed, `cut()` is called again at each frame. It costs a write in memory,
-logs nothing, and ends within a frame a release that `flight` did not make. A call of `rc` never
-both cuts the motors and releases them ([risks](#risks)).
+While the drone is disarmed, `cut()` is called again at each event. It costs a write in memory and
+logs nothing. A release that `flight` did not make is [an event](#the-events) too: it is cut at the
+turn of the loop that sees it. An event never both cuts the motors and releases them
+([risks](#risks)).
 
 ### The sticks
 
@@ -208,10 +271,10 @@ while it is started. It decides nothing:
 | `start()` | At the arming, in its mode | Gives the setpoint of the last sticks, then lets `take()` give the next. |
 | `stop()`  | At the disarming           | Gives nothing more: `attitude` keeps the last setpoint, the motors cut.  |
 
-Its calls may come from several threads. A mutex holds the mode, the last sticks and the setpoint
-given, `setSetpoint()` included. Given outside it, a setpoint made in acro could reach `attitude`
-after the start of a flight in angle, and stay until the next frame. The motors are not under it: a
-cut waits for nothing.
+`take()` is called in the thread of `rc`, and the two others in that of `flight`. A mutex holds the
+mode, the last sticks and the setpoint given, `setSetpoint()` included. Given outside it, a
+setpoint made in acro could reach `attitude` after the start of a flight in angle, and stay until
+the next frame. The motors are not under it: a cut waits for nothing.
 
 **In acro**, `setpointOf()`
 ([setpoint_of.hpp](../../../cpp/lib/flight/include/flight/utilities/setpoint_of.hpp)) makes the
@@ -255,7 +318,8 @@ In the two modes, there is no dead band, and the throttle has no curve: it is th
 
 `FlightManager` is given a node of [telemetry](telemetry.md#the-tree-and-its-paths), under which
 it makes its own, `flight`. It publishes at each frame, and at each change of the state of the
-link, at its time, once it is taken.
+link, at its time, once it is taken: from the thread of `flight` when it posted
+[an event](#the-events), else at once from that of `rc`, with the last state.
 
 | Group          | Channels                             | Unit | Natural rate | Scale | Offset |
 | -------------- | ------------------------------------ | ---- | ------------ | ----- | ------ |
@@ -270,18 +334,21 @@ published because a loss of the radio brings no frame: without them, `armed` wou
 the ground while the motors are cut. Asked at less than 5 Hz, the group may still miss a loss: its
 sample comes 200 ms after the last frame, and `telemetry` keeps one a period.
 
+A wake-up publishes nothing: the next frame shows what it changed. While `flight` is late by more than
+a frame, the frames after the one that waits are published before it, with the state before it.
+
 ### The logs
 
 As built, in
 [flight_actions.cpp](../../../cpp/lib/flight/src/services/flight_actions.cpp), one line at each
 change and none at each frame:
 
-| What                                    | Logged                                                                                                   |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| The drone arms                          | One info: `armed in acro` or `armed in angle`.                                                           |
-| A fresh gesture is refused              | One warning: `not armed`, and the first condition missing; when it is the tilt, its value and its limit. |
-| The drone disarms                       | One info: `disarmed`, and why.                                                                           |
-| The switch is on, with no fresh gesture | Nothing.                                                                                                 |
+| What                                    | Logged                                                                                                    |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| The drone arms                          | One info: `armed in acro` or `armed in angle`.                                                            |
+| A fresh gesture is refused              | One warning: `not armed`, and the first condition missing; when it is the tilt, its value and its limit.  |
+| The drone disarms                       | One info: `disarmed`, and why. An attitude lost is `lost`, even if it starts or is `READY` again by then. |
+| The switch is on, with no fresh gesture | Nothing.                                                                                                  |
 
 Why the radio or the IMU is lost is in the logs of [rc](rc.md#the-logs) and of
 [imu](imu.md#the-logs).
@@ -315,18 +382,26 @@ What the [specs](../../specs/scenarios/scenarios.md) ask, and is not here:
 
 ## Rules not followed
 
-None.
+- [CPP-19](../../../rules/coding-rules/cpp.md#cpp-19-one-manager-per-component): `FlightInbox` is a
+  second public class, which the program makes. `attitude` is given its listener as it is made,
+  before `FlightManager` can be, which needs `attitude`.
 
 ## Risks
 
+- **While the thread of `flight` is stuck, neither the arm switch nor a lost radio cuts.** The sticks
+  still steer, and once the radio is lost, the last setpoint holds. After some changes more, the queue
+  is full, and [the refused post](#the-active-object) stops the processor: the motors then stop by
+  [the ESC itself](esc.md#the-hold). TBD: a cut whatever `flight` does; blocked by `estop`, before
+  the first flight ([debt](#debt)).
 - **While the loop of `attitude` is stuck, the drone stays armed.** `esc` has stopped the motors
   after [the hold](esc.md#the-hold), but `motor` cuts them only at the next `apply()`: until the
   loop is back, or the pilot disarms, `flight` sees no cut, and `armed` stays at 1.
 - **A cut, then a release, within one turn of the loop** of `attitude` is not seen: the motors
   do not stop, and the control keeps the integral of the flight before. A turn lasts 1 ms, and
-  10 ms while the IMU is silent. A release comes a frame after the cut at least, 7 ms later, so
-  the case needs a silent IMU, or two frames taken at once after a thread was late. A
-  [paused](sim.md#the-step) Gazebo makes it too: the frames go on, and the loop makes no turn.
+  10 ms while the IMU is silent. The switch off, then on, are two frames, 7 ms apart at least, so
+  the case needs a silent IMU, or two switches that waited together, the thread of `rc` or of
+  `flight` late. A [paused](sim.md#the-step) Gazebo makes it too: the frames go on, and the loop
+  makes no turn.
 - **A radio that comes back in range may arm with no gesture.** As a radio starts, the receiver
   first gives frames of its own, the sticks at the center, the throttle at 0.5 and the two
   switches off, before the true ones. The radio used asks for its arm switch off as it starts, so
@@ -339,9 +414,5 @@ None.
 - **One frame is enough**, to arm as to cut. A wrong frame that passes the
   [checksum](rc.md#risks) may flip the switch once: in flight, it cuts, and the drone falls; on
   the ground with the switch off, it arms until the next frame.
-- **A loss of the attitude that ends between two frames** would not be seen, and the motors would
-  turn again with no gesture. It lasts 200 ms at least, the retry of [imu](imu.md#the-state-machine)
-  and the samples of [a start](attitude.md#the-state), and `rc` loses the link after 200 ms with no
-  frame. Shorter times there would open the case.
 - **The tilt is the one that `attitude` estimates**: a drone
   [powered on in the hand](attitude.md#risks) may be refused while level, or arm while tilted.

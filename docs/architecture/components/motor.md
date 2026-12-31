@@ -198,7 +198,7 @@ None.
 ## Risks
 
 - **A cut, then a release, between two calls of `apply()`**, is neither applied nor logged.
-  In a program that flies, [flight](flight.md#the-cuts) alone releases, never in the call that
+  In a program that flies, [flight](flight.md#the-cuts) alone releases, never at the event that
   cut, and from the thread it cuts from. But a release could hide the cut of another thread.
   TBD: how a cut is never lost; blocked by `estop`, before the first flight of the drone.
 - **Two motors swapped** in the order are not refused

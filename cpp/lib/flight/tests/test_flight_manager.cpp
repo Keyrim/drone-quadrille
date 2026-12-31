@@ -3,6 +3,7 @@
 #include "attitude/models/quaternion.hpp"
 #include "attitude/models/rate_setpoint.hpp"
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude/services/null_attitude_listener.hpp"
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
 #include "attitude_rig.hpp"
@@ -12,8 +13,10 @@
 #include "fake_esc_backend.hpp"
 #include "flight/constants/stick_rates.hpp"
 #include "flight/models/flight_data.hpp"
+#include "flight/services/flight_inbox.hpp"
 #include "flight/services/flight_manager.hpp"
 #include "flight/types/arming_condition.hpp"
+#include "flight/types/flight_event.hpp"
 #include "flight/types/flight_state.hpp"
 #include "flight/utilities/setpoint_of.hpp"
 #include "imu/models/vector3.hpp"
@@ -29,6 +32,7 @@
 
 #include <gtest/gtest.h>
 
+#include <act_ao/manual_active_object.hpp>
 #include <act_foundation/logger/logs_level.hpp>
 #include <act_os/clock.hpp>
 
@@ -74,6 +78,9 @@ namespace
 
     /** @brief The frames of a second */
     constexpr int SECOND_OF_FRAMES = 143;
+
+    /** @brief The turns of the loop between two frames */
+    constexpr std::uint32_t TURNS_OF_A_FRAME = 7;
 
     /** @brief How far a command may be from the one expected: the offset learnt is nearly zero */
     constexpr float NEAR = 0.001F;
@@ -125,15 +132,45 @@ namespace
     }
 
     /** @brief flight over the true attitude and motor, those of a rig: the test plays rc, imu and
-     *         the ESC */
+     *         the ESC, and its object is run until idle after each call of rc and each turn of the
+     *         loop, unless the test holds it */
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class FlightManagerTest : public testing::Test
     {
       protected:
         void SetUp() override
         {
+            startTheRest();
+            startFlight();
+        }
+
+        /** @brief Start all but flight, whose object waits for startFlight() */
+        void startTheRest()
+        {
             m_rig.start();
+            m_rig.tellAttitudeTo(m_inbox);
+            m_rig.afterTurn = [this] { runFlight(); };
+        }
+
+        /** @brief Start flight, then its object, which takes what waits */
+        void startFlight()
+        {
             ASSERT_TRUE(m_flight.init());
+            m_events.start(m_flight);
+            letFlightRun();
+        }
+
+        /** @brief The object of flight is late: what is posted waits, until letFlightRun() */
+        void holdFlight()
+        {
+            m_isFlightHeld = true;
+        }
+
+        /** @brief The object of flight takes what waits, then each event as it comes */
+        void letFlightRun()
+        {
+            m_isFlightHeld = false;
+            runFlight();
         }
 
         // The rig, by the names that the tests use.
@@ -184,6 +221,7 @@ namespace
         {
             m_time += FRAME_PERIOD;
             m_flight.onRcSwitches({.state = state, .time = m_time, .switches = {}});
+            runFlight();
         }
 
         /** @brief rc tells a frame: its sticks, then its switches */
@@ -195,6 +233,7 @@ namespace
             m_flight.onRcSwitches({.state = RcState::RECEIVING,
                                    .time = m_time,
                                    .switches = rc::scaling::switchesOf(commands)});
+            runFlight();
         }
 
         /** @brief The fresh gesture: a frame with the switch off, then one with it on */
@@ -222,6 +261,7 @@ namespace
             for (int k = 0; k < SECOND_OF_FRAMES; ++k)
             {
                 frame(ON);
+                still(TURNS_OF_A_FRAME);
                 ASSERT_TRUE(m_motor.isCut()) << "frame " << k;
             }
             EXPECT_EQ(linesOfFlight(), 0U);
@@ -284,6 +324,41 @@ namespace
             m_sink.lines.clear();
         }
 
+        /** @brief Post all that can wait behind the event that flight handles: the frames of a full
+         *         receive ring of rc, one more, the link lost then up again, and a wake-up */
+        void fillTheQueue()
+        {
+            holdFlight();
+            for (const rc::RcCommands &commands : {ON, OFF, ON, OFF, ON})
+            {
+                frame(commands);
+            }
+            linkIs(RcState::LOST);
+            linkIs(RcState::RECEIVING);
+            m_motor.release();
+            still(1);
+            EXPECT_EQ(m_events.pending(), FlightManager::QUEUE_CAPACITY);
+        }
+
+        /** @brief Wake flight, with nothing that changed */
+        void wakeFlight()
+        {
+            ASSERT_TRUE(m_events.postEvent(FlightConditions{.time = m_time}));
+            runFlight();
+        }
+
+        /** @brief flight takes an event more: check that the drone stays armed, with no log */
+        void expectStaysArmed()
+        {
+            constexpr float FLYING = 0.5F;
+            m_sink.lines.clear();
+            still(1);
+            frame(onAt(FLYING));
+            still(1);
+            EXPECT_FALSE(m_motor.isCut());
+            EXPECT_EQ(linesOfFlight(), 0U);
+        }
+
         /** @return What the listener was told last */
         [[nodiscard]] FlightData toldLast() const
         {
@@ -333,6 +408,15 @@ namespace
             return m_backend.sent.empty() ? esc::EscCommands{} : m_backend.sent.back();
         }
 
+        /** @brief The object of flight handles what waits, unless it is held */
+        void runFlight()
+        {
+            if (!m_isFlightHeld)
+            {
+                m_events.runUntilIdle();
+            }
+        }
+
         AttitudeRig m_rig;
         diag::CaptureLogSink &m_sink{m_rig.sink};
         diag::DiagManager &m_diag{m_rig.diag};
@@ -340,20 +424,24 @@ namespace
         esc::FakeEscBackend &m_backend{m_rig.backend};
         motor::MotorManager &m_motor{m_rig.motor};
         attitude::AttitudeManager &m_attitude{m_rig.attitude};
+        act::ao::ManualActiveObject<FlightEvent> m_events{FlightManager::QUEUE_CAPACITY};
+        bool m_isFlightHeld{true}; ///< Until startFlight(), and while the test holds it
+        FlightInbox m_inbox{m_motor, m_events};
         RecordingFlightListener m_listenerOfFlight;
-        FlightManager m_flight{m_diag, m_telemetry.root(), m_attitude, m_motor, m_listenerOfFlight};
+        FlightManager m_flight{
+            m_diag, m_telemetry.root(), m_attitude, m_motor, m_inbox, m_listenerOfFlight};
         /** @brief The time of the last data of rc; far from zero, as the logical clock may be */
         act::os::Clock::time_point m_time{std::chrono::hours{3}};
     };
 
-    /** @brief The same, but init() of flight is left to the test */
+    /** @brief The same, but the start of flight and of its object is left to the test */
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class FlightManagerNotStartedTest : public FlightManagerTest
     {
       protected:
         void SetUp() override
         {
-            m_rig.start();
+            startTheRest();
         }
     };
 
@@ -512,15 +600,17 @@ namespace
 
     TEST_F(FlightManagerTest, CutsOnAnAttitudeThatStarts)
     {
-        // Lost, then back, between two frames.
+        // Lost, then back, between two frames, and before flight looks.
         armed();
 
+        holdFlight();
         imuIs(ImuState::LOST);
         imuIs(ImuState::MEASURING);
         ASSERT_EQ(m_attitude.lastAttitude().state, AttitudeState::STARTING);
+        letFlightRun();
         frame(ON);
 
-        expectDisarmed("the attitude is starting");
+        expectDisarmed("the attitude is lost");
     }
 
     TEST_F(FlightManagerTest, CutsAfterASilenceOfTheCommands)
@@ -537,6 +627,196 @@ namespace
         expectStaysCut();
         expectArmsOnAGesture();
         EXPECT_TRUE(areNear(sentNext(), IDLE));
+    }
+
+    TEST_F(FlightManagerTest, AnAttitudeBackDoesNotArm)
+    {
+        armed();
+
+        imuIs(ImuState::LOST);
+        EXPECT_TRUE(m_motor.isCut());
+        readyAt(0.0F);
+
+        expectStaysCut();
+    }
+
+    TEST_F(FlightManagerTest, ALossThatEndsBeforeFlightLooksDisarms)
+    {
+        armed();
+        holdFlight();
+        imuIs(ImuState::LOST);
+        readyAt(0.0F);
+        // attitude has stopped the motors only while it was lost.
+        ASSERT_FALSE(m_motor.isCut());
+
+        letFlightRun();
+
+        expectDisarmed("the attitude is lost");
+        expectStaysCut();
+        expectArmsOnAGesture();
+    }
+
+    TEST_F(FlightManagerTest, ALossBeforeTheGestureDoesNotDisarm)
+    {
+        // It is over once the gesture comes: a flight that is late takes it before.
+        readyToArm();
+        holdFlight();
+        imuIs(ImuState::LOST);
+        readyAt(0.0F);
+        gesture();
+
+        letFlightRun();
+
+        expectArmedIn("acro");
+        expectStaysArmed();
+    }
+
+    TEST_F(FlightManagerTest, ALossOfTheRadioBehindALateFlightDisarms)
+    {
+        armed();
+        holdFlight();
+        linkIs(RcState::LOST);
+        linkIs(RcState::RECEIVING);
+        frame(ON);
+
+        letFlightRun();
+
+        expectDisarmed("the radio is lost");
+        expectStaysCut();
+    }
+
+    TEST_F(FlightManagerTest, ACutInTheTurnOfTheReleaseDisarms)
+    {
+        readyToArm();
+        frame(OFF);
+        still(1);
+        frame(ON);
+        expectArmedIn("acro");
+
+        // The motors were cut at the turn before, and are again at the first one after the release.
+        ++m_backend.silenceCount;
+        still(1);
+
+        expectDisarmed("motor is cut by something else");
+        expectStaysCut();
+    }
+
+    TEST_F(FlightManagerTest, AReleaseThatFlightDidNotMakeIsCut)
+    {
+        // By the loop alone: the frames say nothing new.
+        readyToArm();
+        m_motor.release();
+        still(1);
+        EXPECT_TRUE(m_motor.isCut());
+
+        frame(OFF);
+        m_motor.release();
+        still(1);
+        EXPECT_TRUE(m_motor.isCut());
+
+        EXPECT_EQ(linesOfFlight(), 0U);
+        expectArmsOnAGesture();
+    }
+
+    TEST_F(FlightManagerTest, AWakeUpForNothingChangesNothing)
+    {
+        // The loop may see a release or a cut before the inbox is told of it, and wake flight.
+        readyToArm();
+        frame(OFF);
+        wakeFlight();
+        frame(ON);
+        expectArmedIn("acro");
+
+        wakeFlight();
+        EXPECT_FALSE(m_motor.isCut());
+        EXPECT_EQ(toldLast(), ARMED);
+        EXPECT_EQ(linesOfFlight(), 0U);
+
+        // Once cut, the switch seen off still counts.
+        frame(OFF);
+        expectDisarmed("the arm switch is off");
+        wakeFlight();
+        EXPECT_TRUE(m_motor.isCut());
+        EXPECT_EQ(toldLast(), READY);
+        m_sink.lines.clear();
+        frame(ON);
+        expectArmedIn("acro");
+    }
+
+    TEST_F(FlightManagerTest, TheThrottleAndTheModeChangeNothingInFlight)
+    {
+        readyToArm();
+        gesture();
+        expectArmedIn("acro");
+
+        for (int k = 0; k < 10; ++k)
+        {
+            frame({.throttle = 0.06F, .armed = true, .angle = k % 2 == 0});
+            frame({.throttle = 0.04F, .armed = true, .angle = k % 2 == 0});
+            still(TURNS_OF_A_FRAME);
+            ASSERT_FALSE(m_motor.isCut()) << "time " << k;
+        }
+
+        EXPECT_EQ(linesOfFlight(), 0U);
+        EXPECT_EQ(toldLast(), ARMED);
+        expectPublished(m_telemetry.samplesOf(STATE).size(), 1.0F, 0.0F);
+        EXPECT_TRUE(m_telemetry.samplesOf(WANTED).empty());
+    }
+
+    TEST_F(FlightManagerTest, TheSticksWakeNothing)
+    {
+        readyToArm();
+        gesture();
+        still(1);
+        holdFlight();
+
+        for (int k = 0; k < SECOND_OF_FRAMES; ++k)
+        {
+            const float move = static_cast<float>(k) / SECOND_OF_FRAMES;
+            const rc::RcCommands moved{.roll = move, .armed = true};
+            frame(moved);
+
+            const std::vector<float> rates = publishedNext(RATES);
+            ASSERT_EQ(rates.size(), 4U);
+            EXPECT_NEAR(rates.at(0), rateOf(move, ROLL_RATES), 0.0011F) << "frame " << k;
+            ASSERT_EQ(m_events.pending(), 0U) << "frame " << k;
+        }
+    }
+
+    TEST_F(FlightManagerTest, AFrameOffThenOnWaitingArms)
+    {
+        readyToArm();
+        holdFlight();
+        frame(OFF);
+        frame(ON);
+        ASSERT_TRUE(m_motor.isCut());
+
+        letFlightRun();
+
+        expectArmedIn("acro");
+    }
+
+    TEST_F(FlightManagerTest, AFullQueueIsAccepted)
+    {
+        // All that can wait comes while an event is handled, which keeps its place meanwhile.
+        armed();
+        bool isFilled = false;
+        m_listenerOfFlight.whenTold = [this, &isFilled](const FlightData & /*data*/) {
+            if (!isFilled)
+            {
+                isFilled = true;
+                fillTheQueue();
+            }
+        };
+
+        frame(OFF);
+        letFlightRun();
+
+        EXPECT_TRUE(isFilled);
+        EXPECT_EQ(m_events.refusedCount(), 0U);
+        EXPECT_EQ(m_events.pending(), 0U);
+        EXPECT_TRUE(m_motor.isCut());
+        EXPECT_EQ(toldLast(), without(ArmingCondition::RADIO));
     }
 
     TEST_F(FlightManagerTest, TheSwitchIsToldBeforeTheMotors)
@@ -574,6 +854,10 @@ namespace
         m_diag.rootLogger().setLevel(act::foundation::LogsLevel::NONE);
         readyAt(0.0F);
         linkIs(RcState::RECEIVING);
+        // The object of flight runs in this thread only: the loop posts nothing to it.
+        attitude::NullAttitudeListener nobody;
+        m_rig.tellAttitudeTo(nobody);
+        m_rig.afterTurn = {};
         m_backend.sent.clear();
         std::atomic<std::uint32_t> turns{0};
         std::jthread loop([&](const std::stop_token &stop) {
@@ -735,6 +1019,26 @@ namespace
         expectPublished(before + 2, 0.0F, 0.0F);
     }
 
+    TEST_F(FlightManagerTest, ShowsTheModeOfTheSwitchOnceDisarmed)
+    {
+        // The mode switch moved in flight, then stays: the frames after the one that disarms say
+        // nothing new, but the mode shown is that of the switch again.
+        readyToArm();
+        gesture();
+        const std::size_t before = m_telemetry.samplesOf(STATE).size();
+
+        frame(ANGLE_ON);
+        expectPublished(before + 1, 1.0F, 0.0F);
+        frame(ANGLE_OFF);
+        expectPublished(before + 2, 0.0F, 0.0F);
+        frame(ANGLE_OFF);
+        expectPublished(before + 3, 0.0F, 1.0F);
+        linkIs(RcState::LOST);
+        expectPublished(before + 4, 0.0F, 1.0F);
+        linkIs(RcState::RECEIVING);
+        expectPublished(before + 5, 0.0F, 1.0F);
+    }
+
     TEST_F(FlightManagerTest, ALossInAngleThenAnotherMode)
     {
         readyToArm();
@@ -826,6 +1130,37 @@ namespace
         expectPublished(5, 0.0F);
     }
 
+    TEST_F(FlightManagerTest, OneSampleAFrameWhicheverThreadPublishes)
+    {
+        m_telemetry.turnOn();
+        readyAt(0.0F);
+        const act::os::Clock::time_point start = m_time;
+
+        linkIs(RcState::RECEIVING);
+        for (const rc::RcCommands &commands : {OFF, ON, ON, ANGLE_ON, OFF, OFF})
+        {
+            frame(commands);
+            still(TURNS_OF_A_FRAME);
+        }
+
+        const std::vector<telemetry::PublishedSample> published = m_telemetry.samplesOf(STATE);
+        const std::vector<std::vector<float>> expected{{0.0F, 0.0F},
+                                                       {0.0F, 0.0F},
+                                                       {1.0F, 0.0F},
+                                                       {1.0F, 0.0F},
+                                                       {1.0F, 0.0F},
+                                                       {0.0F, 0.0F},
+                                                       {0.0F, 0.0F}};
+        ASSERT_EQ(published.size(), expected.size());
+        act::os::Clock::time_point time = start;
+        for (std::size_t k = 0; k < expected.size(); ++k)
+        {
+            time += FRAME_PERIOD;
+            EXPECT_EQ(published.at(k).time, time) << "sample " << k;
+            EXPECT_EQ(published.at(k).values, expected.at(k)) << "sample " << k;
+        }
+    }
+
     TEST_F(FlightManagerTest, PublishesTheCutOfALossOfTheRadio)
     {
         armed();
@@ -862,9 +1197,21 @@ namespace
         frame(OFF);
 
         // A switch seen off before does not count either.
-        ASSERT_TRUE(m_flight.init());
+        startFlight();
         expectStaysCut();
         expectArmsOnAGesture();
+    }
+
+    TEST_F(FlightManagerNotStartedTest, AnAttitudeReadyBeforeTheStartArms)
+    {
+        readyAt(0.0F);
+
+        startFlight();
+
+        linkIs(RcState::RECEIVING);
+        expectArmsOnAGesture();
+        // Nor does what attitude was before it was READY count.
+        expectStaysArmed();
     }
 
     TEST_F(FlightManagerNotStartedTest, InitCutsTheMotors)
@@ -927,6 +1274,25 @@ namespace
         EXPECT_EQ(toldLast(), without(ArmingCondition::RADIO));
     }
 
+    TEST_F(FlightManagerTest, TheTiltAloneChangesWhatIsTold)
+    {
+        // 30 degrees in 100 ms, in free fall: the acceleration says nothing of where up is.
+        constexpr std::uint32_t LEAN_MS = 100;
+        constexpr float RATE = std::numbers::pi_v<float> / 6.0F * 1000.0F / LEAN_MS;
+        readyAt(0.0F);
+        linkIs(RcState::RECEIVING);
+        frame(OFF);
+        ASSERT_EQ(toldLast(), READY);
+
+        samples(LEAN_MS, {.x = RATE, .y = 0.0F, .z = 0.0F}, {});
+        ASSERT_NEAR(tilt(), 30.0F, 1.0F);
+        EXPECT_EQ(toldLast(), without(ArmingCondition::TILT));
+
+        samples(LEAN_MS, {.x = -RATE, .y = 0.0F, .z = 0.0F}, {});
+        ASSERT_NEAR(tilt(), 0.0F, 1.0F);
+        EXPECT_EQ(toldLast(), READY);
+    }
+
     TEST_F(FlightManagerTest, ASwitchLeftOnIsNotReady)
     {
         readyAt(0.0F);
@@ -954,6 +1320,8 @@ namespace
             gesture();
             ASSERT_EQ(toldLast(), ARMED);
             m_motor.cut();
+            // flight is told of it by the loop, not by the frames.
+            still(1);
             expectTheSwitchIsMissing();
         }
     }

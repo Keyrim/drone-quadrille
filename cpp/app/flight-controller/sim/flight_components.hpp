@@ -2,12 +2,15 @@
 
 #include "attitude/services/attitude_manager.hpp"
 #include "attitude/types/attitude_event.hpp"
+#include "attitude_relay.hpp"
 #include "baro/services/baro_manager.hpp"
 #include "baro/services/null_baro_listener.hpp"
 #include "baro/types/baro_event.hpp"
 #include "esc/services/esc_manager.hpp"
+#include "flight/services/flight_inbox.hpp"
 #include "flight/services/flight_manager.hpp"
 #include "flight/services/null_flight_listener.hpp"
+#include "flight/types/flight_event.hpp"
 #include "imu/services/imu_manager.hpp"
 #include "imu/types/imu_event.hpp"
 #include "motor/services/motor_manager.hpp"
@@ -70,7 +73,7 @@ class FlightComponents
     /** @brief What start() answers */
     enum class StartResult : std::uint8_t
     {
-        OK,          ///< The seven managers and the four objects are started
+        OK,          ///< The seven managers and the five objects are started
         NO_ESC,      ///< esc did not start: neither did any other
         NO_MOTOR,    ///< motor did not start: neither did attitude, imu, baro, flight and rc
         NO_ATTITUDE, ///< attitude did not start: neither did imu, baro, flight and rc
@@ -89,7 +92,7 @@ class FlightComponents
      *        to it; must outlive the components
      * @param radio Where rc takes its frames; must outlive the components
      * @param filter What makes the orientation of the drone; must outlive the components
-     * @param listener Told each attitude, in a step; must outlive the components
+     * @param listener Told each attitude after flight, in a step; must outlive the components
      * @param observed A second filter, whose angles are published only; nullptr for none, else it
      *        must outlive the components
      */
@@ -104,9 +107,8 @@ class FlightComponents
 
     /**
      * @brief Start esc, then motor, which have no object, then attitude, then its object, then
-     *        imu and baro the same way, then flight, which has none, then rc and its object, each
-     *        once the one before succeeded (CPP-21): the order of the board, so that the columns of
-     *        the CSV files come in the same one
+     *        imu, baro, flight and rc the same way, each once the one before succeeded (CPP-21):
+     *        the order of the board, so that the columns of the CSV files come in the same one
      * @note Called once. rc is the last: the backend of the radio, which it starts, calls it from
      *       then on. A pilot without a radio is no failure: the motors stay cut.
      * @param parent The node of telemetry that attitude, imu, baro, flight and rc make their nodes
@@ -115,8 +117,9 @@ class FlightComponents
      */
     [[nodiscard]] StartResult start(telemetry::TelemetryNode &parent);
 
-    /** @brief Start the steps of the simulation, which run the four objects from now on, the sticks
-     *         before the measures that they control; called once, when start() answered OK */
+    /** @brief Start the steps of the simulation, which run the five objects from now on, the sticks
+     *         and the switches before the measures that they control; called once, when start()
+     *         answered OK */
     void startSteps();
 
     /**
@@ -138,6 +141,8 @@ class FlightComponents
 
     // The queues before the managers, which post to them until they are destroyed.
     sim::StepActiveObject<rc::RcEvent, rc::RcManager::QUEUE_CAPACITY> m_rcEvents;
+    sim::StepActiveObject<flight::FlightEvent, flight::FlightManager::QUEUE_CAPACITY>
+        m_flightEvents;
     sim::StepActiveObject<imu::ImuEvent, imu::ImuManager::QUEUE_CAPACITY> m_imuEvents;
     sim::StepActiveObject<baro::BaroEvent, baro::BaroManager::QUEUE_CAPACITY> m_baroEvents;
     sim::StepActiveObject<attitude::AttitudeEvent, attitude::AttitudeManager::QUEUE_CAPACITY>
@@ -149,6 +154,8 @@ class FlightComponents
     // Made by start(), each once what it is given started.
     std::optional<esc::EscManager> m_esc;
     std::optional<motor::MotorManager> m_motor;
+    std::optional<flight::FlightInbox> m_flightInbox;
+    std::optional<AttitudeRelay> m_attitudeRelay; ///< The inbox, then the listener of the program
     std::optional<attitude::AttitudeManager> m_attitude;
     std::optional<imu::ImuManager> m_imu;
     std::optional<baro::BaroManager> m_baro;

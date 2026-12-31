@@ -11,8 +11,8 @@ class AbsFlightListener
   public:
     /**
      * @brief The state of the flight, or what is missing to arm, has changed
-     * @note Called once from init() of flight, then from the thread of rc, at each change only,
-     *       once the motors are cut or released. It runs in the beat of the frames of the radio:
+     * @note Called once from init() of flight, then from the thread of the object of flight, at
+     *       each change only, once the motors are cut or released. What cuts them waits meanwhile:
      *       it must be short and never wait.
      * @param data The data; valid only during the call
      */

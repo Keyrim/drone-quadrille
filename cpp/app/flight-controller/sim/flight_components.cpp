@@ -3,11 +3,13 @@
 #include "attitude/services/abs_attitude_filter.hpp"
 #include "attitude/services/abs_attitude_listener.hpp"
 #include "attitude/services/attitude_manager.hpp"
+#include "attitude_relay.hpp"
 #include "baro/services/baro_manager.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "diag/services/logger.hpp"
 #include "esc/services/abs_esc_backend.hpp"
 #include "esc/services/esc_manager.hpp"
+#include "flight/services/flight_inbox.hpp"
 #include "flight/services/flight_manager.hpp"
 #include "imu/models/imu_config.hpp"
 #include "imu/services/imu_manager.hpp"
@@ -64,6 +66,11 @@ FlightComponents::StartResult FlightComponents::start(telemetry::TelemetryNode &
         return StartResult::NO_MOTOR;
     }
 
+    // The inbox of flight before attitude, whose listener it is, by the relay. flight itself is
+    // made after: it needs attitude.
+    flight::FlightInbox &inbox = m_flightInbox.emplace(motor, m_flightEvents);
+    AttitudeRelay &relay = m_attitudeRelay.emplace(inbox, m_attitudeListener);
+
     // attitude before imu, whose listener it is.
     attitude::AttitudeManager &attitude = m_attitude.emplace(m_clocks,
                                                              m_diag,
@@ -71,7 +78,7 @@ FlightComponents::StartResult FlightComponents::start(telemetry::TelemetryNode &
                                                              motor,
                                                              m_filter,
                                                              m_attitudeEvents,
-                                                             m_attitudeListener,
+                                                             relay,
                                                              m_observed);
     if (!attitude.init())
     {
@@ -107,12 +114,13 @@ FlightComponents::StartResult FlightComponents::start(telemetry::TelemetryNode &
 
     // flight before rc, whose listener it is.
     flight::FlightManager &flight =
-        m_flight.emplace(m_diag, parent, attitude, motor, m_flightListener);
+        m_flight.emplace(m_diag, parent, attitude, motor, inbox, m_flightListener);
     if (!flight.init())
     {
         logger.error() << "flight did not start: no flight, no rc";
         return StartResult::NO_FLIGHT;
     }
+    m_flightEvents.start(flight);
 
     // The last one: its init() starts the backend of the radio, which calls rc from then on, from
     // another thread.
@@ -129,7 +137,8 @@ FlightComponents::StartResult FlightComponents::start(telemetry::TelemetryNode &
 
 void FlightComponents::startSteps()
 {
-    m_sim.startSteps({m_rcEvents, m_imuEvents, m_baroEvents, m_attitudeEvents});
+    // flight after rc, which posts to it.
+    m_sim.startSteps({m_rcEvents, m_flightEvents, m_imuEvents, m_baroEvents, m_attitudeEvents});
 }
 
 std::uint32_t FlightComponents::overwrittenSamples() const

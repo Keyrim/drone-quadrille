@@ -35,10 +35,20 @@ struct FlightTransitions
     struct SwitchesTaken
     {
         const rc::RcSwitches &switches;         ///< The switches
-        const attitude::AttitudeData &attitude; ///< The attitude at that frame
+        const attitude::AttitudeData &attitude; ///< The attitude as they are taken
         /** @brief The first condition missing to arm, the arm switch not looked at; empty for none
          */
         std::optional<ArmingCondition> missing;
+        /** @brief Whether the attitude was not READY since the event before, even for a while */
+        bool wasAttitudeLost{false};
+    };
+
+    /** @brief Event: the attitude or the cut of the motors may have changed */
+    struct ConditionsTaken
+    {
+        const attitude::AttitudeData &attitude; ///< The attitude as the event is taken
+        /** @brief Whether the attitude was not READY since the event before, even for a while */
+        bool wasAttitudeLost{false};
     };
 
     /** @brief Event: the link of the radio is RECEIVING */
@@ -70,12 +80,14 @@ struct FlightTransitions
             return !taken.missing.has_value();
         };
         const auto isCutElsewhere = [](FlightActions &actions) { return actions.isCut(); };
-        const auto isNotReady = [](const SwitchesTaken &taken) {
-            return taken.attitude.state != attitude::AttitudeState::READY;
+        // READY again is not enough: attitude turns the motors again by itself, and only a gesture
+        // of the pilot may. Of an armed drone only: a loss that is over does not refuse a gesture.
+        const auto isNotReady = [](const auto &taken) {
+            return taken.wasAttitudeLost || taken.attitude.state != attitude::AttitudeState::READY;
         };
 
         // What is done while disarmed. The mode follows its switch up to the frame that arms, and
-        // no further. The motors are cut again at each frame: whatever released them, they turn
+        // no further. The motors are cut again at each event: whatever released them, they turn
         // only once armed here.
         const auto followMode = [](const SwitchesTaken &taken, FlightActions &actions) {
             actions.followMode(taken.switches.angle ? FlightMode::ANGLE : FlightMode::ACRO);
@@ -104,8 +116,11 @@ struct FlightTransitions
         const auto disarmByMotor = [](FlightActions &actions) {
             actions.disarm("motor", "cut by something else");
         };
-        const auto disarmByAttitude = [](const SwitchesTaken &taken, FlightActions &actions) {
-            actions.disarm("the attitude", attitude::attitudeStateName(taken.attitude.state));
+        const auto disarmByAttitude = [](const auto &taken, FlightActions &actions) {
+            // Why it is cut, and not how it is now: it may be starting, or READY, already.
+            const attitude::AttitudeState state =
+                taken.wasAttitudeLost ? attitude::AttitudeState::LOST : taken.attitude.state;
+            actions.disarm("the attitude", attitude::attitudeStateName(state));
         };
         const auto disarmByRadio = [](const LinkDown &link, FlightActions &actions) {
             actions.disarm("the radio", rc::rcStateName(link.state));
@@ -113,20 +128,24 @@ struct FlightTransitions
 
         // clang-format off: a table is read by its columns, one transition a line
         return boost::sml::make_transition_table(
-            *state<SwitchNotSeenOff> + event<SwitchesTaken> [isSwitchOff]    / stayCut          = state<SwitchSeenOff>,
-             state<SwitchNotSeenOff> + event<SwitchesTaken>                  / stayCut,
-             state<SwitchNotSeenOff> + event<LinkDown>                       / cut,
+            *state<SwitchNotSeenOff> + event<SwitchesTaken>   [isSwitchOff]    / stayCut          = state<SwitchSeenOff>,
+             state<SwitchNotSeenOff> + event<SwitchesTaken>                    / stayCut,
+             state<SwitchNotSeenOff> + event<ConditionsTaken>                  / cut,
+             state<SwitchNotSeenOff> + event<LinkDown>                         / cut,
 
-             state<SwitchSeenOff>    + event<SwitchesTaken> [isSwitchOff]    / stayCut,
-             state<SwitchSeenOff>    + event<SwitchesTaken> [isNoneMissing]  / arm              = state<Armed>,
-             state<SwitchSeenOff>    + event<SwitchesTaken>                  / refuse           = state<SwitchNotSeenOff>,
-             state<SwitchSeenOff>    + event<LinkUp>                                            = state<SwitchNotSeenOff>,
-             state<SwitchSeenOff>    + event<LinkDown>                       / cut              = state<SwitchNotSeenOff>,
+             state<SwitchSeenOff>    + event<SwitchesTaken>   [isSwitchOff]    / stayCut,
+             state<SwitchSeenOff>    + event<SwitchesTaken>   [isNoneMissing]  / arm              = state<Armed>,
+             state<SwitchSeenOff>    + event<SwitchesTaken>                    / refuse           = state<SwitchNotSeenOff>,
+             state<SwitchSeenOff>    + event<ConditionsTaken>                  / cut,
+             state<SwitchSeenOff>    + event<LinkUp>                                              = state<SwitchNotSeenOff>,
+             state<SwitchSeenOff>    + event<LinkDown>                         / cut              = state<SwitchNotSeenOff>,
 
-             state<Armed>            + event<SwitchesTaken> [isSwitchOff]    / disarmBySwitch   = state<SwitchSeenOff>,
-             state<Armed>            + event<SwitchesTaken> [isCutElsewhere] / disarmByMotor    = state<SwitchNotSeenOff>,
-             state<Armed>            + event<SwitchesTaken> [isNotReady]     / disarmByAttitude = state<SwitchNotSeenOff>,
-             state<Armed>            + event<LinkDown>                       / disarmByRadio    = state<SwitchNotSeenOff>
+             state<Armed>            + event<SwitchesTaken>   [isSwitchOff]    / disarmBySwitch   = state<SwitchSeenOff>,
+             state<Armed>            + event<SwitchesTaken>   [isCutElsewhere] / disarmByMotor    = state<SwitchNotSeenOff>,
+             state<Armed>            + event<SwitchesTaken>   [isNotReady]     / disarmByAttitude = state<SwitchNotSeenOff>,
+             state<Armed>            + event<ConditionsTaken> [isCutElsewhere] / disarmByMotor    = state<SwitchNotSeenOff>,
+             state<Armed>            + event<ConditionsTaken> [isNotReady]     / disarmByAttitude = state<SwitchNotSeenOff>,
+             state<Armed>            + event<LinkDown>                         / disarmByRadio    = state<SwitchNotSeenOff>
         );
         // clang-format on
     }

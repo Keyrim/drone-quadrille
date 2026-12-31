@@ -1,5 +1,6 @@
 # The components of the simulated drone, wired to the steps of the simulation.
-add_library(flight-controller-sim-components STATIC flight_components.cpp stick_relay.cpp)
+add_library(flight-controller-sim-components STATIC
+    attitude_relay.cpp flight_components.cpp stick_relay.cpp)
 target_include_directories(flight-controller-sim-components PUBLIC .)
 target_link_libraries(flight-controller-sim-components
     PUBLIC

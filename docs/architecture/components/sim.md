@@ -68,7 +68,8 @@ PostUpdate k   physics k done
                read, frame k          ──►    logical clock moved to t_k
                                              field, pressure, sample given
                                              exact state published
-                                             queues emptied: imu, baro, attitude
+                                             queues emptied: rc, flight, imu, baro,
+                                             attitude
 PreUpdate k+1  waits for answer k     ◄──    answer k: rotor speeds, or none
                speeds applied
 Update k+1     physics k+1
@@ -103,9 +104,9 @@ A queue is a `StepActiveObject`
 which the program gives to a manager in place of an `act::ao::ActiveObject`: the
 manager sees no difference. A post from another thread, that of a timer of the
 system clock, waits for the next step. `flight-controller-sim` runs [rc](rc.md),
-[imu](imu.md), [baro](baro.md) and [attitude](attitude.md) in the steps, their queues
-emptied in that order: the sticks before the measures that they control.
-[flight](flight.md) has no queue: `rc` calls it, in the same steps.
+[flight](flight.md), [imu](imu.md), [baro](baro.md) and [attitude](attitude.md) in the
+steps, their queues emptied in that order: the sticks and the switches before the measures
+that they control, `flight` just after `rc`, which posts to it.
 
 While no frame comes, as when Gazebo is paused, the queues are still emptied, every
 20 ms: `rc` goes on taking the radio, so an armed drone stays armed through a pause of

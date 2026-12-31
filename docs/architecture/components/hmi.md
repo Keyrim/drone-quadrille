@@ -46,7 +46,7 @@ None: `HmiManager` is the same on every node.
 
 ## Inside
 
-`hmi` has no thread. It is called in the thread that tells the state, that of `rc`, and only asks
+`hmi` has no thread. It is called in the thread that tells the state, that of `flight`, and only asks
 `led` for a sequence, which never waits. `ledSequenceOf()`
 ([led_sequence_of.hpp](../../../cpp/lib/hmi/include/hmi/utilities/led_sequence_of.hpp)) is the table
 above; a state or a condition added to `flight` does not compile until it has its sequence.
