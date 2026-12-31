@@ -31,6 +31,7 @@ if(QUADRILLE_NODE STREQUAL "linux")
             tests/test_flight_grading.cpp
             tests/test_flight_inbox.cpp
             tests/test_flight_manager.cpp
+            tests/test_flight_threads.cpp
             tests/test_pilot_reference.cpp
             tests/test_setpoint_of.cpp
         LIBS flight-check quadrille-flight quadrille-diag-linux telemetry-test-support

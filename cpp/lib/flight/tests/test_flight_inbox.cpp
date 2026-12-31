@@ -25,6 +25,9 @@ namespace
     /** @brief The switches off, the throttle down */
     constexpr rc::RcSwitches OFF{.armed = false, .angle = false, .isThrottleLow = true};
 
+    /** @brief The arm switch on, the throttle down */
+    constexpr rc::RcSwitches ON{.armed = true, .angle = false, .isThrottleLow = true};
+
     /** @brief The inbox over the true attitude and motor, READY and level: the test plays rc and
      *         flight, and counts what is posted to an object that never runs */
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
@@ -135,6 +138,55 @@ namespace
         EXPECT_EQ(postedSince(), 4U);
 
         EXPECT_TRUE(frame(OFF));
+        EXPECT_EQ(postedSince(), 1U);
+    }
+
+    TEST_F(FlightInboxTest, PostsTheArmSwitchOnlyInFlight)
+    {
+        linkIs(RcState::RECEIVING);
+        frame(OFF);
+        frame(ON);
+        EXPECT_EQ(postedSince(), 3U);
+        m_inbox.setArmed(true);
+
+        for (int k = 0; k < 12; ++k)
+        {
+            EXPECT_FALSE(frame({.armed = true, .angle = k % 2 == 0, .isThrottleLow = k % 3 == 0}));
+        }
+        EXPECT_EQ(postedSince(), 0U);
+
+        EXPECT_TRUE(frame({.armed = false, .angle = true, .isThrottleLow = false}));
+        EXPECT_EQ(postedSince(), 1U);
+    }
+
+    TEST_F(FlightInboxTest, PostsTheModeMovedInFlightOnceDisarmed)
+    {
+        linkIs(RcState::RECEIVING);
+        frame(OFF);
+        frame(ON);
+        m_inbox.setArmed(true);
+        const rc::RcSwitches moved{.armed = true, .angle = true, .isThrottleLow = true};
+        EXPECT_FALSE(frame(moved));
+        EXPECT_EQ(postedSince(), 3U);
+
+        m_inbox.setArmed(false);
+
+        EXPECT_TRUE(frame(moved));
+        EXPECT_EQ(postedSince(), 1U);
+        EXPECT_FALSE(frame(moved));
+    }
+
+    TEST_F(FlightInboxTest, PostsTheFirstSwitchesOfALinkInFlightToo)
+    {
+        // The link is back before flight has taken its loss, and said that it disarmed.
+        linkIs(RcState::RECEIVING);
+        frame(ON);
+        m_inbox.setArmed(true);
+        linkIs(RcState::LOST);
+        linkIs(RcState::RECEIVING);
+        EXPECT_EQ(postedSince(), 4U);
+
+        EXPECT_TRUE(frame(ON));
         EXPECT_EQ(postedSince(), 1U);
     }
 

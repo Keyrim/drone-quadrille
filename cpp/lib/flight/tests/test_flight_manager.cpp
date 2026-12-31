@@ -7,6 +7,7 @@
 #include "attitude/types/attitude_state.hpp"
 #include "attitude/utilities/angles_of.hpp"
 #include "attitude_rig.hpp"
+#include "beat.hpp"
 #include "capture_log_sink.hpp"
 #include "diag/services/diag_manager.hpp"
 #include "esc/models/esc_commands.hpp"
@@ -45,10 +46,7 @@
 #include <functional>
 #include <limits>
 #include <numbers>
-#include <stop_token>
 #include <string_view>
-#include <thread>
-#include <utility>
 #include <vector>
 
 namespace quadrille::flight
@@ -132,52 +130,6 @@ namespace
         EXPECT_FLOAT_EQ(channel.scale, 1.0F);
         EXPECT_FLOAT_EQ(channel.offset, 0.0F);
     }
-
-    /** @brief A thread that does the same thing again and again, and never gives its processor up:
-     *         the others would meet it too rarely */
-    class Beat
-    {
-      public:
-        /** @brief Start it
-         *  @param turn What it does */
-        explicit Beat(std::function<void()> turn)
-            : m_turn(std::move(turn)),
-              m_thread([this](const std::stop_token &stopToken) { run(stopToken); })
-        {
-        }
-
-        /** @brief Wait for a turn that begins after the call: the one that runs may have begun
-         *         before */
-        void waitForAWholeTurn() const
-        {
-            const std::uint32_t before = m_turns.load();
-            while (m_turns.load() - before < 2)
-            {
-                std::this_thread::yield();
-            }
-        }
-
-        /** @brief Stop it; what it did can then be read */
-        void stop()
-        {
-            m_thread.request_stop();
-            m_thread.join();
-        }
-
-      private:
-        void run(const std::stop_token &stopToken)
-        {
-            while (!stopToken.stop_requested())
-            {
-                m_turn();
-                m_turns.fetch_add(1);
-            }
-        }
-
-        std::function<void()> m_turn;
-        std::atomic<std::uint32_t> m_turns{0};
-        std::jthread m_thread; ///< Last: it uses the two above
-    };
 
     /** @brief flight over the true attitude and motor, those of a rig: the test plays rc, imu and
      *         the ESC, and its object is run until idle after each call of rc and each turn of the
@@ -1081,6 +1033,30 @@ namespace
         expectPublished(before + 4, 0.0F, 1.0F);
         linkIs(RcState::RECEIVING);
         expectPublished(before + 5, 0.0F, 1.0F);
+    }
+
+    TEST_F(FlightManagerTest, AModeMovedInFlightCountsOnceDisarmed)
+    {
+        // What the switch says in flight has no value, until something else than the switch
+        // disarms.
+        readyToArm();
+        gesture();
+        expectArmedIn("acro");
+        frame(ANGLE_ON);
+        imuIs(ImuState::LOST);
+        expectDisarmed("the attitude is lost");
+        const std::size_t before = m_telemetry.samplesOf(STATE).size();
+
+        frame(ANGLE_ON);
+        expectPublished(before + 1, 0.0F, 1.0F);
+        frame(ANGLE_ON);
+        expectPublished(before + 2, 0.0F, 1.0F);
+
+        m_sink.lines.clear();
+        readyAt(0.0F);
+        frame(ANGLE_OFF);
+        frame(ANGLE_ON);
+        expectArmedIn("angle");
     }
 
     TEST_F(FlightManagerTest, ALossInAngleThenAnotherMode)

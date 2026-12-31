@@ -10,7 +10,7 @@
 namespace quadrille::flight
 {
 
-/** @brief The switches of a frame that are not those of the frame before, or are the first of a
+/** @brief The switches of a frame that may change the state of the flight, or are the first of a
  *         link */
 struct FlightSwitches
 {

@@ -104,7 +104,8 @@ void FlightManager::handle(const FlightEvent &event)
     const Shown shown = shownNow();
     if (!shown.isArmed && m_switches.has_value())
     {
-        // The frames to come post nothing while they say the same, and show the mode of the switch.
+        // The event that disarms may have a mode moved in flight, which the table does not follow.
+        // The frames to come that say the same post nothing, and must show it.
         m_actions.followMode(modeOf(*m_switches));
     }
     m_shown.store(shownNow());

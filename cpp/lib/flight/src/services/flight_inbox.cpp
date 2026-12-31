@@ -6,6 +6,7 @@
 #include "flight/constants/arming_limits.hpp"
 #include "flight/types/flight_event.hpp"
 #include "motor/services/motor_manager.hpp"
+#include "rc/models/rc_switches.hpp"
 #include "rc/models/rc_switches_data.hpp"
 #include "rc/types/rc_state.hpp"
 
@@ -34,7 +35,7 @@ bool FlightInbox::onRcSwitches(const rc::RcSwitchesData &data)
         post(FlightLink{.time = data.time, .state = data.state});
         return true;
     }
-    if (m_lastSwitches == data.switches)
+    if (!hasValue(*data.switches))
     {
         return false;
     }
@@ -95,11 +96,25 @@ void FlightInbox::setArmed(bool isArmed)
     m_isArmed.store(isArmed);
 }
 
+bool FlightInbox::hasValue(const rc::RcSwitches &switches) const
+{
+    if (!m_lastSwitches.has_value())
+    {
+        return true;
+    }
+    if (m_isArmed.load())
+    {
+        // Else a throttle that shakes around its limit would post an event a frame, for nothing.
+        return switches.armed != m_lastSwitches->armed;
+    }
+    return switches != *m_lastSwitches;
+}
+
 void FlightInbox::post(const FlightEvent &event)
 {
     // Out of the assertion, whose condition a build without assertions does not evaluate.
     [[maybe_unused]] const bool isAccepted = m_events.postEvent(event);
-    ACT_OS_ASSERT(isAccepted && "the queue of flight holds every event that can wait");
+    ACT_OS_ASSERT(isAccepted && "flight is late by more events than its queue holds");
 }
 
 } // namespace quadrille::flight

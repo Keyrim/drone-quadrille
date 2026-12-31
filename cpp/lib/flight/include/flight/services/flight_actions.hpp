@@ -28,8 +28,8 @@ class PilotReference;
 /**
  * @brief What the transitions of the arming do: the motors cut and released, the reference started
  *        and stopped, each with its log; and the mode, which the reference is started in
- * @note It decides nothing: when each is called, FlightTransitions says.
- * @note Called from one thread at a time.
+ * @note It decides nothing: each does what it says, whatever the state of the flight.
+ * @note To be called from one thread at a time.
  */
 class FlightActions
 {

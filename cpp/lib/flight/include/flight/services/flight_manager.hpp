@@ -64,8 +64,8 @@ class AbsFlightListener;
  *
  * @note The handler of an active object it is given: the state is decided in the thread of the
  *       object only, one event after the other. The inbox posts them, when something changes: a
- *       frame of the radio that says what the one before said wakes nothing. What is called from
- *       that thread may be called from any: lastAttitude() of attitude, cut(), release() and
+ *       frame of the radio that cannot change the state of the flight wakes nothing. What is called
+ *       from that thread may be called from any: lastAttitude() of attitude, cut(), release() and
  *       isCut() of motor. None of them waits for the loop.
  * @note The listener of rc, in the thread of rc: the sticks go to PilotReference at each frame, the
  *       switches to the inbox. Nothing is decided there.
@@ -83,10 +83,11 @@ class FlightManager : public act::foundation::AbsManager,
                       public rc::AbsRcListener
 {
   public:
-    /** @brief The events the object of flight holds: every one that can wait. 4 frames of a full
-     *         receive ring of rc, and 1 more that came meanwhile; 2 changes of the link, lost then
-     *         up again; 1 wake-up; and the one handled. A program declares its object with it */
-    static constexpr std::size_t QUEUE_CAPACITY = 4 + 1 + 2 + 1 + 1;
+    /** @brief The events the object of flight holds, while the handler keeps up: the longest burst.
+     *         2 changes of the link, lost then up again; the 4 frames of a full receive ring of rc,
+     *         and 1 more that came meanwhile; 1 wake-up; and the one handled. A program declares
+     *         its object with it */
+    static constexpr std::size_t QUEUE_CAPACITY = 2 + 4 + 1 + 1 + 1;
 
   public:
     /**
@@ -239,14 +240,13 @@ class FlightManager : public act::foundation::AbsManager,
     FlightActions m_actions;    ///< What the transitions do
     boost::sml::sm<FlightTransitions> m_machine; ///< The arming: its state, and when it changes
 
-    std::optional<rc::RcSwitches> m_switches; ///< The last ones; empty until those of a link
+    std::optional<rc::RcSwitches> m_switches; ///< The last posted; empty until those of a link
     FlightData m_told;                        ///< What the listener was told last, or is told first
 
     bool m_isReady{false}; ///< init() was called; read by the thread of rc, which starts after it
     /** @brief What a frame that changes nothing shows: set by the thread of flight, read by that of
      *         rc. In one, so that the mode is never that of another state */
     std::atomic<Shown> m_shown{Shown{.isArmed = false, .isAngle = false}};
-    static_assert(std::atomic<Shown>::is_always_lock_free);
 };
 
 } // namespace quadrille::flight

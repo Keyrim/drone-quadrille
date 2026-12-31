@@ -31,11 +31,12 @@ namespace quadrille::flight
 /**
  * @brief What wakes flight: it compares what it is told with what it was told before, and posts an
  *        event when that may change the state of the flight; it decides nothing
- * @note The listener of attitude. Made before FlightManager, and given to it. Each call says from
- *       which thread it comes: that of rc, the control loop, or that of flight.
- * @note The object holds FlightManager::QUEUE_CAPACITY events, every one that can wait: a post that
- *       it refuses is an assertion, as a loss of the radio that is forgotten leaves the drone
- *       armed.
+ * @note The listener of attitude. Each call says from which thread it comes: that of rc, the
+ *       control loop, or that of flight.
+ * @note The object it is given must hold the longest burst, while its handler keeps up: the link
+ *       lost then up again, the switches of each frame that rc takes in one turn, one wake-up, and
+ *       the event being handled. A post that it refuses is an assertion: a loss of the radio that
+ *       is forgotten would leave the drone armed.
  */
 class FlightInbox final : public attitude::AbsAttitudeListener
 {
@@ -49,11 +50,14 @@ class FlightInbox final : public attitude::AbsAttitudeListener
     FlightInbox(const motor::MotorManager &motor, act::ao::AbsActiveObject<FlightEvent> &events);
 
     /**
-     * @brief Post the switches of a frame if they are not those of the frame before, the first of a
-     *        link always; and each change of the state of the link
+     * @brief Post the switches of a frame if they are not those posted last, the first of a link
+     *        always; and each change of the state of the link
      * @note In the thread of rc.
+     * @note While the drone is armed, the arm switch alone is compared: the mode and the throttle
+     *       change nothing then. If they have moved meanwhile, the first frame once it is disarmed
+     *       posts them.
      * @param data The switches, or the new state of the link with none
-     * @return Whether an event was posted; if not, the frame says what the one before said
+     * @return Whether an event was posted; if not, the frame changes nothing
      */
     bool onRcSwitches(const rc::RcSwitchesData &data);
 
@@ -84,13 +88,18 @@ class FlightInbox final : public attitude::AbsAttitudeListener
     [[nodiscard]] bool takeAttitudeLoss();
 
     /**
-     * @brief Say what flight decided, which the cut of the motors is compared with
+     * @brief Say what flight decided: the cut of the motors is compared with it, and it says which
+     *        switches have a value
      * @note In the thread of flight, once the motors are cut or released.
      * @param isArmed Whether the drone is armed; it is not at first
      */
     void setArmed(bool isArmed);
 
   private:
+    /** @brief Whether the switches of a frame may change what those posted last made of the flight
+     *  @param switches The switches */
+    [[nodiscard]] bool hasValue(const rc::RcSwitches &switches) const;
+
     /** @brief Post an event that must not be lost: a refusal is an assertion */
     void post(const FlightEvent &event);
 
@@ -99,7 +108,8 @@ class FlightInbox final : public attitude::AbsAttitudeListener
     act::ao::AbsActiveObject<FlightEvent> &m_events;
 
     // Of the thread of rc.
-    std::optional<rc::RcSwitches> m_lastSwitches; ///< Empty until the first frame of a link
+    /** @brief Those posted last; empty until the first frame of a link */
+    std::optional<rc::RcSwitches> m_lastSwitches;
 
     // Of the control loop.
     attitude::AttitudeState m_lastState{attitude::AttitudeState::STARTING}; ///< The one told last
@@ -111,7 +121,8 @@ class FlightInbox final : public attitude::AbsAttitudeListener
     /** @brief Whether an attitude was not READY: set by the control loop before it wakes flight,
      *         cleared by the thread of flight */
     std::atomic<bool> m_wasAttitudeLost{false};
-    std::atomic<bool> m_isArmed{false}; ///< Set by the thread of flight, read by the control loop
+    /** @brief Set by the thread of flight, read by the control loop and by the thread of rc */
+    std::atomic<bool> m_isArmed{false};
 };
 
 } // namespace quadrille::flight

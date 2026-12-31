@@ -118,10 +118,11 @@ attitude, once, gives both to [the table](#the-states), tells the inbox what is 
 listener, and [publishes](#the-telemetry). The loss is taken before the attitude is read: one that
 comes between the two is kept for the next event.
 
-The object holds `FlightManager::QUEUE_CAPACITY` events, 9, every one that can wait: the switches
-of the 4 frames of a full [receive ring](rc.md#the-frames) and of 1 more that came meanwhile, a
-link lost then up again, 1 wake-up, and the event being handled. **A post refused is an
-assertion**: a loss of the radio dropped in silence would leave the drone armed.
+The object holds `FlightManager::QUEUE_CAPACITY` events, 9, the longest burst: a link lost then up
+again, the switches of the 4 frames of a full [receive ring](rc.md#the-frames) and of 1 more that
+came meanwhile, 1 wake-up, and the event being handled. It is enough while `flight` keeps up, a
+burst handled before the next one. **A post refused is an assertion**: a loss of the radio dropped
+in silence would leave the drone armed.
 
 On the flight controller board, the object is an
 `act::ao::ActiveObject<FlightEvent, FlightManager::QUEUE_CAPACITY>`, with a stack of 4 KB. Its
@@ -132,16 +133,19 @@ priority is that of `rc`, below the control loop.
 `FlightInbox` compares what it is told with what it was told before, and posts what may change the
 state of the flight. It decides nothing:
 
-| Event      | From the thread of | Posted when                                                                                                                   |
-| ---------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| Switches   | `rc`               | The arm switch, the mode switch or the low throttle is not as in the frame before. The first frame of a link always posts it. |
-| Link       | `rc`               | The state of the link changes.                                                                                                |
-| Conditions | `attitude`         | The state of the attitude changes, the tilt crosses its limit, or the motors are not as `flight` decided.                     |
+| Event      | From the thread of | Posted when                                                                                                                |
+| ---------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Switches   | `rc`               | The arm switch changes or, while disarmed, the mode switch or the low throttle. The first frame of a link always posts it. |
+| Link       | `rc`               | The state of the link changes.                                                                                             |
+| Conditions | `attitude`         | The state of the attitude changes, the tilt crosses its limit, or the motors are not as `flight` decided.                  |
 
 `Conditions` is a wake-up, one at most waiting: it says nothing of what changed, and `flight` reads
 the attitude and the cut when it takes it. What it is posted for is looked at in the control loop, at
 each attitude told: nothing there waits nor logs.
 
+- **In flight, the arm switch alone is looked at**. The mode switch and the throttle change nothing
+  then, and a throttle that shakes around its limit would fill the queue. An event has the three:
+  those that moved in flight are posted by the first frame once the drone is disarmed.
 - **The motors are compared with what `flight` decided**: cut while the drone is armed, or released
   while it is not. Compared with the turn before, a cut made in the very turn of the release would
   not be seen. It is asked again at each turn, until the two agree. The loop may look just before
