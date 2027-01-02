@@ -6,6 +6,7 @@
 #include "rc/models/rc_sticks.hpp"
 
 #include <mutex>
+#include <optional>
 
 namespace quadrille::flight
 {
@@ -41,6 +42,12 @@ void PilotReference::stop()
 {
     const std::lock_guard lock{m_mutex};
     m_mode.reset();
+}
+
+std::optional<FlightMode> PilotReference::mode() const
+{
+    const std::lock_guard lock{m_mutex};
+    return m_mode;
 }
 
 void PilotReference::give()

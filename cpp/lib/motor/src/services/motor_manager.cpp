@@ -9,6 +9,7 @@
 #include "motor/utilities/thrust_curve.hpp"
 
 #include <cmath>
+#include <cstdint>
 
 namespace quadrille::motor
 {
@@ -59,7 +60,8 @@ esc::EscManager::SendResult MotorManager::apply(const MotorThrusts &thrusts)
     {
         // The motors were stopped: only a release() may turn them again. esc has sent stops in
         // the place of these commands.
-        cut();
+        const bool wasCut = m_isCut.exchange(true);
+        m_ownCuts += wasCut ? 0 : 1;
         isCutNow = true;
     }
 
@@ -85,6 +87,11 @@ void MotorManager::release()
 bool MotorManager::isCut() const
 {
     return m_isCut.load();
+}
+
+std::uint32_t MotorManager::ownCuts() const
+{
+    return m_ownCuts;
 }
 
 MotorSpin MotorManager::spin() const

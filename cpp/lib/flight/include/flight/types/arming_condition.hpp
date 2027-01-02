@@ -12,7 +12,7 @@ enum class ArmingCondition : std::uint8_t
     ATTITUDE,   ///< The attitude is READY
     ARM_SWITCH, ///< The arm switch is off: left on, it must go off first, for the gesture is fresh
     THROTTLE,   ///< The throttle is low
-    TILT        ///< The tilt is under ARMING_TILT_LIMIT
+    TILT        ///< The drone is level
 };
 
 } // namespace quadrille::flight

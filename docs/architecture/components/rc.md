@@ -238,7 +238,8 @@ call, in place in the ring, feeds them to the decoder, and tells the
 manager each valid frame, `onFrame()`, and each frame dropped,
 `onFrameDropped()`. Its receive ring holds 4 frames, about 28 ms of the
 line: the thread, woken at each frame, takes them well before the DMA
-writes over them.
+writes over them. So `rc` tells its listeners 4 frames at most in one turn,
+`MOST_FRAMES_A_TURN`, by which a listener with a queue sizes it.
 
 `counters()` of the backend gives what it counted since the power-up,
 `RcBackendCounters`

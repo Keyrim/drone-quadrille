@@ -1,3 +1,4 @@
+#include "attitude/types/attitude_state.hpp"
 #include "attitude_rig.hpp"
 #include "flight/services/flight_inbox.hpp"
 #include "flight/services/flight_manager.hpp"
@@ -8,11 +9,16 @@
 
 #include <gtest/gtest.h>
 
+#include <act_ao/abs_active_object_handler.hpp>
 #include <act_ao/manual_active_object.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
 
 namespace quadrille::flight
 {
@@ -22,14 +28,66 @@ namespace
     using imu::ImuState;
     using rc::RcState;
 
+    /** @brief The names of events, in the order they were posted */
+    using Names = std::vector<std::string>;
+
     /** @brief The switches off, the throttle down */
     constexpr rc::RcSwitches OFF{.armed = false, .angle = false, .isThrottleLow = true};
 
-    /** @brief The arm switch on, the throttle down */
-    constexpr rc::RcSwitches ON{.armed = true, .angle = false, .isThrottleLow = true};
+    /** @brief Writes an event and what it carries, for a test to read */
+    struct NameOf
+    {
+        std::string operator()(const SwitchesChanged &changed) const
+        {
+            return std::string{"switches "} + (changed.switches.armed ? "on" : "off") +
+                   (changed.switches.angle ? " angle" : " acro") +
+                   (changed.switches.isThrottleLow ? " low" : " high");
+        }
+        std::string operator()(const LinkDown & /*event*/) const
+        {
+            return "link down";
+        }
+        std::string operator()(const AttitudeReady & /*event*/) const
+        {
+            return "attitude ready";
+        }
+        std::string operator()(const AttitudeNotReady &notReady) const
+        {
+            return "attitude " + std::string{attitude::attitudeStateName(notReady.state)};
+        }
+        std::string operator()(const LevelChanged &changed) const
+        {
+            return changed.isLevel ? "level" : "not level";
+        }
+        std::string operator()(const MotorsCut & /*event*/) const
+        {
+            return "motors cut";
+        }
+        std::string operator()(const PublishDue & /*event*/) const
+        {
+            return "publish due";
+        }
+    };
 
-    /** @brief The inbox over the true attitude and motor, READY and level: the test plays rc and
-     *         flight, and counts what is posted to an object that never runs */
+    /** @brief Keeps the name of each event, in order */
+    class NamingHandler final : public act::ao::AbsActiveObjectHandler<FlightEvent>
+    {
+      public:
+        void onStart() override
+        {
+            act::ao::AbsActiveObjectHandler<FlightEvent>::onStart();
+        }
+
+        void handle(const FlightEvent &event) override
+        {
+            names.push_back(std::visit(NameOf{}, event));
+        }
+
+        Names names; ///< Those taken since the test read them
+    };
+
+    /** @brief The inbox over the true attitude and motor: the test plays rc, imu and the ESC, and
+     *         reads what is posted */
     // NOLINTNEXTLINE(readability-identifier-naming): a GoogleTest fixture is abstract until TEST_F
     class FlightInboxTest : public testing::Test
     {
@@ -38,242 +96,188 @@ namespace
         {
             m_rig.start();
             m_rig.tellAttitudeTo(m_inbox);
+            m_events.start(m_handler);
         }
 
-        /** @return How many events were posted since the last call */
-        [[nodiscard]] std::size_t postedSince()
+        /** @return What was posted since the last call */
+        [[nodiscard]] Names posted()
         {
-            const std::size_t before = m_counted;
-            m_counted = m_events.pending();
-            return m_counted - before;
+            m_events.runUntilIdle();
+            return std::exchange(m_handler.names, {});
         }
 
-        /** @brief READY and level, what it posted taken */
-        void readyAndTaken()
+        /** @brief Open, READY and level, what it posted read */
+        void openAndReady()
         {
+            m_inbox.open();
             m_rig.readyAt(0.0F);
-            take();
+            ASSERT_EQ(posted(), (Names{"level", "attitude ready"}));
         }
 
-        /** @brief flight takes its wake-up */
-        void take()
+        /** @brief rc tells a state of the link */
+        void linkIs(RcState state)
         {
-            m_inbox.clearWakeUp();
-            m_counted = m_events.pending();
+            m_inbox.onRcSwitches({.state = state, .time = {}, .switches = {}});
         }
 
-        /** @brief rc tells a state of the link
-         *  @return Whether the inbox says that it posted an event */
-        bool linkIs(RcState state)
+        /** @brief rc tells the switches of a frame */
+        void frame(const rc::RcSwitches &switches)
         {
-            return m_inbox.onRcSwitches({.state = state, .time = {}, .switches = {}});
+            m_inbox.onRcSwitches({.state = RcState::RECEIVING, .time = {}, .switches = switches});
         }
 
-        /** @brief rc tells the switches of a frame
-         *  @return Whether the inbox says that it posted an event */
-        bool frame(const rc::RcSwitches &switches)
-        {
-            return m_inbox.onRcSwitches(
-                {.state = RcState::RECEIVING, .time = {}, .switches = switches});
-        }
-
-        /** @brief The drone turns around X by 30 degrees in 100 samples, in free fall: the
+        /** @brief The drone turns around X by some degrees in 20 samples, in free fall: the
          *         acceleration says nothing of where up is */
-        void lean(float way)
+        void lean(float degrees)
         {
-            constexpr std::uint32_t LEAN_MS = 100;
-            constexpr float RATE = std::numbers::pi_v<float> / 6.0F * 1000.0F / LEAN_MS;
-            m_rig.samples(LEAN_MS, {.x = way * RATE, .y = 0.0F, .z = 0.0F}, {});
+            constexpr std::uint32_t LEAN_MS = 20;
+            constexpr float HALF_TURN = 180.0F;
+            const float rate = degrees * std::numbers::pi_v<float> / HALF_TURN * 1000.0F / LEAN_MS;
+            m_rig.samples(LEAN_MS, {.x = rate, .y = 0.0F, .z = 0.0F}, {});
         }
 
-        /** @brief Beyond the limit of the arming, then back, as many times */
-        void crossTheTilt(int times)
+        /** @brief The next turn of the loop finds that the ESC was sent nothing for too long */
+        void silence()
         {
-            for (int k = 0; k < times; ++k)
-            {
-                lean(k % 2 == 0 ? 1.0F : -1.0F);
-            }
+            ++m_rig.backend.silenceCount;
+            m_rig.still(1);
         }
 
         AttitudeRig m_rig;
-        // Never run: the events stay, to be counted.
+        NamingHandler m_handler;
         act::ao::ManualActiveObject<FlightEvent> m_events{FlightManager::QUEUE_CAPACITY};
         FlightInbox m_inbox{m_rig.motor, m_events};
-        std::size_t m_counted{0}; ///< The events posted at the last count
     };
 
-    // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the counts are
-    // the cases themselves, each read where it is used
+    // NOLINTBEGIN(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers): the angles and
+    // the counts are the cases themselves, each read where it is used
+
+    TEST_F(FlightInboxTest, PostsNothingUntilItIsOpen)
+    {
+        // flight may never start: what comes meanwhile would fill a queue that nobody empties.
+        m_rig.readyAt(0.0F);
+        for (int k = 0; k < 20; ++k)
+        {
+            lean(k % 2 == 0 ? 40.0F : -40.0F);
+            frame({.armed = k % 2 == 0, .angle = false, .isThrottleLow = true});
+            linkIs(RcState::LOST);
+        }
+        EXPECT_EQ(posted(), Names{});
+
+        // What attitude is comes with the next one told.
+        m_inbox.open();
+        m_rig.still(1);
+        EXPECT_EQ(posted(), (Names{"level", "attitude ready"}));
+        frame(OFF);
+        EXPECT_EQ(posted(), (Names{"switches off acro low"}));
+    }
 
     TEST_F(FlightInboxTest, PostsTheSwitchesThatChange)
     {
-        EXPECT_TRUE(linkIs(RcState::RECEIVING));
-        EXPECT_EQ(postedSince(), 1U);
-        EXPECT_TRUE(frame(OFF));
-        EXPECT_EQ(postedSince(), 1U);
-        EXPECT_FALSE(frame(OFF));
-        EXPECT_EQ(postedSince(), 0U);
+        m_inbox.open();
+        frame(OFF);
+        frame(OFF);
+        EXPECT_EQ(posted(), (Names{"switches off acro low"}));
 
         // Each one changed alone.
         rc::RcSwitches switches = OFF;
         switches.armed = true;
-        EXPECT_TRUE(frame(switches));
-        EXPECT_EQ(postedSince(), 1U);
+        frame(switches);
+        frame(switches);
+        EXPECT_EQ(posted(), (Names{"switches on acro low"}));
         switches.angle = true;
-        EXPECT_TRUE(frame(switches));
-        EXPECT_EQ(postedSince(), 1U);
+        frame(switches);
+        EXPECT_EQ(posted(), (Names{"switches on angle low"}));
         switches.isThrottleLow = false;
-        EXPECT_TRUE(frame(switches));
-        EXPECT_EQ(postedSince(), 1U);
-        EXPECT_FALSE(frame(switches));
-        EXPECT_EQ(postedSince(), 0U);
+        frame(switches);
+        frame(switches);
+        EXPECT_EQ(posted(), (Names{"switches on angle high"}));
     }
 
-    TEST_F(FlightInboxTest, PostsTheFirstSwitchesOfALink)
+    TEST_F(FlightInboxTest, PostsALossThenTheFirstSwitchesOfTheLink)
     {
+        m_inbox.open();
         linkIs(RcState::RECEIVING);
+        EXPECT_EQ(posted(), Names{});
         frame(OFF);
         linkIs(RcState::LOST);
         linkIs(RcState::RECEIVING);
-        EXPECT_EQ(postedSince(), 4U);
-
-        EXPECT_TRUE(frame(OFF));
-        EXPECT_EQ(postedSince(), 1U);
-    }
-
-    TEST_F(FlightInboxTest, PostsTheArmSwitchOnlyInFlight)
-    {
-        linkIs(RcState::RECEIVING);
         frame(OFF);
-        frame(ON);
-        EXPECT_EQ(postedSince(), 3U);
-        m_inbox.setArmed(true);
-
-        for (int k = 0; k < 12; ++k)
-        {
-            EXPECT_FALSE(frame({.armed = true, .angle = k % 2 == 0, .isThrottleLow = k % 3 == 0}));
-        }
-        EXPECT_EQ(postedSince(), 0U);
-
-        EXPECT_TRUE(frame({.armed = false, .angle = true, .isThrottleLow = false}));
-        EXPECT_EQ(postedSince(), 1U);
+        EXPECT_EQ(posted(), (Names{"switches off acro low", "link down", "switches off acro low"}));
     }
 
-    TEST_F(FlightInboxTest, PostsTheModeMovedInFlightOnceDisarmed)
+    TEST_F(FlightInboxTest, PostsEachStateOfTheAttitude)
     {
-        linkIs(RcState::RECEIVING);
-        frame(OFF);
-        frame(ON);
-        m_inbox.setArmed(true);
-        const rc::RcSwitches moved{.armed = true, .angle = true, .isThrottleLow = true};
-        EXPECT_FALSE(frame(moved));
-        EXPECT_EQ(postedSince(), 3U);
+        openAndReady();
 
-        m_inbox.setArmed(false);
-
-        EXPECT_TRUE(frame(moved));
-        EXPECT_EQ(postedSince(), 1U);
-        EXPECT_FALSE(frame(moved));
-    }
-
-    TEST_F(FlightInboxTest, PostsTheFirstSwitchesOfALinkInFlightToo)
-    {
-        // The link is back before flight has taken its loss, and said that it disarmed.
-        linkIs(RcState::RECEIVING);
-        frame(ON);
-        m_inbox.setArmed(true);
-        linkIs(RcState::LOST);
-        linkIs(RcState::RECEIVING);
-        EXPECT_EQ(postedSince(), 4U);
-
-        EXPECT_TRUE(frame(ON));
-        EXPECT_EQ(postedSince(), 1U);
+        m_rig.imuIs(ImuState::LOST);
+        EXPECT_EQ(posted(), (Names{"attitude lost"}));
+        // Level as before: the tilt says nothing new.
+        m_rig.readyAt(0.0F);
+        EXPECT_EQ(posted(), (Names{"attitude starting", "attitude ready"}));
+        // The tilt is told before READY, so that it is never taken with that of before.
+        m_rig.readyAt(90.0F);
+        EXPECT_EQ(posted(), (Names{"attitude starting", "not level", "attitude ready"}));
     }
 
     TEST_F(FlightInboxTest, PostsNothingWhileNothingChanges)
     {
-        m_rig.readyAt(0.0F);
-        EXPECT_EQ(postedSince(), 1U);
-        // Taken, so that a change would be posted.
-        take();
+        openAndReady();
 
         m_rig.still(1'000);
 
-        EXPECT_EQ(postedSince(), 0U);
+        EXPECT_EQ(posted(), Names{});
     }
 
-    TEST_F(FlightInboxTest, OneWakeUpAtMostWaits)
+    TEST_F(FlightInboxTest, ATiltThatShakesPostsOnce)
     {
-        readyAndTaken();
+        openAndReady();
+        lean(24.0F);
+        EXPECT_EQ(posted(), Names{});
 
-        crossTheTilt(10);
-        EXPECT_EQ(postedSince(), 1U);
+        for (int k = 0; k < 20; ++k)
+        {
+            lean(k % 2 == 0 ? 2.0F : -2.0F);
+        }
+        EXPECT_EQ(posted(), (Names{"not level"}));
 
-        take();
-        crossTheTilt(1);
-        EXPECT_EQ(postedSince(), 1U);
+        // From 24 degrees to 22.
+        lean(-2.0F);
+        EXPECT_EQ(posted(), (Names{"level"}));
     }
 
-    TEST_F(FlightInboxTest, TheTiltIsNotLookedAtInFlight)
+    TEST_F(FlightInboxTest, PostsTheCutsOfMotorOnly)
     {
-        readyAndTaken();
-        m_inbox.setArmed(true);
-        m_rig.motor.release();
-
-        crossTheTilt(1);
-        EXPECT_EQ(postedSince(), 0U);
-
-        // Looked at again once disarmed: it has changed since.
-        m_inbox.setArmed(false);
-        m_rig.motor.cut();
-        m_rig.samples(1, {}, {});
-        EXPECT_EQ(postedSince(), 1U);
-    }
-
-    TEST_F(FlightInboxTest, PostsACutThatFlightDidNotMake)
-    {
-        readyAndTaken();
-        m_inbox.setArmed(true);
-        m_rig.motor.cut();
-        m_rig.still(1);
-        EXPECT_EQ(postedSince(), 1U);
-
-        take();
-        m_inbox.setArmed(false);
+        openAndReady();
         m_rig.motor.release();
         m_rig.still(1);
-        EXPECT_EQ(postedSince(), 1U);
-    }
-
-    TEST_F(FlightInboxTest, PostsACutThatFollowsAReleaseSeenEarly)
-    {
-        // The loop sees the release before flight says that it is armed, and wakes it for nothing.
-        readyAndTaken();
-        m_rig.motor.release();
-        m_rig.still(1);
-        EXPECT_EQ(postedSince(), 1U);
-        m_inbox.setArmed(true);
-        take();
-
-        // At the next turn, the motors are not as flight decided again, but for another reason.
         m_rig.motor.cut();
         m_rig.still(1);
+        // Cut already: the silence cuts nothing.
+        silence();
+        EXPECT_EQ(posted(), Names{});
 
-        EXPECT_EQ(postedSince(), 1U);
+        m_rig.motor.release();
+        m_rig.still(1);
+        silence();
+        m_rig.still(1);
+        EXPECT_EQ(posted(), (Names{"motors cut"}));
+
+        // In the very turn of the release.
+        m_rig.motor.release();
+        silence();
+        m_rig.still(1);
+        EXPECT_EQ(posted(), (Names{"motors cut"}));
     }
 
-    TEST_F(FlightInboxTest, KeepsALossUntilItIsTaken)
+    TEST_F(FlightInboxTest, APublishDueThatIsRefusedIsDropped)
     {
-        readyAndTaken();
-        // It was STARTING before it was READY.
-        EXPECT_TRUE(m_inbox.takeAttitudeLoss());
-        EXPECT_FALSE(m_inbox.takeAttitudeLoss());
+        for (std::size_t k = 0; k < FlightManager::QUEUE_CAPACITY + 3; ++k)
+        {
+            m_inbox.onPublishDue();
+        }
 
-        m_rig.imuIs(ImuState::LOST);
-        m_rig.readyAt(0.0F);
-
-        EXPECT_TRUE(m_inbox.takeAttitudeLoss());
-        EXPECT_FALSE(m_inbox.takeAttitudeLoss());
+        EXPECT_EQ(posted(), Names(FlightManager::QUEUE_CAPACITY, "publish due"));
     }
 
     // NOLINTEND(readability-magic-numbers, cppcoreguidelines-avoid-magic-numbers)

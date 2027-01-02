@@ -1,9 +1,11 @@
 #include "rc/services/ibus_backend.hpp"
 
+#include "rc/constants/rc_constants.hpp"
 #include "rc/models/rc_backend_counters.hpp"
 #include "rc/models/rc_channels.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_backend_listener.hpp"
+#include "rc/services/ibus_decoder.hpp"
 #include "uart/models/uart_counters.hpp"
 #include "uart/services/abs_uart_port.hpp"
 #include "uart/utilities/ring_read.hpp"
@@ -13,6 +15,9 @@
 
 namespace quadrille::rc
 {
+
+static_assert(IbusBackend::RECEIVE_RING_SIZE / IbusDecoder::FRAME_SIZE <= MOST_FRAMES_A_TURN,
+              "a full receive ring holds no more frames than rc says it tells in one turn");
 
 IbusBackend::IbusBackend(uart::AbsUartPort &port)
     : m_port(port)

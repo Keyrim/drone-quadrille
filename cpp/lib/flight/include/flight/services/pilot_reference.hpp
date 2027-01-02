@@ -59,6 +59,9 @@ class PilotReference final : public act::foundation::AbsService
     /** @brief Give nothing more: once it returns, attitude keeps the last setpoint given */
     void stop();
 
+    /** @return The mode that it was started in: that of the flight; empty while stopped */
+    [[nodiscard]] std::optional<FlightMode> mode() const;
+
   private:
     /** @brief Give attitude the setpoint of the last sticks, if started; the mutex is held */
     void give();
@@ -66,7 +69,7 @@ class PilotReference final : public act::foundation::AbsService
   private:
     attitude::AttitudeManager &m_attitude;
 
-    act::os::Mutex m_mutex;           ///< Held by each call, until its setpoint is given
+    mutable act::os::Mutex m_mutex;   ///< Held by each call, until its setpoint is given
     std::optional<FlightMode> m_mode; ///< Empty while stopped
     rc::RcSticks m_sticks;            ///< Those of the last frame; at rest before the first
 };

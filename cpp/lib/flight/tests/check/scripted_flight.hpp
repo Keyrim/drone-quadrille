@@ -1,6 +1,7 @@
 #pragma once
 
 #include "imu/models/vector3.hpp"
+#include "rc/constants/rc_constants.hpp"
 #include "rc/linux/rc_script_step.hpp"
 #include "rc/models/rc_channels.hpp"
 
@@ -53,14 +54,14 @@ struct FlightPhase
                                                   std::uint16_t yaw,
                                                   std::uint16_t armSwitch)
 {
-    constexpr std::uint16_t LOW = 1000;
+    // The channels are numbered from 1, as on the radio.
     rc::RcChannels channels{};
-    channels.fill(LOW);
-    channels[0] = roll;
-    channels[1] = pitch;
-    channels[2] = throttle;
-    channels[3] = yaw;
-    channels[4] = armSwitch;
+    channels.fill(rc::CHANNEL_MIN_US);
+    channels[rc::ROLL_CHANNEL - 1] = roll;
+    channels[rc::PITCH_CHANNEL - 1] = pitch;
+    channels[rc::THROTTLE_CHANNEL - 1] = throttle;
+    channels[rc::YAW_CHANNEL - 1] = yaw;
+    channels[rc::ARM_CHANNEL - 1] = armSwitch;
     return channels;
 }
 

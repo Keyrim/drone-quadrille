@@ -9,6 +9,7 @@
 #include <act_foundation/services/abs_manager.hpp>
 
 #include <atomic>
+#include <cstdint>
 
 namespace quadrille::diag
 {
@@ -90,6 +91,15 @@ class MotorManager : public act::foundation::AbsManager
     [[nodiscard]] bool isCut() const;
 
     /**
+     * @brief Get how many times apply() has cut motors that were released, after a silence of the
+     *        commands; the calls of cut() are not counted
+     * @note From the thread of apply(). It tells a cut that isCut(), looked at between two turns,
+     *       does not show: the one made in the very turn of a release.
+     * @return The cuts since the start
+     */
+    [[nodiscard]] std::uint32_t ownCuts() const;
+
+    /**
      * @brief The way that the motors turn, for what mixes the thrusts
      * @note From any thread; that of the settings, which never changes.
      * @return The way given to the constructor
@@ -108,8 +118,9 @@ class MotorManager : public act::foundation::AbsManager
      *       cut under any memory order. So the default one, sequentially consistent, is kept.
      */
     std::atomic<bool> m_isCut{true};
-    bool m_isReady{false}; ///< init() succeeded
-    bool m_wasCut{true};   ///< Whether the last apply() was cut, to log each change once
+    bool m_isReady{false};      ///< init() succeeded
+    bool m_wasCut{true};        ///< Whether the last apply() was cut, to log each change once
+    std::uint32_t m_ownCuts{0}; ///< The cuts of released motors by apply()
 };
 
 } // namespace quadrille::motor

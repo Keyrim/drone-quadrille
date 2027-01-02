@@ -1,38 +1,59 @@
 #pragma once
 
+#include "attitude/types/attitude_state.hpp"
 #include "rc/models/rc_switches.hpp"
-#include "rc/types/rc_state.hpp"
-
-#include <act_os/clock.hpp>
 
 #include <variant>
 
+// The events of flight: each says what happened, and nothing is read again when it is taken.
 namespace quadrille::flight
 {
 
-/** @brief The switches of a frame that may change the state of the flight, or are the first of a
- *         link */
-struct FlightSwitches
+/** @brief The switches of a frame that are not those of the frame before, or the first of a link */
+struct SwitchesChanged
 {
-    act::os::Clock::time_point time; ///< The time of the frame, on the logical clock
-    rc::RcSwitches switches;         ///< The switches
+    rc::RcSwitches switches; ///< The switches, as they are now
 };
 
-/** @brief A change of the state of the link of the radio */
-struct FlightLink
+/** @brief The link of the radio is lost; the next SwitchesChanged says that it is up again */
+struct LinkDown
 {
-    act::os::Clock::time_point time;          ///< The time of the change, on the logical clock
-    rc::RcState state{rc::RcState::STARTING}; ///< The new state
 };
 
-/** @brief The attitude, the tilt or the cut of the motors may ask for something: a wake-up, one at
- *         most waiting; what they are is read when it is taken */
-struct FlightConditions
+/** @brief The attitude is known from now on */
+struct AttitudeReady
 {
-    act::os::Clock::time_point time; ///< The time of the attitude told, on the logical clock
+};
+
+/** @brief The attitude is not known any more, or is not for another reason */
+struct AttitudeNotReady
+{
+    attitude::AttitudeState state{attitude::AttitudeState::LOST}; ///< What it is; never READY
+};
+
+/** @brief The drone has become level enough to arm, or is not any more */
+struct LevelChanged
+{
+    bool isLevel{}; ///< Whether it is
+};
+
+/** @brief motor has cut the motors by itself */
+struct MotorsCut
+{
+};
+
+/** @brief The state of flight is to be published again, whether it has changed or not */
+struct PublishDue
+{
 };
 
 /** @brief What is posted to the active object of flight */
-using FlightEvent = std::variant<FlightSwitches, FlightLink, FlightConditions>;
+using FlightEvent = std::variant<SwitchesChanged,
+                                 LinkDown,
+                                 AttitudeReady,
+                                 AttitudeNotReady,
+                                 LevelChanged,
+                                 MotorsCut,
+                                 PublishDue>;
 
 } // namespace quadrille::flight

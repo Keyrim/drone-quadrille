@@ -156,6 +156,10 @@ guarantees:
 - **A silence of the thrusts cuts the motors.** With no `apply()` for longer than
   [the hold](esc.md#the-hold), `esc` stops them, and the next `apply()` cuts them: it sends
   stops and answers `SILENT`. A `release()` made during the silence is dropped.
+- **These cuts are counted**, `ownCuts()`, when they stop motors that were released. A call of
+  `cut()` is not counted, whoever makes it. Read in the thread of `apply()`, the count tells
+  [flight](flight.md#the-events) a cut that `isCut()` would not show: the one made in the very turn
+  of a release.
 - **Any thread** may call `cut()`, `release()` and `isCut()`, which never wait. Between a
   `cut()` and a `release()`, the last one wins. `apply()` is called from one thread.
 - **A cut acts at the next `apply()`**: `cut()` sends nothing by itself. Each `apply()` that

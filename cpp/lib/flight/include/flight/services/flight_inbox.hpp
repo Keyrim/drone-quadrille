@@ -8,6 +8,7 @@
 #include <act_ao/abs_active_object.hpp>
 
 #include <atomic>
+#include <cstdint>
 #include <optional>
 
 namespace quadrille::attitude
@@ -29,77 +30,55 @@ namespace quadrille::flight
 {
 
 /**
- * @brief What wakes flight: it compares what it is told with what it was told before, and posts an
- *        event when that may change the state of the flight; it decides nothing
- * @note The listener of attitude. Each call says from which thread it comes: that of rc, the
- *       control loop, or that of flight.
- * @note The object it is given must hold the longest burst, while its handler keeps up: the link
- *       lost then up again, the switches of each frame that rc takes in one turn, one wake-up, and
- *       the event being handled. A post that it refuses is an assertion: a loss of the radio that
- *       is forgotten would leave the drone armed.
+ * @brief What turns what flight is told into its events: it compares with what it was told before,
+ *        and posts what has changed. It decides nothing, and does not know whether the drone is
+ *        armed
+ * @note The listener of attitude. Each call says from which thread it comes.
+ * @note The object it is given holds FlightManager::QUEUE_CAPACITY events. A post that it refuses
+ *       is an assertion, but for PublishDue: a loss of the radio that is forgotten would leave the
+ *       drone armed.
  */
 class FlightInbox final : public attitude::AbsAttitudeListener
 {
   public:
     /**
      * @brief Constructor
-     * @param motor Asked whether the motors are cut; must outlive the inbox
-     * @param events The active object of flight, which takes posts before it starts too; must
-     *        outlive the inbox
+     * @param motor Asked whether it has cut the motors by itself; must outlive the inbox
+     * @param events The active object of flight; must outlive the inbox
      */
     FlightInbox(const motor::MotorManager &motor, act::ao::AbsActiveObject<FlightEvent> &events);
 
     /**
-     * @brief Post the switches of a frame if they are not those posted last, the first of a link
-     *        always; and each change of the state of the link
-     * @note In the thread of rc.
-     * @note While the drone is armed, the arm switch alone is compared: the mode and the throttle
-     *       change nothing then. If they have moved meanwhile, the first frame once it is disarmed
-     *       posts them.
-     * @param data The switches, or the new state of the link with none
-     * @return Whether an event was posted; if not, the frame changes nothing
+     * @brief Post from now on; until then, what is told is dropped, as nobody may ever take it
+     * @note Called once flight is ready to handle the events. What attitude is then is posted at
+     *       the next attitude told.
      */
-    bool onRcSwitches(const rc::RcSwitchesData &data);
+    void open();
 
     /**
-     * @brief Wake flight, unless a wake-up waits already: when the state of the attitude changes;
-     *        when the tilt crosses ARMING_TILT_LIMIT, looked at while disarmed only; and at each
-     *        turn at which the motors are not as flight decided, cut while armed or released while
-     *        not
-     * @note In the control loop: it never waits and logs nothing. An attitude that is not READY is
-     *       kept until takeAttitudeLoss().
-     * @note Flight may have just cut or released the motors, and not have said it yet by
-     *       setArmed(): it is then woken for nothing.
+     * @brief Post the switches of a frame if they are not those of the frame before, the first of a
+     *        link always; and a link that is no longer RECEIVING
+     * @note In the thread of rc.
+     * @param data The switches, or the new state of the link with none
+     */
+    void onRcSwitches(const rc::RcSwitchesData &data);
+
+    /**
+     * @brief Post a change of the state of the attitude, a drone that becomes level or is not any
+     *        more, and a cut that motor has made by itself
+     * @note In the control loop: it never waits and logs nothing.
      * @param data The attitude
      */
     void onAttitude(const attitude::AttitudeData &data) override;
 
-    /** @brief Take the wake-up: what changes from now on posts another one
-     *  @note In the thread of flight, before it reads anything. */
-    void clearWakeUp();
-
     /**
-     * @brief Take the loss of the attitude, which is then forgotten
-     * @note In the thread of flight, before it reads the attitude: a loss that comes in between is
-     *       kept, and wakes it.
-     * @return Whether the attitude was in a state other than READY since the last call, even if it
-     *         is READY again
+     * @brief Post that the state of flight is to be published; refused, it is dropped, as the next
+     *        one says the same
+     * @note In the thread of the timers.
      */
-    [[nodiscard]] bool takeAttitudeLoss();
-
-    /**
-     * @brief Say what flight decided: the cut of the motors is compared with it, and it says which
-     *        switches have a value
-     * @note In the thread of flight, once the motors are cut or released.
-     * @param isArmed Whether the drone is armed; it is not at first
-     */
-    void setArmed(bool isArmed);
+    void onPublishDue();
 
   private:
-    /** @brief Whether the switches of a frame may change what those posted last made of the flight
-     *  @param switches The switches */
-    [[nodiscard]] bool hasValue(const rc::RcSwitches &switches) const;
-
     /** @brief Post an event that must not be lost: a refusal is an assertion */
     void post(const FlightEvent &event);
 
@@ -107,22 +86,15 @@ class FlightInbox final : public attitude::AbsAttitudeListener
     const motor::MotorManager &m_motor;
     act::ao::AbsActiveObject<FlightEvent> &m_events;
 
+    std::atomic<bool> m_isOpen{false}; ///< Set by the start-up, read by each thread that tells
+
     // Of the thread of rc.
-    /** @brief Those posted last; empty until the first frame of a link */
-    std::optional<rc::RcSwitches> m_lastSwitches;
+    std::optional<rc::RcSwitches> m_switches; ///< Those posted last; empty until those of a link
 
-    // Of the control loop.
-    attitude::AttitudeState m_lastState{attitude::AttitudeState::STARTING}; ///< The one told last
-    /** @brief Whether the tilt was under its limit at the last attitude; empty if not looked at */
-    std::optional<bool> m_wasLevel;
-
-    /** @brief Whether a wake-up waits: set by the control loop, cleared by the thread of flight */
-    std::atomic<bool> m_wakeUpWaits{false};
-    /** @brief Whether an attitude was not READY: set by the control loop before it wakes flight,
-     *         cleared by the thread of flight */
-    std::atomic<bool> m_wasAttitudeLost{false};
-    /** @brief Set by the thread of flight, read by the control loop and by the thread of rc */
-    std::atomic<bool> m_isArmed{false};
+    // Of the control loop: what was posted last, or what flight takes for it at first.
+    attitude::AttitudeState m_attitude{attitude::AttitudeState::STARTING}; ///< Its state
+    bool m_isLevel{false};                                                 ///< Whether it is level
+    std::uint32_t m_motorCuts{0}; ///< The cuts that motor had made by itself
 };
 
 } // namespace quadrille::flight

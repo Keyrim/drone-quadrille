@@ -434,6 +434,30 @@ namespace
         }
     }
 
+    TEST_F(MotorManagerTest, CountsItsOwnCutsOnly)
+    {
+        ASSERT_TRUE(m_manager.init());
+        m_manager.release();
+        ASSERT_EQ(sentFor(m_manager, FULL), FULL_COMMANDS);
+        m_manager.cut();
+        ASSERT_EQ(sentFor(m_manager, FULL), STOPS);
+        EXPECT_EQ(m_manager.ownCuts(), 0U);
+
+        // Cut already: the silence cuts nothing.
+        ++m_backend.silenceCount;
+        EXPECT_EQ(m_manager.apply(FULL), esc::EscManager::SendResult::SILENT);
+        EXPECT_EQ(m_manager.ownCuts(), 0U);
+
+        // Released, then cut by the next turn, before anything was sent: isCut() shows no change.
+        ++m_backend.silenceCount;
+        m_manager.release();
+        EXPECT_EQ(m_manager.apply(FULL), esc::EscManager::SendResult::SILENT);
+        EXPECT_TRUE(m_manager.isCut());
+        EXPECT_EQ(m_manager.ownCuts(), 1U);
+        EXPECT_EQ(sentFor(m_manager, FULL), STOPS);
+        EXPECT_EQ(m_manager.ownCuts(), 1U);
+    }
+
     TEST_F(MotorManagerTest, ASilenceCutsWhateverTheThrusts)
     {
         ASSERT_TRUE(m_manager.init());
