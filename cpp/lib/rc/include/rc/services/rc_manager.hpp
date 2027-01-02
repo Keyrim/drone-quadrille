@@ -2,7 +2,6 @@
 
 #include "diag/services/logger.hpp"
 #include "rc/models/rc_channels.hpp"
-#include "rc/models/rc_data.hpp"
 #include "rc/services/abs_rc_backend_listener.hpp"
 #include "rc/types/rc_event.hpp"
 #include "rc/types/rc_state.hpp"
@@ -32,6 +31,8 @@ namespace quadrille::rc
 
 class AbsRcBackend;
 class AbsRcListener;
+struct RcSticksData;
+struct RcSwitchesData;
 
 /**
  * @brief The radio: a backend started, its frames taken in the thread of an active object, the
@@ -140,16 +141,22 @@ class RcManager : public act::foundation::AbsManager,
     void take(const RcLossTimeout &timeout);
 
     /**
-     * @brief Change the state: log it, tell the listeners with no commands and no channels
+     * @brief Change the state, and tell the listeners, with no switches
      * @param state The new state
      */
     void change(RcState state);
 
     /**
-     * @brief Tell every listener, in order
-     * @param data The data
+     * @brief Tell every listener the sticks of a frame, in order
+     * @param data The sticks
      */
-    void tell(const RcData &data);
+    void tell(const RcSticksData &data);
+
+    /**
+     * @brief Tell every listener the switches of a frame, or a new state, in order
+     * @param data The switches, or the state with none
+     */
+    void tell(const RcSwitchesData &data);
 
   private:
     time::Clocks m_clocks;

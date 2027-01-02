@@ -275,7 +275,7 @@ RunResult runSimulatedDrone(std::string_view program,
     // The groups are made before the configuration can come, which refuses a group made after.
     // What holds them is declared after telemetry: they go before its tree.
     quadrille::telemetry::DatalinkTelemetry datalinkTelemetry{telemetry.root(), links.size()};
-    // Nothing listens to the attitude: flight asks for the last one, and telemetry publishes it.
+    // Beside flight, nothing listens to the attitude: telemetry publishes it.
     quadrille::attitude::NullAttitudeListener attitudeListener;
     // One filter flies; the other one is observed, to compare them on the same flight.
     quadrille::attitude::ComplementaryFilter simple;
@@ -316,8 +316,8 @@ RunResult runSimulatedDrone(std::string_view program,
                              << quadrille::datalink::NodeIdText{id}.text();
 
     // The threads of the timers, of the data link and of telemetry do the work, and that of sim
-    // runs the steps, rc, imu, baro and attitude in them; this one publishes the counters, until
-    // SIGINT or SIGTERM, until the link with Gazebo ends, or until the pilot says so.
+    // runs the steps, rc, flight, imu, baro and attitude in them; this one publishes the counters,
+    // until SIGINT or SIGTERM, until the link with Gazebo ends, or until the pilot says so.
     const timespec period{.tv_sec = COUNTERS_PERIOD_MS / MS_PER_SECOND,
                           .tv_nsec = (COUNTERS_PERIOD_MS % MS_PER_SECOND) * NS_PER_MS};
     std::uint32_t beats = 0;

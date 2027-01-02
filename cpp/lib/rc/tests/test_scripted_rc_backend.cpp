@@ -1,4 +1,5 @@
 #include "capture_log_sink.hpp"
+#include "rc_data.hpp"
 #include "recording_rc_listener.hpp"
 #include "silent_telemetry.hpp"
 
@@ -8,7 +9,6 @@
 #include "rc/linux/rc_script_step.hpp"
 #include "rc/linux/scripted_rc_backend.hpp"
 #include "rc/models/rc_channels.hpp"
-#include "rc/models/rc_data.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_backend_listener.hpp"
 #include "rc/services/abs_rc_listener.hpp"

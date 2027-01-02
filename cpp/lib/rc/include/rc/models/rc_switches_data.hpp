@@ -1,7 +1,6 @@
 #pragma once
 
-#include "rc/models/rc_channels.hpp"
-#include "rc/models/rc_commands.hpp"
+#include "rc/models/rc_switches.hpp"
 #include "rc/types/rc_state.hpp"
 
 #include <act_os/clock.hpp>
@@ -11,14 +10,13 @@
 namespace quadrille::rc
 {
 
-/** @brief The data of the radio: a valid frame, or a change of its state */
-struct RcData
+/** @brief The switches of a valid frame, or a change of the state of the link */
+struct RcSwitchesData
 {
     RcState state{RcState::STARTING}; ///< The state of the radio link
     /** @brief On the logical clock: the time of the frame, or of the change */
     act::os::Clock::time_point time;
-    std::optional<RcCommands> commands; ///< The commands; empty for a change of state
-    std::optional<RcChannels> channels; ///< The raw channels; empty with the commands
+    std::optional<RcSwitches> switches; ///< The switches; empty for a change of the state
 };
 
 } // namespace quadrille::rc

@@ -494,7 +494,8 @@ namespace
     /** @brief The rates that the sticks of a phase ask of the control, in degrees/s */
     Vector3 askedBy(const FlightPhase &phase)
     {
-        const Vector3 rate = setpointOf(rc::scaling::commandsOf(phase.channels)).rate;
+        const Vector3 rate =
+            setpointOf(rc::scaling::sticksOf(rc::scaling::commandsOf(phase.channels))).rate;
         return {.x = rate.x / DEG, .y = rate.y / DEG, .z = rate.z / DEG};
     }
 

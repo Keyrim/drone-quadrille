@@ -3,6 +3,8 @@
 #include "rc/constants/rc_constants.hpp"
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
+#include "rc/models/rc_sticks.hpp"
+#include "rc/models/rc_switches.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -46,6 +48,22 @@ RcCommands commandsOf(const RcChannels &channels)
     commands.armed = channels.at(ARM_CHANNEL - 1) > ARM_THRESHOLD_US;
     commands.angle = channels.at(MODE_CHANNEL - 1) > MODE_THRESHOLD_US;
     return commands;
+}
+
+RcSticks sticksOf(const RcCommands &commands)
+{
+    return {.roll = commands.roll,
+            .pitch = commands.pitch,
+            .yaw = commands.yaw,
+            .throttle = commands.throttle};
+}
+
+RcSwitches switchesOf(const RcCommands &commands)
+{
+    // Under the limit, and not "at or above" it refused: what is not a number is not under.
+    return {.armed = commands.armed,
+            .angle = commands.angle,
+            .isThrottleLow = commands.throttle < THROTTLE_LOW_LIMIT};
 }
 
 } // namespace quadrille::rc::scaling

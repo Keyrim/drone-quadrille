@@ -73,6 +73,11 @@ add_library(nanopb STATIC
 )
 target_include_directories(nanopb SYSTEM PUBLIC ${nanopb_dir})
 
+# Boost.SML, state machines written as a table of transitions: one third-party header, included as
+# those of the system (rules/coding-rules/cpp.md, CPP-4).
+add_library(boost-sml INTERFACE)
+target_include_directories(boost-sml SYSTEM INTERFACE ../libs/sml/include)
+
 # Makes every file of quadrille_nanopb() and nothing else: for clang-tidy, which reads the sources
 # without building them (scripts/lint-cpp.sh).
 add_custom_target(quadrille-nanopb)

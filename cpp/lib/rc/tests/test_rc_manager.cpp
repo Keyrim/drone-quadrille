@@ -1,5 +1,6 @@
 #include "capture_log_sink.hpp"
 #include "fake_rc_backend.hpp"
+#include "rc_data.hpp"
 #include "recording_rc_listener.hpp"
 #include "recording_telemetry.hpp"
 #include "silent_telemetry.hpp"
@@ -8,7 +9,9 @@
 #include "rc/constants/rc_constants.hpp"
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
-#include "rc/models/rc_data.hpp"
+#include "rc/models/rc_sticks.hpp"
+#include "rc/models/rc_sticks_data.hpp"
+#include "rc/models/rc_switches_data.hpp"
 #include "rc/services/abs_rc_backend.hpp"
 #include "rc/services/abs_rc_listener.hpp"
 #include "rc/services/rc_manager.hpp"
@@ -21,6 +24,7 @@
 
 #include <act_ao/manual_active_object.hpp>
 #include <act_foundation/pointer_callback.hpp>
+#include <act_os/clock.hpp>
 #include <act_timer/manual_timer_manager.hpp>
 
 #include <gtest/gtest.h>
@@ -31,7 +35,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
-#include <utility>
+#include <variant>
 #include <vector>
 
 namespace quadrille::rc
@@ -58,24 +62,72 @@ namespace
     constexpr RcChannels CHANNELS{
         1500, 1250, 1750, 1500, 2000, 2000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000};
 
+    /** @brief One call of a listener: which one, and what it was told */
+    struct JournalEntry
+    {
+        const AbsRcListener *listener;                   ///< The one called
+        std::variant<RcSticksData, RcSwitchesData> told; ///< What the call gave
+    };
+
     /** @brief A listener that writes what it is told, with itself, to a journal shared by several
      */
     class JournalListener final : public AbsRcListener
     {
       public:
-        explicit JournalListener(std::vector<std::pair<const AbsRcListener *, RcData>> &journal)
+        explicit JournalListener(std::vector<JournalEntry> &journal)
             : m_journal(journal)
         {
         }
 
-        void onRcData(const RcData &data) override
+        void onRcSticks(const RcSticksData &data) override
         {
-            m_journal.emplace_back(this, data);
+            m_journal.push_back({.listener = this, .told = data});
+        }
+
+        void onRcSwitches(const RcSwitchesData &data) override
+        {
+            m_journal.push_back({.listener = this, .told = data});
         }
 
       private:
-        std::vector<std::pair<const AbsRcListener *, RcData>> &m_journal;
+        std::vector<JournalEntry> &m_journal;
     };
+
+    /** @brief Check that a call gave a change of the state to RECEIVING, with no switches */
+    void expectReceiving(const JournalEntry &entry)
+    {
+        const auto *const data = std::get_if<RcSwitchesData>(&entry.told);
+        ASSERT_NE(data, nullptr);
+        EXPECT_EQ(data->state, RcState::RECEIVING);
+        EXPECT_FALSE(data->switches.has_value());
+    }
+
+    /** @return The roll, the pitch, the yaw and the throttle */
+    std::array<float, 4> valuesOf(const RcSticks &sticks)
+    {
+        return {sticks.roll, sticks.pitch, sticks.yaw, sticks.throttle};
+    }
+
+    /** @brief Check that a call gave the sticks of CHANNELS, at a time */
+    void expectSticks(const JournalEntry &entry, act::os::Clock::time_point time)
+    {
+        const auto *const data = std::get_if<RcSticksData>(&entry.told);
+        ASSERT_NE(data, nullptr);
+        EXPECT_EQ(data->time, time);
+        EXPECT_EQ(valuesOf(data->sticks),
+                  valuesOf(scaling::sticksOf(scaling::commandsOf(CHANNELS))));
+        EXPECT_EQ(data->channels, CHANNELS);
+    }
+
+    /** @brief Check that a call gave the switches of CHANNELS, at a time */
+    void expectSwitches(const JournalEntry &entry, act::os::Clock::time_point time)
+    {
+        const auto *const data = std::get_if<RcSwitchesData>(&entry.told);
+        ASSERT_NE(data, nullptr);
+        EXPECT_EQ(data->state, RcState::RECEIVING);
+        EXPECT_EQ(data->time, time);
+        EXPECT_EQ(data->switches, scaling::switchesOf(scaling::commandsOf(CHANNELS)));
+    }
 
     /** @brief The group of the commands */
     constexpr std::string_view COMMANDS = "rc.commands";
@@ -276,7 +328,7 @@ namespace
     TEST_F(RcManagerTest, EveryListenerIsCalledInOrder)
     {
         // Two listeners that write to one journal, to see the order across both.
-        std::vector<std::pair<const AbsRcListener *, RcData>> journal;
+        std::vector<JournalEntry> journal;
         JournalListener first{journal};
         JournalListener second{journal};
         std::array<AbsRcListener *, 2> listeners{&first, &second};
@@ -286,20 +338,24 @@ namespace
         RcManager manager{m_clocks, m_diag, silent.root(), events, m_backend, listeners};
         ASSERT_TRUE(manager.init());
         events.start(manager);
+        m_logical.advance(FRAME_PERIOD);
+        const act::os::Clock::time_point time = m_logical.now();
 
         m_backend.receive(CHANNELS);
         events.runUntilIdle();
 
-        // The change to every listener, then the frame to every listener.
-        ASSERT_EQ(journal.size(), 4U);
-        EXPECT_EQ(journal[0].first, &first);
-        EXPECT_FALSE(journal[0].second.commands.has_value());
-        EXPECT_EQ(journal[1].first, &second);
-        EXPECT_FALSE(journal[1].second.commands.has_value());
-        EXPECT_EQ(journal[2].first, &first);
-        EXPECT_TRUE(journal[2].second.commands.has_value());
-        EXPECT_EQ(journal[3].first, &second);
-        EXPECT_TRUE(journal[3].second.commands.has_value());
+        // The change to every listener, then the sticks to every listener, then the switches.
+        ASSERT_EQ(journal.size(), 6U);
+        for (std::size_t k = 0; k < journal.size(); ++k)
+        {
+            EXPECT_EQ(journal.at(k).listener, k % 2 == 0 ? &first : &second) << "call " << k;
+        }
+        expectReceiving(journal[0]);
+        expectReceiving(journal[1]);
+        expectSticks(journal[2], time);
+        expectSticks(journal[3], time);
+        expectSwitches(journal[4], time);
+        expectSwitches(journal.back(), time);
     }
 
     TEST_F(RcManagerTest, LostAfterTheTimeoutAndNotBefore)

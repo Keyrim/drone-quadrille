@@ -4,7 +4,8 @@
 
 namespace quadrille::rc
 {
-struct RcData;
+struct RcSticksData;
+struct RcSwitchesData;
 } // namespace quadrille::rc
 
 namespace quadrille::sim
@@ -27,11 +28,18 @@ class StickRelay final : public rc::AbsRcListener
     explicit StickRelay(sim::SimManager &sim);
 
     /**
-     * @brief Pass on the sticks of a frame, or the loss of the radio
+     * @brief Pass on the sticks of a frame
      * @note Called in a step, as SimManager::setSticks() asks.
-     * @param data The data of the radio
+     * @param data The sticks
      */
-    void onRcData(const rc::RcData &data) override;
+    void onRcSticks(const rc::RcSticksData &data) override;
+
+    /**
+     * @brief Pass on the loss of the radio; the switches of a frame are not shown
+     * @note Called in a step, as SimManager::setSticks() asks.
+     * @param data The switches, or the new state of the link
+     */
+    void onRcSwitches(const rc::RcSwitchesData &data) override;
 
   private:
     sim::SimManager &m_sim;

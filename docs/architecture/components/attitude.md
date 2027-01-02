@@ -102,9 +102,9 @@ two: the simple one flies by default and the Kalman filter is observed, or the o
 the simple one alone.
 
 The program `flight-controller` runs `attitude` over `motor`, on the board and in
-simulation, and gives it a `NullAttitudeListener`: the attitude is published, and no
-component is told of it. [flight](flight.md) gives the setpoint, reads the last attitude,
-and [releases](motor.md#variants) the motors when the pilot arms.
+simulation, and gives it the listener of [flight](flight.md#the-events), which wakes it when
+the attitude asks for something. `flight` gives the setpoint, reads the last attitude, and
+[releases](motor.md#variants) the motors when the pilot arms.
 
 The test programs of `attitude` are `attitude-board-check` on the board and
 `attitude-sim-check` in simulation, against the exact attitude, described in

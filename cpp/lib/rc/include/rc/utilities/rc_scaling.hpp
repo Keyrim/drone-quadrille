@@ -2,6 +2,8 @@
 
 #include "rc/models/rc_channels.hpp"
 #include "rc/models/rc_commands.hpp"
+#include "rc/models/rc_sticks.hpp"
+#include "rc/models/rc_switches.hpp"
 
 namespace quadrille::rc::scaling
 {
@@ -14,5 +16,20 @@ namespace quadrille::rc::scaling
  *         radio may go past its ends
  */
 [[nodiscard]] RcCommands commandsOf(const RcChannels &channels);
+
+/**
+ * @brief The sticks among the commands of the pilot
+ * @param commands The commands
+ * @return The four sticks, as they are
+ */
+[[nodiscard]] RcSticks sticksOf(const RcCommands &commands);
+
+/**
+ * @brief What the pilot asks for by yes or no among the commands
+ * @param commands The commands
+ * @return The two switches, as they are, and whether the throttle is under THROTTLE_LOW_LIMIT; one
+ *         that is not a number is not low
+ */
+[[nodiscard]] RcSwitches switchesOf(const RcCommands &commands);
 
 } // namespace quadrille::rc::scaling
