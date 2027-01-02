@@ -767,6 +767,22 @@ not powered, the radio on and the propellers removed:
 | The samples of `attitude`, over 205 s   | None written over.                                                                                                                                                   |
 | Not checked                             | On this commit, the refusals, angle, the cuts by the radio and by the GY-86, and the link back: [the arming](#the-arming-on-the-bench) has them on `11b87e0`, above. |
 
+What the bench measured of [the arming](#the-arming-on-the-bench) again, on 2027-01-02, on commit
+`1688bbd`, the first with `flight` in a thread of its own, the propellers removed. The example YAML
+file, with `processor` and `attitude.loop` turned on; the stacks are read with the debugger, the ESC
+not powered:
+
+| Check                                        | Measured                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Armed and refused, the ESC not powered       | `armed in acro`, then `armed in angle`; the mode switch and the throttle moved while armed change nothing. Refused with the throttle up, and with a tilt of 38.7°.                                                                                                                                        |
+| The cuts, the ESC not powered                | Disarmed by the arm switch, by the radio switched off and by the receiver unplugged: 0.2 to 0.4 ms after `rc: lost`, which comes 0.2 s after the last frame.                                                                                                                                              |
+| The link back, the ESC not powered           | The receiver unplugged for 16 s, the arm switch on: nothing arms in the 14 s after it is back. The board reset, the arm switch on: nothing arms in 22 s.                                                                                                                                                  |
+| The ESC powered                              | 4 armings in acro: the four motors idle. The roll to the right raises the thrust asked of the two left ones. The arm switch, 3 times, then the radio switched off, stop the four, and none turns again before a new gesture.                                                                              |
+| The loop of `attitude`, 254 s, armed and not | A turn each 999.5 µs on average, from 993 to 1006. No sample written over.                                                                                                                                                                                                                                |
+| The time of the processor, the radio on      | `attitude` 13.9 %, `imu` 11.4 %, the timers 3.3 %, `datalink` 1.7 %, `rc` 1.4 %, `telemetry` 0.4 %, `baro` 0.4 %, `flight` under 0.01 % on average and 0.19 % at the most, idle 67.2 %. On `2ece0a5`, before the thread of `flight`, over 13 s: `attitude` 13.3 %, `rc` with `flight` 1.3 %, idle 68.6 %. |
+| Stacks                                       | Free, at least, of 1024 words: 657 for `flight`, 700 for `rc`, 660 for `attitude`, 797 for `imu`, 726 for `baro`, 438 for `datalink`, 677 for `power`.                                                                                                                                                    |
+| Not checked                                  | The GY-86 unplugged while armed, and the pitch with the ESC powered: [the arming](#the-arming-on-the-bench) has them on `11b87e0`, above.                                                                                                                                                                 |
+
 What was measured of `flight-controller-sim`, on 2026-12-22, on commit `fa21ad1`, in
 Gazebo without its window, over a flight of 37 s with the example YAML file:
 
