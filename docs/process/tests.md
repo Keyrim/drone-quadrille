@@ -406,8 +406,8 @@ once: they may turn again as the link comes back.
 
 **The ESC not powered.** The drone is still free, and turned by hand. Switch B of the radio is
 the [mode switch](../architecture/components/rc.md#the-scaling), acro or angle: `angle` of
-`flight.state` says which one it asks for while the drone is disarmed. Each arming below is a new
-gesture of the arm switch, off then on.
+`rc.commands` says which one it asks for. Each arming below is a new gesture of the arm switch, off
+then on.
 
 At each step, the LED of the board shows the state, as
 [hmi](../architecture/components/hmi.md#what-the-led-says) says: fast flashes while the drone is

@@ -469,7 +469,7 @@ enum class StartComponentsResult : std::uint8_t
 
     // hmi before flight, and flight before rc, each the listener of the next.
     quadrille::flight::FlightManager &flight =
-        flightManager.emplace(diagManager, parent, attitude, motor, inbox, startHmi());
+        flightManager.emplace(clocks, diagManager, parent, attitude, motor, inbox, startHmi());
     if (!flight.init())
     {
         logger.error() << "flight did not start: no flight, no rc";

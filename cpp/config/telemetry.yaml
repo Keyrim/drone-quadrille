@@ -19,8 +19,9 @@ rc: 50
 # in simulation, the drone logs that it names no node, and ignores it. Its cell is empty when the
 # voltage is not known.
 power: 10
-# The node flight: the group state, whether the drone is armed, and in which mode (143 Hz at most).
-flight: 50
+# The node flight: the group state, whether the drone is armed, and whether it flies in angle (10 Hz,
+# and at each change).
+flight: 10
 # The node attitude: the groups angles, rate, setpoint and thrusts, and wanted.angles, published in
 # angle only (1000 Hz at most).
 attitude: 50

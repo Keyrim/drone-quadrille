@@ -127,7 +127,7 @@ namespace
             {"baro", 50},
             {"rc", 50},
             {"power", 10},
-            {"flight", 50},
+            {"flight", 10},
             {"attitude", 50},
             {"attitude.orientation", 0},
             {"attitude.offset", 0},

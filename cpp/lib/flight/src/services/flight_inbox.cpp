@@ -6,15 +6,13 @@
 #include "flight/constants/arming_limits.hpp"
 #include "flight/types/flight_event.hpp"
 #include "motor/services/motor_manager.hpp"
-#include "rc/models/rc_switches.hpp"
 #include "rc/models/rc_switches_data.hpp"
 #include "rc/types/rc_state.hpp"
 
 #include <act_ao/abs_active_object.hpp>
 #include <act_os/assert.hpp>
 
-#include <atomic>
-#include <optional>
+#include <cstdint>
 
 namespace quadrille::flight
 {
@@ -26,88 +24,71 @@ FlightInbox::FlightInbox(const motor::MotorManager &motor,
 {
 }
 
-bool FlightInbox::onRcSwitches(const rc::RcSwitchesData &data)
+void FlightInbox::open()
 {
-    if (data.state != rc::RcState::RECEIVING || !data.switches.has_value())
+    m_isOpen.store(true);
+}
+
+void FlightInbox::onRcSwitches(const rc::RcSwitchesData &data)
+{
+    if (!m_isOpen.load())
     {
-        // Forgotten: the switches may have moved while no frame came.
-        m_lastSwitches.reset();
-        post(FlightLink{.time = data.time, .state = data.state});
-        return true;
+        return;
     }
-    if (!hasValue(*data.switches))
+    if (data.state != rc::RcState::RECEIVING)
     {
-        return false;
+        // Forgotten: the first switches of the next link are posted, whatever they are.
+        m_switches.reset();
+        post(LinkDown{});
     }
-    m_lastSwitches = data.switches;
-    post(FlightSwitches{.time = data.time, .switches = *data.switches});
-    return true;
+    else if (data.switches.has_value() && data.switches != m_switches)
+    {
+        m_switches = data.switches;
+        post(SwitchesChanged{*data.switches});
+    }
 }
 
 void FlightInbox::onAttitude(const attitude::AttitudeData &data)
 {
-    if (data.state != attitude::AttitudeState::READY)
-    {
-        // Before the wake-up, which has it read.
-        m_wasAttitudeLost.store(true);
-    }
-    bool hasChanged = data.state != m_lastState;
-    m_lastState = data.state;
-
-    const bool isArmed = m_isArmed.load();
-    std::optional<bool> isLevel;
-    if (!isArmed)
-    {
-        // As the arming looks at it. In flight, the tilt cuts nothing, and is not calculated: the
-        // first one after a flight is a change, whatever it is.
-        isLevel =
-            data.orientation.has_value() && attitude::tiltOf(*data.orientation) < ARMING_TILT_LIMIT;
-        hasChanged = hasChanged || isLevel != m_wasLevel;
-    }
-    m_wasLevel = isLevel;
-
-    // Not compared with the turn before: the motors cut in the very turn of their release were cut
-    // before it too. And asked again at each turn, until flight and the motors agree: a change
-    // alone would miss a cut that follows, at the next turn, a release that flight had not told
-    // yet.
-    const bool areMotorsAsDecided = m_motor.isCut() != isArmed;
-    if (!hasChanged && areMotorsAsDecided)
+    if (!m_isOpen.load())
     {
         return;
     }
-    if (!m_wakeUpWaits.exchange(true, std::memory_order_acq_rel))
+    // The tilt first: an attitude that is READY is taken with its own.
+    if (data.orientation.has_value())
     {
-        post(FlightConditions{.time = data.time});
+        // Under the limit, and not "at or above" it refused: what is not a number is not under.
+        const bool isLevel = attitude::tiltOf(*data.orientation) <
+                             (m_isLevel ? ARMING_TILT_LIMIT : LEVEL_AGAIN_TILT);
+        if (isLevel != m_isLevel)
+        {
+            m_isLevel = isLevel;
+            post(LevelChanged{isLevel});
+        }
+    }
+    if (data.state != m_attitude)
+    {
+        m_attitude = data.state;
+        if (data.state == attitude::AttitudeState::READY)
+        {
+            post(AttitudeReady{});
+        }
+        else
+        {
+            post(AttitudeNotReady{data.state});
+        }
+    }
+    const std::uint32_t motorCuts = m_motor.ownCuts();
+    if (motorCuts != m_motorCuts)
+    {
+        m_motorCuts = motorCuts;
+        post(MotorsCut{});
     }
 }
 
-void FlightInbox::clearWakeUp()
+void FlightInbox::onPublishDue()
 {
-    m_wakeUpWaits.exchange(false, std::memory_order_acq_rel);
-}
-
-bool FlightInbox::takeAttitudeLoss()
-{
-    return m_wasAttitudeLost.exchange(false);
-}
-
-void FlightInbox::setArmed(bool isArmed)
-{
-    m_isArmed.store(isArmed);
-}
-
-bool FlightInbox::hasValue(const rc::RcSwitches &switches) const
-{
-    if (!m_lastSwitches.has_value())
-    {
-        return true;
-    }
-    if (m_isArmed.load())
-    {
-        // Else a throttle that shakes around its limit would post an event a frame, for nothing.
-        return switches.armed != m_lastSwitches->armed;
-    }
-    return switches != *m_lastSwitches;
+    static_cast<void>(m_events.postEvent(PublishDue{}));
 }
 
 void FlightInbox::post(const FlightEvent &event)

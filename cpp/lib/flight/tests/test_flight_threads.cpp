@@ -14,6 +14,7 @@
 
 #include <act_ao/active_object.hpp>
 #include <act_foundation/logger/logs_level.hpp>
+#include <act_timer/manual_timer_manager.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -150,8 +151,14 @@ namespace
         LateListener m_listener;
         act::ao::ActiveObject<FlightEvent, FlightManager::QUEUE_CAPACITY> m_events;
         FlightInbox m_inbox{m_rig.motor, m_events};
-        FlightManager m_flight{
-            m_rig.diag, m_rig.telemetry.root(), m_rig.attitude, m_rig.motor, m_inbox, m_listener};
+        act::timer::ManualTimerManager m_clock; ///< Never moved: no timer fires
+        FlightManager m_flight{{.system = m_clock, .logical = m_clock},
+                               m_rig.diag,
+                               m_rig.telemetry.root(),
+                               m_rig.attitude,
+                               m_rig.motor,
+                               m_inbox,
+                               m_listener};
         std::atomic<bool> m_isLossAsked{false}; ///< Until the control loop has made it
     };
 

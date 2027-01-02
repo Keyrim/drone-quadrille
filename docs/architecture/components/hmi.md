@@ -65,7 +65,7 @@ None.
 - The LED flashes in a thread of its own: a loop of `attitude` that is stuck, but leaves the
   processor to the others, does not stop it. No flash means a program that is stuck; flashes do not
   prove that all of it runs.
-- At the edge of a condition, such as a tilt around the limit, the state changes faster than a group
+- At the edge of a condition, such as a throttle around its limit, the state changes faster than a group
   of flashes lasts, and cannot be read.
 - One flash and fast flashes are told apart by the pause only: by someone who sees the LED for less
   than a second, not at all.
